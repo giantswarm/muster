@@ -1,0 +1,485 @@
+# A neutral copy of one organization's software lifecycle definition (the
+# SDLC), as far as a dry run of it reaches: the trigger on the board, the
+# start queue, the item procedure sdlc, and the Change procedure sdlc-change
+# up to the first agent task it offers.
+#
+# It keeps that definition's structure: the same states, steps, step ids,
+# transitions, expressions, observations and tool names. Only the board, the
+# team, the triage owner, the board's field values and the limits are
+# neutral, so the same scenario files can later run against an
+# organization's real definition from its configuration repository, with
+# those values swapped.
+#
+# Both procedures say mode dryRun. A dry run of an item ends at the
+# implement task its Change would offer, so the states sdlc-change would
+# reach after that are stubs here, each ending beyond-phase-1.
+#
+# Expressions are CEL. Fields that are always an expression (when, if, rule,
+# forEach, pass, dryRun, waitUntil conditions, and a trigger's or queue's
+# paths) are bare CEL; any other field marks one with ${ … }.
+
+---
+apiVersion: muster.giantswarm.io/v1alpha1
+kind: Trigger
+metadata:
+  name: sdlc-items
+spec:
+  description: Implementable board items a person put into "Up Next".
+  source:
+    tool: pro.list_issues
+    args:
+      board: board
+      filters:
+        Team: team-a
+        Status: Up Next
+        Kind: Story,Task,Feature,Bug
+      limit: 0
+    items: result.issues
+    key: item.issue
+    version: item.updatedAt
+  interval: {min: 1m, max: 10m}
+  subject: item.issue
+  emit: [new]
+  procedure: sdlc
+
+---
+apiVersion: muster.giantswarm.io/v1alpha1
+kind: Queue
+metadata:
+  name: sdlc-start
+spec:
+  description: >-
+    Admits items that start new work. Work an admitted run continues never
+    queues again, so finishing comes before starting.
+  # Compared left to right, ascending, and age breaks ties: the class, then
+  # items of an epic that already holds a lease, then the board's priority.
+  order:
+    - "{'incident': 0, 'repair': 1, 'starting': 2}[entry.class]"
+    - "entry.fields.epic != '' && leases.exists(l, l.fields.epic == entry.fields.epic) ? 0 : 1"
+    - entry.fields.priority
+  # Illustrative numbers. Each limit is a number in the organization's
+  # configuration, or off (null).
+  limits:
+    - name: items per person
+      key: entry.fields.owner
+      max: 2
+    - name: epics per person
+      key: entry.fields.owner
+      distinct: entry.fields.epic
+      max: 1
+    - name: items and epics per team
+      key: entry.fields.team
+      max: null
+    - name: open Changes per repo
+      key: entry.fields.repos
+      max: 2
+  gates:
+    # Beekeeper's one read in this definition: whether a runner whose focus
+    # matches the item has a free slot for its first agent task.
+    - name: capacity
+      tool: beekeeper.capacity
+      args:
+        kind: implement
+        fields: ${ entry.fields }
+      pass: result.available
+      reason: result.reason
+      maxAge: 2m
+      appliesTo: [starting]
+    - name: parallel-safe
+      decide: parallel-safe?
+      type: yesno
+      mode: rule
+      # A second Change in a repo waits unless both specs name disjoint
+      # paths or packages. Dependencies between items of an epic need no
+      # rule here: a blocked item never reaches the queue.
+      rule: >-
+        leases.filter(l, l.fields.repos.exists(r, r in entry.fields.repos)).all(l,
+          size(l.fields.footprint) > 0 && size(entry.fields.footprint) > 0 &&
+          !l.fields.footprint.exists(p, entry.fields.footprint.exists(q,
+            p == '' || q == '' || p == '.' || q == '.' || p == q ||
+            p.startsWith(q.endsWith('/') ? q : q + '/') ||
+            q.startsWith(p.endsWith('/') ? p : p + '/'))))
+      reason: "'a Change with an overlapping footprint is open in ' + entry.fields.repos.join(', ')"
+      appliesTo: [starting]
+  bypass: [repair, incident]
+
+---
+apiVersion: muster.giantswarm.io/v1alpha1
+kind: Procedure
+metadata:
+  name: sdlc
+spec:
+  description: >-
+    One board item, from "Up Next" to proven in production. The item's run
+    checks eligibility, waits for admission, claims the item, runs one
+    sdlc-change per target repo, and is DONE when all of them are proven.
+  mode: dryRun
+  start: ELIGIBLE
+  escalate: ESCALATED
+
+  observe:
+    # The real definition leaves the board out and reads pro's default
+    # board; this copy names its own.
+    issue:
+      tool: pro.get_issue_details
+      args: {issueUrl: "${ subject }", board: board}
+
+  let:
+    upNext: Up Next
+    triageOwner: owner-a
+    # The assignee owns the item. An item of an epic without one takes the
+    # epic's owner; an item with neither goes to the team's triage owner.
+    owner: >-
+      ${ issue.assignee != '' ? issue.assignee
+       : issue.parent != null && issue.parent.assignee != '' ? issue.parent.assignee
+       : triageOwner }
+    # Once the item is claimed, its run is the only writer of its Status.
+    status: >-
+      ${ run.state == 'DONE' ? 'Done'
+       : run.state == 'ESCALATED' ? 'Blocked / Waiting'
+       : changes == null ? 'In Progress'
+       : changes.exists(c, c.wait.party != '') ? 'Blocked / Waiting'
+       : changes.all(c, c.state in ['RELEASING', 'RELEASE_FAILED', 'RC_ROLLING_OUT', 'RC_OBSERVING',
+                                    'RC_PROVEN', 'ROLLING_OUT', 'OBSERVING', 'PROVEN']) ? 'Validation'
+       : 'In Progress' }
+
+  always:
+    - in: [ELIGIBLE, REFINING, QUEUED]
+      when: issue.status != upNext || issue.closed
+      end: withdrawn
+    - notIn: [ELIGIBLE, REFINING, QUEUED, DONE]
+      when: issue.status.startsWith('Backlog') || (issue.closed && !issue.closedByApp)
+      cancel: moved back to Backlog or closed by a person
+
+  ensure:
+    - if: run.state in ['CHANGES', 'DONE', 'ESCALATED']
+      call: pro.update_issue_field
+      args: {issueUrl: "${ subject }", board: board, fieldName: Status, value: "${ status }"}
+
+  # Cancelling the item cancels its Changes too: their sessions stop, their
+  # PRs close, their branches stay.
+  onCancel:
+    - call: pro.unclaim_issue
+      args: {issueUrl: "${ subject }"}
+    - call: klaus.post
+      args: {thread: "${ subject }", to: "${ owner }", text: "Stopped: ${ run.cancelReason }"}
+
+  states:
+    ELIGIBLE:
+      steps:
+        - id: spec
+          call: plans.read_spec
+          args: {issue: "${ subject }"}
+        - id: ready
+          decide: ready?
+          type: choice
+          options: [ready, not-ready]
+          mode: rule
+          inputs: {spec: "${ spec }"}
+          rule: "size(spec.criteria) > 0 && size(spec.repos) > 0 ? 'ready' : 'not-ready'"
+        - id: members
+          if: ready.answer == 'ready'
+          call: agent-manager.list_organization_members
+          args: {}
+        - id: eligible
+          if: ready.answer == 'ready'
+          waitUntil:
+            assignee-is-a-member: issue.assignee == '' || issue.assignee in members.logins
+            not-claimed-elsewhere: issue.claim == null || issue.claim.ours
+            no-open-blocker: size(issue.openBlockedBy) == 0
+          deadline: 14d
+          atDeadline: escalate
+      transitions:
+        - when: ready.answer == 'not-ready'
+          to: REFINING
+        - to: QUEUED
+
+    REFINING:
+      steps:
+        - id: refine
+          call: klaus.todo
+          args:
+            to: ${ owner }
+            thread: ${ subject }
+            text: "Not ready to start: it needs acceptance criteria and a target repo. Refine it with /gs-plans:gs-plan."
+        - waitUntil: timestamp(issue.updatedAt) > refine.at
+          deadline: 14d
+          atDeadline: {end: not-ready}
+      transitions:
+        - to: ELIGIBLE
+
+    QUEUED:
+      steps:
+        # The fields are evaluated again while the run waits, so a changed
+        # priority reorders the queue.
+        - admit: sdlc-start
+          class: starting
+          fields:
+            owner: ${ owner }
+            team: team-a
+            epic: "${ issue.parent != null ? issue.parent.issue : '' }"
+            repos: "${ spec.repos.map(r, r.repo) }"
+            priority: ${ issue.priority.index }
+            footprint: ${ spec.footprint }
+        - id: claim
+          call: pro.claim_issue
+          args: {issueUrl: "${ subject }"}
+          # A dry run claims nothing and goes on as if it had won.
+          dryRun: "{'won': true}"
+      transitions:
+        - when: "!claim.won"
+          end: claimed-elsewhere
+        - to: CHANGES
+
+    CHANGES:
+      steps:
+        - if: issue.closed
+          call: pro.reopen_issue
+          args: {issueUrl: "${ subject }"}
+        # One child run per target repo, in the order the spec gives. A
+        # Change waits for the ones it names in "after".
+        - id: changes
+          run: sdlc-change
+          forEach: spec.repos
+          as: target
+          subject: ${ subject + '/' + target.repo }
+          args:
+            item: ${ subject }
+            repo: ${ target.repo }
+            branch: ${ 'sdlc/' + string(issue.number) + '-' + target.name }
+            after: "${ target.after.map(a, subject + '/' + a) }"
+            owner: ${ owner }
+            team: team-a
+            spec: ${ spec }
+            kind: implement
+            class: starting
+            # Added in this copy: sdlc-change's context bundle reads
+            # input.culprit, which only a revert or a fix-forward has. The
+            # real definition doesn't pass it, and a missing field is an
+            # error.
+            culprit: ""
+        - waitUntil: changes.all(c, c.state == 'PROVEN' || (c.ended && c.outcome == 'done'))
+          deadline: 30d
+          atDeadline: escalate
+      transitions:
+        - when: changes.exists(c, c.ended && c.outcome != 'done')
+          to: ESCALATED
+        - to: DONE
+
+    DONE:
+      always:
+        # Something failed after the release: the item opens again.
+        - when: changes.exists(c, c.state in ['INCIDENT', 'REOPENED'])
+          to: CHANGES
+      steps:
+        - call: pro.close_issue
+          args: {issueUrl: "${ subject }"}
+        # Work in progress ends here: the lease goes back, and the next item
+        # may start.
+        - release: sdlc-start
+        # The Changes' tails on customer installations, outside the limits.
+        - waitUntil: changes.all(c, c.ended)
+          deadline: 14d
+          atDeadline: pass
+      transitions:
+        - end: done
+
+    ESCALATED:
+      steps:
+        - id: escalation
+          ask: ${ owner }
+          question: "${ subject } stopped in ${ run.escalation.from }: ${ run.escalation.reason }. Retry, or cancel the item?"
+          options: [retry, cancel]
+          deadline: 1d
+          atDeadline: escalate
+          escalateTo: team:team-a
+      transitions:
+        - when: escalation.answer == 'retry'
+          to: previous
+        - cancel: cancelled by its owner
+
+---
+apiVersion: muster.giantswarm.io/v1alpha1
+kind: Procedure
+metadata:
+  name: sdlc-change
+spec:
+  description: >-
+    One Change: the item's work in one repo, as one PR, from the first push to
+    proven in production. Started by an item, by a red main (a revert), or by
+    an incident (a revert or a fix-forward).
+  mode: dryRun
+  start: PLANNING
+  escalate: ESCALATED
+
+  observe:
+    repo:
+      tool: repos.get_repository
+      args: {repo: "${ input.repo }"}
+    pr:
+      tool: devctl.pr_get
+      args: {repository: "${ input.repo }", branch: "${ input.branch }"}
+    # devctl's verdict for the PR's current head. A zero timeout answers
+    # after one poll, so the observation never blocks.
+    ci:
+      tool: devctl.pr_wait
+      args: {repository: "${ input.repo }", number: "${ pr.number }", timeout: 0s}
+    holds:
+      tool: holds.list
+      args: {repo: "${ input.repo }", team: "${ input.team }"}
+    sessions:
+      tool: beekeeper.list_sessions
+      args: {subject: "${ subject }"}
+
+  # The real definition has three more lets, testedHead, agentProofs and
+  # stableTag. They read the results of the test, the review and the
+  # release, steps of states this copy stubs, so they go with them.
+  let:
+    # Another team's repo, or one where agents may not merge, needs a
+    # person's approval from the owning team.
+    needsApproval: ${ repo.team != input.team || !repo.agentMerge }
+    # A revert or fix-forward after an incident observes its own tail.
+    remedied: ${ 'INCIDENT' in run.visited || 'REOPENED' in run.visited }
+
+  ensure:
+    # A plain comment on the PR doesn't block anything; it goes to the
+    # item's thread, once.
+    - if: pr != null
+      forEach: pr.comments.filter(c, c.byPerson && c.review == '')
+      as: comment
+      call: klaus.post
+      args: {thread: "${ input.item }", to: "${ input.owner }", text: "${ comment.author + ' on ' + pr.url + ': ' + comment.body }"}
+
+  always:
+    # The merge was reverted, by a red main's repair run or by hand: the
+    # item still needs the change.
+    - in: [MERGED, RELEASING, RELEASE_FAILED, RC_ROLLING_OUT, RC_OBSERVING, RC_PROVEN, ROLLING_OUT, OBSERVING, PROVEN]
+      when: pr.revertedBy != ''
+      to: REOPENED
+
+  onCancel:
+    - if: pr != null && !pr.merged
+      call: devctl.pr_close
+      args: {repository: "${ input.repo }", number: "${ pr.number }", keepBranch: true}
+
+  states:
+    PLANNING:
+      steps:
+        - id: deps
+          if: size(input.after) > 0
+          waitUntil: deps.items.all(d, 'MERGED' in d.visited)
+          observe: muster.list_runs
+          args: {workflow: sdlc-change, subjects: "${ input.after }"}
+          deadline: 14d
+          atDeadline: escalate
+        # The proof plan is fixed here, one proof per acceptance criterion,
+        # and the reviewer confirms it.
+        - id: proofs
+          decide: proof-plan?
+          forEach: input.spec.criteria
+          as: criterion
+          type: choice
+          options: [ci, tester, alert-window, agent]
+          mode: rule
+          rule: "criterion.proof != '' ? criterion.proof : (repo.testTarget != null ? 'tester' : 'ci')"
+      transitions:
+        - when: input.kind == 'revert'
+          to: REVERTING
+        - to: IMPLEMENTING
+
+    IMPLEMENTING:
+      attempts: 3
+      steps:
+        - id: context
+          call: beekeeper.context_bundle
+          args: {issue: "${ input.item }", repo: "${ input.repo }", branch: "${ input.branch }", culprit: "${ input.culprit }"}
+          # Beekeeper keeps the bundle, so this is a write. A dry run builds
+          # none, and its held offer shows this placeholder as its context.
+          dryRun: "{'bundle': 'dry-run'}"
+        - id: impl
+          start: beekeeper.offer_task
+          args:
+            kind: "${ input.kind == 'revert' ? 'fix-forward' : input.kind }"
+            class: "${ input.class == 'starting' && run.attempts['IMPLEMENTING'] > 1 ? 'continuing' : input.class }"
+            subject: ${ input.item }
+            repo: ${ input.repo }
+            branch: ${ input.branch }
+            prefer: {capabilities: "${ repo.testTarget != null ? repo.testTarget.capabilities : [] }"}
+            context: ${ context.bundle }
+          follow: beekeeper.task
+          cancel: beekeeper.cancel_task
+          maxSilence: 20m
+        - waitUntil: impl.firstPush != null || impl.ended
+          deadline: {quantile: 0.9, times: 2, atLeast: 30m}
+          atDeadline: escalate
+        # The draft PR holds the work in progress. devctl opens it with the
+        # claim, the issue link and the owner as assignee, and CI doesn't
+        # build it.
+        - if: pr == null && impl.firstPush != null
+          call: devctl.pr_open
+          key: ${ input.branch }
+          args:
+            repository: ${ input.repo }
+            branch: ${ input.branch }
+            draft: true
+            issue: ${ input.item }
+            assignee: ${ input.owner }
+        - waitUntil: impl.ended
+          deadline: {quantile: 0.9, times: 2, atLeast: 2h}
+          atDeadline: escalate
+        - call: klaus.post
+          args: {thread: "${ input.item }", text: "${ impl.result.summary }", findings: "${ impl.result.findings }"}
+        # Marking the PR ready starts CI on its head.
+        - if: impl.outcome == 'succeeded' && impl.verified && pr != null
+          call: devctl.pr_ready
+          args: {repository: "${ input.repo }", number: "${ pr.number }"}
+      transitions:
+        - when: impl.outcome in ['lost', 'failed']
+          to: IMPLEMENTING
+        - when: impl.outcome == 'succeeded' && impl.verified && pr != null
+          to: VERIFYING
+
+    REVERTING:
+      steps:
+        # A plain git revert, opened ready with the claim.
+        - id: reverted
+          call: devctl.pr_revert
+          args:
+            repository: ${ input.repo }
+            commit: ${ input.culprit }
+            branch: ${ input.branch }
+            issue: ${ input.item }
+      transitions:
+        - when: reverted.conflict
+          to: IMPLEMENTING
+        - to: VERIFYING
+
+    # Stubs. The real definition goes on from VERIFYING through review,
+    # tests, the merge, the release and the rollout to PROVEN. The states
+    # the procedure's always names, and REOPENED, which it goes to, are
+    # here so that it still refers to states that exist.
+    VERIFYING: {transitions: [{end: beyond-phase-1}]}
+    MERGED: {transitions: [{end: beyond-phase-1}]}
+    RELEASING: {transitions: [{end: beyond-phase-1}]}
+    RELEASE_FAILED: {transitions: [{end: beyond-phase-1}]}
+    RC_ROLLING_OUT: {transitions: [{end: beyond-phase-1}]}
+    RC_OBSERVING: {transitions: [{end: beyond-phase-1}]}
+    RC_PROVEN: {transitions: [{end: beyond-phase-1}]}
+    ROLLING_OUT: {transitions: [{end: beyond-phase-1}]}
+    OBSERVING: {transitions: [{end: beyond-phase-1}]}
+    PROVEN: {transitions: [{end: beyond-phase-1}]}
+    REOPENED: {transitions: [{end: beyond-phase-1}]}
+
+    ESCALATED:
+      steps:
+        - id: escalation
+          ask: ${ input.owner }
+          question: "${ subject } stopped in ${ run.escalation.from }: ${ run.escalation.reason }. Retry, or cancel the Change?"
+          options: [retry, cancel]
+          deadline: 1d
+          atDeadline: escalate
+          escalateTo: ${ 'team:' + input.team }
+      transitions:
+        - when: escalation.answer == 'retry'
+          to: previous
+        - cancel: cancelled by its owner

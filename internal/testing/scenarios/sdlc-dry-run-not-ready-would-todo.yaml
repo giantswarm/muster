@@ -1,0 +1,210 @@
+name: "sdlc-dry-run-not-ready-would-todo"
+description: "In a dry run of the SDLC an item whose spec has no acceptance criteria is decided not-ready and goes to REFINING, where the todo to its owner is held; the next step waits on the todo's result, which a held write never has, so the run ends dryRun there with why unknown-result instead of waiting for its deadline, no message reaches klaus, and later polls don't start the unchanged item again (#1941)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "dry-run", "sdlc", "held-writes", "decide", "unknown", "open-question", "postgres", "kubernetes", "clock", "issue-1941"]
+timeout: "5m"
+pending: "giantswarm/muster#1941: the SDLC dry run, on durable runs, the language, observations, triggers, queues, run tools and the principal (#1934–#1940, #1730), Beekeeper (giantswarm/beekeeper#4041) and the forge reads (giantswarm/pro#269, giantswarm/devctl#3796)"
+
+# Open question this scenario settles: what does a dry run do at a wait
+# whose condition reads the unknown result of a held write?
+# The answer encoded here: it ends dryRun there at once, with why
+# unknown-result, and names the unknown it read. The result can never
+# become known, so the condition can never hold. The alternative: the run
+# waits until the deadline, 14 days for REFINING, and then ends not-ready.
+# Every not-ready item would then hold an open dry run for two weeks, and
+# its end would say what the deadline did, not what the item did.
+#
+# Given: the SDLC fixture. Item 401 is an unassigned Story in Up Next,
+#        outside any epic, whose spec names a repo but no acceptance
+#        criteria.
+# When:  the trigger polls at 09:00.
+# Then:  the run reads the spec and decides not-ready by rule, so it
+#        neither reads the members nor queues. In REFINING the todo to the
+#        triage owner, owner-a, on the item's thread is held. The run ends
+#        dryRun at the wait after it, which reads the todo's result. It
+#        took no lease, and nothing reached klaus.
+# When:  the trigger polls again at 09:01.
+# Then:  the item, unchanged, starts no second run. Once a person edits
+#        it, its new version starts one.
+#
+# A dry run should show that an item isn't ready and who would be asked to
+# refine it, without asking anyone.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  organizations: [{ name: "team-a" }]
+  main_config:
+    config:
+      procedures:
+        dryRun:
+          trustedServers: ["pro", "devctl", "beekeeper", "klaus", "plans", "repos", "agent-manager", "holds"]
+  components: { beekeeper: {}, forge: { pro: {}, devctl: {} } }
+  fake_github:
+    installations: [{ id: 4201, app: "team-a", account: "example-org" }]
+    repos: [{ name: "example-org/items" }, { name: "example-org/service-a" }]
+    boards:
+      - name: "board"
+        account: "example-org"
+        fields:
+          Status: ["Backlog", "Up Next", "In Progress", "Blocked / Waiting", "Validation", "Done"]
+          Kind: ["Story", "Task", "Feature", "Bug", "Epic"]
+          Team: ["team-a"]
+          Priority: ["P0", "P1", "P2"]
+        items:
+          - issue: "example-org/items#401"
+            title: "Make the export faster"
+            assignee: ""
+            fields: { Status: "Up Next", Team: "team-a", Kind: "Story", Priority: "P2" }
+  fake_runners:
+    - name: "runner-1"
+      organization: "team-a"
+      host: "alice"
+      kind: "local"
+      slots: 2
+      focus: "team:team-a"
+      purposes: ["implement"]
+      harnesses: ["claude"]
+      subscriptions:
+        - { name: "subscription-1", provider: "claude", week_used: 0.30, week_elapsed: 0.50, short_window_used: 0.20, read_at: "2026-11-23T09:00:00Z" }
+      answer: "accept"
+  mcp_servers:
+    - name: "plans"
+      namespace: "team-a"
+      config:
+        type: "streamable-http"
+        oauth: { principal_audience: "plans" }
+        tools:
+          - name: "read_spec"
+            description: "Reads an item's spec: acceptance criteria, target repos in order, footprint"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: { issue: { type: "string" } } }
+            responses:
+              - response:
+                  criteria: []
+                  repos: [{ repo: "example-org/service-a", name: "faster-export", after: [] }]
+                  footprint: []
+    - name: "klaus"
+      namespace: "team-a"
+      config:
+        type: "streamable-http"
+        oauth: { principal_audience: "klaus" }
+        tools:
+          - name: "todo"
+            description: "Gives a person a todo on a thread; answers when it was given"
+            input_schema:
+              type: "object"
+              properties: { to: { type: "string" }, thread: { type: "string" }, text: { type: "string" } }
+            responses:
+              - response: { at: "2026-11-23T09:00:00Z" }
+
+steps:
+  - id: "apply-sdlc"
+    tool: "test_apply"
+    args: { file: "fixtures/sdlc-phase1/sdlc.yaml", namespace: "org-team-a" }
+    expected: { success: true }
+
+  - id: "item_run"
+    description: "Not ready by rule; it stops at the wait that reads the held todo's result"
+    tool: "core_procedure_run_list"
+    args: { procedure: "sdlc", subject: "https://github.com/example-org/items/issues/401", namespace: "org-team-a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        count: 1
+        runs.0.mode: "dryRun"
+        runs.0.ended: true
+        runs.0.outcome: "dryRun"
+        runs.0.visited: ["ELIGIBLE", "REFINING"]
+        runs.0.results.ready.answer: "not-ready"
+        runs.0.heldWrites: 1
+        runs.0.dryRun.stoppedAt.state: "REFINING"
+        runs.0.dryRun.stoppedAt.step: "steps.1"
+        runs.0.dryRun.stoppedAt.unknown: ["refine"]
+        runs.0.dryRun.stoppedAt.why: "unknown-result"
+
+  - id: "todo-held-for-the-triage-owner"
+    tool: "test_query_postgres"
+    args:
+      sql: >-
+        SELECT state, step, tool, listed, outcome, arguments->>'to' AS to_person,
+               arguments->>'thread' AS thread, arguments->>'text' LIKE 'Not ready to start:%' AS text
+        FROM procedure_run_history WHERE run_uid = $1 AND kind = 'held'
+      params: ["{{ .item_run.runs.0.uid }}"]
+    expected:
+      success: true
+      json_path:
+        count: 1
+        rows.0.state: "REFINING"
+        rows.0.step: "refine"
+        rows.0.tool: "klaus.todo"
+        rows.0.listed: true
+        rows.0.outcome: "not-read-only"
+        rows.0.to_person: "owner-a"
+        rows.0.thread: "https://github.com/example-org/items/issues/401"
+        rows.0.text: true
+
+  - id: "decided-not-ready-from-the-spec"
+    tool: "test_query_postgres"
+    args:
+      sql: >-
+        SELECT outcome AS answer, jsonb_array_length(arguments->'inputs'->'spec'->'criteria') AS criteria
+        FROM procedure_run_history WHERE run_uid = $1 AND kind = 'decided' AND step = 'ready'
+      params: ["{{ .item_run.runs.0.uid }}"]
+    expected:
+      success: true
+      json_path: { count: 1, rows.0.answer: "not-ready", rows.0.criteria: 0 }
+
+  - id: "never-queued"
+    tool: "test_get_cr"
+    args: { kind: "Queue", name: "sdlc-start", namespace: "org-team-a" }
+    expected:
+      success: true
+      json_path: { status.leased: 0, status.held: 0 }
+
+  - id: "next-poll"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "unchanged-item-not-started-again"
+    tool: "core_procedure_run_list"
+    args: { procedure: "sdlc", namespace: "org-team-a" }
+    expected:
+      success: true
+      json_path: { count: 1, runs.0.uid: "{{ .item_run.runs.0.uid }}" }
+
+  - id: "nothing-reached-klaus"
+    tool: "test_get_mock_calls"
+    args: { server: "klaus" }
+    expected:
+      success: true
+      json_path: { count: 0 }
+
+  - id: "a-person-edits-the-item"
+    description: "Any edit changes the item's version; here its priority"
+    tool: "test_github_patch"
+    args: { issue: "example-org/items#401", fields: { Priority: "P1" } }
+    expected: { success: true }
+
+  - id: "poll-after-the-edit"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "edited-item-starts-again"
+    tool: "core_procedure_run_list"
+    args: { procedure: "sdlc", subject: "https://github.com/example-org/items/issues/401", namespace: "org-team-a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { count: 2, runs.1.ended: true, runs.1.outcome: "dryRun" }
