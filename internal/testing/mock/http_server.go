@@ -42,6 +42,10 @@ type HTTPServer struct {
 	live *swappableHandler
 	// conns are the open connections, which Redeploy closes.
 	conns openConns
+	// recorder records the requests the server receives and answers tool
+	// faults, behind the outage gate; it survives Stop/StartOnPort and
+	// Redeploy.
+	recorder callRecorder
 }
 
 // openConns tracks a server's open connections (http.Server.ConnState).
@@ -151,7 +155,7 @@ func (s *HTTPServer) startServing() {
 
 	s.live = &swappableHandler{h: s.createHandler()}
 	httpServer := &http.Server{ //nolint:gosec
-		Handler:   s.outage.wrap(s.live),
+		Handler:   s.outage.wrap(s.recorder.wrap(s.live)),
 		ConnState: s.conns.track,
 	}
 	s.httpServer = httpServer

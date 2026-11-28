@@ -3,10 +3,15 @@ package testing
 import (
 	"context"
 	"fmt"
+	"syscall"
 	"time"
 
 	"github.com/giantswarm/muster/v5/internal/clock"
 )
+
+// crashExitTimeout bounds the wait for a SIGKILLed muster serve to be
+// reaped.
+const crashExitTimeout = 10 * time.Second
 
 // RestartInstance stops the instance's muster serve process and starts it
 // again on the same configuration directory, ports and environment. The
@@ -16,6 +21,14 @@ import (
 // output of both lives is one log for instance_logs. Returns once the new
 // process is ready by the same standard CreateInstance applies.
 func (m *musterInstanceManager) RestartInstance(ctx context.Context, instance *MusterInstance, logger TestLogger) error {
+	return m.restartInstance(ctx, instance, logger, false)
+}
+
+// restartInstance is RestartInstance; with crash the process is SIGKILLed
+// instead of stopped gracefully -- a force-deleted pod, a lost node, an OOM
+// kill: no shutdown hook runs, nothing is flushed or drained, connections
+// to the backends end mid-request.
+func (m *musterInstanceManager) restartInstance(ctx context.Context, instance *MusterInstance, logger TestLogger, crash bool) error {
 	if logger == nil {
 		logger = m.logger
 	}
@@ -28,9 +41,13 @@ func (m *musterInstanceManager) RestartInstance(ctx context.Context, instance *M
 	}
 
 	if m.debug {
-		logger.Debug("🔁 Restarting muster instance %s (PID %d)\n", instance.ID, old.cmd.Process.Pid)
+		logger.Debug("🔁 Restarting muster instance %s (PID %d, crash: %t)\n", instance.ID, old.cmd.Process.Pid, crash)
 	}
-	if err := m.gracefulShutdown(old, instance.ID, logger); err != nil {
+	stop := m.gracefulShutdown
+	if crash {
+		stop = m.crash
+	}
+	if err := stop(old, instance.ID, logger); err != nil {
 		return fmt.Errorf("failed to stop muster instance %s for restart: %w", instance.ID, err)
 	}
 	old.logCapture.close()
@@ -73,4 +90,26 @@ func (m *musterInstanceManager) RestartInstance(ctx context.Context, instance *M
 		}
 	}
 	return nil
+}
+
+// crash SIGKILLs the process group of a muster serve process -- the
+// process and the stdio servers it runs, as a pod's containers die
+// together -- and returns once the process is reaped.
+func (m *musterInstanceManager) crash(managedProc *managedProcess, instanceID string, logger TestLogger) error {
+	if managedProc.cmd == nil || managedProc.cmd.Process == nil {
+		return fmt.Errorf("no process to kill")
+	}
+	pid := managedProc.cmd.Process.Pid
+	if m.debug {
+		logger.Debug("💥 SIGKILL to the process group of %s (PID %d)\n", instanceID, pid)
+	}
+	if err := m.killProcessGroup(pid, syscall.SIGKILL); err != nil {
+		return err
+	}
+	select {
+	case <-managedProc.exited:
+		return nil
+	case <-time.After(crashExitTimeout):
+		return fmt.Errorf("muster serve (PID %d) not reaped %s after SIGKILL", pid, crashExitTimeout)
+	}
 }

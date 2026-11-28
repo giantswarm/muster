@@ -13,16 +13,29 @@ import (
 // client the scenario holds with the bearer it held. The same bearer is the
 // same session to muster, so the steps after this one act as the sessions
 // that lived through a rollout -- without a new sign-in.
-func (h *TestToolsHandler) handleRestartInstance(ctx context.Context, _ map[string]interface{}) (interface{}, error) {
+//
+// Args:
+//   - crash: Optional. true SIGKILLs the process instead of stopping it
+//     gracefully (SIGTERM): a force-deleted pod, whose shutdown drains and
+//     flushes nothing.
+func (h *TestToolsHandler) handleRestartInstance(ctx context.Context, args map[string]interface{}) (interface{}, error) {
 	if h.instanceManager == nil || h.currentInstance == nil {
 		return nil, fmt.Errorf("instance manager or current instance not available")
+	}
+	crash := false
+	if raw, present := args["crash"]; present {
+		value, ok := raw.(bool)
+		if !ok {
+			return nil, fmt.Errorf("crash must be a boolean, got %T", raw)
+		}
+		crash = value
 	}
 	pidBefore := 0
 	if h.currentInstance.Process != nil {
 		pidBefore = h.currentInstance.Process.Pid
 	}
 
-	if err := h.instanceManager.RestartInstance(ctx, h.currentInstance, h.logger); err != nil {
+	if err := h.instanceManager.restartInstance(ctx, h.currentInstance, h.logger, crash); err != nil {
 		return nil, fmt.Errorf("restart failed: %w", err)
 	}
 
@@ -35,11 +48,16 @@ func (h *TestToolsHandler) handleRestartInstance(ctx context.Context, _ map[stri
 	if h.currentInstance.Process != nil {
 		pidAfter = h.currentInstance.Process.Pid
 	}
+	how := "Restarted"
+	if crash {
+		how = "Killed (SIGKILL) and restarted"
+	}
 	return map[string]interface{}{
 		api.FieldSuccess:    true,
-		api.FieldMessage:    fmt.Sprintf("Restarted muster serve (PID %d -> %d); reconnected %d client(s)", pidBefore, pidAfter, len(reconnected)),
+		api.FieldMessage:    fmt.Sprintf("%s muster serve (PID %d -> %d); reconnected %d client(s)", how, pidBefore, pidAfter, len(reconnected)),
 		"pid_before":        pidBefore,
 		"pid_after":         pidAfter,
+		"crash":             crash,
 		"reconnected_users": reconnected,
 	}, nil
 }

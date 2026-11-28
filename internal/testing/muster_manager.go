@@ -245,6 +245,10 @@ type musterInstanceManager struct {
 	// Protected MCP server tracking (OAuth-protected mock MCP servers)
 	protectedMCPServers map[string]map[string]*mock.ProtectedMCPServer // instanceID -> serverName -> server
 
+	// scenarioClocks are the instances' clocks the mock MCP servers record
+	// calls on, by instance ID (see scenarioClockFor).
+	scenarioClocks map[string]*scenarioClock
+
 	// Valkey stand-ins for instances with storage type valkey, by instance ID.
 	valkeys map[string]*instanceValkey
 
@@ -1569,6 +1573,8 @@ func (m *musterInstanceManager) stopMockHTTPServers(ctx context.Context, instanc
 	if exists {
 		delete(m.mockHTTPServers, instanceID)
 	}
+	// The clock the mocks recorded on goes with them.
+	delete(m.scenarioClocks, instanceID)
 	m.mu.Unlock()
 
 	if !exists || len(servers) == 0 {

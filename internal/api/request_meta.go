@@ -13,6 +13,14 @@ import (
 // us-east-1, whatever region the endpoint is in.
 const AWSRegionRequestMetaKey = "AWS_REGION"
 
+// IdempotencyKeyRequestMetaKey is the `_meta` key of a tool call that names
+// the effect it is meant to make once: a caller that repeats a call -- a
+// retry after a transient error, the repeat after a crash between the call
+// and its checkpoint -- sends the same value again, and a tool that honours
+// keys answers the repeat without making the effect twice. The prefix is the
+// one muster's own `_meta` keys carry (giantswarm.io/interrupted).
+const IdempotencyKeyRequestMetaKey = "giantswarm.io/idempotency-key"
+
 var (
 	// requestMetaKeyPattern is the MCP `_meta` key format: an optional prefix
 	// of dot-separated labels ending in '/', then a name that begins and ends

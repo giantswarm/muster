@@ -1,9 +1,6 @@
 package mock
 
 import (
-	"bytes"
-	"encoding/json"
-	"io"
 	"net/http"
 	"strconv"
 	"sync"
@@ -136,22 +133,8 @@ func (g *outageGate) wrap(next http.Handler) http.Handler {
 // mcpMethod returns the JSON-RPC method r carries, or "". The body is read
 // and put back so the handler behind the gate still sees it.
 func mcpMethod(r *http.Request) string {
-	if r.Method != http.MethodPost || r.Body == nil {
-		return ""
-	}
-	body, err := io.ReadAll(r.Body)
-	_ = r.Body.Close()
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	if err != nil {
-		return ""
-	}
-	var rpc struct {
-		Method string `json:"method"`
-	}
-	if json.Unmarshal(body, &rpc) != nil {
-		return ""
-	}
-	return rpc.Method
+	msg, _ := rpcMessageOf(r)
+	return msg.Method
 }
 
 // SetOutage makes the server answer its next requests requests with the given

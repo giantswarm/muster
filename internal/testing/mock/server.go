@@ -119,6 +119,7 @@ func (s *Server) buildMCPServer() *server.MCPServer {
 		server.WithResourceCapabilities(false, len(s.resources) > 0),
 		server.WithPromptCapabilities(len(s.prompts) > 0),
 		server.WithHooks(hooks),
+		server.WithToolHandlerMiddleware(answerToolFaults),
 	)
 
 	// Initialize tool handlers and register tools
@@ -232,7 +233,7 @@ func (s *Server) createToolHandler(toolName string) func(context.Context, mcp.Ca
 		args := request.GetArguments()
 
 		// Handle the tool call
-		result, err := handler.HandleCall(args)
+		result, meta, err := handler.answer(args)
 		if err != nil {
 			return nil, err
 		}
@@ -259,30 +260,38 @@ func (s *Server) createToolHandler(toolName string) func(context.Context, mcp.Ca
 			if mErr != nil {
 				return nil, fmt.Errorf("failed to marshal echo_handshake result for tool %s: %w", toolName, mErr)
 			}
-			return mcp.NewToolResultText(string(jsonBytes)), nil
+			return withMeta(mcp.NewToolResultText(string(jsonBytes)), meta), nil
 		}
 
-		// Convert result to MCP format
-		if result != nil {
-			// Check if result is a map or slice - if so, JSON marshal it
-			switch result.(type) {
-			case map[string]interface{}, []interface{}, map[interface{}]interface{}:
-				// JSON marshal structured data
-				if jsonBytes, err := json.Marshal(result); err == nil {
-					return mcp.NewToolResultText(string(jsonBytes)), nil
-				}
-				// Fallback to string representation if JSON marshaling fails
-				resultStr := fmt.Sprintf("%v", result)
-				return mcp.NewToolResultText(resultStr), nil
-			default:
-				// For primitive types, convert to string
-				resultStr := fmt.Sprintf("%v", result)
-				return mcp.NewToolResultText(resultStr), nil
-			}
-		}
-
-		return mcp.NewToolResultText(""), nil
+		return withMeta(resultText(result), meta), nil
 	}
+}
+
+// hasTool reports whether the server serves a tool of that name.
+func (s *Server) hasTool(name string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, ok := s.toolHandlers[name]
+	return ok
+}
+
+// setToolResponses replaces the responses of a served tool, in the tool set
+// too, so a redeploy keeps them. Nobody is notified: the tool list is the
+// same.
+func (s *Server) setToolResponses(name string, responses []ToolResponse) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	handler, ok := s.toolHandlers[name]
+	if !ok {
+		return fmt.Errorf("mock server %s serves no tool %q", s.name, name)
+	}
+	handler.setResponses(responses)
+	for i := range s.tools {
+		if s.tools[i].Name == name {
+			s.tools[i].Responses = responses
+		}
+	}
+	return nil
 }
 
 // AddDynamicTool adds a tool to the running MCP server at runtime.

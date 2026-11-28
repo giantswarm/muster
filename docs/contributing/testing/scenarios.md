@@ -490,7 +490,7 @@ Three test tools drive the process and the store while a scenario runs:
 
 | Tool | Args | Effect |
 |------|------|--------|
-| `test_restart_instance` | none | SIGTERMs `muster serve`, starts it again on the same configuration, ports and environment while the store and every mock server keep running, waits for readiness, and reconnects every client the scenario holds (the default one and every `test_create_user` one) with the bearer it held. Same bearer, same session: the steps after it act as the sessions that lived through a rollout, without a new sign-in. Result: `pid_before`, `pid_after`, `reconnected_users`. The instance's captured output spans both lives, so `instance_logs` sees the whole scenario. |
+| `test_restart_instance` | `crash` (optional, default false) | SIGTERMs `muster serve`, starts it again on the same configuration, ports and environment while the store and every mock server keep running, waits for readiness, and reconnects every client the scenario holds (the default one and every `test_create_user` one) with the bearer it held. Same bearer, same session: the steps after it act as the sessions that lived through a rollout, without a new sign-in. With `crash: true` the process group is SIGKILLed instead -- a force-deleted pod, a lost node, an OOM kill: no shutdown runs, nothing is drained or flushed, and every connection to a backend ends mid-request (a call a `hang` fault holds ends with it) -- and the rest is the same. Result: `pid_before`, `pid_after`, `crash`, `reconnected_users`. The instance's captured output spans both lives, so `instance_logs` sees the whole scenario. |
 | `test_stop_valkey` | none | Takes the store off its port, data kept -- a Valkey pod being rescheduled while muster keeps running. Requires `storage.type: valkey`. |
 | `test_start_valkey` | none | Brings the store back on its port with its data; also starts a `start_delay` store early. |
 
@@ -610,14 +610,18 @@ while `muster serve` runs untouched:
 | Authorization server restarted | `test_restart_mock_oauth_server: {server}` (`test_forget_oauth_registrations` for the loss alone) | A fresh process on the same port and issuer; under `mock_oauth_servers[].profile: pro` (or `forget_registrations_on_restart`) every RFC 7591 registration is gone with the old one -- an in-memory client store. The quirks of a named authorization server (GitHub, Dex, pro) are one `profile`, see "Authorization-server profiles" in oauth-testing.md |
 | Valkey late at start / gone / back | `storage.start_delay`, `test_stop_valkey` / `test_start_valkey` | Connections refused until the store answers; the data kept (see "Storage backend and process restart") |
 | API server late at start / gone / back | `apiserver.reachable_after`, `test_set_apiserver_reachable: false\|true` | Connections refused for this instance alone (see "Kubernetes mode") |
+| Backend failing one tool's calls | `test_set_mock_tool_fault: {server, tool, fault, times, message}` | The next `times` calls of the tool (of every tool without `tool`; every call until cleared without `times`) answered by a fault: `transient` (HTTP 503, `Retry-After: 1`), `refusal` (a tool result with `isError`), `bug` (JSON-RPC -32603) or `hang` (no answer). See "Recording fakes" |
 | muster restarted | `test_restart_instance` | A new process on the stores of the old one |
+| muster killed | `test_restart_instance: {crash: true}` | The same, after a SIGKILL instead of a graceful stop |
 
 Elapsed time is the other dimension. Every instance has a **controllable
 clock**: `muster serve` runs with `MUSTER_TEST_CLOCK` naming a Unix socket
 the harness owns, and `test_advance_clock: {duration}` moves the process's
 clock forward by that much -- together with the clock of every mock
-authorization server of the instance, so token lifetimes on the
-authorization server and muster's own timers agree. The timers on that
+authorization server of the instance and the clock the mock MCP servers
+stamp the calls they record with (see "Recording fakes"), so token
+lifetimes on the authorization server, muster's own timers and a recorded
+call's `at` agree. The timers on that
 clock are the reconnect backoff of a remote MCPServer and the orchestrator's
 retry and health-probe ticks (`internal/orchestrator`,
 `internal/services/mcpserver`) and the age of the aggregator's core
@@ -664,6 +668,97 @@ system time and advances it by the same offset, so time never runs backwards
 across a restart. Under `intervals: production` a first connect that fails
 is retried 30 s later; keep the default for scenarios that do not assert the
 production schedule.
+
+#### Recording fakes: what a backend received
+
+Every in-process HTTP mock MCP server -- `type: streamable-http` or `sse`
+under `mcp_servers`, plain or OAuth-protected -- is a recording fake of the
+backend it stands for: it records every JSON-RPC message with a method that
+muster sends it, requests and notifications, so a scenario asserts what
+reached the edge instead of what muster says it sent. A stdio mock is a
+subprocess of `muster serve`; the harness never sees its traffic, and
+`test_get_mock_calls` on it fails saying so.
+
+A recorded call carries:
+
+| Field | What it is |
+|-------|------------|
+| `seq` | The server's own count, from 1, in the order it received its messages, every method together |
+| `method` | The JSON-RPC method: `tools/call`, `tools/list`, `server/discover`, `initialize`, `subscriptions/listen`, `ping`, `notifications/initialized`, ... |
+| `tool`, `arguments` | A `tools/call`'s tool name and arguments; only on a `tools/call` |
+| `key` | The idempotency key: the string under `giantswarm.io/idempotency-key` in the call's `params._meta` (`api.IdempotencyKeyRequestMetaKey`, the key muster's durable runs send); `""` when the call carries none |
+| `meta` | The call's whole `params._meta` |
+| `principal` | The `sub` of the bearer the request carried, unverified: a JWT's `sub` claim, or the subject the mock authorization server issued an opaque token to; `""` when the request was anonymous |
+| `at` | When the server received it, RFC 3339 in UTC, on the scenario clock: the system time plus what `test_advance_clock` added, so it moves with muster's clock |
+| `answered` | `ok`, or the fault that answered the call (`transient`, `refusal`, `bug`, `hang`); a `hang` stays `hang` when clearing the fault later let the call through |
+
+The record spans the fake's whole life in the scenario: `test_stop_mock_server`
+/ `test_start_mock_server`, `test_redeploy_mock_server` and
+`test_restart_instance` keep it. A request the server never handled is not in
+it: one an outage (`test_set_mock_server_outage`) answered at the gateway, and
+on an OAuth-protected fake one answered 401 (`test_get_mock_server_rejections`
+counts those).
+
+| Tool | Args | Answers |
+|------|------|---------|
+| `test_get_mock_calls` | `server` (required); `method` (default `tools/call`, `"*"` for every method), `tool`, `key` (optional filters) | `{calls: [...], count, keys: {<key>: n}, max_per_key, method, server}`: the matching calls in order, how many there are, how many of them carried each idempotency key, and the most any key was carried -- `max_per_key: 1` is "each key reached the tool once", `0` when no call carried a key |
+| `test_set_mock_tool_fault` | `server`, `fault` (required); `tool`, `times` (at least 1), `message` (optional) | Arms the fault for the next `times` calls of `tool` -- of every tool of the server without `tool`, every call until cleared without `times`. `{fault, tool, times, until_cleared, server, message}` |
+| `test_clear_mock_tool_faults` | `server` (required); `tool` (optional) | Removes the fault of `tool`, every fault of the server without it, and lets the calls a `hang` holds through to the tool's response. `{cleared, released, tool, server, message}`: faults removed, held calls let through |
+| `test_set_mock_tool_responses` | `server`, `tool`, `responses` (required) | Replaces the tool's `responses` -- the same list of `{condition, response, error, delay, meta}` as under `mcp_servers` -- from the next call on, without telling muster: the tool list is the same, as when the world behind a real backend moves on (a board item moved, CI turned green). A redeploy keeps them. `test_add_mock_tool`, in contrast, changes the tool list and notifies. `{responses: n, tool, server, message}` |
+
+The faults are the ways a real edge fails a caller:
+
+- `transient`: HTTP 503 with `Retry-After: 1`, the call fails at the
+  transport (the body is `message`), as a flaky backend or its gateway does.
+- `refusal`: a well-formed tool result with `isError: true` and `message` --
+  the backend's "no": not found, forbidden, conflict.
+- `bug`: a JSON-RPC internal error (-32603) with `message`: the backend broke.
+- `hang`: no answer. The request is held until its caller gives up (its
+  request ends: muster cancels the call, or is killed) or the fault is
+  cleared, which lets the call through to the tool's response.
+
+A tool's own fault comes before the server-wide one; when it has answered its
+`times` calls, the server-wide one answers again. Arming a tool's fault again
+replaces it (a `hang` it replaces lets its held calls through). Faults survive
+stops, starts and redeploys of the fake, like an outage.
+
+A response may also carry `meta`, returned as the result's `_meta` and
+rendered with the call's arguments like the response -- the way a backend
+paces its caller next to the answer:
+
+```yaml
+responses:
+  - response: { status: "running" }
+    meta: { nextPollMs: 60000 }
+```
+
+A scenario that reads a fake asserts exact counts, before and after the
+thing it is about. `mcpserver-backend-sees-crash-restart-and-capability-poll`
+is the worked example: one connect and one listing per `muster serve`
+process, a tool call that the process replacing a killed one does not
+repeat, and one more listing once the clock passes the five-minute
+capability poll. The retries of a durable run's keyed call (#1934) read
+like this:
+
+```yaml
+- id: "start-fails-twice"
+  tool: "test_set_mock_tool_fault"
+  args: { server: "fixture", tool: "start", fault: "transient", times: 2 }
+  expected:
+    success: true
+# ... the run calls fixture.start ...
+- id: "retried-with-one-key"
+  tool: "test_get_mock_calls"
+  args: { server: "fixture", tool: "start" }
+  expected:
+    success: true
+    wait_for_state: "30s"
+    json_path:
+      count: 3
+      max_per_key: 3
+      calls.0.answered: "transient"
+      calls.2.answered: "ok"
+```
 
 #### Installation scale: the fixture and the budgets
 
@@ -767,6 +862,8 @@ pre_configuration:
                   table_id: "tbl_users_123"
                   rows: 0
                 delay: "2s"
+                meta:                 # optional: the result's _meta
+                  nextPollMs: 60000
               - error: "table '{{ .table_name }}' already exists"
 
 # Usage in steps:
