@@ -67,7 +67,8 @@ func (s *ValkeyStore) open(stored string) (*Binding, error) {
 	if s.encryptor != nil && s.encryptor.IsEnabled() {
 		plain, err := s.encryptor.Decrypt(stored)
 		if err != nil {
-			return nil, fmt.Errorf("decrypt binding: %w", err)
+			// An unverifiable binding grants nothing and must not prevent a fresh bind.
+			return nil, nil
 		}
 		data = plain
 	}
@@ -280,8 +281,10 @@ func (s *ValkeyStore) Delete(ctx context.Context, actor, subject, sender string)
 	if err != nil {
 		return err
 	}
-	if err := checkDelete(existing, subject, sender); err != nil {
-		return err
+	if existing != nil {
+		if err := checkDelete(existing, subject, sender); err != nil {
+			return err
+		}
 	}
 	if err := deleteScript.Exec(ctx, s.client, []string{key}, []string{current}).Error(); err != nil {
 		return fmt.Errorf("delete binding: %w", err)

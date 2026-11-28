@@ -58,10 +58,11 @@ func approvalLink(result *mcp.CallToolResult) string {
 
 // elicitApproval answers a call with the approval link as a URL elicitation,
 // in the shape of the request's protocol: an input_required result whose
-// requestState is only the request's random id, or URLElicitationRequiredError
+// requestState seals only the request's random id for the caller and call
+// (approvalRequestState, request_state.go), or URLElicitationRequiredError
 // (-32042) with exactly one elicitation. The elicitation's id is the
 // request's own random elicitationId, distinct from the id in the link.
-func elicitApproval(ctx context.Context, challenge approvalChallenge) (*mcp.CallToolResult, error) {
+func (a *AggregatorServer) elicitApproval(ctx context.Context, call mcp.CallToolRequest, challenge approvalChallenge) (*mcp.CallToolResult, error) {
 	params := mcp.ElicitationParams{
 		Mode:          mcp.ElicitationModeURL,
 		Message:       challenge.request.Display.Message,
@@ -72,7 +73,14 @@ func elicitApproval(ctx context.Context, challenge approvalChallenge) (*mcp.Call
 		slog.String("approval", logging.TruncateIdentifier(challenge.request.ID)),
 		slog.String("target", challenge.request.Target.Name))
 	if mcp.IsModernProtocol(mcpserver.RequestProtocolVersion(ctx)) {
-		return mcpserver.NewInputRequestBuilder(challenge.request.ID).Elicit(approvalInputKey, params).ToolResult(), nil
+		sealed, err := a.sealRequestState(ctx, call, sealedRequestState{
+			Kind:     stateKindApproval,
+			Approval: &approvalRequestState{ID: challenge.request.ID},
+		})
+		if err != nil {
+			return nil, err
+		}
+		return mcpserver.NewInputRequestBuilder(sealed).Elicit(approvalInputKey, params).ToolResult(), nil
 	}
 	return nil, mcp.URLElicitationRequiredError{Elicitations: []mcp.ElicitationParams{params}}
 }

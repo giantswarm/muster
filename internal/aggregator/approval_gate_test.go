@@ -351,7 +351,7 @@ func TestGate_CoreToolsAndFloors(t *testing.T) {
 }
 
 // The approval answer reaches a client that declared URL elicitation as an
-// elicitation: input_required with only the random id as requestState, or
+// elicitation: input_required with the random id sealed as requestState, or
 // -32042 with exactly one elicitation, its elicitationId distinct from the id.
 func TestGate_ApprovalElicitation(t *testing.T) {
 	rig := newGateRig(t)
@@ -361,17 +361,19 @@ func TestGate_ApprovalElicitation(t *testing.T) {
 
 	t.Run("2026-07-28", func(t *testing.T) {
 		capabilities := urlElicitationCapabilities()
-		ctx := mcpserver.WithRequestProtocolInfo(rig.ctx, &mcpserver.RequestProtocolInfo{Modern: true, ProtocolVersion: mcp.ProtocolVersion20260728, ClientCapabilities: &capabilities})
+		ctx := mcpserver.WithRequestProtocolInfo(withTestCaller(rig.ctx), &mcpserver.RequestProtocolInfo{Modern: true, ProtocolVersion: mcp.ProtocolVersion20260728, ClientCapabilities: &capabilities})
 		result, err := rig.server.urlElicitation()(call)(ctx, mcp.CallToolRequest{})
 		require.NoError(t, err)
 		require.Equal(t, mcp.ResultTypeInputRequired, result.ResultType)
 		request := result.InputRequests[approvalInputKey]
 		require.NotNil(t, request.Elicitation)
 		assert.Equal(t, mcp.ElicitationModeURL, request.Elicitation.Mode)
-		assert.Equal(t, "https://muster.example.com/approvals/"+result.RequestState, request.Elicitation.URL)
+		id, found := strings.CutPrefix(request.Elicitation.URL, "https://muster.example.com/approvals/")
+		require.True(t, found, request.Elicitation.URL)
+		assert.NotContains(t, result.RequestState, id, "the requestState is sealed")
 		assert.Equal(t, "Confirm Merge pull request in github.", request.Elicitation.Message)
 		assert.NotEmpty(t, request.Elicitation.ElicitationID)
-		assert.NotEqual(t, result.RequestState, request.Elicitation.ElicitationID)
+		assert.NotEqual(t, id, request.Elicitation.ElicitationID)
 
 		// Declining the prompt runs nothing; accepting goes on to the gate.
 		var retry mcp.CallToolRequest
