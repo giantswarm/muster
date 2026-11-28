@@ -564,6 +564,12 @@ func (a *AggregatorServer) establishSSOConnection(
 			return ssoConnectFailed
 		}
 	}
+	if p, ok := api.OrganizationPrincipalFromContext(ctx); ok {
+		if err := principalServerRefusal(p, serverInfo); err != nil {
+			logging.Info("Aggregator", "SSO: not connecting an organization principal: %v", err)
+			return ssoConnectFailed
+		}
+	}
 
 	// Guard against concurrent SSO connection attempts for the same session+server.
 	// markedWithoutClient: the shared auth store says the session is

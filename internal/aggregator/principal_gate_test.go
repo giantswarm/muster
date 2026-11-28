@@ -1,0 +1,228 @@
+package aggregator
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"testing"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/stretchr/testify/require"
+
+	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/toolset"
+	"github.com/giantswarm/muster/v5/pkg/logging"
+)
+
+var bumblebeePrincipal = api.OrganizationPrincipal{
+	Organization:    "bumblebee",
+	Namespace:       "org-bumblebee",
+	ClientID:        "bumblebee-principal",
+	Issuer:          "https://dex.example.com",
+	Toolset:         []string{"server:org-bumblebee/beekeeper"},
+	MusterNamespace: "muster",
+}
+
+func principalContext() context.Context {
+	ctx := api.WithSubject(context.Background(), bumblebeePrincipal.Subject())
+	ctx = api.WithSessionID(ctx, bumblebeePrincipal.SessionID())
+	ctx = toolset.ContextWithBound(ctx, bumblebeePrincipal.Toolset)
+	return api.WithOrganizationPrincipal(ctx, bumblebeePrincipal)
+}
+
+// recordingGate is a toolset gate that refuses the names in refuse.
+type recordingGate struct {
+	asked  []string
+	refuse map[string]bool
+}
+
+func (g *recordingGate) RefuseOutsideToolset(_ context.Context, name string, _ map[string]any) error {
+	g.asked = append(g.asked, name)
+	if g.refuse[name] {
+		return errors.New(`tool "` + name + `" is outside the toolset [server:org-bumblebee/beekeeper] bound to the session`)
+	}
+	return nil
+}
+
+func useGate(t *testing.T, g api.ToolsetGate) {
+	t.Helper()
+	api.RegisterToolsetGate(g)
+	t.Cleanup(func() { api.RegisterToolsetGate(nil) })
+}
+
+func TestPrincipalCoreRefusal(t *testing.T) {
+	tests := map[string]string{
+		"core_auth_login":                      "signs a person in or out",
+		"core_auth_logout":                     "signs a person in or out",
+		"core_auth_status":                     "signs a person in or out",
+		"core_mcpserver_create":                "changes muster's own configuration",
+		"core_workflow_update":                 "changes muster's own configuration",
+		"core_service_restart":                 "changes muster's own configuration",
+		"core_config_update_aggregator":        "changes muster's own configuration",
+		"core_mcpserver_detect":                "changes muster's own configuration",
+		"core_mcpserver_list":                  "",
+		"core_workflow_execution_get":          "",
+		"core_events":                          "",
+		"workflow_triage":                      "",
+		"x_org-bumblebee_beekeeper_offer_task": "",
+	}
+	for name, want := range tests {
+		t.Run(name, func(t *testing.T) {
+			err := principalCoreRefusal(bumblebeePrincipal, name)
+			if want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, want)
+			require.ErrorContains(t, err, "client:bumblebee-principal, the principal of organization bumblebee, is no person")
+		})
+	}
+}
+
+func TestPrincipalServerRefusal(t *testing.T) {
+	exchange := &api.TokenExchangeConfig{Enabled: true, DexTokenEndpoint: "https://dex.example.com/token"}
+	tests := map[string]struct {
+		auth *api.MCPServerAuth
+		want string
+	}{
+		"no per-session authentication": {},
+		"forwardToken":                  {auth: &api.MCPServerAuth{ForwardToken: true}, want: "is reached with the caller's own token (forwardToken or forwardIdentity)"},
+		"forwardIdentity": {auth: &api.MCPServerAuth{Type: api.MCPServerAuthTypeOAuth, ForwardIdentity: true, AuthorizationServer: &api.MCPServerAuthAuthorizationServer{Issuer: "https://github.com/login/oauth"}},
+			want: "is reached with the caller's own token (forwardToken or forwardIdentity)"},
+		"tokenExchange": {auth: &api.MCPServerAuth{TokenExchange: exchange}, want: "is reached with the caller's own token, exchanged (tokenExchange)"},
+		"providerApps":  {auth: &api.MCPServerAuth{ForwardToken: true, ProviderApps: []string{"github"}}, want: "receives a person's App grants (providerApps)"},
+		"a sign-in":     {auth: &api.MCPServerAuth{Type: api.MCPServerAuthTypeOAuth}, want: "needs a person's sign-in"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			err := principalServerRefusal(bumblebeePrincipal, &ServerInfo{Name: "org-bumblebee/agent-manager", AuthConfig: tt.auth})
+			if tt.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, "server org-bumblebee/agent-manager "+tt.want)
+			require.ErrorContains(t, err, "which needs a person")
+		})
+	}
+	require.NoError(t, principalServerRefusal(bumblebeePrincipal, nil))
+}
+
+// registerSignInServer registers a server that waits for a person's sign-in.
+func registerSignInServer(t *testing.T, a *AggregatorServer, name, namespace string) {
+	t.Helper()
+	require.NoError(t, a.registry.RegisterPendingAuth(PendingAuthRegistration{
+		ServerRegistration: ServerRegistration{Name: name, Namespace: namespace},
+		URL:                "http://agent-manager.local/mcp",
+		AuthInfo:           &AuthInfo{},
+		AuthConfig:         &api.MCPServerAuth{Type: api.MCPServerAuthTypeOAuth},
+	}))
+	t.Cleanup(func() { _ = a.registry.Deregister(name) })
+}
+
+func TestRefuseForPrincipal(t *testing.T) {
+	var buf bytes.Buffer
+	logging.InitForCLI(logging.LevelInfo, &buf)
+	t.Cleanup(func() { logging.InitForCLI(logging.LevelInfo, os.Stderr) })
+	a := &AggregatorServer{registry: NewServerRegistry("x")}
+	registerSignInServer(t, a, "org-bumblebee/agent-manager", "org-bumblebee")
+	ownerName := "x_org-bumblebee_agent-manager_start_session"
+	if owner, ok := a.registry.DeclaredOwnerOf(ownerName, nil); !ok || owner != "org-bumblebee/agent-manager" {
+		t.Fatalf("test setup: %s is owned by %q, %t", ownerName, owner, ok)
+	}
+
+	t.Run("a server of its namespace that needs a person", func(t *testing.T) {
+		gate := &recordingGate{}
+		useGate(t, gate)
+		err := a.refuseForPrincipal(principalContext(), bumblebeePrincipal, ownerName, nil)
+		require.ErrorContains(t, err, "server org-bumblebee/agent-manager needs a person's sign-in")
+		require.Empty(t, gate.asked, "a person-only server is refused before the toolset")
+		require.Contains(t, buf.String(), "action=organization_principal_call outcome=failure subject=client:bumblebee-principal target="+ownerName)
+	})
+	t.Run("a core tool that needs a person", func(t *testing.T) {
+		useGate(t, &recordingGate{})
+		require.ErrorContains(t, a.refuseForPrincipal(principalContext(), bumblebeePrincipal, "core_auth_login", nil), "signs a person in or out")
+	})
+	t.Run("outside the toolset", func(t *testing.T) {
+		gate := &recordingGate{refuse: map[string]bool{"x_org-bumblebee_pro_list_issues": true}}
+		useGate(t, gate)
+		require.ErrorContains(t, a.refuseForPrincipal(principalContext(), bumblebeePrincipal, "x_org-bumblebee_pro_list_issues", nil), "outside the toolset")
+		require.Equal(t, []string{"x_org-bumblebee_pro_list_issues"}, gate.asked)
+	})
+	t.Run("inside the toolset", func(t *testing.T) {
+		gate := &recordingGate{}
+		useGate(t, gate)
+		require.NoError(t, a.refuseForPrincipal(principalContext(), bumblebeePrincipal, "x_org-bumblebee_beekeeper_offer_task", nil))
+		require.Equal(t, []string{"x_org-bumblebee_beekeeper_offer_task"}, gate.asked)
+	})
+	t.Run("without a toolset gate nothing runs", func(t *testing.T) {
+		useGate(t, nil)
+		require.ErrorContains(t, a.refuseForPrincipal(principalContext(), bumblebeePrincipal, "x_org-bumblebee_beekeeper_offer_task", nil), "cannot check it against the toolset")
+	})
+	t.Run("a server of another namespace is left to the dispatch", func(t *testing.T) {
+		registerSignInServer(t, a, "org-other/agent-manager", "org-other")
+		gate := &recordingGate{}
+		useGate(t, gate)
+		require.NoError(t, a.refuseForPrincipal(principalContext(), bumblebeePrincipal, "x_org-other_agent-manager_start_session", nil))
+	})
+}
+
+// Every call made as the principal is gated where every call is
+// dispatched, so a workflow's steps and muster's runs are too.
+func TestCallToolInternalGatesThePrincipal(t *testing.T) {
+	a := &AggregatorServer{registry: NewServerRegistry("x")}
+	gate := &recordingGate{refuse: map[string]bool{"x_org-bumblebee_pro_merge": true}}
+	useGate(t, gate)
+	_, err := a.CallToolInternal(principalContext(), "core_auth_login", map[string]any{"server": "github"})
+	require.ErrorContains(t, err, "signs a person in or out")
+	_, err = a.CallToolInternal(principalContext(), "x_org-bumblebee_pro_merge", nil)
+	require.ErrorContains(t, err, "outside the toolset")
+}
+
+func TestPrincipalTools(t *testing.T) {
+	a := &AggregatorServer{registry: NewServerRegistry("x")}
+	registerSignInServer(t, a, "org-bumblebee/agent-manager", "org-bumblebee")
+	tool := func(name, server string) mcp.Tool {
+		t := mcp.Tool{Name: name}
+		if server != "" {
+			toolset.SetToolOrigin(&t, toolset.ToolOrigin{Kind: toolset.OriginKindTool, Server: server})
+		}
+		return t
+	}
+	tools := []mcp.Tool{
+		tool("core_auth_login", ""),
+		tool("core_mcpserver_list", ""),
+		tool("core_workflow_create", ""),
+		tool("workflow_triage", ""),
+		tool("x_org-bumblebee_agent-manager_start_session", "org-bumblebee/agent-manager"),
+		tool("x_org-bumblebee_beekeeper_offer_task", "org-bumblebee/beekeeper"),
+	}
+	var names []string
+	for _, kept := range a.principalTools(bumblebeePrincipal, tools) {
+		names = append(names, kept.Name)
+	}
+	require.Equal(t, []string{"core_mcpserver_list", "workflow_triage", "x_org-bumblebee_beekeeper_offer_task"}, names)
+}
+
+func TestPrincipalNeedsNoSignIn(t *testing.T) {
+	a := &AggregatorServer{registry: NewServerRegistry("x")}
+	registerSignInServer(t, a, "org-bumblebee/agent-manager", "org-bumblebee")
+	require.Empty(t, a.ListServersRequiringAuth(principalContext()))
+}
+
+func TestNewSessionClientRefusesThePrincipal(t *testing.T) {
+	a := &AggregatorServer{registry: NewServerRegistry("x")}
+	info := &ServerInfo{Name: "org-bumblebee/agent-manager", AuthConfig: &api.MCPServerAuth{Type: api.MCPServerAuthTypeOAuth}}
+	_, err := a.newSessionClient(principalContext(), info, bumblebeePrincipal.SessionID(), bumblebeePrincipal.Subject(), false)
+	require.ErrorContains(t, err, "needs a person's sign-in")
+}
+
+func TestDispatchLineNamesThePrincipal(t *testing.T) {
+	attrs := principalAttrs(principalContext())
+	got := map[string]string{}
+	for _, attr := range attrs {
+		got[attr.Key] = attr.Value.String()
+	}
+	require.Equal(t, map[string]string{"principal": "client:bumblebee-principal", "organization": "bumblebee", "namespace": "org-bumblebee"}, got)
+	require.Empty(t, principalAttrs(context.Background()))
+}

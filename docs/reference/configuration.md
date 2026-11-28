@@ -512,6 +512,109 @@ The token is never filed as a login and never forwarded: an MCPServer with `forw
 
 With MCPServer visibility on, a delegated caller's servers are listed with a token exchanged for it: an RFC 8693 delegation of the delegated token at muster's Dex (`dex.issuerUrl` + `/token`, muster's `dex.clientId`), with `actor_token` = muster's workload token and `audience` = the visibility audience. The delegated token never reaches the Kubernetes API server. The exchanged token is cached per session and audience until it expires. The delegated token must come from muster's Dex and name muster's Dex client in its `aud`; an exchange that fails shows the caller no server, with the reason.
 
+#### Organization principals (`organizationPrincipals`)
+
+An organization principal is the identity an organization's triggers and runs act as when no person calls them. Each organization that opts in has a confidential client of muster's Dex with the `client_credentials` grant, and muster accepts that client's own ID token for the organization only. The principal is a machine subject: muster never signs it in, never files its token as a login, and never forwards or exchanges a token for it.
+
+```yaml
+aggregator:
+  oauth:
+    server:
+      organizationPrincipals:
+        - organization: bumblebee
+          namespace: org-bumblebee
+          clientId: bumblebee-principal
+          toolset: ["server:org-bumblebee/beekeeper", "tool:core_mcpserver_list"]
+          clientSecret:
+            name: bumblebee-principal
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `organization` | `string` | The organization's name, a DNS label. Required, unique. |
+| `namespace` | `string` | The organization's namespace. The principal sees the MCP servers of this namespace and of no other. Required, unique. |
+| `clientId` | `string` | The Dex client. Required, unique, and not muster's own `dex.clientId`. |
+| `toolset` | `[]string` | Inline selectors (`preset:`, `server:`, `workflow:`, `tool:`) bound to every request of the principal and to every call made as it. Required; `["preset:none"]` gives a principal no tools. |
+| `clientSecret.name` | `string` | Optional. A Secret in `namespace` with the client's ID and secret, which muster reads to act as the principal itself. Without it, muster accepts the principal's tokens but cannot act as it. |
+| `clientSecret.clientIdKey`, `clientSecret.clientSecretKey` | `string` | The Secret's keys. Default: `client-id` and `client-secret`. |
+
+Organization principals need the `dex` provider and `dex.issuerUrl`. muster refuses to start with an entry that does not validate. The Helm chart exposes the list as `muster.oauth.server.organizationPrincipals`.
+
+**The token muster accepts.** On `/mcp`, `/sse` and `/message`, muster checks a bearer from muster's Dex before mcp-oauth sees it. A token issued to a principal's client (`azp`, or its single `aud`) is accepted when all of these hold:
+
+- it is signed by a key of muster's Dex, found through its discovery document;
+- it has not expired;
+- its `aud` names the client;
+- its `sub` is the client's own: Dex's `client_credentials` grant encodes the client ID with no connector;
+- it carries no `act`.
+
+Two kinds of client token are refused with `403` and `WWW-Authenticate: Bearer error="insufficient_scope"`:
+
+- a token the principal's client obtained for a person;
+- any Dex client's own token that no entry names.
+
+A client's own token never passes as a person. That holds on the MCP endpoints, on the endpoints that act as a person (`/session-bindings`, `/user-tokens`, `/auth/{server}`), and as the token broker's subject token. When Dex does not answer, the request gets `503` with `Retry-After`.
+
+**What the principal gets.**
+
+- Its subject is `client:<clientId>`. It has one muster session per client, the same on every replica and for every token the client obtains. The session ends when the latest token muster saw expires.
+- It sees the servers of `namespace` and nothing else, in every listing and call: a server elsewhere is absent, as for a person who may not see it. The configuration is the grant: muster does not send the principal's token to the Kubernetes API.
+- Its `toolset` is bound like a Session binding's toolset: `X-Muster-Toolset` can narrow it and never widen it ([Toolsets](toolsets.md#the-toolset-bound-to-a-session)). Unlike a person's toolset, it also bounds the tools a workflow's steps call and every call muster makes as the principal.
+- muster refuses it, with the reason and before anything runs, whatever needs a person:
+  - a server that uses per-session authentication: a person's sign-in, `forwardToken`, `forwardIdentity`, `tokenExchange` or `providerApps`;
+  - every core tool except muster's reads. That covers `core_auth_*` and every tool that changes muster's servers, workflows, services or configuration.
+- Those servers and core tools are absent from its listings and from `servers_requiring_auth`.
+- The refusal reads, for example: `server org-bumblebee/agent-manager needs a person's sign-in, which needs a person: client:bumblebee-principal, the principal of organization bumblebee, is no person`.
+- Each downstream server still makes its own authorization decision.
+
+**Audit.**
+
+- `[AUDIT] action=organization_principal_bearer` is logged for each request, accepted or refused, with the organization, the namespace and the toolset.
+- `action=organization_principal_call` is logged for each refused call.
+- `action=client_own_token` is logged for a client token refused on an endpoint for people.
+- The `tool dispatched` line of a call made as the principal carries `principal=client:<clientId>`, `organization` and `namespace`.
+
+**Acting as the principal.** For its own work in an organization, such as a trigger's poll or a run's step, muster acts as the principal:
+
+- It obtains the principal's ID token at Dex with the `client_credentials` grant: `scope=openid`, with the client authenticated with HTTP basic.
+- It holds the same rules to that token as to one it receives.
+- It obtains a new token 5 minutes before the held one expires, or at half the lifetime of a shorter token. No person's token is involved.
+
+muster reads the Secret with one `get` by name, in the principal's namespace. Give muster's ServiceAccount `get` on that Secret alone:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: muster-read-bumblebee-principal
+  namespace: org-bumblebee
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+    resourceNames: [bumblebee-principal]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: muster-read-bumblebee-principal
+  namespace: org-bumblebee
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: muster-read-bumblebee-principal
+subjects:
+  - kind: ServiceAccount
+    name: muster            # muster's ServiceAccount
+    namespace: muster       # muster's namespace
+```
+
+**On Dex.**
+
+- The client is a confidential static client with no redirect URIs.
+- `client_credentials` must be in Dex's `oauth2.grantTypes`.
+- The client requests a token for itself. A cross-client audience is accepted too, as long as `aud` also names the client.
+
 #### Brokered Token Exchange (`tokenExchangeBroker`)
 
 Exposes muster's RFC 8693 token exchange to external confidential clients: a broker client POSTs a token-exchange request with an `audience` parameter to `/oauth/token` and receives a token minted by the audience's downstream Dex (muster issues no JWTs). Subject tokens are validated against `trustedIssuers`, so at least one issuer entry covering the broker client's tokens is required.

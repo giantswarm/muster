@@ -774,6 +774,12 @@ func (a *AggregatorServer) onRequestAuthenticated(ctx context.Context, sessionID
 
 	sso := ssoSessionFromContext(ctx, sessionID)
 	a.bindBearerSession(ctx, sso)
+	if _, ok := api.OrganizationPrincipalFromContext(ctx); ok {
+		// An organization principal has no SSO: muster forwards and
+		// exchanges no token for it, and its servers are the ones muster
+		// reaches with no caller's identity.
+		return
+	}
 
 	logging.InfoWithAttrs("Aggregator", "SSO: onAuthenticated callback",
 		slog.Any("session", sso),

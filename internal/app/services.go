@@ -236,6 +236,12 @@ func InitializeServices(cfg *Config) (*Services, error) {
 	credentialsAdapter := mcpserverPkg.NewCredentialsAdapter(musterClient, credentialsOptions(cfg, namespace, musterClient.IsKubernetesMode())...)
 	credentialsAdapter.Register()
 
+	// The identities organizations' triggers and runs act as, which read
+	// their client Secrets through the credentials adapter.
+	if err := registerOrganizationPrincipals(mergeOAuthServerConfig(cfg), namespace); err != nil {
+		return nil, err
+	}
+
 	// The new adapter uses the unified client instead of the manager
 	// MCPServer operations now work through CRDs (Kubernetes) or filesystem fallback
 	// Note: Definition loading is now handled by the unified client automatically

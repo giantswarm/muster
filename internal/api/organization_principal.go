@@ -1,0 +1,163 @@
+package api
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"strings"
+	"sync"
+)
+
+// OrganizationPrincipalSubjectPrefix marks the subject of an organization
+// principal: "client:<Dex client ID>". No person's subject has it: a person's
+// is the opaque sub Dex issues or the claim a trusted issuer maps.
+const OrganizationPrincipalSubjectPrefix = "client:"
+
+// organizationPrincipalSessionPrefix starts the session ID of an
+// organization principal, so it never collides with a person's session.
+const organizationPrincipalSessionPrefix = "principal-"
+
+// OrganizationPrincipal is the identity an organization's triggers and runs
+// act as: a confidential Dex client of its own, with the client_credentials
+// grant, that muster accepts for the organization's namespace and toolset
+// only. It is a machine subject: no person signs in as it, so muster refuses
+// it every tool and action that needs a person (a sign-in, a server reached
+// with the caller's identity, a change to muster's own configuration).
+type OrganizationPrincipal struct {
+	// Organization is the organization's name.
+	Organization string
+	// Namespace is the organization's namespace: the principal sees the MCP
+	// servers of this namespace and no other.
+	Namespace string
+	// ClientID is the Dex client the principal authenticates as.
+	ClientID string
+	// Issuer is the Dex issuer that signs the principal's tokens.
+	Issuer string
+	// Toolset is the selector list bound to every request of the principal:
+	// a request header can narrow it and never widen it.
+	Toolset []string
+	// MusterNamespace is muster's own namespace, the namespace of a server
+	// whose key carries none (MCPServerKey).
+	MusterNamespace string
+}
+
+// Subject is the principal's subject, "client:<client ID>": what audit lines
+// and the dispatch log name, and what any per-subject state is keyed on.
+func (p OrganizationPrincipal) Subject() string {
+	return OrganizationPrincipalSubjectPrefix + p.ClientID
+}
+
+// SessionID is the principal's muster session: one per issuer and client, the
+// same on every replica and for every token the client obtains, so its tokens
+// renewing at Dex keep the session.
+func (p OrganizationPrincipal) SessionID() string {
+	sum := sha256.Sum256([]byte(p.Issuer + "\x00" + p.ClientID))
+	return organizationPrincipalSessionPrefix + hex.EncodeToString(sum[:16])
+}
+
+// Visibility is what the principal sees of the MCP servers: those of its
+// namespace, nothing else. It does not ask the Kubernetes API: muster's
+// configuration binds the principal to its namespace.
+func (p OrganizationPrincipal) Visibility() ServerVisibility {
+	return ServersOfNamespacesVisible(p.MusterNamespace, []string{p.Namespace})
+}
+
+// IsOrganizationPrincipalSession reports whether sessionID is an organization
+// principal's session.
+func IsOrganizationPrincipalSession(sessionID string) bool {
+	return strings.HasPrefix(sessionID, organizationPrincipalSessionPrefix)
+}
+
+type organizationPrincipalContextKey struct{}
+
+// WithOrganizationPrincipal returns a context marking the request as the
+// principal's.
+func WithOrganizationPrincipal(ctx context.Context, p OrganizationPrincipal) context.Context {
+	return context.WithValue(ctx, organizationPrincipalContextKey{}, p)
+}
+
+// OrganizationPrincipalFromContext returns the organization principal of the
+// request, and false when a person (or nobody) makes it.
+func OrganizationPrincipalFromContext(ctx context.Context) (OrganizationPrincipal, bool) {
+	p, ok := ctx.Value(organizationPrincipalContextKey{}).(OrganizationPrincipal)
+	return p, ok
+}
+
+// ErrNotOrganizationPrincipal is OrganizationPrincipalHandler.Authenticate's
+// answer to a bearer that is no Dex client's own token: the request goes on
+// to the authentication of people.
+var ErrNotOrganizationPrincipal = errors.New("not an organization principal's token")
+
+// ErrOrganizationPrincipalUnavailable wraps Authenticate's answer when muster's
+// Dex did not answer (discovery or its keys): the token was neither accepted
+// nor refused, and the client should retry with it.
+var ErrOrganizationPrincipalUnavailable = errors.New("muster's Dex did not answer")
+
+// OrganizationPrincipalRefusal is Authenticate's answer to a client's own token
+// that muster does not accept: one of a client no organization names, or a
+// token issued to a principal's client for anyone but the client itself.
+// Reason says which, without token material.
+type OrganizationPrincipalRefusal struct {
+	ClientID string
+	Reason   string
+}
+
+func (e *OrganizationPrincipalRefusal) Error() string {
+	return e.Reason
+}
+
+// OrganizationPrincipalHandler is the organization principal: it accepts the
+// principal's tokens and gives the context an organization's triggers and
+// runs act in.
+type OrganizationPrincipalHandler interface {
+	// Authenticate recognizes a bearer as an organization principal's own
+	// token, verifies it (signature by the issuer's keys, iss, aud naming the
+	// client, exp) and returns ctx as the principal (ContextAs) with the
+	// token's expiry. A bearer that is no Dex client's own token gets
+	// ErrNotOrganizationPrincipal, a client's own token muster does not
+	// accept an *OrganizationPrincipalRefusal, and a token that does not
+	// verify any other error, with the principal it claims to be for the
+	// audit line (never to act as).
+	Authenticate(ctx context.Context, bearer string) (context.Context, OrganizationPrincipal, error)
+
+	// PrincipalOf returns the principal of the organization whose namespace
+	// is namespace, and false when no organization principal is configured
+	// for it.
+	PrincipalOf(namespace string) (OrganizationPrincipal, bool)
+
+	// ActAs returns ctx as the principal of the organization whose namespace
+	// is namespace, for muster's own work in that organization (a trigger's
+	// poll, a run's step). A tool call made with it (CallToolInternal) runs as
+	// the principal: within its namespace and its toolset, refused where a
+	// person is needed, with "client:<id>" in the dispatch log.
+	//
+	// It holds a token the principal obtained at Dex with its client Secret
+	// (client_credentials), verified like an inbound one, and obtains a new
+	// one before it expires, so a run is not bounded by one token's lifetime.
+	// No person's token is involved. It fails when no principal is configured
+	// for namespace, its Secret is not set or not readable, or Dex refuses.
+	ActAs(ctx context.Context, namespace string) (context.Context, error)
+}
+
+var (
+	organizationPrincipalMu      sync.RWMutex
+	organizationPrincipalHandler OrganizationPrincipalHandler
+)
+
+// RegisterOrganizationPrincipals registers the organization principal
+// handler; nil removes it. Without one muster accepts no organization
+// principal.
+func RegisterOrganizationPrincipals(h OrganizationPrincipalHandler) {
+	organizationPrincipalMu.Lock()
+	defer organizationPrincipalMu.Unlock()
+	organizationPrincipalHandler = h
+}
+
+// GetOrganizationPrincipals returns the registered organization principal
+// handler, or nil.
+func GetOrganizationPrincipals() OrganizationPrincipalHandler {
+	organizationPrincipalMu.RLock()
+	defer organizationPrincipalMu.RUnlock()
+	return organizationPrincipalHandler
+}

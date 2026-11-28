@@ -671,6 +671,13 @@ type OAuthServerConfig struct {
 	// Delegation configures delegated callers, see DelegationConfig.
 	Delegation DelegationConfig `yaml:"delegation,omitempty"`
 
+	// OrganizationPrincipals are the organizations whose triggers and runs act
+	// as a machine principal of their own: a confidential client of muster's
+	// Dex (Dex.IssuerURL) with the client_credentials grant, accepted for the
+	// organization's namespace and toolset only. See
+	// OrganizationPrincipalConfig.
+	OrganizationPrincipals []OrganizationPrincipalConfig `yaml:"organizationPrincipals,omitempty"`
+
 	// ExtraCAFile mirrors the process-level --extra-ca-file flag. mcp-oauth's
 	// permissive JWKS / token-exchange clients (used for private-IP trusted
 	// issuers and forwarded-ID-token validation) no longer read a CA installed

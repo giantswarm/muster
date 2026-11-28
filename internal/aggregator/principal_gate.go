@@ -1,0 +1,149 @@
+package aggregator
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+
+	"github.com/mark3labs/mcp-go/mcp"
+
+	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/toolset"
+	"github.com/giantswarm/muster/v5/pkg/logging"
+)
+
+// An organization principal (api.OrganizationPrincipal) is a machine subject:
+// it sees the servers of its organization's namespace (api.CallerVisibility),
+// every call made as it is bounded by its toolset, and muster refuses it
+// whatever needs a person. This file holds the last two. Every call made as
+// the principal goes through CallToolInternal, whether the principal named the
+// tool through call_tool or a workflow step, or a run of muster's, called it.
+
+// principalCoreReads are the core tools an organization principal may call
+// when its toolset names them: muster's reads. Every other core tool signs a
+// person in or out or changes muster's own configuration (its servers,
+// workflows, services or settings), which needs a person. A core tool added
+// later is refused to the principal until it is listed here.
+var principalCoreReads = map[string]bool{
+	"core_config_get":              true,
+	"core_config_get_aggregator":   true,
+	"core_events":                  true,
+	"core_mcpserver_get":           true,
+	"core_mcpserver_list":          true,
+	"core_mcpserver_validate":      true,
+	"core_service_list":            true,
+	"core_service_status":          true,
+	"core_workflow_available":      true,
+	"core_workflow_execution_get":  true,
+	"core_workflow_execution_list": true,
+	"core_workflow_get":            true,
+	"core_workflow_list":           true,
+	"core_workflow_validate":       true,
+}
+
+// principalCoreRefusal returns why the principal may not call the core tool,
+// nil for a core read and for anything that is no core tool.
+func principalCoreRefusal(p api.OrganizationPrincipal, toolName string) error {
+	if !strings.HasPrefix(toolName, "core_") || principalCoreReads[toolName] {
+		return nil
+	}
+	what := "changes muster's own configuration"
+	if strings.HasPrefix(toolName, "core_auth_") {
+		what = "signs a person in or out"
+	}
+	return fmt.Errorf("tool %q %s, which needs a person: %s, the principal of organization %s, is no person", toolName, what, p.Subject(), p.Organization)
+}
+
+// principalServerRefusal returns why the principal may not use a server, nil
+// for a server muster reaches with no caller's identity. A server that uses
+// per-session authentication is reached as a person: with the caller's own
+// token (forwardToken, forwardIdentity, tokenExchange), a person's App grants
+// (providerApps) or a person's sign-in. The principal has none of them.
+func principalServerRefusal(p api.OrganizationPrincipal, info *ServerInfo) error {
+	if info == nil || !info.RequiresSessionAuth() {
+		return nil
+	}
+	auth := info.AuthConfig
+	var how string
+	switch {
+	case auth.ReceivesProviderApps():
+		how = "receives a person's App grants (providerApps)"
+	case ShouldUseTokenExchange(info):
+		how = "is reached with the caller's own token, exchanged (tokenExchange)"
+	case auth.ForwardToken || auth.ForwardsIdentity():
+		how = "is reached with the caller's own token (forwardToken or forwardIdentity)"
+	default:
+		how = "needs a person's sign-in"
+	}
+	return fmt.Errorf("server %s %s, which needs a person: %s, the principal of organization %s, is no person", info.Name, how, p.Subject(), p.Organization)
+}
+
+// refuseForPrincipal returns why a call made as the principal may not run,
+// nil when it may: a core tool that needs a person, a server of its namespace
+// that needs a person, or a tool outside its toolset. A server the principal
+// does not see is left to the dispatch, which answers as for a missing one.
+// The refusal is audited.
+func (a *AggregatorServer) refuseForPrincipal(ctx context.Context, p api.OrganizationPrincipal, toolName string, args map[string]any) error {
+	err := principalCoreRefusal(p, toolName)
+	if err == nil {
+		if owner, ok := a.registry.DeclaredOwnerOf(toolName, args); ok && p.Visibility().Sees(owner) {
+			if info, found := a.registry.GetServerInfo(owner); found {
+				err = principalServerRefusal(p, info)
+			}
+		}
+	}
+	if err == nil {
+		gate := api.GetToolsetGate()
+		if gate == nil {
+			err = fmt.Errorf("tool %q: muster cannot check it against the toolset of %s, so it does not run", toolName, p.Subject())
+		} else {
+			err = gate.RefuseOutsideToolset(ctx, toolName, args)
+		}
+	}
+	if err != nil {
+		logging.Audit(logging.AuditEvent{
+			Action:  "organization_principal_call",
+			Outcome: "failure",
+			Subject: p.Subject(),
+			Target:  toolName,
+			Details: fmt.Sprintf("organization=%s namespace=%s", p.Organization, p.Namespace),
+			Error:   err.Error(),
+		})
+	}
+	return err
+}
+
+// principalTools keeps the tools the principal may call: no core tool that
+// needs a person and no tool of a server that needs a person. Its toolset
+// narrows the rest in the meta-tools.
+func (a *AggregatorServer) principalTools(p api.OrganizationPrincipal, tools []mcp.Tool) []mcp.Tool {
+	kept := tools[:0:0]
+	for _, tool := range tools {
+		if principalCoreRefusal(p, tool.Name) != nil {
+			continue
+		}
+		if origin, ok := toolset.ToolOriginOf(tool); ok && origin.Kind == toolset.OriginKindTool {
+			if info, found := a.registry.GetServerInfo(origin.Server); found && principalServerRefusal(p, info) != nil {
+				continue
+			}
+		}
+		kept = append(kept, tool)
+	}
+	return kept
+}
+
+// principalAttrs names the organization principal of ctx for the dispatch
+// line: its subject is "client:<id>" in full, which the truncated subject
+// field cuts off, and its organization and namespace.
+func principalAttrs(ctx context.Context) []slog.Attr {
+	p, ok := api.OrganizationPrincipalFromContext(ctx)
+	if !ok {
+		return nil
+	}
+	return []slog.Attr{
+		slog.String("principal", p.Subject()),
+		slog.String("organization", p.Organization),
+		slog.String("namespace", p.Namespace),
+	}
+}

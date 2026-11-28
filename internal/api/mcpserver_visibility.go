@@ -134,8 +134,12 @@ func GetMCPServerVisibility() MCPServerVisibilityHandler {
 }
 
 // CallerVisibility returns the view of the caller of ctx: every server when
-// no visibility handler is registered.
+// no visibility handler is registered. An organization principal sees the
+// servers of its namespace, whether or not a handler is registered.
 func CallerVisibility(ctx context.Context) ServerVisibility {
+	if p, ok := OrganizationPrincipalFromContext(ctx); ok {
+		return p.Visibility()
+	}
 	h := GetMCPServerVisibility()
 	if h == nil {
 		return AllServersVisible()

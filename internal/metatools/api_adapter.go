@@ -69,6 +69,7 @@ func NewAdapter(opts ...AdapterOption) *Adapter {
 // the aggregator has been set up.
 func (a *Adapter) Register() {
 	api.RegisterMetaTools(a)
+	api.RegisterToolsetGate(a)
 	logging.Debug("metatools", "Adapter registered with API layer")
 }
 

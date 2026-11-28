@@ -206,6 +206,10 @@ data:
           delegation:
             actorTokenFile: /var/run/secrets/muster/delegation/token
           {{- end }}
+          {{- with .Values.muster.oauth.server.organizationPrincipals }}
+          organizationPrincipals:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           {{- with .Values.muster.oauth.server.trustedProxyCIDRs }}
           trustedProxyCIDRs:
             {{- toYaml . | nindent 12 }}
