@@ -1,0 +1,293 @@
+name: "queue-distinct-and-list-keys"
+description: "A distinct limit counts distinct values, not leases: a sibling of an epic that already holds a lease takes no new epic slot, a run without an epic takes none, and a second epic of the same owner is held at 1/1; a list key counts once per element, a repeated element once, and a run is held when any of its elements is full, with that element in the reason (#1939)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "queue", "admission", "limits", "distinct", "list-key", "kubernetes", "clock", "issue-1939"]
+timeout: "5m"
+pending: "giantswarm/muster#1939: queues, distinct limits and list keys do not exist yet"
+
+# Given: a Queue with two limits, as a software lifecycle's start queue
+#        has them: "epics per person" keyed by owner, counting distinct
+#        epics, at most 1; "open Changes per repo" keyed by the list of a
+#        run's target repos, at most 2 per repo.
+# When:  dave's first run of epic 1 is admitted, then a sibling of the
+#        same epic, a run of epic 2 and a run without an epic arrive.
+# Then:  the sibling is admitted: epic 1 already counts, so it takes no new
+#        slot. The run without an epic is admitted: an empty epic is not a
+#        value. The run of epic 2 is held with "limit epics per person
+#        owner=dave 1/1", although dave holds three leases: the limit
+#        counts epics, not leases.
+# When:  alice's run targets delta and omega, bob's run delta, omega and
+#        omega again, carol's run sigma and omega.
+# Then:  alice and bob are admitted: delta and omega are at 2/2, and bob's
+#        repeated omega counted once (counted twice it would be 3/2 and
+#        bob would be held). carol is held with "limit open Changes per
+#        repo repos=giantswarm/omega 2/2": sigma is free, omega is full, and
+#        the reason names the full element.
+#
+# Without distinct, an epic of three items would use up a person's slots
+# for unrelated items; without list keys, an item that touches three repos
+# would count against none of them.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "fixture"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "check"
+            description: "Reads a subject's status; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { subject: { type: "string" } }
+            responses:
+              - response: { status: "running" }
+                meta: { nextPollMs: 60000 }
+
+steps:
+  - id: "apply-queue"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Queue"
+        metadata: { name: "starts" }
+        spec:
+          limits:
+            - name: "epics per person"
+              key: "entry.fields.owner"
+              distinct: "entry.fields.epic"
+              max: 1
+            - name: "open Changes per repo"
+              key: "entry.fields.repos"
+              max: 2
+    expected:
+      success: true
+
+  - id: "apply-procedure"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "item" }
+        spec:
+          mode: "live"
+          start: "QUEUED"
+          escalate: "ESCALATED"
+          states:
+            QUEUED:
+              steps:
+                - admit: "starts"
+                  class: "starting"
+                  fields:
+                    owner: "${ input.owner }"
+                    epic: "${ input.epic }"
+                    repos: "${ input.repos }"
+              transitions:
+                - to: "WORKING"
+            WORKING:
+              steps:
+                - id: "work"
+                  waitUntil: "work.status == 'done'"
+                  observe: "fixture.check"
+                  args: { subject: "${ subject }" }
+                  deadline: "7d"
+                  atDeadline: "escalate"
+              transitions:
+                - end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  # Distinct: epics per person.
+
+  - id: "epic-1-first-arrives"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "epic-1-first" }
+        spec:
+          procedure: "item"
+          subject: "board/epic-1-first"
+          args: { owner: "dave", epic: "board/epic-1", repos: ["giantswarm/alpha"] }
+    expected:
+      success: true
+
+  - id: "epic-1-first-admitted"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "epic-1-first" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "WORKING", status.admission.admitted: true }
+
+  - id: "epic-1-sibling-arrives"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "epic-1-sibling" }
+        spec:
+          procedure: "item"
+          subject: "board/epic-1-sibling"
+          args: { owner: "dave", epic: "board/epic-1", repos: ["giantswarm/beta"] }
+    expected:
+      success: true
+
+  - id: "epic-2-arrives"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "epic-2-first" }
+        spec:
+          procedure: "item"
+          subject: "board/epic-2-first"
+          args: { owner: "dave", epic: "board/epic-2", repos: ["giantswarm/gamma"] }
+    expected:
+      success: true
+
+  - id: "no-epic-arrives"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "no-epic" }
+        spec:
+          procedure: "item"
+          subject: "board/no-epic"
+          args: { owner: "dave", epic: "", repos: ["giantswarm/gamma"] }
+    expected:
+      success: true
+
+  - id: "sibling-takes-no-new-slot"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "epic-1-sibling" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "WORKING", status.admission.admitted: true }
+
+  - id: "no-epic-takes-no-slot"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "no-epic" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "WORKING", status.admission.admitted: true }
+
+  - id: "second-epic-held"
+    description: "dave holds three leases, but one epic: the count is 1/1, not 3/1"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "epic-2-first" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "QUEUED"
+        status.admission.admitted: false
+        status.admission.hold.reason: "limit epics per person owner=dave 1/1"
+        status.admission.hold.limit: "epics per person"
+
+  # List key: open Changes per repo.
+
+  - id: "alice-arrives"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "alice-1" }
+        spec:
+          procedure: "item"
+          subject: "board/alice-1"
+          args: { owner: "alice", epic: "", repos: ["giantswarm/delta", "giantswarm/omega"] }
+    expected:
+      success: true
+
+  - id: "alice-admitted"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "alice-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "WORKING", status.admission.admitted: true }
+
+  - id: "bob-arrives"
+    description: "omega twice in one list"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "bob-1" }
+        spec:
+          procedure: "item"
+          subject: "board/bob-1"
+          args: { owner: "bob", epic: "", repos: ["giantswarm/delta", "giantswarm/omega", "giantswarm/omega"] }
+    expected:
+      success: true
+
+  - id: "repeated-repo-counts-once"
+    description: "delta and omega are now 2/2; counted twice, omega would have held bob at 3/2"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "bob-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "WORKING", status.admission.admitted: true }
+
+  - id: "carol-arrives"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "carol-1" }
+        spec:
+          procedure: "item"
+          subject: "board/carol-1"
+          args: { owner: "carol", epic: "", repos: ["giantswarm/sigma", "giantswarm/omega"] }
+    expected:
+      success: true
+
+  - id: "one-full-element-holds"
+    description: "sigma is free and omega is full: held, and the reason names omega"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "carol-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "QUEUED"
+        status.admission.admitted: false
+        status.admission.hold.reason: "limit open Changes per repo repos=giantswarm/omega 2/2"
+        status.admission.hold.limit: "open Changes per repo"
+
+  - id: "settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "five-leases-two-held"
+    tool: "test_get_cr"
+    args: { kind: "Queue", name: "starts" }
+    expected:
+      success: true
+      json_path:
+        status.leased: 5
+        status.held: 2

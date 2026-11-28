@@ -11,6 +11,7 @@ How muster works and why it is built the way it is. These pages are background r
 - [Service orchestration and workflows](orchestration.md): the lifecycle of a registered server and how workflows execute.
 - [Observability](observability.md): what muster contributes to a trace, the metrics it exports and the structure of its logs.
 - [Design principles](design-principles.md): the rules the codebase follows.
+- [Admission cases](admission-cases.md): the cases that decide which queued procedure runs take a lease and why the others wait, written before admission is built.
 
 ## Components
 

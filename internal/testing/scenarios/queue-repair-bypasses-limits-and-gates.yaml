@@ -1,0 +1,299 @@
+name: "queue-repair-bypasses-limits-and-gates"
+description: "Runs of class repair and incident are admitted at once past a full per-person limit, a full per-repo limit and a closed gate that applies to starting work only; their leases count, so the starting run held by the full limit shows the higher count; a starting run whose limits are free is still held by the closed gate (#1939)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "queue", "admission", "bypass", "repair", "incident", "learnings", "kubernetes", "clock", "issue-1939"]
+timeout: "5m"
+pending: "giantswarm/muster#1939: queues, bypass classes and gates do not exist yet"
+
+# Given: a Queue with "items per person" (at most 1), "open Changes per
+#        repo" (at most 1), a capacity gate for class starting only, and
+#        bypass: repair, incident. dave's starting run on alpha is
+#        admitted while the gate is open; then the gate closes.
+# When:  a second starting run of dave on alpha arrives, then a repair
+#        run of dave on alpha, then an incident run of alice on alpha.
+# Then:  the starting run is held with "limit items per person owner=dave
+#        1/1". The repair and the incident are admitted at once and make
+#        their first call, past both full limits and the closed gate.
+#        Their leases count: the held run now reads "limit items per person
+#        owner=dave 2/1", still since 09:01.
+# When:  bob's starting run on beta arrives: its limits are free.
+# Then:  it is held by the closed gate, with the gate's reason, so the
+#        repair and the incident passed a gate that was really closed.
+#
+# The previous coordinator's limit on open PRs refused the very repairs
+# that would have reduced the open PRs, and its main stayed red. Work that
+# repairs or answers an incident is never held by a limit or a starting
+# gate here.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "beekeeper"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "capacity"
+            description: "Whether a runner whose focus matches could take a task now"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { kind: { type: "string" }, focus: { type: "string" } }
+            responses:
+              - response: { available: true, reason: "runner r1 has a free slot for team:Bumblebee" }
+                meta: { nextPollMs: 60000 }
+    - name: "fixture"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "mark"
+            description: "Writes a marker for a subject"
+            input_schema:
+              type: "object"
+              properties: { subject: { type: "string" } }
+            responses:
+              - response: { marked: true }
+          - name: "check"
+            description: "Reads a subject's status; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { subject: { type: "string" } }
+            responses:
+              - response: { status: "running" }
+                meta: { nextPollMs: 60000 }
+
+steps:
+  - id: "apply-queue"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Queue"
+        metadata: { name: "starts" }
+        spec:
+          order:
+            - "{'incident': 0, 'repair': 1, 'starting': 2}[entry.class]"
+          limits:
+            - name: "items per person"
+              key: "entry.fields.owner"
+              max: 1
+            - name: "open Changes per repo"
+              key: "entry.fields.repos"
+              max: 1
+          gates:
+            - name: "capacity"
+              tool: "beekeeper.capacity"
+              args: { kind: "implement", focus: "${ 'team:' + entry.fields.team }" }
+              pass: "result.available"
+              reason: "result.reason"
+              maxAge: "2m"
+              appliesTo: ["starting"]
+          bypass: ["repair", "incident"]
+    expected:
+      success: true
+
+  - id: "apply-procedure"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "change" }
+        spec:
+          mode: "live"
+          start: "QUEUED"
+          escalate: "ESCALATED"
+          states:
+            QUEUED:
+              steps:
+                - admit: "starts"
+                  class: "${ input.class }"
+                  fields:
+                    owner: "${ input.owner }"
+                    team: "Bumblebee"
+                    repos: "${ [input.repo] }"
+                - call: "fixture.mark"
+                  args: { subject: "${ subject }" }
+              transitions:
+                - to: "WORKING"
+            WORKING:
+              steps:
+                - id: "work"
+                  waitUntil: "work.status == 'done'"
+                  observe: "fixture.check"
+                  args: { subject: "${ subject }" }
+                  deadline: "7d"
+                  atDeadline: "escalate"
+              transitions:
+                - end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "starting-1-arrives"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "starting-1" }
+        spec: { procedure: "change", subject: "giantswarm/alpha#1", args: { owner: "dave", class: "starting", repo: "giantswarm/alpha" } }
+    expected:
+      success: true
+
+  - id: "starting-1-admitted"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "starting-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "WORKING", status.admission.admitted: true }
+
+  - id: "capacity-closes"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "beekeeper"
+      tool: "capacity"
+      responses:
+        - response: { available: false, reason: "no runner with focus team:Bumblebee has a free slot" }
+          meta: { nextPollMs: 60000 }
+    expected:
+      success: true
+
+  - id: "minute-0901"
+    description: "The next poll reads the closed gate"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected:
+      success: true
+
+  - id: "starting-2-arrives"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "starting-2" }
+        spec: { procedure: "change", subject: "giantswarm/alpha#2", args: { owner: "dave", class: "starting", repo: "giantswarm/alpha" } }
+    expected:
+      success: true
+
+  - id: "starting-2-held-by-the-limit"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "starting-2" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "QUEUED"
+        status.admission.hold.reason: "limit items per person owner=dave 1/1"
+        status.admission.hold.since: "2026-11-23T09:01:00Z"
+
+  - id: "repair-arrives"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "repair-1" }
+        spec: { procedure: "change", subject: "giantswarm/alpha#main", args: { owner: "dave", class: "repair", repo: "giantswarm/alpha" } }
+    expected:
+      success: true
+
+  - id: "repair-admitted-past-everything"
+    description: "dave 1/1, alpha 1/1 and a closed gate; admitted at once"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "repair-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "WORKING"
+        status.admission.admitted: true
+        status.admission.since: "2026-11-23T09:01:00Z"
+
+  - id: "incident-arrives"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "incident-1" }
+        spec: { procedure: "change", subject: "giantswarm/alpha#incident", args: { owner: "alice", class: "incident", repo: "giantswarm/alpha" } }
+    expected:
+      success: true
+
+  - id: "incident-admitted-past-everything"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "incident-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "WORKING"
+        status.admission.admitted: true
+        status.admission.since: "2026-11-23T09:01:00Z"
+
+  - id: "bypass-leases-count"
+    description: "The repair is dave's second lease; the held run's reason shows it, the hold began at 09:01 still"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "starting-2" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "QUEUED"
+        status.admission.hold.reason: "limit items per person owner=dave 2/1"
+        status.admission.hold.since: "2026-11-23T09:01:00Z"
+
+  - id: "bob-arrives"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "starting-bob" }
+        spec: { procedure: "change", subject: "giantswarm/beta#1", args: { owner: "bob", class: "starting", repo: "giantswarm/beta" } }
+    expected:
+      success: true
+
+  - id: "bob-held-by-the-closed-gate"
+    description: "bob 0/1 and beta 0/1: only the gate holds it, so the gate the repairs passed was closed"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "starting-bob" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "QUEUED"
+        status.admission.hold.reason: "gate capacity: no runner with focus team:Bumblebee has a free slot"
+        status.admission.hold.gate: "capacity"
+
+  - id: "settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "repair-and-incident-made-their-first-call"
+    description: "starting-1, repair-1 and incident-1 marked; the held runs did not"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "mark" }
+    expected:
+      success: true
+      json_path: { count: 3, max_per_key: 1 }
+
+  - id: "three-leases"
+    tool: "test_get_cr"
+    args: { kind: "Queue", name: "starts" }
+    expected:
+      success: true
+      json_path:
+        status.leased: 3
+        status.held: 2
