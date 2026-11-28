@@ -131,12 +131,15 @@ func (r *Registry) clientCredentials(ctx context.Context, p api.OrganizationPrin
 	req.SetBasicAuth(url.QueryEscape(creds.ClientID), url.QueryEscape(creds.ClientSecret))
 	resp, err := r.httpClient.Do(req)
 	if err != nil {
-		return "", 0, fmt.Errorf("token endpoint of muster's Dex: %w", err)
+		return "", 0, fmt.Errorf("token endpoint of muster's Dex: %w", dexRequestError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if retryableDexStatus(resp.StatusCode) {
+		return "", 0, fmt.Errorf("%w: token endpoint of muster's Dex: %s", api.ErrOrganizationPrincipalUnavailable, resp.Status)
+	}
 	var body tokenResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxDexResponseBytes)).Decode(&body); err != nil {
-		return "", 0, fmt.Errorf("token endpoint of muster's Dex: %s: %w", resp.Status, err)
+		return "", 0, fmt.Errorf("token endpoint of muster's Dex: %s: %w", resp.Status, dexRequestError(err))
 	}
 	if resp.StatusCode != http.StatusOK {
 		return "", 0, fmt.Errorf("token endpoint of muster's Dex: %s: %s %s", resp.Status, body.Error, body.ErrorDescription)

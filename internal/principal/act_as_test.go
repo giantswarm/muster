@@ -2,6 +2,8 @@ package principal
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -31,13 +33,9 @@ func (c *clock) advance(d time.Duration) {
 
 func actingRegistry(t *testing.T, dex *fakeDex, c *clock, principals ...config.OrganizationPrincipalConfig) *Registry {
 	t.Helper()
-	r, err := New(Options{
-		Principals:      principals,
-		Issuer:          dex.srv.URL,
-		MusterNamespace: "muster",
-		HTTPClient:      dex.srv.Client(),
-		Now:             c.Now,
-	})
+	opts := dex.options(principals...)
+	opts.Now = c.Now
+	r, err := New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,6 +98,19 @@ func TestActAsRenewsAShortTokenAtHalfItsLifetime(t *testing.T) {
 	}
 	if got := dex.tokenRequests.Load(); got != 2 {
 		t.Fatalf("token requests = %d, want 2: renewed once, past 2 of 4 minutes", got)
+	}
+}
+
+func TestActAsTokenEndpointUnavailable(t *testing.T) {
+	dex := newFakeDexWithEndpointStatus(t, "/token", http.StatusBadGateway)
+	p := bumblebee()
+	useSecrets(t, &fakeSecrets{secrets: map[string]api.ClientCredentials{
+		"muster/" + p.ClientSecret.Name: {ClientID: p.ClientID, ClientSecret: "test-secret"},
+	}})
+	r := dex.registry(t, p)
+	_, err := r.ActAs(t.Context(), p.Namespace)
+	if !errors.Is(err, api.ErrOrganizationPrincipalUnavailable) {
+		t.Fatalf("err = %v, want ErrOrganizationPrincipalUnavailable", err)
 	}
 }
 

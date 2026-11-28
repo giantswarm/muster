@@ -553,7 +553,7 @@ Two kinds of client token are refused with `403` and `WWW-Authenticate: Bearer e
 - a token the principal's client obtained for a person;
 - any Dex client's own token that no entry names.
 
-A client's own token never passes as a person. That holds on the MCP endpoints, on the endpoints that act as a person (`/session-bindings`, `/user-tokens`, `/auth/{server}`), and as the token broker's subject token. When Dex does not answer, the request gets `503` with `Retry-After`.
+A client's own token never passes as a person. That holds on the MCP endpoints, on the endpoints that act as a person (`/session-bindings`, `/user-tokens`, `/auth/{server}`), and as the token broker's subject token. Principal verification uses the same Dex signing-key address policy as forwarded ID tokens. A configuration error, including a blocked signing-key address, returns `500` and records the cause in the audit log. A network failure, rate limit or Dex 5xx returns `503` with `Retry-After`.
 
 **What the principal gets.**
 

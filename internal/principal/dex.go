@@ -2,64 +2,67 @@ package principal
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
-	"strings"
+	"net/url"
 	"time"
+
+	"github.com/giantswarm/mcp-oauth/providers/oidc"
+
+	"github.com/giantswarm/muster/v5/internal/api"
 )
 
-// dexRequestTimeout bounds one request to Dex: discovery, keys or token.
+// dexRequestTimeout bounds one request to Dex.
 const dexRequestTimeout = 10 * time.Second
 
-// discoveryTTL is how long Dex's discovery document is kept.
-const discoveryTTL = time.Hour
-
-// maxDexResponseBytes bounds a discovery or token response.
+// maxDexResponseBytes bounds a token response.
 const maxDexResponseBytes = 1 << 20
 
-// dexEndpoints are the endpoints of muster's Dex that the principals use.
-type dexEndpoints struct {
-	JWKSURI       string `json:"jwks_uri"`
-	TokenEndpoint string `json:"token_endpoint"`
-	Issuer        string `json:"issuer"`
-	fetched       time.Time
+func (r *Registry) endpoints(ctx context.Context) (*oidc.DiscoveryDocument, error) {
+	doc, err := r.discovery.Discover(ctx, r.discoveryIssuer)
+	if err != nil {
+		return nil, fmt.Errorf("discover muster's Dex: %w", dexRequestError(err))
+	}
+	return doc, nil
 }
 
-// endpoints returns Dex's discovery document, fetched at most once per
-// discoveryTTL. Its issuer must be muster's Dex issuer.
-func (r *Registry) endpoints(ctx context.Context) (*dexEndpoints, error) {
-	r.discoveredMu.Lock()
-	defer r.discoveredMu.Unlock()
-	if d := r.discovered; d != nil && r.now().Sub(d.fetched) < discoveryTTL {
-		return d, nil
+// dexRequestError classifies failures fetching provider data, before any
+// judgment about the token. Keep the original error for the audit log.
+func dexRequestError(err error) error {
+	kind := api.ErrOrganizationPrincipalConfiguration
+	if isTransientDexError(err) {
+		kind = api.ErrOrganizationPrincipalUnavailable
 	}
-	ctx, cancel := context.WithTimeout(ctx, dexRequestTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.issuer+"/.well-known/openid-configuration", nil)
-	if err != nil {
-		return nil, err
+	return fmt.Errorf("%w: %w", kind, err)
+}
+
+func isTransientDexError(err error) bool {
+	if errors.Is(err, oidc.ErrRestrictedAddress) {
+		return false
 	}
-	resp, err := r.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("discover muster's Dex: %w", err)
+	var discovery *oidc.DiscoveryStatusError
+	if errors.As(err, &discovery) {
+		return retryableDexStatus(discovery.StatusCode)
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("discover muster's Dex: %s", resp.Status)
+	var keys *oidc.JWKSStatusError
+	if errors.As(err, &keys) {
+		return retryableDexStatus(keys.StatusCode)
 	}
-	var d dexEndpoints
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxDexResponseBytes)).Decode(&d); err != nil {
-		return nil, fmt.Errorf("discover muster's Dex: %w", err)
+	var request *url.Error
+	if errors.As(err, &request) {
+		// url.Error implements net.Error even for a redirect or TLS refusal.
+		err = request.Err
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return true
+		}
 	}
-	if strings.TrimSuffix(d.Issuer, "/") != r.issuer {
-		return nil, fmt.Errorf("discover muster's Dex: its document names issuer %q, not %q", d.Issuer, r.issuer)
-	}
-	if d.JWKSURI == "" || d.TokenEndpoint == "" {
-		return nil, fmt.Errorf("discover muster's Dex: its document names no jwks_uri or token_endpoint")
-	}
-	d.fetched = r.now()
-	r.discovered = &d
-	return &d, nil
+	var network net.Error
+	return errors.As(err, &network) || errors.Is(err, context.Canceled)
+}
+
+func retryableDexStatus(status int) bool {
+	return status >= http.StatusInternalServerError && status < 600 || status == http.StatusTooManyRequests
 }

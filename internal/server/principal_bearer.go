@@ -44,13 +44,16 @@ func (s *OAuthHTTPServer) withOrganizationPrincipals(next http.Handler) http.Han
 			Subject: p.Subject(),
 			Target:  "muster",
 		}
-		// refuse audits the refusal and answers it; an empty challenge is
-		// the 503 a client retries with the same token.
+		// Keep Dex diagnostics in the audit log for server-side failures.
 		refuse := func(status int, challenge, reason string) {
 			audit.Outcome, audit.Error = "failure", reason
 			logging.Audit(audit)
-			if challenge == "" {
+			if status == http.StatusServiceUnavailable {
 				writeUnavailable(w)
+				return
+			}
+			if challenge == "" {
+				http.Error(w, http.StatusText(status), status)
 				return
 			}
 			w.Header().Set("WWW-Authenticate", challenge)
@@ -60,6 +63,9 @@ func (s *OAuthHTTPServer) withOrganizationPrincipals(next http.Handler) http.Han
 		switch {
 		case errors.Is(err, api.ErrOrganizationPrincipalUnavailable):
 			refuse(http.StatusServiceUnavailable, "", err.Error())
+			return
+		case errors.Is(err, api.ErrOrganizationPrincipalConfiguration):
+			refuse(http.StatusInternalServerError, "", err.Error())
 			return
 		case errors.As(err, &refusal):
 			audit.Subject = api.OrganizationPrincipalSubjectPrefix + refusal.ClientID

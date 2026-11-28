@@ -130,6 +130,7 @@ func TestWithOrganizationPrincipals_Answers(t *testing.T) {
 			challenge: `error="insufficient_scope"`,
 		},
 		"a token that does not verify is unauthorized": {err: errors.New("token expired"), status: http.StatusUnauthorized, challenge: `error="invalid_token"`},
+		"Dex address policy refuses the issuer":        {err: fmt.Errorf("%w: restricted address", api.ErrOrganizationPrincipalConfiguration), status: http.StatusInternalServerError},
 		"Dex not answering is unavailable":             {err: fmt.Errorf("%w: keys", api.ErrOrganizationPrincipalUnavailable), status: http.StatusServiceUnavailable},
 	}
 	for name, tt := range tests {
@@ -142,6 +143,16 @@ func TestWithOrganizationPrincipals_Answers(t *testing.T) {
 			require.Equal(t, tt.toNext, toNext)
 			if tt.challenge != "" {
 				require.Contains(t, rec.Header().Get("WWW-Authenticate"), tt.challenge)
+			}
+			if tt.status == http.StatusServiceUnavailable {
+				require.NotEmpty(t, rec.Header().Get("Retry-After"))
+			} else {
+				require.Empty(t, rec.Header().Get("Retry-After"))
+			}
+			if tt.status == http.StatusInternalServerError {
+				require.Contains(t, buf.String(), tt.err.Error())
+				require.NotContains(t, rec.Body.String(), tt.err.Error())
+				require.Empty(t, rec.Header().Get("WWW-Authenticate"))
 			}
 			if !tt.toNext {
 				require.Contains(t, buf.String(), "action=organization_principal_bearer outcome=failure subject=client:")

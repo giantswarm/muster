@@ -2,11 +2,16 @@ package principal
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/giantswarm/mcp-oauth/providers/oidc"
+	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/config"
@@ -41,6 +46,43 @@ func TestAuthenticateAcceptsThePrincipalsOwnToken(t *testing.T) {
 	}
 	if view := api.CallerVisibility(ctx); view.Sees("beekeeper") || !view.Sees("org-bumblebee/beekeeper") || view.Sees("org-other/beekeeper") {
 		t.Errorf("the principal sees outside its namespace or not its own")
+	}
+}
+
+func TestAuthenticatePrincipalLoopbackIssuer(t *testing.T) {
+	dex := newFakeDex(t)
+	p := bumblebee()
+	dex.setClient(p.ClientID, "test-secret")
+	useSecrets(t, &fakeSecrets{secrets: map[string]api.ClientCredentials{
+		"muster/" + p.ClientSecret.Name: {ClientID: p.ClientID, ClientSecret: "test-secret"},
+	}})
+	for _, tc := range []struct {
+		name               string
+		allowPrivateIPOIDC bool
+	}{
+		{name: "former setting permits loopback", allowPrivateIPOIDC: true},
+		{name: "default policy refuses loopback"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := dex.options(p)
+			opts.Dex = config.DexConfig{IssuerURL: dex.srv.URL, AllowPrivateIPOIDC: tc.allowPrivateIPOIDC} //nolint:staticcheck // SA1019: exercise the former setting on its own
+			r, err := New(opts)
+			require.NoError(t, err)
+			_, principal, bearerErr := r.Authenticate(t.Context(), dex.ownToken(p.ClientID))
+			ctx, grantErr := r.ActAs(t.Context(), p.Namespace)
+			if tc.allowPrivateIPOIDC {
+				require.NoError(t, bearerErr)
+				require.NoError(t, grantErr)
+				require.Equal(t, p.ClientID, principal.ClientID)
+				require.Equal(t, principal.Subject(), api.GetSubjectFromContext(ctx))
+				return
+			}
+			for _, err := range []error{bearerErr, grantErr} {
+				require.ErrorIs(t, err, oidc.ErrRestrictedAddress)
+				require.ErrorIs(t, err, api.ErrOrganizationPrincipalConfiguration)
+				require.NotErrorIs(t, err, api.ErrOrganizationPrincipalUnavailable)
+			}
+		})
 	}
 }
 
@@ -135,22 +177,49 @@ func TestAuthenticateRejectsTokensThatDoNotVerify(t *testing.T) {
 	}
 }
 
-func TestAuthenticateReportsDexUnavailable(t *testing.T) {
-	dex := newFakeDex(t)
-	r := dex.registry(t, bumblebee())
-	dex.mu.Lock()
-	dex.down = true
-	dex.mu.Unlock()
-	_, _, err := r.Authenticate(context.Background(), dex.ownToken("bumblebee-principal"))
-	if !errors.Is(err, api.ErrOrganizationPrincipalUnavailable) {
-		t.Fatalf("err = %v, want ErrOrganizationPrincipalUnavailable", err)
+func TestAuthenticatePrincipalDexFailures(t *testing.T) {
+	const discovery = "/.well-known/openid-configuration"
+	for _, tc := range []struct {
+		name   string
+		path   string
+		status int
+		want   error
+	}{
+		{"missing discovery", discovery, http.StatusNotFound, api.ErrOrganizationPrincipalConfiguration},
+		{"discovery outage", discovery, http.StatusServiceUnavailable, api.ErrOrganizationPrincipalUnavailable},
+		{"missing keys", "/keys", http.StatusNotFound, api.ErrOrganizationPrincipalConfiguration},
+		{"keys outage", "/keys", http.StatusBadGateway, api.ErrOrganizationPrincipalUnavailable},
+		{"keys rate limited", "/keys", http.StatusTooManyRequests, api.ErrOrganizationPrincipalUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dex := newFakeDexWithEndpointStatus(t, tc.path, tc.status)
+			r := dex.registry(t, bumblebee())
+			_, _, err := r.Authenticate(t.Context(), dex.ownToken(bumblebee().ClientID))
+			require.ErrorIs(t, err, tc.want)
+		})
 	}
+	t.Run("connection refused", func(t *testing.T) {
+		dex := newFakeDex(t)
+		r := dex.registry(t, bumblebee())
+		dex.srv.Close()
+		_, _, err := r.Authenticate(t.Context(), dex.ownToken(bumblebee().ClientID))
+		require.ErrorIs(t, err, api.ErrOrganizationPrincipalUnavailable)
+	})
+	t.Run("untrusted certificate", func(t *testing.T) {
+		dex := newFakeDex(t)
+		opts := dex.options(bumblebee())
+		opts.RootCAs = x509.NewCertPool()
+		r, err := New(opts)
+		require.NoError(t, err)
+		_, _, err = r.Authenticate(t.Context(), dex.ownToken(bumblebee().ClientID))
+		require.ErrorIs(t, err, api.ErrOrganizationPrincipalConfiguration)
+	})
 }
 
 func TestNewRefusesAToolsetThatDoesNotParse(t *testing.T) {
 	p := bumblebee()
 	p.Toolset = []string{"everything"}
-	if _, err := New(Options{Principals: []config.OrganizationPrincipalConfig{p}, Issuer: "https://dex.example.com"}); err == nil || !strings.Contains(err.Error(), "malformed") {
+	if _, err := New(Options{Principals: []config.OrganizationPrincipalConfig{p}, Dex: config.DexConfig{IssuerURL: "https://dex.example.com"}}); err == nil || !strings.Contains(err.Error(), "malformed") {
 		t.Fatalf("err = %v, want the selector refused", err)
 	}
 	if _, err := New(Options{}); err == nil {
@@ -159,7 +228,7 @@ func TestNewRefusesAToolsetThatDoesNotParse(t *testing.T) {
 }
 
 func TestPrincipalOf(t *testing.T) {
-	r, err := New(Options{Principals: []config.OrganizationPrincipalConfig{bumblebee()}, Issuer: "https://dex.example.com/"})
+	r, err := New(Options{Principals: []config.OrganizationPrincipalConfig{bumblebee()}, Dex: config.DexConfig{IssuerURL: "https://dex.example.com/"}})
 	if err != nil {
 		t.Fatal(err)
 	}

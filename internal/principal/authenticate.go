@@ -92,11 +92,11 @@ func clientOf(claims map[string]any) string {
 func (r *Registry) verify(ctx context.Context, token, clientID string) (*oidc.IDTokenClaims, error) {
 	endpoints, err := r.endpoints(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", api.ErrOrganizationPrincipalUnavailable, err)
+		return nil, err
 	}
-	claims, err := oidc.ValidateIDToken(ctx, token, r.jwks, endpoints.JWKSURI, r.issuer, []string{clientID})
+	claims, err := oidc.ValidateIDToken(ctx, token, r.jwks, endpoints.JWKSUri, r.issuer, []string{clientID})
 	if errors.Is(err, oidc.ErrJWKSFetchFailed) {
-		return nil, fmt.Errorf("%w: %w", api.ErrOrganizationPrincipalUnavailable, err)
+		return nil, dexRequestError(err)
 	}
 	return claims, err
 }

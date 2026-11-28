@@ -36,7 +36,7 @@ func registerOrganizationPrincipals(serverCfg config.OAuthServerConfig, musterNa
 	}
 	registry, err := principal.New(principal.Options{
 		Principals:      serverCfg.OrganizationPrincipals,
-		Issuer:          serverCfg.Dex.IssuerURL,
+		Dex:             serverCfg.Dex,
 		MusterNamespace: musterNamespace,
 		RootCAs:         roots,
 	})

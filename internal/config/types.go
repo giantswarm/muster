@@ -931,6 +931,12 @@ type DexConfig struct {
 	AllowPrivateIPOIDC bool `yaml:"allowPrivateIPOIDC,omitempty"`
 }
 
+// AllowsPrivateIPJWKS reports the effective private-address setting for
+// verification with Dex's signing keys, including the former setting name.
+func (d DexConfig) AllowsPrivateIPJWKS() bool {
+	return d.AllowPrivateIPJWKS || d.AllowPrivateIPOIDC //nolint:staticcheck // SA1019: honor both names until the settings are removed
+}
+
 // GoogleConfig holds configuration for the Google OAuth provider.
 type GoogleConfig struct {
 	// ClientID is the Google OAuth client ID.

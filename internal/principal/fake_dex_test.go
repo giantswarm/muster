@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -32,7 +33,6 @@ type fakeDex struct {
 	mu       sync.Mutex
 	clients  map[string]string // client ID -> secret
 	lifetime time.Duration
-	down     bool
 
 	tokenRequests atomic.Int32
 }
@@ -40,6 +40,11 @@ type fakeDex struct {
 const fakeKeyID = "test-key"
 
 func newFakeDex(t *testing.T) *fakeDex {
+	t.Helper()
+	return newFakeDexWithEndpointStatus(t, "", 0)
+}
+
+func newFakeDexWithEndpointStatus(t *testing.T, path string, status int) *fakeDex {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -57,29 +62,26 @@ func newFakeDex(t *testing.T) *fakeDex {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
-		if d.isDown() {
-			http.Error(w, "down", http.StatusServiceUnavailable)
-			return
-		}
 		_ = json.NewEncoder(w).Encode(map[string]string{
-			"issuer":         d.srv.URL,
-			"jwks_uri":       d.srv.URL + "/keys",
-			"token_endpoint": d.srv.URL + "/token",
+			"authorization_endpoint": d.srv.URL + "/auth",
+			"issuer":                 d.srv.URL,
+			"jwks_uri":               d.srv.URL + "/keys",
+			"token_endpoint":         d.srv.URL + "/token",
 		})
 	})
 	mux.HandleFunc("/keys", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(d.keys)
 	})
 	mux.HandleFunc("/token", d.token)
-	d.srv = httptest.NewTLSServer(mux)
+	d.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == path {
+			http.Error(w, http.StatusText(status), status)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(d.srv.Close)
 	return d
-}
-
-func (d *fakeDex) isDown() bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.down
 }
 
 func (d *fakeDex) setClient(id, secret string) {
@@ -162,15 +164,23 @@ func (d *fakeDex) ownToken(clientID string) string {
 	return d.mintFor(clientID, 30*time.Minute)
 }
 
+// options trusts the test issuer's certificate and permits its loopback keys
+// through Dex configuration. All requests use the production transports.
+func (d *fakeDex) options(principals ...config.OrganizationPrincipalConfig) Options {
+	roots := x509.NewCertPool()
+	roots.AddCert(d.srv.Certificate())
+	return Options{
+		Principals:      principals,
+		Dex:             config.DexConfig{IssuerURL: d.srv.URL, AllowPrivateIPJWKS: true}, //nolint:staticcheck // SA1019: the test issuer runs on loopback
+		MusterNamespace: "muster",
+		RootCAs:         roots,
+	}
+}
+
 // registry returns the principals' registry against this Dex.
 func (d *fakeDex) registry(t *testing.T, principals ...config.OrganizationPrincipalConfig) *Registry {
 	t.Helper()
-	r, err := New(Options{
-		Principals:      principals,
-		Issuer:          d.srv.URL,
-		MusterNamespace: "muster",
-		HTTPClient:      d.srv.Client(),
-	})
+	r, err := New(d.options(principals...))
 	if err != nil {
 		t.Fatal(err)
 	}

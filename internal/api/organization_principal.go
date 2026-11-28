@@ -89,10 +89,13 @@ func OrganizationPrincipalFromContext(ctx context.Context) (OrganizationPrincipa
 // to the authentication of people.
 var ErrNotOrganizationPrincipal = errors.New("not an organization principal's token")
 
-// ErrOrganizationPrincipalUnavailable wraps Authenticate's answer when muster's
-// Dex did not answer (discovery or its keys): the token was neither accepted
-// nor refused, and the client should retry with it.
+// ErrOrganizationPrincipalUnavailable marks a transient failure reaching Dex
+// for discovery, signing keys or a token. The caller can retry.
 var ErrOrganizationPrincipalUnavailable = errors.New("muster's Dex did not answer")
+
+// ErrOrganizationPrincipalConfiguration marks a Dex endpoint or address policy
+// that prevents muster from verifying a principal until configuration changes.
+var ErrOrganizationPrincipalConfiguration = errors.New("organization principal Dex configuration")
 
 // OrganizationPrincipalRefusal is Authenticate's answer to a client's own token
 // that muster does not accept: one of a client no organization names, or a

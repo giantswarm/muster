@@ -1,7 +1,6 @@
 package principal
 
 import (
-	"crypto/tls"
 	"crypto/x509"
 	"fmt"
 	"net/http"
@@ -22,18 +21,12 @@ type Options struct {
 	// Principals are the configured organization principals, validated
 	// (config.ValidateOrganizationPrincipals).
 	Principals []config.OrganizationPrincipalConfig
-	// Issuer is muster's Dex issuer, whose keys sign the principals' tokens
-	// and whose token endpoint issues them.
-	Issuer string
+	// Dex provides the issuer and address policy used for forwarded ID tokens.
+	Dex config.DexConfig
 	// MusterNamespace is muster's own namespace.
 	MusterNamespace string
 	// RootCAs verifies Dex's TLS certificate; nil uses the system roots.
 	RootCAs *x509.CertPool
-	// HTTPClient reaches Dex: its discovery, keys and token endpoints, with
-	// no guard against private addresses. Nil builds one with RootCAs for
-	// discovery and token, and fetches the keys under mcp-oauth's guard, which
-	// lets only Dex's own host resolve to a private address.
-	HTTPClient *http.Client
 	// Now is the clock tokens are renewed by; nil uses time.Now.
 	Now func() time.Time
 }
@@ -50,9 +43,9 @@ type Registry struct {
 	jwks       *oidc.JWKSClient
 	now        func() time.Time
 
-	// discovered caches Dex's discovery document.
-	discoveredMu sync.Mutex
-	discovered   *dexEndpoints
+	// Discovery uses the configured issuer identifier verbatim, as Dex does.
+	discoveryIssuer string
+	discovery       *oidc.DiscoveryClient
 
 	// tokens holds, per client, the token muster acts as the principal with.
 	tokensMu sync.Mutex
@@ -62,40 +55,34 @@ type Registry struct {
 // New returns the registry of the configured principals. It fails on a
 // toolset that does not parse, so a broken binding stops muster at start.
 func New(opts Options) (*Registry, error) {
-	issuer := strings.TrimSuffix(opts.Issuer, "/")
+	issuer := strings.TrimSuffix(opts.Dex.IssuerURL, "/")
 	if issuer == "" {
 		return nil, fmt.Errorf("organization principals: muster's Dex issuer is not set")
 	}
 	u, err := url.Parse(issuer)
 	if err != nil || u.Host == "" {
-		return nil, fmt.Errorf("organization principals: issuer %q is not a URL", opts.Issuer)
+		return nil, fmt.Errorf("organization principals: issuer %q is not a URL", opts.Dex.IssuerURL)
 	}
-	jwksOptions := oidc.JWKSClientOptions{
-		RootCAs:             opts.RootCAs,
-		AllowPrivateIPHosts: []string{u.Hostname()},
-		HTTPClient:          opts.HTTPClient,
-	}
-	httpClient := opts.HTTPClient
-	if httpClient == nil {
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		if opts.RootCAs != nil {
-			transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: opts.RootCAs}
-		}
-		httpClient = &http.Client{Transport: transport, Timeout: dexRequestTimeout}
-	}
+	// Use the Dex provider's client for the configured issuer's discovery and
+	// token endpoints. Forwarded ID tokens use the JWKS client's dial guard.
+	httpClient := oidc.NewDefaultDialHTTPClient(dexRequestTimeout, opts.RootCAs)
 	now := opts.Now
 	if now == nil {
 		now = time.Now
 	}
 	r := &Registry{
-		issuer:      issuer,
-		byClient:    make(map[string]api.OrganizationPrincipal, len(opts.Principals)),
-		byNamespace: make(map[string]api.OrganizationPrincipal, len(opts.Principals)),
-		secrets:     make(map[string]config.OrganizationPrincipalSecretRef),
-		httpClient:  httpClient,
-		// muster's Dex usually resolves to an in-cluster address: its host,
-		// and only its host, may be private (as for forwarded ID tokens).
-		jwks:   oidc.NewJWKSClientWithOptions(jwksOptions),
+		issuer:          issuer,
+		byClient:        make(map[string]api.OrganizationPrincipal, len(opts.Principals)),
+		byNamespace:     make(map[string]api.OrganizationPrincipal, len(opts.Principals)),
+		secrets:         make(map[string]config.OrganizationPrincipalSecretRef),
+		httpClient:      httpClient,
+		discoveryIssuer: opts.Dex.IssuerURL,
+		discovery:       oidc.NewDiscoveryClient(httpClient, 0, nil),
+		jwks: oidc.NewJWKSClientWithOptions(oidc.JWKSClientOptions{
+			RootCAs:             opts.RootCAs,
+			AllowPrivateIP:      opts.Dex.AllowsPrivateIPJWKS(),
+			AllowPrivateIPHosts: []string{u.Hostname()},
+		}),
 		now:    now,
 		tokens: make(map[string]*heldToken),
 	}
