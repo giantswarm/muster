@@ -17,9 +17,9 @@
 //
 // For muster's own work in an organization (a trigger's poll, a run's step),
 // ActAs gives the context to dispatch in as the principal. It obtains the
-// principal's token at Dex with the client Secret, read in the
-// organization's namespace, and renews it before it expires; no person's
-// token is stored for that work.
+// principal's token at Dex with the client Secret, read in muster's own
+// namespace, and renews it before it expires; no person's token is stored for
+// that work.
 //
 // The Registry implements api.OrganizationPrincipalHandler and is registered
 // with api.RegisterOrganizationPrincipals; other packages reach it only

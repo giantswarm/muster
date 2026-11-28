@@ -48,7 +48,7 @@ func TestActAsObtainsTheTokenAtDexAndKeepsIt(t *testing.T) {
 	dex := newFakeDex(t)
 	dex.setClient("bumblebee-principal", "s3cret")
 	secrets := &fakeSecrets{secrets: map[string]api.ClientCredentials{
-		"org-bumblebee/bumblebee-principal": {ClientID: "bumblebee-principal", ClientSecret: "s3cret"},
+		"muster/bumblebee-principal": {ClientID: "bumblebee-principal", ClientSecret: "s3cret"},
 	}}
 	useSecrets(t, secrets)
 	c := &clock{now: time.Now()}
@@ -88,7 +88,7 @@ func TestActAsRenewsAShortTokenAtHalfItsLifetime(t *testing.T) {
 	dex.setClient("bumblebee-principal", "s3cret")
 	dex.lifetime = 4 * time.Minute
 	useSecrets(t, &fakeSecrets{secrets: map[string]api.ClientCredentials{
-		"org-bumblebee/bumblebee-principal": {ClientID: "bumblebee-principal", ClientSecret: "s3cret"},
+		"muster/bumblebee-principal": {ClientID: "bumblebee-principal", ClientSecret: "s3cret"},
 	}})
 	c := &clock{now: time.Now()}
 	r := actingRegistry(t, dex, c, bumblebee())
@@ -116,12 +116,15 @@ func TestActAsFails(t *testing.T) {
 		"an organization without a principal": {principal: bumblebee(), namespace: "org-other", want: "no organization principal is configured for namespace org-other"},
 		"no clientSecret":                     {principal: withoutSecret, namespace: "org-bumblebee", want: "names no clientSecret"},
 		"no Secret reader":                    {principal: bumblebee(), namespace: "org-bumblebee", noReader: true, want: "reads no Secrets"},
-		"a Secret muster may not read":        {principal: bumblebee(), namespace: "org-bumblebee", secrets: map[string]api.ClientCredentials{}, want: "through a Role in org-bumblebee"},
+		"a Secret muster may not read":        {principal: bumblebee(), namespace: "org-bumblebee", secrets: map[string]api.ClientCredentials{}, want: "read the client Secret muster/bumblebee-principal in muster's namespace"},
+		"a Secret in the organization's namespace": {principal: bumblebee(), namespace: "org-bumblebee", secrets: map[string]api.ClientCredentials{
+			"org-bumblebee/bumblebee-principal": {ClientID: "bumblebee-principal", ClientSecret: "s3cret"},
+		}, want: "read the client Secret muster/bumblebee-principal in muster's namespace"},
 		"a Secret of another client": {principal: bumblebee(), namespace: "org-bumblebee", secrets: map[string]api.ClientCredentials{
-			"org-bumblebee/bumblebee-principal": {ClientID: "ci-bot", ClientSecret: "s3cret"},
+			"muster/bumblebee-principal": {ClientID: "ci-bot", ClientSecret: "s3cret"},
 		}, want: `holds client "ci-bot"`},
 		"a secret Dex refuses": {principal: bumblebee(), namespace: "org-bumblebee", secrets: map[string]api.ClientCredentials{
-			"org-bumblebee/bumblebee-principal": {ClientID: "bumblebee-principal", ClientSecret: "wrong"},
+			"muster/bumblebee-principal": {ClientID: "bumblebee-principal", ClientSecret: "wrong"},
 		}, want: "invalid_client"},
 	}
 	for name, tt := range tests {

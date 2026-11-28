@@ -93,7 +93,7 @@ type tokenResponse struct {
 
 // clientCredentials obtains the principal's own ID token at Dex with the
 // client_credentials grant, authenticating with the client Secret read in
-// the principal's namespace. It returns the token and how long it lives.
+// muster's own namespace. It returns the token and how long it lives.
 func (r *Registry) clientCredentials(ctx context.Context, p api.OrganizationPrincipal) (string, time.Duration, error) {
 	ref, ok := r.secrets[p.Namespace]
 	if !ok {
@@ -105,15 +105,15 @@ func (r *Registry) clientCredentials(ctx context.Context, p api.OrganizationPrin
 	}
 	creds, err := secrets.LoadClientCredentialsForConfig(ctx, &api.ClientCredentialsSecretRef{
 		Name:            ref.Name,
-		Namespace:       p.Namespace,
+		Namespace:       p.MusterNamespace,
 		ClientIDKey:     ref.ClientIDKey,
 		ClientSecretKey: ref.ClientSecretKey,
-	}, p.Namespace)
+	}, p.MusterNamespace)
 	if err != nil {
-		return "", 0, fmt.Errorf("read the client Secret %s/%s (muster needs get on it, through a Role in %s): %w", p.Namespace, ref.Name, p.Namespace, err)
+		return "", 0, fmt.Errorf("read the client Secret %s/%s in muster's namespace: %w", p.MusterNamespace, ref.Name, err)
 	}
 	if creds.ClientID != p.ClientID {
-		return "", 0, fmt.Errorf("the client Secret %s/%s holds client %q, not %q", p.Namespace, ref.Name, creds.ClientID, p.ClientID)
+		return "", 0, fmt.Errorf("the client Secret %s/%s holds client %q, not %q", p.MusterNamespace, ref.Name, creds.ClientID, p.ClientID)
 	}
 
 	endpoints, err := r.endpoints(ctx)

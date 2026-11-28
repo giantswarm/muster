@@ -82,7 +82,7 @@ secretBinding:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `protectedSecrets` | `[]string` | `[]` | Secrets of `namespace` no MCPServer may read. The chart lists every Secret it mounts and the ingress TLS Secrets. muster also refuses Secrets of the Helm release, TLS, ServiceAccount token, bootstrap token and image pull types. Secrets named here in `aggregator.providerApps` or `tokenExchangeBroker` are not protected: an MCPServer may share one. Helm: `muster.secretBinding.protectedSecrets` (added to the chart's list). |
+| `protectedSecrets` | `[]string` | `[]` | Secrets of `namespace` no MCPServer may read. The chart lists every Secret it mounts, the ingress TLS Secrets and the organization principals' client Secrets, which muster protects whether listed or not ([Organization principals](#organization-principals-organizationprincipals)). muster also refuses Secrets of the Helm release, TLS, ServiceAccount token, bootstrap token and image pull types. Secrets named here in `aggregator.providerApps` or `tokenExchangeBroker` are not protected: an MCPServer may share one. Helm: `muster.secretBinding.protectedSecrets` (added to the chart's list). |
 | `admissionPolicyBinding` | `string` | `""` | The ValidatingAdmissionPolicyBinding of the policy on MCPServer Secret references. In Kubernetes mode muster reads no Secret for an MCPServer unless this binding denies for every MCPServer and its policy exists and fails closed; empty, it reads none. The chart sets it while `mcpServerSecretReferences.enabled`. |
 
 A change takes effect when muster restarts: credentials already pinned stay for the process's lifetime.
@@ -535,7 +535,7 @@ aggregator:
 | `namespace` | `string` | The organization's namespace. The principal sees the MCP servers of this namespace and of no other. Required, unique. |
 | `clientId` | `string` | The Dex client. Required, unique, and not muster's own `dex.clientId`. |
 | `toolset` | `[]string` | Inline selectors (`preset:`, `server:`, `workflow:`, `tool:`) bound to every request of the principal and to every call made as it. Required; `["preset:none"]` gives a principal no tools. |
-| `clientSecret.name` | `string` | Optional. A Secret in `namespace` with the client's ID and secret, which muster reads to act as the principal itself. Without it, muster accepts the principal's tokens but cannot act as it. |
+| `clientSecret.name` | `string` | Optional. A Secret in muster's own namespace with the client's ID and secret, which muster reads to act as the principal itself. Without it, muster accepts the principal's tokens but cannot act as it. |
 | `clientSecret.clientIdKey`, `clientSecret.clientSecretKey` | `string` | The Secret's keys. Default: `client-id` and `client-secret`. |
 
 Organization principals need the `dex` provider and `dex.issuerUrl`. muster refuses to start with an entry that does not validate. The Helm chart exposes the list as `muster.oauth.server.organizationPrincipals`.
@@ -580,34 +580,7 @@ A client's own token never passes as a person. That holds on the MCP endpoints, 
 - It holds the same rules to that token as to one it receives.
 - It obtains a new token 5 minutes before the held one expires, or at half the lifetime of a shorter token. No person's token is involved.
 
-muster reads the Secret with one `get` by name, in the principal's namespace. Give muster's ServiceAccount `get` on that Secret alone:
-
-```yaml
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: muster-read-bumblebee-principal
-  namespace: org-bumblebee
-rules:
-  - apiGroups: [""]
-    resources: [secrets]
-    verbs: [get]
-    resourceNames: [bumblebee-principal]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: muster-read-bumblebee-principal
-  namespace: org-bumblebee
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: muster-read-bumblebee-principal
-subjects:
-  - kind: ServiceAccount
-    name: muster            # muster's ServiceAccount
-    namespace: muster       # muster's namespace
-```
+muster reads the Secret with one `get` by name, in its own namespace, as it reads its other Secrets: no Role in the organization's namespace is needed. Every `clientSecret.name` is one of muster's protected Secrets, which muster reads for no MCPServer ([Protected Secrets](#protected-secrets)); the Helm chart lists them there too.
 
 **On Dex.**
 

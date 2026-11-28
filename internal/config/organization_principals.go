@@ -27,17 +27,18 @@ type OrganizationPrincipalConfig struct {
 	// steps included. Required: muster's core tools are bounded by it too.
 	Toolset []string `yaml:"toolset"`
 
-	// ClientSecret names the Secret, in Namespace, that holds the client's
-	// ID and secret. muster reads it to obtain the principal's tokens at Dex
-	// when it acts as the principal itself (a trigger or a run): through a
-	// Role in Namespace that gives muster's ServiceAccount get on that Secret
-	// alone. Optional: without it, muster accepts the principal's own tokens
-	// but cannot act as it.
+	// ClientSecret names the Secret, in muster's own namespace, that holds
+	// the client's ID and secret. muster reads it to obtain the principal's
+	// tokens at Dex when it acts as the principal itself (a trigger or a
+	// run), with the ServiceAccount's read of its own namespace's Secrets; no
+	// MCPServer may reference it (the chart protects it). Optional: without
+	// it, muster accepts the principal's own tokens but cannot act as it.
 	ClientSecret *OrganizationPrincipalSecretRef `yaml:"clientSecret,omitempty"`
 }
 
 // OrganizationPrincipalSecretRef names the Secret of an organization
-// principal's client. It is always read in the principal's namespace.
+// principal's client. It is always read in muster's own namespace, never in
+// the organization's.
 type OrganizationPrincipalSecretRef struct {
 	// Name is the Secret's name. Required.
 	Name string `yaml:"name"`

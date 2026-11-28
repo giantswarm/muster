@@ -994,10 +994,10 @@ muster:
       # person (a sign-in, a server reached with the caller's identity, a
       # change to muster's configuration). A Dex client's own token that no
       # entry names is refused. clientSecret (optional) names a Secret in
-      # `namespace` with the client's ID and secret (keys client-id and
-      # client-secret unless clientIdKey and clientSecretKey say otherwise):
-      # muster reads it to act as the principal itself, through a Role in
-      # `namespace` that gives muster's ServiceAccount get on that Secret alone.
+      # muster's own namespace with the client's ID and secret (keys client-id
+      # and client-secret unless clientIdKey and clientSecretKey say
+      # otherwise): muster reads it to act as the principal itself. The chart
+      # adds it to the protected Secrets, so no MCPServer can reference it.
       # Example:
       #   - organization: bumblebee
       #     namespace: org-bumblebee

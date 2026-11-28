@@ -41,9 +41,10 @@ type MusterConfig struct {
 // at muster's restart.
 type SecretBindingConfig struct {
 	// ProtectedSecrets are Secrets of muster's namespace no MCPServer may
-	// read: muster's own (the chart lists those it mounts). Secrets muster's
-	// configuration names (provider Apps, broker targets and clients) are not
-	// protected: an MCPServer may share one.
+	// read: muster's own (the chart lists those it mounts). The organization
+	// principals' client Secrets are protected too, listed here or not. Other
+	// Secrets muster's configuration names (provider Apps, broker targets and
+	// clients) are not protected: an MCPServer may share one.
 	ProtectedSecrets []string `yaml:"protectedSecrets,omitempty"`
 	// AdmissionPolicyBinding names the ValidatingAdmissionPolicyBinding of
 	// the chart's policy on Secret references. In Kubernetes mode muster
