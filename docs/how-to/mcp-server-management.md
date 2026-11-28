@@ -675,6 +675,10 @@ backend that relays any token it is handed lets its users decide for others.
 
 #### Deciding inline from a trusted client
 
+This is a first-party extension between muster and the clients it trusts, not
+MCP URL elicitation support: the link stays opaque to every other client, which
+keeps the external-consent flow on muster's approval page.
+
 ```
 GET /approvals/<id>
 Authorization: Bearer <the person's token>
