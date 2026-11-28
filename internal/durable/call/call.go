@@ -17,7 +17,7 @@ import (
 )
 
 // MetaKey is the _meta entry a keyed call carries its key in.
-const MetaKey = "giantswarm.io/idempotency-key"
+const MetaKey = api.IdempotencyKeyRequestMetaKey
 
 // Key returns the default idempotency key of a call step: the run, the
 // state, the attempt of that state and the step.
