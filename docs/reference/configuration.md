@@ -590,15 +590,52 @@ muster reads the Secret with one `get` by name, in its own namespace, as it read
 - The token goes in `Authorization: Bearer` on every request of the principal's own connection to the server, the handshake and `tools/list` included. muster connects to the server for no one else and sends it nothing before.
 - Its claims: `iss` is muster's Dex; `aud` is `[<principalAudience>, <clientId>]`; `azp` is `clientId`; `sub` is Dex's encoding of the client (base64url of the protobuf `{user_id: <clientId>}`, no connector); `exp` and `iat`. No `email`, no `act` and no organization claim: the server maps `azp` to the organization in its own configuration, and checks that `sub` is the encoding of `azp`.
 - The server's Dex client must list `clientId` in its `trustedPeers`. Otherwise Dex refuses the scope with `invalid_scope`, and the principal's calls to that server fail with it.
+- muster sends the token only to a URL the platform lists for the audience in `principalAudiences` (below). It refuses any other server before it asks Dex.
 
-Go callers reach the same token with `api.GetOrganizationPrincipals().TokenFor(ctx, namespace, audience)`.
+Go callers reach the same token with `api.GetOrganizationPrincipals().TokenFor(ctx, namespace, audience, serverURL)`. It refuses a pair that `principalAudiences` does not list.
+
+**Where the token may go (`principalAudiences`).** Whoever may write MCPServers in an organization's namespace chooses both `spec.auth.principalAudience` and `spec.url`. Dex issues the principal's token for any audience whose client lists the principal in `trustedPeers`. Without a bound of muster's own, such a writer could do this:
+
+1. Point an MCPServer at a host they control and name `principalAudience: forge-pro`.
+2. muster obtains the principal's token for `forge-pro` and sends it to that host.
+3. The writer calls the real forge server with it, as the organization.
+
+`principalAudiences` is that bound. It lives in muster's own configuration, which no namespace writer can change, and lists for each audience the MCP server URLs its token may be sent to:
+
+```yaml
+aggregator:
+  oauth:
+    server:
+      principalAudiences:
+        - audience: forge-pro
+          urls: ["https://forge.example.com/mcp"]
+        - audience: forge-devctl
+          urls: ["https://forge.example.com/devctl/mcp"]
+        - audience: beekeeper
+          urls: ["https://beekeeper.example.com/mcp", "https://beekeeper-eu.example.com/mcp"]
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `audience` | `string` | A tool server's client ID at muster's Dex, as MCPServers name it in `spec.auth.principalAudience`. Required, unique. It may not be muster's own `dex.clientId` or a principal's `clientId`. |
+| `urls` | `[]string` | The MCP server URLs (`spec.url`) the principal's token for `audience` may be sent to. Required. Each is an absolute `https` URL, or `http` for `localhost`, `127.0.0.1` or `::1`, with no user info, query or fragment, and listed once. |
+
+A server's URL matches a listed one when the two are equal after normalising both. The scheme and host are lower-cased, the default port (`443` for `https`, `80` for `http`) is dropped, and a trailing slash is trimmed from the path. Nothing else is rewritten: another path, port, scheme or host is another URL. A server URL with a query or a fragment matches nothing.
+
+An MCPServer with a `principalAudience` the list does not name, or a URL the list does not name for its audience, gets no token:
+
+- muster asks Dex for nothing and connects to it for no one.
+- The server is `Failed`, and not retried. The `Ready` condition's reason is `PrincipalAudienceNotAllowed`. Its message reads, for example: `principalAudience "forge-pro" may not be sent to https://attacker.example.com/mcp: not in aggregator.oauth.server.principalAudiences`.
+- The principal's calls to the server's tools fail with the same message.
+
+The list needs `organizationPrincipals`, and muster refuses to start with an entry that does not validate. Without the list, no principal's token goes to any tool server. The Helm chart exposes it as `muster.oauth.server.principalAudiences`.
 
 **On Dex.**
 
 - The client is a confidential static client with no redirect URIs.
 - `client_credentials` must be in Dex's `oauth2.grantTypes`.
 - The client requests a token for itself. A cross-client audience is accepted too, as long as `aud` also names the client.
-- Each tool server that serves principals (`principalAudience`) lists their clients in its own client's `trustedPeers`.
+- Each tool server that serves principals (`principalAudience`) lists their clients in its own client's `trustedPeers`. `trustedPeers` decide which audiences Dex issues the principal's token for; `principalAudiences` decides where muster sends each.
 
 #### Brokered Token Exchange (`tokenExchangeBroker`)
 

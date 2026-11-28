@@ -210,6 +210,7 @@ func TestStartPrincipalOnlyServerSendsNothing(t *testing.T) {
 		URL:  ts.URL + "/mcp",
 		Auth: &api.MCPServerAuth{PrincipalAudience: "beekeeper"},
 	}
+	listPrincipalAudience(t, "beekeeper", def.URL)
 	svc, err := NewService(def, WithAuthRequiredHook(func(*api.MCPServer, *mcpserver.AuthRequiredError) { hookRan.Store(true) }))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = svc.Stop(context.Background()) })

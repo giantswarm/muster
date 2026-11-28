@@ -26,11 +26,32 @@ import (
 const beekeeperTool = "x_org-bumblebee_beekeeper_offer_task"
 
 // tokenPrincipals is an organization principal handler whose TokenFor
-// answers "token-<namespace>-<audience>", or err.
+// answers "token-<namespace>-<audience>", or err, for the pairs audiences
+// lists (as the registry's AudienceRefusal does), and records each request.
 type tokenPrincipals struct {
-	mu    sync.Mutex
-	asked []string
-	err   error
+	mu        sync.Mutex
+	asked     []string
+	err       error
+	audiences []config.PrincipalAudienceConfig
+}
+
+// listing lists url for audience beekeeper alone.
+func listing(url string) []config.PrincipalAudienceConfig {
+	return []config.PrincipalAudienceConfig{{Audience: "beekeeper", URLs: []string{url}}}
+}
+
+func (p *tokenPrincipals) AudienceRefusal(audience, serverURL string) error {
+	if config.PrincipalAudienceListed(p.audiences, audience, serverURL) {
+		return nil
+	}
+	return api.PrincipalAudienceNotAllowed(audience, serverURL)
+}
+
+// requests returns the token requests so far.
+func (p *tokenPrincipals) requests() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.asked...)
 }
 
 func (*tokenPrincipals) Authenticate(ctx context.Context, _ string) (context.Context, api.OrganizationPrincipal, error) {
@@ -45,7 +66,10 @@ func (*tokenPrincipals) ActAs(ctx context.Context, _ string) (context.Context, e
 	return ctx, errors.New("not in this test")
 }
 
-func (p *tokenPrincipals) TokenFor(_ context.Context, namespace, audience string) (string, error) {
+func (p *tokenPrincipals) TokenFor(_ context.Context, namespace, audience, serverURL string) (string, error) {
+	if err := p.AudienceRefusal(audience, serverURL); err != nil {
+		return "", err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.asked = append(p.asked, namespace+"/"+audience)
@@ -157,6 +181,13 @@ func requireOnlyThePrincipalsToken(t *testing.T, b *beekeeperBackend, methods ..
 // that serves the organization principal only, at url.
 func newPrincipalAudienceAggregator(t *testing.T, url string) *AggregatorServer {
 	t.Helper()
+	return newPrincipalAudienceAggregatorFor(t, url, "beekeeper")
+}
+
+// newPrincipalAudienceAggregatorFor registers org-bumblebee/beekeeper at url
+// with the given principalAudience.
+func newPrincipalAudienceAggregatorFor(t *testing.T, url, audience string) *AggregatorServer {
+	t.Helper()
 	a := newTestAggregatorWithPool(t)
 	a.ssoTracker = newSSOTracker()
 	a.config.OAuthServer = OAuthServerConfig{
@@ -166,21 +197,31 @@ func newPrincipalAudienceAggregator(t *testing.T, url string) *AggregatorServer 
 	require.NoError(t, a.registry.RegisterPendingAuth(PendingAuthRegistration{
 		ServerRegistration: ServerRegistration{Name: "org-bumblebee/beekeeper", Namespace: "org-bumblebee"},
 		URL:                url,
-		AuthConfig:         &api.MCPServerAuth{PrincipalAudience: "beekeeper"},
+		AuthConfig:         &api.MCPServerAuth{PrincipalAudience: audience},
 	}))
 	// The pooled clients hold the backend's listen stream open.
 	t.Cleanup(a.connPool.DrainAll)
 	return a
 }
 
+const beekeeperURL = "https://beekeeper.example.com/mcp"
+
 func principalOnlyServer() *ServerInfo {
-	return &ServerInfo{Name: "org-bumblebee/beekeeper", AuthConfig: &api.MCPServerAuth{PrincipalAudience: "beekeeper"}}
+	return &ServerInfo{Name: "org-bumblebee/beekeeper", URL: beekeeperURL, AuthConfig: &api.MCPServerAuth{PrincipalAudience: "beekeeper"}}
 }
 
 func TestPrincipalOnlyRefusal(t *testing.T) {
+	usePrincipals(t, &tokenPrincipals{audiences: listing(beekeeperURL)})
 	person := sessionContext("person-session", "alice")
 	require.EqualError(t, principalOnlyRefusal(person, principalOnlyServer()), "server org-bumblebee/beekeeper serves the organization principal only")
 	require.NoError(t, principalOnlyRefusal(principalContext(), principalOnlyServer()))
+
+	// Off the platform's list, the principal is refused too, with the reason.
+	elsewhere := principalOnlyServer()
+	elsewhere.URL = "https://attacker.example.com/mcp"
+	require.EqualError(t, principalOnlyRefusal(principalContext(), elsewhere),
+		`principalAudience "beekeeper" may not be sent to https://attacker.example.com/mcp: not in aggregator.oauth.server.principalAudiences`)
+	require.EqualError(t, principalOnlyRefusal(person, elsewhere), "server org-bumblebee/beekeeper serves the organization principal only")
 	require.NoError(t, principalOnlyRefusal(person, &ServerInfo{Name: "beekeeper", AuthConfig: &api.MCPServerAuth{ForwardToken: true}}))
 	require.NoError(t, principalOnlyRefusal(person, &ServerInfo{Name: "plain"}))
 	require.NoError(t, principalOnlyRefusal(person, nil))
@@ -194,7 +235,7 @@ func TestPrincipalOnlyRefusal(t *testing.T) {
 }
 
 func TestPrincipalTokenHeaderFunc(t *testing.T) {
-	principals := &tokenPrincipals{}
+	principals := &tokenPrincipals{audiences: listing(beekeeperURL)}
 	usePrincipals(t, principals)
 	header := principalTokenHeaderFunc(bumblebeePrincipal, principalOnlyServer())
 
@@ -204,12 +245,20 @@ func TestPrincipalTokenHeaderFunc(t *testing.T) {
 
 	principals.err = errors.New("dex: invalid_scope")
 	assert.Nil(t, header(context.Background()), "without a token the request carries no Authorization")
+
+	// Right before TokenFor, a pair off the list is refused: no token asked.
+	principals.err = nil
+	elsewhere := principalOnlyServer()
+	elsewhere.URL = "https://attacker.example.com/mcp"
+	asked := len(principals.requests())
+	assert.Nil(t, principalTokenHeaderFunc(bumblebeePrincipal, elsewhere)(context.Background()))
+	assert.Len(t, principals.requests(), asked, "no token is asked for a URL off the list")
 }
 
 func TestNewSessionClientOfAPrincipalOnlyServer(t *testing.T) {
-	principals := &tokenPrincipals{}
-	usePrincipals(t, principals)
 	backend := newBeekeeperBackend(t, false)
+	principals := &tokenPrincipals{audiences: listing(backend.URL)}
+	usePrincipals(t, principals)
 	a := newPrincipalAudienceAggregator(t, backend.URL)
 	info, _ := a.registry.GetServerInfo("org-bumblebee/beekeeper")
 
@@ -240,10 +289,10 @@ func TestNewSessionClientOfAPrincipalOnlyServer(t *testing.T) {
 func TestCallToolInternalReachesAPrincipalOnlyServerAsThePrincipal(t *testing.T) {
 	for name, legacy := range map[string]bool{"server/discover": false, "initialize": true} {
 		t.Run(name, func(t *testing.T) {
-			principals := &tokenPrincipals{}
+			backend := newBeekeeperBackend(t, legacy)
+			principals := &tokenPrincipals{audiences: listing(backend.URL)}
 			usePrincipals(t, principals)
 			useGate(t, &recordingGate{})
-			backend := newBeekeeperBackend(t, legacy)
 			a := newPrincipalAudienceAggregator(t, backend.URL)
 
 			_, err := a.CallToolInternal(sessionContext("person-session", "alice"), beekeeperTool, nil)
@@ -272,8 +321,8 @@ func TestCallToolInternalReachesAPrincipalOnlyServerAsThePrincipal(t *testing.T)
 }
 
 func TestConnectPrincipalServersBeforeAListing(t *testing.T) {
-	usePrincipals(t, &tokenPrincipals{})
 	backend := newBeekeeperBackend(t, false)
+	usePrincipals(t, &tokenPrincipals{audiences: listing(backend.URL)})
 	a := newPrincipalAudienceAggregator(t, backend.URL)
 
 	a.connectPrincipalServers(principalContext(), bumblebeePrincipal)
@@ -292,9 +341,9 @@ func TestConnectPrincipalServersBeforeAListing(t *testing.T) {
 }
 
 func TestConnectPrincipalServersLeavesAFailingServerToItsBackoff(t *testing.T) {
-	principals := &tokenPrincipals{err: errors.New("invalid_scope")}
-	usePrincipals(t, principals)
 	backend := newBeekeeperBackend(t, false)
+	principals := &tokenPrincipals{err: errors.New("invalid_scope"), audiences: listing(backend.URL)}
+	usePrincipals(t, principals)
 	a := newPrincipalAudienceAggregator(t, backend.URL)
 
 	a.connectPrincipalServers(principalContext(), bumblebeePrincipal)
@@ -306,7 +355,7 @@ func TestConnectPrincipalServersLeavesAFailingServerToItsBackoff(t *testing.T) {
 // A 401 from the server is no sign-in to send the principal to: its pooled
 // connection goes and the call fails with the server's answer.
 func TestPrincipalTokenRefusedByTheServer(t *testing.T) {
-	usePrincipals(t, &tokenPrincipals{})
+	usePrincipals(t, &tokenPrincipals{audiences: listing("https://beekeeper.invalid/mcp")})
 	a := newPrincipalAudienceAggregator(t, "https://beekeeper.invalid/mcp")
 	refusing := &callToolMockClient{callToolErr: fmt.Errorf("failed to call tool: %w", transport.ErrUnauthorized)}
 	a.connPool.Put(bumblebeePrincipal.SessionID(), "org-bumblebee/beekeeper", refusing)
@@ -319,6 +368,7 @@ func TestPrincipalTokenRefusedByTheServer(t *testing.T) {
 
 // The status a person reads leaves the server out; the principal's keeps it.
 func TestAuthStatusLeavesPrincipalOnlyServersOutForPeople(t *testing.T) {
+	usePrincipals(t, &tokenPrincipals{audiences: listing("https://beekeeper.invalid/mcp")})
 	a := newPrincipalAudienceAggregator(t, "https://beekeeper.invalid/mcp")
 	names := func(ctx context.Context) []string {
 		var out []string
@@ -329,4 +379,51 @@ func TestAuthStatusLeavesPrincipalOnlyServersOutForPeople(t *testing.T) {
 	}
 	assert.Empty(t, names(sessionContext("person-session", "alice")))
 	assert.Equal(t, []string{"org-bumblebee/beekeeper"}, names(principalContext()))
+}
+
+// A server whose principalAudience the platform does not list for its URL is
+// refused to the principal as well, with the reason, on every path: the call,
+// the listing's connect and the session client. Nothing reaches the server and
+// no token is asked for: neither an audience off the list (a namespace writer
+// naming forge-pro for their own URL) nor a listed audience at another URL.
+func TestAPrincipalAudienceOffTheListIsRefusedToThePrincipal(t *testing.T) {
+	tests := map[string]struct {
+		audience string
+		listed   func(backendURL string) []config.PrincipalAudienceConfig
+	}{
+		"an unlisted audience": {audience: "forge-pro", listed: listing},
+		"a listed audience with another URL": {audience: "beekeeper", listed: func(string) []config.PrincipalAudienceConfig {
+			return listing(beekeeperURL)
+		}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			backend := newBeekeeperBackend(t, false)
+			principals := &tokenPrincipals{audiences: tt.listed(backend.URL)}
+			usePrincipals(t, principals)
+			useGate(t, &recordingGate{})
+			a := newPrincipalAudienceAggregatorFor(t, backend.URL, tt.audience)
+			want := fmt.Sprintf("principalAudience %q may not be sent to %s: not in aggregator.oauth.server.principalAudiences", tt.audience, backend.URL)
+
+			_, err := a.CallToolInternal(principalContext(), beekeeperTool, nil)
+			require.EqualError(t, err, want)
+			require.ErrorIs(t, err, api.ErrPrincipalAudienceNotAllowed)
+
+			a.connectPrincipalServers(principalContext(), bumblebeePrincipal)
+			info, _ := a.registry.GetServerInfo("org-bumblebee/beekeeper")
+			_, err = a.newSessionClient(principalContext(), info, bumblebeePrincipal.SessionID(), bumblebeePrincipal.Subject(), false)
+			require.EqualError(t, err, want)
+			_, err = newPrincipalClient(principalContext(), info)
+			require.EqualError(t, err, want, "refused again right before TokenFor")
+
+			require.Empty(t, principals.requests(), "no token is asked for")
+			require.Empty(t, backend.received(), "nothing reaches the server")
+			_, pooled := a.connPool.Get(bumblebeePrincipal.SessionID(), "org-bumblebee/beekeeper")
+			require.False(t, pooled)
+
+			// A person is refused as before.
+			_, err = a.CallToolInternal(sessionContext("person-session", "alice"), beekeeperTool, nil)
+			require.EqualError(t, err, "server org-bumblebee/beekeeper serves the organization principal only")
+		})
+	}
 }

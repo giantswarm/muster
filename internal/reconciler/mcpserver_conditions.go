@@ -94,6 +94,9 @@ func readyCondition(server *musterv1alpha1.MCPServer, data map[string]interface{
 			condition.Reason = class
 		}
 		condition.Message = server.Status.LastError
+		if refusal := principalAudienceRefusal(condition.Reason, auth, data); refusal != "" {
+			condition.Message = refusal
+		}
 		if condition.Message == "" {
 			condition.Message = "The server did not come up."
 		}
@@ -107,6 +110,18 @@ func readyCondition(server *musterv1alpha1.MCPServer, data map[string]interface{
 	}
 
 	return condition
+}
+
+// principalAudienceRefusal is the message of a server Failed because its
+// principalAudience may not be sent to its URL, from the service's own
+// audience and URL: the status's lastError is sanitized, which takes paths,
+// and so a URL's host, for file paths. "" for any other failure.
+func principalAudienceRefusal(reason string, auth *api.MCPServerAuth, data map[string]interface{}) string {
+	url, _ := data["url"].(string)
+	if reason != api.FailureReasonPrincipalAudienceNotAllowed || !auth.ServesOrganizationPrincipal() || url == "" {
+		return ""
+	}
+	return api.PrincipalAudienceNotAllowed(auth.PrincipalAudience, url).Error()
 }
 
 // awaitingSessionMessage explains how a server served per session is reached

@@ -206,7 +206,7 @@ A person who can read an MCPServer can read every field of it. So a credential g
 | `requiredAudiences` | `[]string` | No | Additional audiences to request from IdP for SSO | Used with `forwardToken`, `forwardIdentity` or `tokenExchange` |
 | `tokenExchange` | `TokenExchangeConfig` | No | RFC 8693 token exchange for cross-cluster SSO | See below |
 | `authorizationServer` | `MCPServerAuthAuthorizationServer` | No | Pins the OAuth authorization server when the MCP server publishes no RFC 9728 metadata; with endpoints, a pre-registered client and a grant scope it describes one muster cannot discover or register with (GitHub) | See below |
-| `principalAudience` | `string` | No | The server's client ID at muster's Dex. The server then serves the organization principal of its namespace and no one else: muster reaches it only for calls made as that principal, with the principal's Dex token for this audience. See [Server for an organization's principal](#server-for-an-organizations-principal) | Letters, digits, `-` and `_`. Only with `type: streamable-http` and auth `type: none`, and without `forwardToken`, `forwardIdentity`, `tokenExchange`, `authorizationServer`, `providerApps` or `requiredAudiences`. Allowed in an organization's namespace |
+| `principalAudience` | `string` | No | The server's client ID at muster's Dex. The server then serves the organization principal of its namespace and no one else: muster reaches it only for calls made as that principal, with the principal's Dex token for this audience. muster sends that token only to a URL the platform lists for this audience in `aggregator.oauth.server.principalAudiences`. See [Server for an organization's principal](#server-for-an-organizations-principal) | Letters, digits, `-` and `_`. Only with `type: streamable-http` and auth `type: none`, and without `forwardToken`, `forwardIdentity`, `tokenExchange`, `authorizationServer`, `providerApps` or `requiredAudiences`. Allowed in an organization's namespace |
 
 **Note on `requiredAudiences`**: When using SSO (token forwarding or token exchange) with downstream servers that require specific audience claims (e.g., Kubernetes OIDC authentication), specify the required audiences here.
 
@@ -366,11 +366,11 @@ The MCPServer CRD status reflects **infrastructure state** (network reachability
 - `Connected` after a session connects with its own token, and for as long as a session holds a live connection. When the last session's connection is lost the server returns to `Awaiting Session`.
 - A caller's exchange or forwarding that fails for reasons of the caller's own token (`invalid_grant`, an expired subject token, a rejected audience) is reported on that session (`MCPServerTokenForwardingFailed` / `MCPServerTokenExchangeFailed` events) and never changes the server's state. An exchange that fails for reasons every caller shares -- the token endpoint does not answer or answers 5xx, the client credentials are rejected (`invalid_client`), the connector is unknown -- puts the server in `Failed` with the exchange error as `lastError`. It leaves `Failed` on the next successful exchange, on a restart (`core_service_restart`, `spec.restartRequestedAt`) or on a spec change.
 
-A server with `auth.principalAudience` answers nothing without the principal's token, so muster does not probe it: it reads `Awaiting Session` from the start, `Connected` while the principal's session holds its connection, and never `Auth Required`.
+A server with `auth.principalAudience` answers nothing without the principal's token, so muster does not probe it: it reads `Awaiting Session` from the start, `Connected` while the principal's session holds its connection, and never `Auth Required`. It reads `Failed`, not retried, when muster's `aggregator.oauth.server.principalAudiences` does not list its URL for its audience.
 
 ##### The Ready condition
 
-`status.conditions` carries one condition, `Ready`: `True` while the server is reachable (`Running`, `Connected`, `Auth Required`, `Awaiting Session`), `False` otherwise. The reason is the state in one word (`Connected`, `AwaitingSession`, `AuthRequired`, `Connecting`, `Disconnected`, `Suspended` for a deactivated server, `Failed`) or, for a server `Failed` by its token exchange, the class of the failure: `TokenExchangeCredentials` (the Secret or `invalid_client`), `TokenExchangeEndpoint` (the token endpoint does not answer; probed again on the reconnect backoff), `TokenExchangeConnector`. The message explains the state; for `Failed` with a retry scheduled it ends with the next attempt (`Next attempt at 2026-09-21T12:43:00Z.`); for `Awaiting Session` it names the mechanism, the token endpoint and connector, and when the last exchange succeeded:
+`status.conditions` carries one condition, `Ready`: `True` while the server is reachable (`Running`, `Connected`, `Auth Required`, `Awaiting Session`), `False` otherwise. The reason is the state in one word (`Connected`, `AwaitingSession`, `AuthRequired`, `Connecting`, `Disconnected`, `Suspended` for a deactivated server, `Failed`) or, for a server `Failed` by its token exchange, the class of the failure: `TokenExchangeCredentials` (the Secret or `invalid_client`), `TokenExchangeEndpoint` (the token endpoint does not answer; probed again on the reconnect backoff), `TokenExchangeConnector`; for a server whose `principalAudience` may not be sent to its URL, `PrincipalAudienceNotAllowed`. The message explains the state; for `Failed` with a retry scheduled it ends with the next attempt (`Next attempt at 2026-09-21T12:43:00Z.`); for `Awaiting Session` it names the mechanism, the token endpoint and connector, and when the last exchange succeeded:
 
 ```
 kubectl get mcpserver remote-mcp-kubernetes -o jsonpath='{.status.state}{"\n"}{.status.conditions[?(@.type=="Ready")].message}{"\n"}'
@@ -596,7 +596,23 @@ On Dex, the server's client lists every principal client it serves in `trustedPe
   trustedPeers: [bumblebee-principal, wasp-principal]
 ```
 
-Anyone who may write MCPServers in an organization's namespace can point one at any URL with any `principalAudience` the principal's client is a trusted peer of, and so obtain the principal's token for that audience there. `trustedPeers` on Dex decide which audiences those are.
+**Where the token may go.** Anyone who may write MCPServers in an organization's namespace chooses `principalAudience` and `url`. So muster does not let them decide where the principal's token goes. The platform lists, in muster's own configuration, the URLs each audience's token may be sent to ([`principalAudiences`](configuration.md#organization-principals-organizationprincipals)):
+
+```yaml
+aggregator:
+  oauth:
+    server:
+      principalAudiences:
+        - audience: beekeeper
+          urls: ["https://beekeeper.example.com/mcp"]
+```
+
+The comparison normalises both URLs: scheme and host lower-case, no default port, no trailing slash. A server off the list is refused before muster asks Dex for anything or connects to it:
+
+- It reads `Failed` with the reason `PrincipalAudienceNotAllowed`, and is not retried.
+- The principal's calls to its tools fail with the same message, e.g. `principalAudience "forge-pro" may not be sent to https://attacker.example.com/mcp: not in aggregator.oauth.server.principalAudiences`.
+
+`trustedPeers` on Dex decide which audiences the principal can get a token for at all; the list decides where muster sends each one.
 
 #### Cross-Cluster SSO with Token Exchange (RFC 8693)
 ```yaml

@@ -35,6 +35,40 @@ tests:
           path: data["config.yaml"]
           pattern: 'organizationPrincipals:\n\s+- clientId: bumblebee-principal\n\s+clientSecret:\n\s+name: bumblebee-principal\n\s+namespace: org-bumblebee\n\s+organization: bumblebee\n\s+toolset:\n\s+- server:org-bumblebee/beekeeper'
 
+  - it: renders principal audiences into config.yaml
+    set:
+      muster.oauth.server.enabled: true
+      muster.oauth.server.baseUrl: "https://muster.example.com"
+      muster.oauth.server.existingSecret: "muster-oauth"
+      muster.oauth.server.dex.issuerUrl: "https://dex.example.com"
+      muster.oauth.server.dex.clientId: "muster"
+      muster.oauth.server.organizationPrincipals:
+        - organization: bumblebee
+          namespace: org-bumblebee
+          clientId: bumblebee-principal
+          toolset: ["server:org-bumblebee/beekeeper"]
+      muster.oauth.server.principalAudiences:
+        - audience: forge-pro
+          urls: ["https://forge.example.com/mcp"]
+        - audience: beekeeper
+          urls: ["https://beekeeper.example.com/mcp", "https://beekeeper-eu.example.com/mcp"]
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'principalAudiences:\n\s+- audience: forge-pro\n\s+urls:\n\s+- https://forge.example.com/mcp\n\s+- audience: beekeeper\n\s+urls:\n\s+- https://beekeeper.example.com/mcp\n\s+- https://beekeeper-eu.example.com/mcp'
+
+  - it: renders no principal audiences by default
+    set:
+      muster.oauth.server.enabled: true
+      muster.oauth.server.baseUrl: "https://muster.example.com"
+      muster.oauth.server.existingSecret: "muster-oauth"
+      muster.oauth.server.dex.issuerUrl: "https://dex.example.com"
+      muster.oauth.server.dex.clientId: "muster"
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "principalAudiences"
+
   - it: renders no organization principals by default
     set:
       muster.oauth.server.enabled: true

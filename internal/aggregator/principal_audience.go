@@ -20,6 +20,13 @@ import (
 // on every request (api.OrganizationPrincipalHandler.TokenFor). It never
 // connects to it for anyone else: a person, a delegated caller and muster
 // itself are refused before any connection is opened or any token obtained.
+//
+// Whoever writes MCPServers in the namespace chooses the audience and the
+// URL, so they are not enough: muster sends the principal's token for an
+// audience only to a URL the platform lists for it
+// (aggregator.oauth.server.principalAudiences). A server off the list is
+// refused to the principal too, with the reason, before any connection or
+// token; the service is Failed with the same reason.
 
 // ShouldUsePrincipalToken reports whether muster reaches the server with the
 // organization principal's token for the server's audience
@@ -30,16 +37,25 @@ func ShouldUsePrincipalToken(info *ServerInfo) bool {
 
 // principalOnlyRefusal returns why the caller of ctx may not use a server that
 // serves the organization principal only: the caller is no organization
-// principal. It is nil for any other server, and for a principal, which sees
-// such a server only in its own namespace (api.CallerVisibility).
+// principal, or it is and muster may not send its token for the server's
+// audience to the server's URL (principalAudienceRefusal). It is nil for any
+// other server, and for a principal the server is listed for, which sees such
+// a server only in its own namespace (api.CallerVisibility).
 func principalOnlyRefusal(ctx context.Context, info *ServerInfo) error {
 	if !ShouldUsePrincipalToken(info) {
 		return nil
 	}
 	if _, ok := api.OrganizationPrincipalFromContext(ctx); ok {
-		return nil
+		return principalAudienceRefusal(info)
 	}
 	return fmt.Errorf("server %s serves the organization principal only", info.Name)
+}
+
+// principalAudienceRefusal returns why muster may not send the principal's
+// token for the server's audience to the server's URL: the pair is not in
+// aggregator.oauth.server.principalAudiences.
+func principalAudienceRefusal(info *ServerInfo) error {
+	return api.PrincipalAudienceRefusal(info.AuthConfig.PrincipalAudience, info.URL)
 }
 
 // refusePrincipalOnlyOwner returns the refusal of a call that resolves to no
@@ -60,13 +76,19 @@ func (a *AggregatorServer) refusePrincipalOnlyOwner(ctx context.Context, toolNam
 	return principalOnlyRefusal(ctx, info)
 }
 
-// principalToken is the principal's Dex token for audience.
-func principalToken(ctx context.Context, p api.OrganizationPrincipal, audience string) (string, error) {
+// principalToken is the principal's Dex token for the server's audience, to
+// be sent to the server's URL. A pair the platform does not list is refused
+// here again, right before the token is asked for.
+func principalToken(ctx context.Context, p api.OrganizationPrincipal, info *ServerInfo) (string, error) {
 	principals := api.GetOrganizationPrincipals()
 	if principals == nil {
 		return "", fmt.Errorf("no organization principal is configured")
 	}
-	return principals.TokenFor(ctx, p.Namespace, audience)
+	audience := info.AuthConfig.PrincipalAudience
+	if err := principals.AudienceRefusal(audience, info.URL); err != nil {
+		return "", err
+	}
+	return principals.TokenFor(ctx, p.Namespace, audience, info.URL)
 }
 
 // principalTokenHeaderFunc sends the principal's token for the server's
@@ -75,7 +97,7 @@ func principalToken(ctx context.Context, p api.OrganizationPrincipal, audience s
 func principalTokenHeaderFunc(p api.OrganizationPrincipal, info *ServerInfo) transport.HTTPHeaderFunc {
 	audience := info.AuthConfig.PrincipalAudience
 	return func(ctx context.Context) map[string]string {
-		token, err := principalToken(ctx, p, audience)
+		token, err := principalToken(ctx, p, info)
 		if err != nil {
 			logging.Warn("Aggregator", "No token of %s for %s (audience %s): %v", p.Subject(), info.Name, audience, err)
 			return nil
@@ -96,7 +118,7 @@ func newPrincipalClient(ctx context.Context, info *ServerInfo) (*internalmcp.Str
 	if !p.Visibility().Sees(info.Name) {
 		return nil, fmt.Errorf("server %s is not of namespace %s, the namespace of %s", info.Name, p.Namespace, p.Subject())
 	}
-	if _, err := principalToken(ctx, p, info.AuthConfig.PrincipalAudience); err != nil {
+	if _, err := principalToken(ctx, p, info); err != nil {
 		return nil, err
 	}
 	headers, err := sessionHeaders(ctx, info)
@@ -173,6 +195,9 @@ func (a *AggregatorServer) connectPrincipalServers(ctx context.Context, p api.Or
 	for name, info := range a.registry.GetAllServers() {
 		if !ShouldUsePrincipalToken(info) || info.IsDown() || !view.Sees(name) {
 			continue
+		}
+		if principalAudienceRefusal(info) != nil {
+			continue // its service is Failed with the refusal
 		}
 		if _, pooled := a.connPool.Get(p.SessionID(), name); pooled {
 			continue

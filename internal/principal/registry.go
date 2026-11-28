@@ -21,6 +21,11 @@ type Options struct {
 	// Principals are the configured organization principals, validated
 	// (config.ValidateOrganizationPrincipals).
 	Principals []config.OrganizationPrincipalConfig
+	// Audiences bound where a principal's token for a tool server may go
+	// (aggregator.oauth.server.principalAudiences), validated
+	// (config.ValidatePrincipalAudiences). Without any, muster obtains no
+	// principal's token for a tool server.
+	Audiences []config.PrincipalAudienceConfig
 	// Dex provides the issuer and address policy used for forwarded ID tokens.
 	Dex config.DexConfig
 	// MusterNamespace is muster's own namespace.
@@ -38,6 +43,7 @@ type Registry struct {
 	byClient    map[string]api.OrganizationPrincipal
 	byNamespace map[string]api.OrganizationPrincipal
 	secrets     map[string]config.OrganizationPrincipalSecretRef
+	audiences   []config.PrincipalAudienceConfig
 
 	httpClient *http.Client
 	jwks       *oidc.JWKSClient
@@ -76,6 +82,7 @@ func New(opts Options) (*Registry, error) {
 		byClient:        make(map[string]api.OrganizationPrincipal, len(opts.Principals)),
 		byNamespace:     make(map[string]api.OrganizationPrincipal, len(opts.Principals)),
 		secrets:         make(map[string]config.OrganizationPrincipalSecretRef),
+		audiences:       opts.Audiences,
 		httpClient:      httpClient,
 		discoveryIssuer: opts.Dex.IssuerURL,
 		discovery:       oidc.NewDiscoveryClient(httpClient, 0, nil),
@@ -113,6 +120,14 @@ func New(opts Options) (*Registry, error) {
 // handler.
 func (r *Registry) Register() {
 	api.RegisterOrganizationPrincipals(r)
+}
+
+// AudienceRefusal implements api.OrganizationPrincipalHandler.
+func (r *Registry) AudienceRefusal(audience, serverURL string) error {
+	if config.PrincipalAudienceListed(r.audiences, audience, serverURL) {
+		return nil
+	}
+	return api.PrincipalAudienceNotAllowed(audience, serverURL)
 }
 
 // PrincipalOf implements api.OrganizationPrincipalHandler.

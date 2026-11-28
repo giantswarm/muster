@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 )
@@ -181,9 +182,47 @@ type OrganizationPrincipalHandler interface {
 	// a token it receives, requires its aud to name audience, and renews it as
 	// ActAs's. Dex issues it with aud [audience, client], azp the client and
 	// sub Dex's encoding of the client, and only when audience's client lists
-	// the principal's client in trustedPeers. It fails as ActAs does
-	// (ErrOrganizationPrincipalUnavailable when Dex does not answer).
-	TokenFor(ctx context.Context, namespace, audience string) (string, error)
+	// the principal's client in trustedPeers.
+	//
+	// serverURL is the MCP server the token is for: TokenFor refuses, before
+	// it asks Dex, an audience AudienceRefusal does not let muster send there.
+	// It fails as ActAs does otherwise (ErrOrganizationPrincipalUnavailable
+	// when Dex does not answer).
+	TokenFor(ctx context.Context, namespace, audience, serverURL string) (string, error)
+
+	// AudienceRefusal returns why muster may not send a principal's token
+	// for audience to the MCP server at serverURL, and nil when
+	// aggregator.oauth.server.principalAudiences lists serverURL for
+	// audience. Whoever writes MCPServers in an organization's namespace
+	// chooses an MCPServer's principalAudience and URL; the platform chooses
+	// the list, so a writer cannot direct the principal's token to a URL of
+	// their own. The refusal wraps ErrPrincipalAudienceNotAllowed.
+	AudienceRefusal(audience, serverURL string) error
+}
+
+// ErrPrincipalAudienceNotAllowed is the class of a server whose
+// spec.auth.principalAudience muster may not send to its URL
+// (OrganizationPrincipalHandler.AudienceRefusal): muster obtains no token
+// for it, connects to it for no one, and the server is Failed with the
+// refusal.
+var ErrPrincipalAudienceNotAllowed = errors.New("not in aggregator.oauth.server.principalAudiences")
+
+// PrincipalAudienceNotAllowed is the refusal of a server whose
+// principalAudience muster may not send to serverURL.
+func PrincipalAudienceNotAllowed(audience, serverURL string) error {
+	return fmt.Errorf("principalAudience %q may not be sent to %s: %w", audience, serverURL, ErrPrincipalAudienceNotAllowed)
+}
+
+// PrincipalAudienceRefusal returns why muster may not send an organization
+// principal's token for audience to the MCP server at serverURL
+// (OrganizationPrincipalHandler.AudienceRefusal). Without organization
+// principals nothing is listed.
+func PrincipalAudienceRefusal(audience, serverURL string) error {
+	principals := GetOrganizationPrincipals()
+	if principals == nil {
+		return PrincipalAudienceNotAllowed(audience, serverURL)
+	}
+	return principals.AudienceRefusal(audience, serverURL)
 }
 
 var (

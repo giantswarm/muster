@@ -50,13 +50,18 @@ func (r *Registry) ActAs(ctx context.Context, namespace string) (context.Context
 }
 
 // TokenFor implements api.OrganizationPrincipalHandler.
-func (r *Registry) TokenFor(ctx context.Context, namespace, audience string) (string, error) {
+func (r *Registry) TokenFor(ctx context.Context, namespace, audience, serverURL string) (string, error) {
 	p, ok := r.byNamespace[namespace]
 	if !ok {
 		return "", fmt.Errorf("no organization principal is configured for namespace %s", namespace)
 	}
 	if err := dex.ValidateAudience(audience); err != nil {
 		return "", fmt.Errorf("the token of the principal of organization %s: audience %q is no Dex client ID: %w", p.Organization, audience, err)
+	}
+	// Dex issues the token to whoever names the audience; the platform's
+	// list decides where it may go, so Dex is not asked for any other.
+	if err := r.AudienceRefusal(audience, serverURL); err != nil {
+		return "", fmt.Errorf("the token of the principal of organization %s: %w", p.Organization, err)
 	}
 	token, err := r.token(ctx, p, audience)
 	if err != nil {

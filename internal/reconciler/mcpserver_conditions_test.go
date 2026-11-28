@@ -128,6 +128,14 @@ func TestReadyConditionExplainsEachState(t *testing.T) {
 			status:    metav1.ConditionFalse, reason: "AuthorizationServerConflict",
 			message: []string{"server owner"},
 		},
+		"failed by a principalAudience off the platform's list": {
+			state:     musterv1alpha1.MCPServerStateFailed,
+			lastError: SanitizeErrorMessage(`principalAudience "forge-pro" may not be sent to https://attacker.example.com/mcp: not in aggregator.oauth.server.principalAudiences`),
+			data: map[string]interface{}{api.ServiceDataFailureReason: api.FailureReasonPrincipalAudienceNotAllowed,
+				"auth": &api.MCPServerAuth{PrincipalAudience: "forge-pro"}, "url": "https://attacker.example.com/mcp"},
+			status: metav1.ConditionFalse, reason: "PrincipalAudienceNotAllowed",
+			message: []string{`principalAudience "forge-pro" may not be sent to https://attacker.example.com/mcp: not in aggregator.oauth.server.principalAudiences`},
+		},
 		"no state yet": {
 			state: "", status: metav1.ConditionUnknown, reason: "Unknown",
 		},

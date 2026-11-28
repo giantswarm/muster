@@ -210,6 +210,10 @@ data:
           organizationPrincipals:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          {{- with .Values.muster.oauth.server.principalAudiences }}
+          principalAudiences:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           {{- with .Values.muster.oauth.server.trustedProxyCIDRs }}
           trustedProxyCIDRs:
             {{- toYaml . | nindent 12 }}

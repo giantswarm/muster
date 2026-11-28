@@ -645,6 +645,9 @@
                                         }
                                     }
                                 },
+                                "principalAudiences": {
+                                    "type": "array"
+                                },
                                 "provider": {
                                     "type": "string"
                                 },
