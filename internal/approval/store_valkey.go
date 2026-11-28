@@ -47,6 +47,12 @@ type ValkeyStore struct {
 	prefix    string
 	encryptor *security.Encryptor
 	now       func() time.Time
+
+	// Test hooks, nil in production: they run between the read and the
+	// atomic write of Decide and Consume, so a test can interleave callers
+	// deterministically.
+	decideLoaded  func(ctx context.Context)
+	consumeLoaded func(ctx context.Context)
 }
 
 var _ api.ApprovalStore = (*ValkeyStore)(nil)
@@ -223,10 +229,16 @@ func (s *ValkeyStore) Find(ctx context.Context, bindingKey string) (*api.Approva
 // consumeScript takes a request's decision and, with it, removes the
 // request and its binding in one step: of concurrent retries one gets the
 // decision, and every other one finds the request gone (so it asks anew
-// instead of answering with a link to a used request). Without a decision it
-// reports whether the request still exists.
+// instead of answering with a link to a used request). It takes a decision
+// only while the request exists: a decision without its request (one written
+// late, after an earlier consume) is no approval and is dropped. Without a
+// decision it reports whether the request still exists.
 // KEYS: decision, request, binding. ARGV: request id.
 var consumeScript = valkey.NewLuaScript(`
+if redis.call('EXISTS', KEYS[2]) == 0 then
+  redis.call('DEL', KEYS[1])
+  return {0, '0'}
+end
 local d = redis.call('GETDEL', KEYS[1])
 if d then
   redis.call('DEL', KEYS[2])
@@ -240,6 +252,9 @@ func (s *ValkeyStore) Consume(ctx context.Context, bindingKey string) (*api.Appr
 	request, err := s.Find(ctx, bindingKey)
 	if err != nil {
 		return nil, err
+	}
+	if s.consumeLoaded != nil {
+		s.consumeLoaded(ctx)
 	}
 	reply, err := consumeScript.Exec(ctx, s.client,
 		[]string{s.decisionKey(request.ID), s.requestKey(request.ID), s.bindingKey(bindingKey)},
@@ -269,6 +284,16 @@ func (s *ValkeyStore) Get(ctx context.Context, id string) (*api.ApprovalRequest,
 	return s.load(ctx, id)
 }
 
+// decideScript writes a decision only while its request exists and has none
+// yet, in one step: a second decision is refused, also one that arrives
+// after the first was consumed and the request removed. It returns 1 when
+// written, 0 when the request is gone, 2 when it is already decided.
+// KEYS: request, decision. ARGV: sealed decision, ttl ms.
+var decideScript = valkey.NewLuaScript(`
+if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+if redis.call('SET', KEYS[2], ARGV[1], 'NX', 'PX', ARGV[2]) then return 1 end
+return 2`)
+
 // Decide implements api.ApprovalStore.
 func (s *ValkeyStore) Decide(ctx context.Context, id string, approve bool, by api.SignInIdentity) error {
 	request, err := s.load(ctx, id)
@@ -286,12 +311,22 @@ func (s *ValkeyStore) Decide(ctx context.Context, id string, approve bool, by ap
 	if err != nil {
 		return err
 	}
-	set, err := s.client.Do(ctx, s.client.B().Set().Key(s.decisionKey(id)).Value(sealed).Nx().PxMilliseconds(ttl).Build()).ToString()
-	if valkey.IsValkeyNil(err) || (err == nil && set != "OK") {
-		return api.ErrApprovalDecided
+	if s.decideLoaded != nil {
+		s.decideLoaded(ctx)
 	}
+	code, err := decideScript.Exec(ctx, s.client,
+		[]string{s.requestKey(id), s.decisionKey(id)},
+		[]string{sealed, strconv.FormatInt(ttl, 10)}).AsInt64()
 	if err != nil {
 		return fmt.Errorf("approval store: %w", err)
+	}
+	switch code {
+	case 0:
+		// Consumed (or expired) since it was read: a late decision decides
+		// nothing.
+		return api.ErrApprovalNotFound
+	case 2:
+		return api.ErrApprovalDecided
 	}
 	// A decided request no longer waits for the person: it stops counting
 	// against the caps.
