@@ -109,9 +109,7 @@ func (m *musterInstanceManager) findServeBinary() (string, ServeBinarySource, er
 		if m.debug {
 			m.logger.Debug("🔨 Building muster binary from source\n")
 		}
-		buildCmd := exec.Command("go", "build", "-o", "muster", ".")
-		buildCmd.Dir = cwd
-		if err := buildCmd.Run(); err != nil {
+		if err := buildMusterBinary(cwd, "muster", ""); err != nil {
 			return "", "", fmt.Errorf("failed to build muster: %w", err)
 		}
 		if builtPath := filepath.Join(cwd, "muster"); fileExists(builtPath) {

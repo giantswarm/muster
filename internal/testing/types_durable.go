@@ -107,7 +107,6 @@ const (
 var durableFeaturesNotImplemented = []durableFeature{
 	{"pre_configuration.organizations", sliceOrganizationPrincipal, func(p *MusterPreConfiguration) bool { return len(p.Organizations) > 0 }},
 	{"pre_configuration.resources", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.Resources) > 0 }},
-	{"pre_configuration.upgrade_from", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return p.UpgradeFrom != "" }},
 	{"pre_configuration.components", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.Components) > 0 }},
 	{"pre_configuration.fake_github", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.FakeGitHub) > 0 }},
 	{"pre_configuration.fake_runners", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.FakeRunners) > 0 }},

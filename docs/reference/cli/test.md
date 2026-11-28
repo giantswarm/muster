@@ -104,6 +104,7 @@ muster test [flags]
       --schema-output string         Output file for generated schema (default "schema.json")
       --startup-parallel int         Max scenarios in their instance-startup phase at once (0 = default of 8, negative = unlimited); bounds the t=0 cold-start herd on small CI machines without limiting steady-state parallelism
       --timeout duration             Overall test execution timeout (default 10m0s)
+      --upgrade-from string          The previous release's muster binary, which scenarios with pre_configuration.upgrade_from: previous start on before test_upgrade_instance rolls them onto this build (without it those scenarios are skipped)
       --validate-scenarios           Validate test scenarios against API schema
       --verbose                      Enable verbose test output
 ```

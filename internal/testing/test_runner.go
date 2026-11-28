@@ -315,6 +315,9 @@ func (r *testRunner) executeScenario(ctx context.Context, scenario TestScenario,
 	if reason == "" {
 		reason = r.postgresUnavailableReason(scenario)
 	}
+	if manager, ok := r.instanceManager.(*musterInstanceManager); ok && reason == "" {
+		reason = manager.upgradeUnavailableReason(scenario.PreConfiguration)
+	}
 	if reason != "" {
 		result.Result = ResultSkipped
 		result.Error = reason

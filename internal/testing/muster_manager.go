@@ -269,6 +269,14 @@ type musterInstanceManager struct {
 	serveBinaryOnce sync.Once
 	serveBinary     ServeBinary
 	serveBinaryErr  error
+
+	// upgradeFromPath is the binary upgrade_from: previous starts on (muster
+	// test --upgrade-from); selfUpgrade the checkout built once per run with
+	// a lower version for upgrade_from: self.
+	upgradeFromPath string
+	selfUpgradeOnce sync.Once
+	selfUpgrade     ServeBinary
+	selfUpgradeErr  error
 }
 
 // NewMusterInstanceManagerWithLogger creates a new muster instance manager with custom logger
@@ -449,6 +457,10 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 	}
 	if m.kubernetesFor(instanceID) != nil {
 		spec.replicaID = replicaName(0)
+	}
+	if spec.binary, err = m.upgradeFromBinary(config); err != nil {
+		cleanupSetup()
+		return nil, err
 	}
 	timing := spec.timing
 	managedProc, err := m.startMusterProcess(ctx, spec, logger)

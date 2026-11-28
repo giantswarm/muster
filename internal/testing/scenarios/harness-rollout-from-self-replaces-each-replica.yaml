@@ -1,0 +1,105 @@
+name: "harness-rollout-from-self-replaces-each-replica"
+description: "With pre_configuration.upgrade_from: self both replicas start on the checkout built with a lower version, and test_upgrade_instance rolls them onto the binary under test one at a time, each new process ready before the old one stops: calls keep reaching the fake through either replica, now from the upgraded processes (#1933)"
+category: "behavioral"
+concept: "service"
+tags: ["upgrade", "replicas", "harness", "kubernetes", "durable-runs", "issue-1933"]
+timeout: "4m"
+
+# Given: two replicas started on the checkout stamped with a version below
+#        the binary under test's, and a fake both reach.
+# When:  a call goes through replica 1; test_upgrade_instance rolls both
+#        replicas onto the binary under test; calls go through replica 0
+#        and replica 1 again.
+# Then:  before the upgrade the replicas report the lower version; the
+#        upgrade names each replica's new identity; after it, both replicas
+#        report the binary under test, the fake recorded the later calls
+#        from the upgraded processes, and the clock still moves both.
+#
+# The first release with durable runs must survive its own rollout: runs
+# started by the build before it carry on under it. upgrade_from: self is
+# that rollout before a previous release with the feature exists.
+
+pre_configuration:
+  mode: kubernetes
+  replicas: 2
+  upgrade_from: self
+  mcp_servers:
+    - name: "upgrade-fake"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "touch"
+            description: "Answers who touched it"
+            input_schema:
+              type: "object"
+              properties: { by: { type: "string" } }
+            responses:
+              - response: { touched: true }
+
+steps:
+  - id: "old-version-serves"
+    description: "The replica runs the lower-versioned build (its version names the upgrade; the scenario's own name must not, it is in the process's arguments)"
+    tool: "test_scrape_metrics"
+    args: { replica: 1, filter: "target_info" }
+    expected:
+      success: true
+      contains: ["upgrade"]
+
+  - id: "call-before"
+    tool: "x_upgrade-fake_touch"
+    replica: 1
+    args: { by: "before" }
+    expected:
+      success: true
+      contains: ["touched"]
+
+  - id: "upgrade"
+    tool: "test_upgrade_instance"
+    args: {}
+    expected:
+      success: true
+      json_path:
+        upgraded.0.replica: "replica-0"
+        upgraded.0.now: "replica-0-upgraded"
+        upgraded.1.replica: "replica-1"
+        upgraded.1.now: "replica-1-upgraded"
+
+  - id: "new-version-serves"
+    tool: "test_scrape_metrics"
+    args: { replica: 1, filter: "target_info" }
+    expected:
+      success: true
+      not_contains: ["upgrade"]
+
+  - id: "call-through-replica-0"
+    tool: "x_upgrade-fake_touch"
+    args: { by: "zero" }
+    expected:
+      success: true
+      contains: ["touched"]
+
+  - id: "call-through-replica-1"
+    tool: "x_upgrade-fake_touch"
+    replica: 1
+    args: { by: "one" }
+    expected:
+      success: true
+      contains: ["touched"]
+
+  - id: "fake-names-the-upgraded-callers"
+    tool: "test_get_mock_calls"
+    args: { server: "upgrade-fake", tool: "touch" }
+    expected:
+      success: true
+      json_path:
+        count: 3
+        calls.0.replica: "replica-1"
+        calls.1.replica: "replica-0-upgraded"
+        calls.2.replica: "replica-1-upgraded"
+
+  - id: "clock-moves-both"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected:
+      success: true
+      json_path: { offset: "1m0s" }

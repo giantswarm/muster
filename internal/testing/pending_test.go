@@ -119,7 +119,6 @@ func TestRunningScenarioRefusesUnbuiltDurableFeatures(t *testing.T) {
 	cases := map[string]string{
 		"organization": "  organizations:\n    - name: bumblebee\n",
 		"resources":    "  resources:\n    - manifest: {apiVersion: v1, kind: ConfigMap}\n",
-		"upgrade_from": "  upgrade_from: self\n",
 		"components":   "  components:\n    beekeeper: {}\n",
 		"fake_github":  "  fake_github:\n    installations: [{id: 101}]\n",
 		"fake_runners": "  fake_runners:\n    - name: laptop-a\n",

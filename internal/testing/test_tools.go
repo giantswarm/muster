@@ -182,6 +182,10 @@ const (
 	// waits until another replica holds it and brings the killed one back
 	// as a follower. Requires pre_configuration.replicas.
 	TestToolLoseLeader = "test_lose_leader"
+	// TestToolUpgradeInstance rolls every replica of an instance started on
+	// pre_configuration.upgrade_from onto the binary under test, one at a
+	// time, the new process ready before the old one stops.
+	TestToolUpgradeInstance = "test_upgrade_instance"
 )
 
 // TestToolsHandler handles test-specific tools that operate on mock infrastructure.
@@ -341,6 +345,7 @@ var testToolNames = []string{
 	TestToolAdvanceClock,
 	TestToolWaitIdle,
 	TestToolLoseLeader,
+	TestToolUpgradeInstance,
 	TestToolMeasureMetaTool,
 	TestToolValkeyFootprint,
 	TestToolDecideApproval,
@@ -429,6 +434,8 @@ func (h *TestToolsHandler) HandleTestTool(ctx context.Context, toolName string, 
 		return h.handleWaitIdle(ctx, args)
 	case TestToolLoseLeader:
 		return h.handleLoseLeader(ctx, args)
+	case TestToolUpgradeInstance:
+		return h.handleUpgradeInstance(ctx, args)
 	case TestToolCallMetaTool:
 		return h.handleCallMetaTool(ctx, args)
 	case TestToolScrapeMetrics:
