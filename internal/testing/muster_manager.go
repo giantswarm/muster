@@ -277,6 +277,12 @@ type musterInstanceManager struct {
 	selfUpgradeOnce sync.Once
 	selfUpgrade     ServeBinary
 	selfUpgradeErr  error
+
+	// organizations are the instances' organizations (their principals'
+	// secrets), by instance ID; namespaceHolds the organization namespaces
+	// an instance holds while it runs, shared by name across the run.
+	organizations  map[string]*instanceOrganizations
+	namespaceHolds map[string]chan struct{}
 }
 
 // NewMusterInstanceManagerWithLogger creates a new muster instance manager with custom logger
@@ -338,6 +344,10 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 	// Generate unique instance ID
 	instanceID := fmt.Sprintf("test-%s-%d", sanitizeFileName(scenarioName), time.Now().UnixNano())
 
+	// Organizations sign in at muster's mock Dex, added when the scenario
+	// declares none.
+	config = withOrganizationDex(config)
+
 	// Find available port (with atomic reservation)
 	port, err := m.findAvailablePort(instanceID, logger)
 	if err != nil {
@@ -379,6 +389,12 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 		_ = os.RemoveAll(configPath)
 		return nil, fmt.Errorf("failed to start mock OAuth servers: %w", err)
 	}
+	if err := m.registerPrincipals(instanceID, config); err != nil {
+		m.stopMockOAuthServers(ctx, instanceID, logger)
+		releasePorts()
+		_ = os.RemoveAll(configPath)
+		return nil, err
+	}
 
 	// Start mock HTTP servers for URL-based mock MCP servers BEFORE generating config files
 	// Pass OAuth server info so protected MCP servers can reference them
@@ -393,6 +409,14 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 	// With replicas the mocks record which one each request came from.
 	if instanceReplicaCount(config) > 1 {
 		m.recordReplicasOnMocks(instanceID)
+	}
+	// A server with a principal audience checks the principal's token.
+	if err := m.verifyPrincipalsOnMocks(instanceID, config); err != nil {
+		m.stopMockHTTPServers(ctx, instanceID, logger)
+		m.stopMockOAuthServers(ctx, instanceID, logger)
+		releasePorts()
+		_ = os.RemoveAll(configPath)
+		return nil, err
 	}
 
 	// The Valkey stand-in comes before the configuration, which names its
@@ -593,6 +617,10 @@ func (m *musterInstanceManager) DestroyInstance(ctx context.Context, instance *M
 
 	// Drop the instance's database and role; releases its relay's port
 	m.stopPostgres(instance.ID, logger)
+
+	m.mu.Lock()
+	delete(m.organizations, instance.ID)
+	m.mu.Unlock()
 
 	// Release the reserved ports
 	m.releasePort(instance.Port, instance.ID, logger)
@@ -1888,6 +1916,15 @@ func (m *musterInstanceManager) generateConfigFilesWithMocks(configPath string, 
 			return err
 		}
 	}
+	// The organizations' principals, on muster's OAuth server.
+	if config != nil && len(config.Organizations) > 0 {
+		oauth, _ := aggregatorConfig["oauth"].(map[string]interface{})
+		server, ok := oauth["server"].(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("organizations need muster's OAuth server on a mock Dex (use_as_muster_oauth_server)")
+		}
+		server["organizationPrincipals"] = organizationPrincipalsConfig(config)
+	}
 
 	// Point every backed store at the instance's Valkey stand-in when the
 	// scenario runs on valkey storage (after the OAuth config, whose default
@@ -2097,6 +2134,13 @@ func (m *musterInstanceManager) generateConfigFilesWithMocks(configPath string, 
 							if m.debug {
 								logger.Debug("🔐 Setting spec.auth.grantScope=%q for MCPServer %s\n", authGrantScope, mcpServer.Name)
 							}
+						}
+
+						// oauth.principal_audience: muster calls the server as the
+						// principal of its namespace with a token for this audience
+						// (spec.auth.principalAudience, giantswarm/muster#1730).
+						if audience, ok := oauthConfig["principal_audience"].(string); ok && audience != "" {
+							authConfig["principalAudience"] = audience
 						}
 
 						if len(authConfig) > 0 {
@@ -2455,7 +2499,9 @@ func (m *musterInstanceManager) Cleanup() error {
 // suspended: true never gates either: muster must not start it, so neither
 // its state nor its tools can become ready.
 func serverExpectsReadiness(mcpServer MCPServerConfig) bool {
-	if mockServerSuspended(mcpServer.Config) {
+	// An organization's server is its principal's alone: the harness's own
+	// session never sees it.
+	if mockServerSuspended(mcpServer.Config) || mcpServer.Namespace != "" {
 		return false
 	}
 	expectReady, ok := mcpServer.Config["expect_ready"].(bool)
@@ -2746,6 +2792,10 @@ func mcpServerMetadata(mcpServer MCPServerConfig) map[string]interface{} {
 	metadata := map[string]interface{}{
 		"name":      mcpServer.Name,
 		"namespace": "default",
+	}
+	// An organization's server lives in its namespace (applyDefinitions).
+	if mcpServer.Namespace != "" {
+		metadata["namespace"] = organizationNamespace(mcpServer.Namespace)
 	}
 	if len(mcpServer.Labels) > 0 {
 		labels := make(map[string]interface{}, len(mcpServer.Labels))

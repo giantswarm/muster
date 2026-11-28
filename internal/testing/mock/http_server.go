@@ -155,7 +155,7 @@ func (s *HTTPServer) startServing() {
 
 	s.live = &swappableHandler{h: s.createHandler()}
 	httpServer := &http.Server{ //nolint:gosec
-		Handler:   s.outage.wrap(s.recorder.wrap(s.live)),
+		Handler:   s.outage.wrap(principalGate(s.recorder.principalVerifier, s.recorder.wrap(s.live))),
 		ConnState: s.conns.track,
 	}
 	s.httpServer = httpServer

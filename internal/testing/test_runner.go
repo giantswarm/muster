@@ -895,10 +895,16 @@ func (r *testRunner) runStepWithTestTools(ctx context.Context, step TestStep, co
 	}
 
 	// For regular tools, use the current user's client from the handler, the
-	// one to the replica the step names when it names one.
+	// one to the replica the step names when it names one -- or the
+	// connection of the organization's principal the step calls as.
 	if testToolsHandler != nil {
 		var err error
-		if client, err = testToolsHandler.ClientForReplica(ctx, step.Replica); err != nil {
+		if step.AsPrincipal != "" {
+			client, err = testToolsHandler.ClientForPrincipal(ctx, step.AsPrincipal, step.Replica)
+		} else {
+			client, err = testToolsHandler.ClientForReplica(ctx, step.Replica)
+		}
+		if err != nil {
 			return TestStepResult{
 				Step:      step,
 				StartTime: time.Now(),

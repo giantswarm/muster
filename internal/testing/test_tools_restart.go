@@ -36,7 +36,7 @@ func (h *TestToolsHandler) handleRestartInstance(ctx context.Context, args map[s
 	}
 
 	// The replicas' connections go with their processes.
-	h.dropReplicaClients()
+	h.dropSideClients()
 	if err := h.instanceManager.restartInstance(ctx, h.currentInstance, h.logger, crash); err != nil {
 		return nil, fmt.Errorf("restart failed: %w", err)
 	}

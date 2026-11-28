@@ -225,6 +225,13 @@ type OAuthServer struct {
 	// tokenOutage makes /token answer 503 with an HTML page, see
 	// SetTokenEndpointOutage.
 	tokenOutage bool
+
+	// principalClients are the confidential clients that may use the
+	// client_credentials grant, by ID (their secrets); trustedPeers lists,
+	// per audience client, the clients that may ask for a token for it
+	// (Dex's trustedPeers). See dex_principal.go.
+	principalClients map[string]string
+	trustedPeers     map[string]map[string]bool
 }
 
 // registeredClient records one RFC 7591 dynamic client registration.
@@ -766,7 +773,7 @@ func (s *OAuthServer) handleMetadata(w http.ResponseWriter, r *http.Request) {
 		"userinfo_endpoint":                     s.config.Issuer + "/userinfo",
 		"jwks_uri":                              s.config.Issuer + "/jwks",
 		"response_types_supported":              []string{"code"},
-		"grant_types_supported":                 []string{pkgoauth.GrantTypeAuthorizationCode, pkgoauth.GrantTypeRefreshToken, pkgoauth.GrantTypeTokenExchange},
+		"grant_types_supported":                 []string{pkgoauth.GrantTypeAuthorizationCode, pkgoauth.GrantTypeRefreshToken, pkgoauth.GrantTypeTokenExchange, GrantTypeClientCredentials},
 		"token_endpoint_auth_methods_supported": []string{"none", "client_secret_post", "client_secret_basic"},
 		"scopes_supported":                      s.config.AcceptedScopes,
 		"code_challenge_methods_supported":      []string{"S256", "plain"},
@@ -1115,6 +1122,8 @@ func (s *OAuthServer) handleToken(w http.ResponseWriter, r *http.Request) {
 		s.handleRefreshToken(w, r)
 	case pkgoauth.GrantTypeTokenExchange:
 		s.handleTokenExchange(w, r)
+	case GrantTypeClientCredentials:
+		s.handleClientCredentials(w, r)
 	default:
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)

@@ -25,7 +25,7 @@ func (h *TestToolsHandler) handleUpgradeInstance(ctx context.Context, _ map[stri
 	if from := h.currentInstance.ServeBinaryPath; from != "" {
 		fromVersion = serveBinaryVersion(from)
 	}
-	h.dropReplicaClients()
+	h.dropSideClients()
 	steps, err := h.instanceManager.UpgradeInstance(ctx, h.currentInstance, h.logger)
 	if err != nil {
 		return nil, err

@@ -69,7 +69,25 @@ type callRecorder struct {
 	// replicaOf names the replica whose connection a request came in on,
 	// from the request's remote address; nil when the instance runs none.
 	replicaOf func(remoteAddr string) string
-	faults    faultTable
+	// verifier checks a principal's token for the server
+	// (config.oauth.principal_audience); nil when it checks none.
+	verifier PrincipalVerifier
+	faults   faultTable
+}
+
+// setPrincipalVerifier makes the server verify principals' tokens with v and
+// record their azp as the principal.
+func (c *callRecorder) setPrincipalVerifier(v PrincipalVerifier) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.verifier = v
+}
+
+// principalVerifier is the verifier principalGate asks, nil for none.
+func (c *callRecorder) principalVerifier() PrincipalVerifier {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.verifier
 }
 
 // setReplicaResolver makes the recorder name the replica each request came
@@ -123,6 +141,14 @@ func (c *callRecorder) recorded() []RecordedCall {
 // principal is the unverified subject of the bearer r carries, "" for an
 // anonymous request or a token the server cannot read.
 func (c *callRecorder) principal(r *http.Request) string {
+	// A server that verifies principals' tokens records the verified azp;
+	// a request without a bearer reached it anonymously.
+	if azp, ok := verifiedPrincipal(r); ok {
+		return azp
+	}
+	if c.principalVerifier() != nil {
+		return ""
+	}
 	token := ExtractBearerToken(r.Header.Get("Authorization"))
 	if token == "" {
 		return ""

@@ -151,7 +151,7 @@ func (h *TestToolsHandler) handleLoseLeader(ctx context.Context, args map[string
 	if !present || lease == "" {
 		lease = DefaultLeaderLease
 	}
-	h.dropReplicaClients()
+	h.dropSideClients()
 	oldLeader, newLeader, err := h.instanceManager.LoseLeader(ctx, h.currentInstance, lease, h.logger)
 	if err != nil {
 		return nil, err

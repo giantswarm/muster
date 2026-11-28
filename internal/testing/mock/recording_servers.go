@@ -17,6 +17,15 @@ func (s *HTTPServer) SetClock(now func() time.Time) {
 	s.recorder.setClock(now)
 }
 
+// SetPrincipalVerifier makes the server check the bearer of every request
+// with verify, as a tool server of an organization checks the principal's
+// token for its own audience: a bearer that does not verify is answered 401
+// before anything sees it, a verified one is recorded as its azp, and a
+// request without one passes anonymously.
+func (s *HTTPServer) SetPrincipalVerifier(verify PrincipalVerifier) {
+	s.recorder.setPrincipalVerifier(verify)
+}
+
 // SetReplicaResolver makes the server record which replica of the instance
 // each request came from: replicaOf maps the request's remote address to the
 // replica's name, "" when it cannot tell.

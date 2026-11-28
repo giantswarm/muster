@@ -2,6 +2,7 @@ package testing
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,7 +118,6 @@ func TestPendingScenarioIsDecodedStrictly(t *testing.T) {
 
 func TestRunningScenarioRefusesUnbuiltDurableFeatures(t *testing.T) {
 	cases := map[string]string{
-		"organization": "  organizations:\n    - name: bumblebee\n",
 		"resources":    "  resources:\n    - manifest: {apiVersion: v1, kind: ConfigMap}\n",
 		"components":   "  components:\n    beekeeper: {}\n",
 		"fake_github":  "  fake_github:\n    installations: [{id: 101}]\n",
@@ -133,18 +133,35 @@ func TestRunningScenarioRefusesUnbuiltDurableFeatures(t *testing.T) {
 			}
 		})
 	}
-	t.Run("mcp server namespace", func(t *testing.T) {
-		content := "name: x\ncategory: behavioral\nconcept: workflow\npre_configuration:\n  mcp_servers:\n    - name: pro\n      namespace: bumblebee\n      config: {type: streamable-http}\n" +
-			"steps:\n  - id: s\n    tool: core_service_list\n    expected: {success: true}\n"
-		if _, err := loadScenarioText(t, content); err == nil || !strings.Contains(err.Error(), "not implemented yet") {
-			t.Fatalf("err = %v, want a not-implemented refusal", err)
-		}
-	})
-	for name, field := range map[string]string{"as_principal": "    as_principal: bumblebee\n"} {
+}
+
+// TestRunningScenarioOrganizationsAreChecked: a running scenario may declare
+// organizations, put servers in their namespaces and call as their
+// principals, all naming organizations it declares.
+func TestRunningScenarioOrganizationsAreChecked(t *testing.T) {
+	base := "name: x\ncategory: behavioral\nconcept: workflow\npre_configuration:\n"
+	orgs := "  mode: kubernetes\n  organizations:\n    - name: bumblebee\n"
+	server := "  mcp_servers:\n    - name: pro\n      namespace: %s\n      config: {type: streamable-http}\n"
+	step := "steps:\n  - id: s\n    tool: %s\n%s    expected: {success: true}\n"
+	for name, tc := range map[string]struct{ content, wantErr string }{
+		"accepted":             {base + orgs + fmt.Sprintf(server, "bumblebee") + fmt.Sprintf(step, "x_org-bumblebee_pro_x", "    as_principal: bumblebee\n"), ""},
+		"filesystem mode":      {base + "  organizations:\n    - name: bumblebee\n" + fmt.Sprintf(step, "core_service_list", ""), "organizations needs mode: kubernetes"},
+		"twice":                {base + orgs + "    - name: bumblebee\n" + fmt.Sprintf(step, "core_service_list", ""), "names \"bumblebee\" twice"},
+		"unknown namespace":    {base + orgs + fmt.Sprintf(server, "gazelle") + fmt.Sprintf(step, "core_service_list", ""), "namespace \"gazelle\" names no organization"},
+		"unknown principal":    {base + orgs + fmt.Sprintf(step, "core_service_list", "    as_principal: gazelle\n"), "as_principal \"gazelle\" names no organization"},
+		"principal test tool":  {base + orgs + fmt.Sprintf(step, "test_wait_idle", "    as_principal: bumblebee\n"), "is a test tool"},
+		"principal and a user": {base + orgs + fmt.Sprintf(step, "core_service_list", "    as_principal: bumblebee\n    as_user: alice\n"), "set one"},
+	} {
 		t.Run(name, func(t *testing.T) {
-			content := "name: x\ncategory: behavioral\nconcept: workflow\nsteps:\n  - id: s\n    tool: core_service_list\n" + field + "    expected: {success: true}\n"
-			if _, err := loadScenarioText(t, content); err == nil || !strings.Contains(err.Error(), "not implemented yet") {
-				t.Fatalf("err = %v, want a not-implemented refusal", err)
+			_, err := loadScenarioText(t, tc.content)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("refused: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want %q", err, tc.wantErr)
 			}
 		})
 	}

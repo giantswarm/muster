@@ -8,8 +8,11 @@ import (
 	"github.com/stretchr/testify/require"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/giantswarm/muster/v5/internal/testing/mock"
 )
 
 // TestDurableHarnessK8senv runs the durable-runs side of the harness against
@@ -21,7 +24,7 @@ func TestDurableHarnessK8senv(t *testing.T) {
 	if reason := kubernetesModeUnavailableReason(); reason != "" {
 		t.Skip(reason)
 	}
-	m := newStorageTestManager(t)
+	m := newK8senvTestManager(t)
 	ctx := context.Background()
 	configPath := t.TempDir()
 	const instanceID = "test-durable-harness-k8senv-1"
@@ -108,6 +111,48 @@ func TestDurableHarnessK8senv(t *testing.T) {
 		require.ErrorContains(t, err, `held by "replica-0", which is no replica of this instance`)
 		waitCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 		defer cancel()
-		require.ErrorContains(t, m.awaitLeaseHolder(waitCtx, ns, DefaultLeaderLease, "replica-9", m.logger), "stopped waiting for replica-9 to hold Lease muster")
+		require.ErrorIs(t, m.awaitLeaseHolder(waitCtx, ns, DefaultLeaderLease, "replica-9", m.logger), context.DeadlineExceeded, "nobody takes the Lease for replica-9")
+	})
+
+	t.Run("organizations", func(t *testing.T) {
+		const orgInstance = "test-durable-harness-orgs-1"
+		cfg := withOrganizationDex(&MusterPreConfiguration{Mode: ModeKubernetes, DurableEnvironment: DurableEnvironment{Organizations: []OrganizationConfig{{Name: "bumblebee"}}}})
+		m.mu.Lock()
+		m.mockOAuthServers[orgInstance] = map[string]*mock.OAuthServer{organizationDexName: mock.NewOAuthServer(mock.OAuthServerConfig{Issuer: "https://dex.example.com", SignTokens: true})}
+		m.mu.Unlock()
+		require.NoError(t, m.registerPrincipals(orgInstance, cfg))
+		require.NoError(t, m.startKubernetes(ctx, orgInstance, t.TempDir(), cfg, m.logger))
+		released := false
+		t.Cleanup(func() {
+			if !released {
+				m.stopKubernetes(orgInstance, m.logger)
+			}
+		})
+		ik := m.kubernetesFor(orgInstance)
+		require.Equal(t, []string{"org-bumblebee"}, ik.organizationNamespaces)
+
+		var secret corev1.Secret
+		require.NoError(t, m.controlPlane.client.Get(ctx, client.ObjectKey{Namespace: ik.namespace, Name: "bumblebee-principal"}, &secret), "the client Secret is in muster's namespace")
+		require.Equal(t, "bumblebee-principal", string(secret.Data["client-id"]))
+		require.Equal(t, m.organizationsFor(orgInstance).secrets["bumblebee"], string(secret.Data["client-secret"]))
+		var ns corev1.Namespace
+		require.NoError(t, m.controlPlane.client.Get(ctx, client.ObjectKey{Name: "org-bumblebee"}, &ns))
+
+		heldCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		defer cancel()
+		require.ErrorContains(t, m.acquireNamespace(heldCtx, "org-bumblebee"), "waiting for another scenario to release namespace org-bumblebee")
+
+		leftover := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "left", Namespace: "org-bumblebee", Finalizers: []string{"muster.giantswarm.io/test"}}}
+		require.NoError(t, m.controlPlane.client.Create(ctx, leftover))
+		m.stopKubernetes(orgInstance, m.logger)
+		released = true
+		err := m.controlPlane.client.Get(ctx, client.ObjectKeyFromObject(leftover), &corev1.ConfigMap{})
+		require.True(t, apierrors.IsNotFound(err), "the organization's namespace is emptied, finalizers too: %v", err)
+		require.NoError(t, m.controlPlane.client.Get(ctx, client.ObjectKey{Name: "org-bumblebee"}, &ns), "the namespace stays for the next scenario")
+		require.Nil(t, ns.DeletionTimestamp)
+		againCtx, cancelAgain := context.WithTimeout(ctx, 2*time.Second)
+		defer cancelAgain()
+		require.NoError(t, m.acquireNamespace(againCtx, "org-bumblebee"), "and is free again")
+		m.releaseNamespace(ctx, "org-bumblebee", m.logger)
 	})
 }

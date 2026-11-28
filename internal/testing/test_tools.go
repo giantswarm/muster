@@ -202,8 +202,11 @@ type TestToolsHandler struct {
 	// replicaClients are the connections steps with replica: n call
 	// through, by user and replica (see ClientForReplica).
 	replicaClients map[string]MCPTestClient
-	debug          bool
-	logger         TestLogger
+	// principalClients are the connections steps with as_principal call
+	// through, by organization and replica (see ClientForPrincipal).
+	principalClients map[string]*principalClient
+	debug            bool
+	logger           TestLogger
 }
 
 // NewTestToolsHandler creates a new test tools handler.
@@ -262,7 +265,7 @@ func (h *TestToolsHandler) GetCurrentUserName() string {
 // CloseAllUserClients closes all user MCP clients except the default one.
 // The default client is managed by the test runner.
 func (h *TestToolsHandler) CloseAllUserClients() {
-	h.dropReplicaClients()
+	h.dropSideClients()
 	for name, client := range h.userClients {
 		if name != defaultTestUser && client != nil {
 			if h.debug {

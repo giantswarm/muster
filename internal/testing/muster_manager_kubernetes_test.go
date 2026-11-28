@@ -291,7 +291,7 @@ func TestKubernetesModeK8senv(t *testing.T) {
 	if reason := kubernetesModeUnavailableReason(); reason != "" {
 		t.Skip(reason)
 	}
-	m := newStorageTestManager(t)
+	m := newK8senvTestManager(t)
 	ctx := context.Background()
 	configPath := t.TempDir()
 	const instanceID = "test-kubernetes-mode-k8senv-1"

@@ -227,6 +227,9 @@ type instanceKubernetes struct {
 	proxyPort      int
 	// replicaRelays are the relays of replica 1 onwards, by index - 1.
 	replicaRelays []*replicaRelay
+	// organizationNamespaces are the organization namespaces the instance
+	// holds (startOrganizations).
+	organizationNamespaces []string
 }
 
 // startKubernetes prepares a Kubernetes-mode instance: the run's control
@@ -269,6 +272,9 @@ func (m *musterInstanceManager) startKubernetes(ctx context.Context, instanceID,
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ik.namespace}}
 	if err := m.controlPlane.client.Create(ctx, ns); err != nil {
 		return fail(fmt.Errorf("failed to create namespace %s: %w", ik.namespace, err))
+	}
+	if err := m.startOrganizations(ctx, instanceID, ik, config, logger); err != nil {
+		return fail(err)
 	}
 	kubeconfig, err := renderKubeconfig(m.controlPlane.config, "https://"+ik.proxy.addr())
 	if err != nil {
@@ -355,7 +361,12 @@ func (m *musterInstanceManager) applyDefinitions(ctx context.Context, instanceID
 			if err := sigsyaml.Unmarshal(data, &obj.Object); err != nil {
 				return fmt.Errorf("failed to parse definition %s: %w", file, err)
 			}
-			obj.SetNamespace(ik.namespace)
+			// An organization's server stays in the organization's
+			// namespace (mcpServerMetadata); every other definition goes to
+			// the instance's.
+			if !isOrganizationNamespace(obj.GetNamespace()) {
+				obj.SetNamespace(ik.namespace)
+			}
 			if err := m.controlPlane.client.Create(ctx, obj); err != nil {
 				return fmt.Errorf("failed to create %s %s in namespace %s: %w", obj.GetKind(), obj.GetName(), ik.namespace, err)
 			}
@@ -390,6 +401,9 @@ func (m *musterInstanceManager) stopKubernetes(instanceID string, logger TestLog
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	for _, ns := range ik.organizationNamespaces {
+		m.releaseNamespace(ctx, ns, logger)
+	}
 	inNamespace := client.InNamespace(ik.namespace)
 	for _, obj := range []client.Object{&musterv1alpha1.MCPServer{}, &musterv1alpha1.Workflow{}} {
 		if err := m.controlPlane.client.DeleteAllOf(ctx, obj, inNamespace); err != nil && !apierrors.IsNotFound(err) {

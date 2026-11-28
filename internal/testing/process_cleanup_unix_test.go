@@ -43,7 +43,9 @@ func TestMain(m *testing.M) {
 	case helperRoleServe:
 		runHelperServe()
 	default:
-		os.Exit(m.Run())
+		code := m.Run()
+		stopSharedControlPlane()
+		os.Exit(code)
 	}
 }
 
