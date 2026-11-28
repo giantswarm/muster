@@ -107,6 +107,34 @@ func (e *OrganizationPrincipalRefusal) Error() string {
 	return e.Reason
 }
 
+// The kinds of OrganizationPrincipalCallRefusal.
+const (
+	// OrganizationPrincipalCallNeedsPerson refuses a call that needs a
+	// person: a core tool that signs a person in or out or changes muster's
+	// own configuration, or a server reached with a person's sign-in,
+	// identity or grants.
+	OrganizationPrincipalCallNeedsPerson = "needs-person"
+	// OrganizationPrincipalCallOutsideToolset refuses a call outside the
+	// toolset bound to the principal, or one muster cannot check against it.
+	OrganizationPrincipalCallOutsideToolset = "outside-toolset"
+)
+
+// OrganizationPrincipalCallRefusal is the refusal of a call made as an
+// organization principal (CallToolInternal), before anything runs. Kind says
+// why (OrganizationPrincipalCallNeedsPerson,
+// OrganizationPrincipalCallOutsideToolset); either way the call fails the
+// same until muster's configuration or the toolset changes. Reason is the
+// text the caller gets.
+type OrganizationPrincipalCallRefusal struct {
+	Tool   string
+	Reason string
+	Kind   string
+}
+
+func (e *OrganizationPrincipalCallRefusal) Error() string {
+	return e.Reason
+}
+
 // OrganizationPrincipalHandler is the organization principal: it accepts the
 // principal's tokens and gives the context an organization's triggers and
 // runs act in.
@@ -136,7 +164,10 @@ type OrganizationPrincipalHandler interface {
 	// (client_credentials), verified like an inbound one, and obtains a new
 	// one before it expires, so a run is not bounded by one token's lifetime.
 	// No person's token is involved. It fails when no principal is configured
-	// for namespace, its Secret is not set or not readable, or Dex refuses.
+	// for namespace, its Secret is not set or not readable, or Dex refuses
+	// (ErrOrganizationPrincipalUnavailable when Dex does not answer). A call
+	// made with it that the principal may not make fails with an
+	// *OrganizationPrincipalCallRefusal.
 	ActAs(ctx context.Context, namespace string) (context.Context, error)
 }
 

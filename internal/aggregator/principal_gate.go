@@ -80,38 +80,52 @@ func principalServerRefusal(p api.OrganizationPrincipal, info *ServerInfo) error
 }
 
 // refuseForPrincipal returns why a call made as the principal may not run,
-// nil when it may: a core tool that needs a person, a server of its namespace
-// that needs a person, or a tool outside its toolset. A server the principal
-// does not see is left to the dispatch, which answers as for a missing one.
-// The refusal is audited.
+// nil when it may: an *api.OrganizationPrincipalCallRefusal for a core tool or
+// a server of its namespace that needs a person, or a tool outside its
+// toolset. A server the principal does not see is left to the dispatch, which
+// answers as for a missing one. The refusal is audited.
 func (a *AggregatorServer) refuseForPrincipal(ctx context.Context, p api.OrganizationPrincipal, toolName string, args map[string]any) error {
-	err := principalCoreRefusal(p, toolName)
-	if err == nil {
-		if owner, ok := a.registry.DeclaredOwnerOf(toolName, args); ok && p.Visibility().Sees(owner) {
-			if info, found := a.registry.GetServerInfo(owner); found {
-				err = principalServerRefusal(p, info)
+	refusal := a.principalCallRefusal(ctx, p, toolName, args)
+	if refusal == nil {
+		return nil
+	}
+	logging.Audit(logging.AuditEvent{
+		Action:  "organization_principal_call",
+		Outcome: "failure",
+		Subject: p.Subject(),
+		Target:  toolName,
+		Details: fmt.Sprintf("organization=%s namespace=%s", p.Organization, p.Namespace),
+		Error:   refusal.Reason,
+	})
+	return refusal
+}
+
+// principalCallRefusal is refuseForPrincipal's decision, unaudited: a person
+// is needed first, then the toolset.
+func (a *AggregatorServer) principalCallRefusal(ctx context.Context, p api.OrganizationPrincipal, toolName string, args map[string]any) *api.OrganizationPrincipalCallRefusal {
+	refuse := func(kind string, err error) *api.OrganizationPrincipalCallRefusal {
+		return &api.OrganizationPrincipalCallRefusal{Tool: toolName, Reason: err.Error(), Kind: kind}
+	}
+	if err := principalCoreRefusal(p, toolName); err != nil {
+		return refuse(api.OrganizationPrincipalCallNeedsPerson, err)
+	}
+	if owner, ok := a.registry.DeclaredOwnerOf(toolName, args); ok && p.Visibility().Sees(owner) {
+		if info, found := a.registry.GetServerInfo(owner); found {
+			if err := principalServerRefusal(p, info); err != nil {
+				return refuse(api.OrganizationPrincipalCallNeedsPerson, err)
 			}
 		}
 	}
-	if err == nil {
-		gate := api.GetToolsetGate()
-		if gate == nil {
-			err = fmt.Errorf("tool %q: muster cannot check it against the toolset of %s, so it does not run", toolName, p.Subject())
-		} else {
-			err = gate.RefuseOutsideToolset(ctx, toolName, args)
-		}
+	gate := api.GetToolsetGate()
+	if gate == nil {
+		// The toolset cannot be checked, so the call is not inside it.
+		return refuse(api.OrganizationPrincipalCallOutsideToolset,
+			fmt.Errorf("tool %q: muster cannot check it against the toolset of %s, so it does not run", toolName, p.Subject()))
 	}
-	if err != nil {
-		logging.Audit(logging.AuditEvent{
-			Action:  "organization_principal_call",
-			Outcome: "failure",
-			Subject: p.Subject(),
-			Target:  toolName,
-			Details: fmt.Sprintf("organization=%s namespace=%s", p.Organization, p.Namespace),
-			Error:   err.Error(),
-		})
+	if err := gate.RefuseOutsideToolset(ctx, toolName, args); err != nil {
+		return refuse(api.OrganizationPrincipalCallOutsideToolset, err)
 	}
-	return err
+	return nil
 }
 
 // principalTools keeps the tools the principal may call: no core tool that

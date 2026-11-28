@@ -45,6 +45,18 @@ func (g *recordingGate) RefuseOutsideToolset(_ context.Context, name string, _ m
 	return nil
 }
 
+// requireRefusal checks err is the principal's call refusal of tool, of kind,
+// with a reason containing want.
+func requireRefusal(t *testing.T, err error, tool, kind, want string) {
+	t.Helper()
+	var refusal *api.OrganizationPrincipalCallRefusal
+	require.ErrorAs(t, err, &refusal)
+	require.Equal(t, tool, refusal.Tool)
+	require.Equal(t, kind, refusal.Kind)
+	require.Contains(t, refusal.Reason, want)
+	require.Equal(t, refusal.Reason, err.Error())
+}
+
 func useGate(t *testing.T, g api.ToolsetGate) {
 	t.Helper()
 	api.RegisterToolsetGate(g)
@@ -135,18 +147,21 @@ func TestRefuseForPrincipal(t *testing.T) {
 		gate := &recordingGate{}
 		useGate(t, gate)
 		err := a.refuseForPrincipal(principalContext(), bumblebeePrincipal, ownerName, nil)
-		require.ErrorContains(t, err, "server org-bumblebee/agent-manager needs a person's sign-in")
+		requireRefusal(t, err, ownerName, api.OrganizationPrincipalCallNeedsPerson,
+			"server org-bumblebee/agent-manager needs a person's sign-in, which needs a person: client:bumblebee-principal, the principal of organization bumblebee, is no person")
 		require.Empty(t, gate.asked, "a person-only server is refused before the toolset")
 		require.Contains(t, buf.String(), "action=organization_principal_call outcome=failure subject=client:bumblebee-principal target="+ownerName)
 	})
 	t.Run("a core tool that needs a person", func(t *testing.T) {
 		useGate(t, &recordingGate{})
-		require.ErrorContains(t, a.refuseForPrincipal(principalContext(), bumblebeePrincipal, "core_auth_login", nil), "signs a person in or out")
+		requireRefusal(t, a.refuseForPrincipal(principalContext(), bumblebeePrincipal, "core_auth_login", nil), "core_auth_login",
+			api.OrganizationPrincipalCallNeedsPerson, `tool "core_auth_login" signs a person in or out, which needs a person`)
 	})
 	t.Run("outside the toolset", func(t *testing.T) {
 		gate := &recordingGate{refuse: map[string]bool{"x_org-bumblebee_pro_list_issues": true}}
 		useGate(t, gate)
-		require.ErrorContains(t, a.refuseForPrincipal(principalContext(), bumblebeePrincipal, "x_org-bumblebee_pro_list_issues", nil), "outside the toolset")
+		requireRefusal(t, a.refuseForPrincipal(principalContext(), bumblebeePrincipal, "x_org-bumblebee_pro_list_issues", nil), "x_org-bumblebee_pro_list_issues",
+			api.OrganizationPrincipalCallOutsideToolset, `tool "x_org-bumblebee_pro_list_issues" is outside the toolset [server:org-bumblebee/beekeeper] bound to the session`)
 		require.Equal(t, []string{"x_org-bumblebee_pro_list_issues"}, gate.asked)
 	})
 	t.Run("inside the toolset", func(t *testing.T) {
@@ -157,7 +172,8 @@ func TestRefuseForPrincipal(t *testing.T) {
 	})
 	t.Run("without a toolset gate nothing runs", func(t *testing.T) {
 		useGate(t, nil)
-		require.ErrorContains(t, a.refuseForPrincipal(principalContext(), bumblebeePrincipal, "x_org-bumblebee_beekeeper_offer_task", nil), "cannot check it against the toolset")
+		requireRefusal(t, a.refuseForPrincipal(principalContext(), bumblebeePrincipal, "x_org-bumblebee_beekeeper_offer_task", nil), "x_org-bumblebee_beekeeper_offer_task",
+			api.OrganizationPrincipalCallOutsideToolset, `tool "x_org-bumblebee_beekeeper_offer_task": muster cannot check it against the toolset of client:bumblebee-principal, so it does not run`)
 	})
 	t.Run("a server of another namespace is left to the dispatch", func(t *testing.T) {
 		registerSignInServer(t, a, "org-other/agent-manager", "org-other")
@@ -174,9 +190,9 @@ func TestCallToolInternalGatesThePrincipal(t *testing.T) {
 	gate := &recordingGate{refuse: map[string]bool{"x_org-bumblebee_pro_merge": true}}
 	useGate(t, gate)
 	_, err := a.CallToolInternal(principalContext(), "core_auth_login", map[string]any{"server": "github"})
-	require.ErrorContains(t, err, "signs a person in or out")
+	requireRefusal(t, err, "core_auth_login", api.OrganizationPrincipalCallNeedsPerson, "signs a person in or out")
 	_, err = a.CallToolInternal(principalContext(), "x_org-bumblebee_pro_merge", nil)
-	require.ErrorContains(t, err, "outside the toolset")
+	requireRefusal(t, err, "x_org-bumblebee_pro_merge", api.OrganizationPrincipalCallOutsideToolset, "outside the toolset")
 }
 
 func TestPrincipalTools(t *testing.T) {

@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -54,5 +56,19 @@ func TestOrganizationPrincipalRefusal(t *testing.T) {
 	err := error(&OrganizationPrincipalRefusal{ClientID: "ci-bot", Reason: "no principal"})
 	if err.Error() != "no principal" {
 		t.Errorf("Error = %q", err.Error())
+	}
+}
+
+func TestOrganizationPrincipalCallRefusal(t *testing.T) {
+	err := fmt.Errorf("step 2: %w", &OrganizationPrincipalCallRefusal{Tool: "core_auth_login", Reason: "needs a person", Kind: OrganizationPrincipalCallNeedsPerson})
+	var refusal *OrganizationPrincipalCallRefusal
+	if !errors.As(err, &refusal) || refusal.Kind != "needs-person" || refusal.Tool != "core_auth_login" {
+		t.Fatalf("errors.As = %+v", refusal)
+	}
+	if refusal.Error() != "needs a person" {
+		t.Errorf("Error = %q", refusal.Error())
+	}
+	if OrganizationPrincipalCallOutsideToolset != "outside-toolset" {
+		t.Errorf("OrganizationPrincipalCallOutsideToolset = %q", OrganizationPrincipalCallOutsideToolset)
 	}
 }
