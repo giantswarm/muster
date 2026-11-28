@@ -90,13 +90,18 @@ type workflowPlan struct {
 // context the run proceeds with, or the answer or error that stops it.
 func (a *AggregatorServer) gateWorkflow(ctx context.Context, toolName string, args map[string]any) (context.Context, map[string]any, *mcp.CallToolResult, error) {
 	if run := workflowRunFromContext(ctx); run != nil {
-		// A workflow a run calls was checked with the run.
-		return ctx, args, nil, run.check(toolName, api.ToolApproval{Setting: api.ApprovalSettingAllow})
+		// A workflow a run calls was checked with the run; its own setting
+		// is applied again here, like a step tool's.
+		own := workflowOwnApproval(ctx, workflowName(toolName))
+		if own.Setting == api.ApprovalSettingBlock {
+			return ctx, nil, nil, fmt.Errorf("tool not found: %s", toolName)
+		}
+		return ctx, args, nil, run.check(toolName, own)
 	}
 	if !api.ApprovalGateFromContext(ctx) {
 		return ctx, args, nil, nil
 	}
-	name := strings.TrimPrefix(strings.TrimPrefix(toolName, "core_"), "workflow_")
+	name := workflowName(toolName)
 	workflow, err := lookupWorkflow(name)
 	if err != nil {
 		return ctx, nil, nil, err
@@ -110,7 +115,7 @@ func (a *AggregatorServer) gateWorkflow(ctx context.Context, toolName string, ar
 	}
 	// The agent's own entry for the workflow (workflow:, tool:, default)
 	// applies to the run itself.
-	switch own := withAgentWorkflowSetting(api.WithoutReportingApproval(ctx), api.ToolApproval{Setting: api.ApprovalSettingAllow, Source: api.ApprovalSourceUnreviewed}, name); own.Setting {
+	switch own := workflowOwnApproval(ctx, name); own.Setting {
 	case api.ApprovalSettingBlock:
 		return ctx, nil, nil, fmt.Errorf("tool not found: %s", toolName)
 	case api.ApprovalSettingAsk:
@@ -142,6 +147,19 @@ func (a *AggregatorServer) gateWorkflow(ctx context.Context, toolName string, ar
 		return ctx, nil, answer, err
 	}
 	return withWorkflowRun(ctx, &workflowRun{workflow: name, approved: true, shown: plan.shown}), approved, nil, nil
+}
+
+// workflowName is the workflow a workflow tool runs.
+func workflowName(toolName string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(toolName, "core_"), "workflow_")
+}
+
+// workflowOwnApproval is the caller's setting for running a workflow itself,
+// apart from its steps: the agent's own entry for it (workflow:, tool:,
+// default). It applies to the workflow being run and to every workflow a
+// run calls, when the run is planned and at each dispatch.
+func workflowOwnApproval(ctx context.Context, name string) api.ToolApproval {
+	return withAgentWorkflowSetting(api.WithoutReportingApproval(ctx), api.ToolApproval{Setting: api.ApprovalSettingAllow, Source: api.ApprovalSourceUnreviewed}, name)
 }
 
 func lookupWorkflow(name string) (*api.Workflow, error) {
@@ -309,19 +327,23 @@ func (a *AggregatorServer) stepApproval(ctx context.Context, tool string, args m
 	if depth >= maxWorkflowDepth {
 		return unresolved, nil
 	}
-	nested, err := lookupWorkflow(strings.TrimPrefix(strings.TrimPrefix(tool, "core_"), "workflow_"))
+	nested, err := lookupWorkflow(workflowName(tool))
 	if err != nil {
 		return unresolved, nil
+	}
+	// The nested workflow's own setting holds for the step: Block refuses
+	// the whole run up front, Ask makes the run ask, whatever its steps.
+	own := workflowOwnApproval(ctx, nested.Name)
+	if own.Setting == api.ApprovalSettingBlock {
+		return own, nil
 	}
 	plan.nested[nested.Name] = workflowDefinitionHash(nested)
 	before := len(plan.asks)
 	if err := a.planWorkflow(ctx, nested, plan, depth+1); err != nil {
 		return api.ToolApproval{}, err
 	}
-	if len(plan.asks) > before {
-		return api.StrictestApproval(plan.asks[before:]...), nil
-	}
-	return api.ToolApproval{Setting: api.ApprovalSettingAllow, Source: api.ApprovalSourceUnreviewed}, nil
+	settings := append([]api.ToolApproval{own}, plan.asks[before:]...)
+	return api.StrictestApproval(settings...), nil
 }
 
 // unresolvedStep marks a step muster could not resolve up front.
@@ -400,12 +422,18 @@ func (a *AggregatorServer) workflowStepSettings(ctx context.Context, l *approval
 			settings = append(settings, l.core(ctx, tool))
 			return
 		}
-		nested, err := a.reportedWorkflow(strings.TrimPrefix(strings.TrimPrefix(tool, "core_"), "workflow_"))
+		nested, err := a.reportedWorkflow(workflowName(tool))
 		if err != nil || depth >= maxWorkflowDepth {
 			settings = append(settings, unresolved)
 			return
 		}
-		settings = append(settings, a.workflowStepSettings(ctx, l, nested, depth+1)...)
+		// The nested workflow's own setting, applied to its steps as for
+		// the workflow being reported.
+		steps := api.ToolApproval{Setting: api.ApprovalSettingAllow, Source: api.ApprovalSourceUnreviewed}
+		if nestedSettings := a.workflowStepSettings(ctx, l, nested, depth+1); len(nestedSettings) > 0 {
+			steps = api.StrictestApproval(nestedSettings...)
+		}
+		settings = append(settings, withAgentWorkflowSetting(ctx, steps, nested.Name))
 	}
 	var visitSubs func(subs []api.WorkflowSubStep)
 	visitSubs = func(subs []api.WorkflowSubStep) {

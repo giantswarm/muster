@@ -637,9 +637,11 @@ decide. Agents' own settings and grants:
 - Caps: 10 pending per person, 3 per client; the refusal names the cap. Arguments
   at most 64 KiB. Resources and prompts are not gated.
 - A workflow asks once, up front, for its definition, inputs and called
-  workflows, if any step asks. A blocked step refuses the run before anything
-  runs; a step that resolves to `Block`, to an unseen tool or to an unapproved
-  `ask` fails the run there.
+  workflows, if any step asks. A called workflow's own agent setting
+  (`workflow:<name>`) counts like a step: `Ask` makes the run ask, `Block`
+  refuses it. A blocked step refuses the run before anything runs; a step or
+  called workflow that resolves to `Block`, to an unseen tool or to an
+  unapproved `ask` at dispatch fails the run there.
 - Prerequisites: Valkey shared store (`aggregator.oauth.server.storage.type:
   valkey`), muster's own OAuth server and a public URL
   (`aggregator.oauth.mcpClient.publicUrl`, on the OAuth server's origin).
