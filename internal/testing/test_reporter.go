@@ -242,6 +242,8 @@ func (r *testReporter) ReportScenarioResult(scenarioResult TestScenarioResult) {
 
 		if scenarioResult.Result == ResultSkipped {
 			fmt.Printf("%s   ⏭️  Skipped: %s\n", prefix, scenarioResult.Error)
+		} else if scenarioResult.Result == ResultPending {
+			fmt.Printf("%s   ⏳ Pending: %s\n", prefix, scenarioResult.Error)
 		} else if scenarioResult.Error != "" {
 			fmt.Printf("%s   ❌ Scenario Error: %s\n", prefix, scenarioResult.Error)
 		}
@@ -360,6 +362,9 @@ func (r *testReporter) failureSummary(scenarioResult TestScenarioResult) string 
 	}
 	if scenarioResult.Result == ResultSkipped {
 		return r.skipSummary(scenarioResult)
+	}
+	if scenarioResult.Result == ResultPending && len(scenarioResult.StepResults) == 0 {
+		return fmt.Sprintf(" -- pending: %s", scenarioResult.Error)
 	}
 	var b strings.Builder
 	for _, sr := range scenarioResult.StepResults {
@@ -507,12 +512,18 @@ func (r *testReporter) ReportSuiteResult(suiteResult TestSuiteResult) {
 		fmt.Printf("   ⏭️  Skipped: %d\n", suiteResult.SkippedScenarios)
 	}
 
+	if suiteResult.PendingScenarios > 0 {
+		fmt.Printf("   ⏳ Pending: %d\n", suiteResult.PendingScenarios)
+	}
+
 	fmt.Printf("   📈 Total: %d\n", suiteResult.TotalScenarios)
 
 	// Calculate success rate
+	// Over the scenarios that ran to a verdict: a skipped or pending one is
+	// neither a success nor a failure.
 	successRate := 0.0
-	if suiteResult.TotalScenarios > 0 {
-		successRate = float64(suiteResult.PassedScenarios) / float64(suiteResult.TotalScenarios) * 100
+	if judged := suiteResult.PassedScenarios + suiteResult.FailedScenarios + suiteResult.ErrorScenarios; judged > 0 {
+		successRate = float64(suiteResult.PassedScenarios) / float64(judged) * 100
 	}
 	fmt.Printf("   📏 Success Rate: %.1f%%\n", successRate)
 
@@ -568,6 +579,8 @@ func (r *testReporter) getResultSymbol(result TestResult) string {
 		return "❌"
 	case ResultSkipped:
 		return "⏭️"
+	case ResultPending:
+		return "⏳"
 	case ResultError:
 		return "💥"
 	default:

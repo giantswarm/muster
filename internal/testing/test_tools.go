@@ -276,54 +276,66 @@ func (h *TestToolsHandler) SwitchToUser(name string) bool {
 	return true
 }
 
+// testToolNames are the test helper tools the runner handles itself, never
+// sent to muster serve.
+var testToolNames = []string{
+	TestToolSimulateOAuthCallback,
+	TestToolInjectToken,
+	TestToolGetOAuthServerInfo,
+	TestToolForgetOAuthRegistrations,
+	TestToolRestartMockOAuthServer,
+	TestToolSetMockOAuthTokenOutage,
+	TestToolAdvanceOAuthClock,
+	TestToolReadAuthStatus,
+	TestToolRevokeToken,
+	TestToolCreateUser,
+	TestToolSwitchUser,
+	TestToolListToolsForUser,
+	TestToolGetCurrentUser,
+	TestToolSimulateMusterReauth,
+	TestToolMusterAuthLogin,
+	TestToolAddMockTool,
+	TestToolRemoveMockTool,
+	TestToolStopMockServer,
+	TestToolStartMockServer,
+	TestToolSetMockServerOutage,
+	TestToolCallMetaTool,
+	TestToolGetServerInfo,
+	TestToolMintToken,
+	TestToolBrokerTokenExchange,
+	TestToolCallProtectedMCP,
+	TestToolReconnectWithToken,
+	TestToolScrapeMetrics,
+	TestToolSetMCPServerLabels,
+	TestToolResolveAuthRedirect,
+	TestToolPinMCPServerAuthorizationServer,
+	TestToolRestartInstance,
+	TestToolStopValkey,
+	TestToolStartValkey,
+	TestToolSetAPIServerReachable,
+	TestToolPatchCR,
+	TestToolGetCR,
+	TestToolRedeployMockServer,
+	TestToolSetMockServerAuth,
+	TestToolGetMockServerRejections,
+	TestToolAdvanceClock,
+	TestToolMeasureMetaTool,
+	TestToolValkeyFootprint,
+}
+
+// testTools is testToolNames as a set.
+var testTools = func() map[string]struct{} {
+	set := make(map[string]struct{}, len(testToolNames))
+	for _, name := range testToolNames {
+		set[name] = struct{}{}
+	}
+	return set
+}()
+
 // IsTestTool returns true if the tool name is a test helper tool.
 func IsTestTool(toolName string) bool {
-	switch toolName {
-	case TestToolSimulateOAuthCallback,
-		TestToolInjectToken,
-		TestToolGetOAuthServerInfo,
-		TestToolForgetOAuthRegistrations,
-		TestToolRestartMockOAuthServer,
-		TestToolSetMockOAuthTokenOutage,
-		TestToolAdvanceOAuthClock,
-		TestToolReadAuthStatus,
-		TestToolRevokeToken,
-		TestToolCreateUser,
-		TestToolSwitchUser,
-		TestToolListToolsForUser,
-		TestToolGetCurrentUser,
-		TestToolSimulateMusterReauth,
-		TestToolMusterAuthLogin,
-		TestToolAddMockTool,
-		TestToolRemoveMockTool,
-		TestToolStopMockServer,
-		TestToolStartMockServer,
-		TestToolSetMockServerOutage,
-		TestToolCallMetaTool,
-		TestToolGetServerInfo,
-		TestToolMintToken,
-		TestToolBrokerTokenExchange,
-		TestToolCallProtectedMCP,
-		TestToolReconnectWithToken,
-		TestToolScrapeMetrics,
-		TestToolSetMCPServerLabels,
-		TestToolResolveAuthRedirect,
-		TestToolPinMCPServerAuthorizationServer,
-		TestToolRestartInstance,
-		TestToolStopValkey,
-		TestToolStartValkey,
-		TestToolSetAPIServerReachable,
-		TestToolPatchCR,
-		TestToolGetCR,
-		TestToolRedeployMockServer,
-		TestToolSetMockServerAuth,
-		TestToolGetMockServerRejections,
-		TestToolAdvanceClock,
-		TestToolMeasureMetaTool,
-		TestToolValkeyFootprint:
-		return true
-	}
-	return false
+	_, ok := testTools[toolName]
+	return ok
 }
 
 // HandleTestTool executes a test helper tool and returns the result.

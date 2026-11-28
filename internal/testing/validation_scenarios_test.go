@@ -6,10 +6,10 @@ import (
 )
 
 func TestValidateStepTestTools(t *testing.T) {
-	if r := validateStep(TestStep{ID: "s", Tool: TestToolCreateUser}, nil, false, false); !r.Valid {
+	if r := validateStep(TestStep{ID: "s", Tool: TestToolCreateUser}, nil, false, false, false); !r.Valid {
 		t.Errorf("registered test tool rejected: %v", r.Errors)
 	}
-	if r := validateStep(TestStep{ID: "s", Tool: "test_not_registered"}, nil, false, false); r.Valid {
+	if r := validateStep(TestStep{ID: "s", Tool: "test_not_registered"}, nil, false, false, false); r.Valid {
 		t.Error("unregistered test_ tool accepted")
 	}
 }
