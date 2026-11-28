@@ -117,7 +117,6 @@ func TestPendingScenarioIsDecodedStrictly(t *testing.T) {
 
 func TestRunningScenarioRefusesUnbuiltDurableFeatures(t *testing.T) {
 	cases := map[string]string{
-		"replicas":     "  replicas: 2\n",
 		"organization": "  organizations:\n    - name: bumblebee\n",
 		"resources":    "  resources:\n    - manifest: {apiVersion: v1, kind: ConfigMap}\n",
 		"upgrade_from": "  upgrade_from: self\n",
@@ -142,7 +141,7 @@ func TestRunningScenarioRefusesUnbuiltDurableFeatures(t *testing.T) {
 			t.Fatalf("err = %v, want a not-implemented refusal", err)
 		}
 	})
-	for name, field := range map[string]string{"replica": "    replica: 1\n", "as_principal": "    as_principal: bumblebee\n"} {
+	for name, field := range map[string]string{"as_principal": "    as_principal: bumblebee\n"} {
 		t.Run(name, func(t *testing.T) {
 			content := "name: x\ncategory: behavioral\nconcept: workflow\nsteps:\n  - id: s\n    tool: core_service_list\n" + field + "    expected: {success: true}\n"
 			if _, err := loadScenarioText(t, content); err == nil || !strings.Contains(err.Error(), "not implemented yet") {

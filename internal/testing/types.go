@@ -462,6 +462,18 @@ type MusterInstance struct {
 	// A restarted process starts at it (MUSTER_TEST_CLOCK_OFFSET), so time
 	// never goes back.
 	ClockOffset time.Duration
+	// ReplicaID is the MUSTER_REPLICA_ID of the instance's own process,
+	// replica-0 in Kubernetes mode (the identity it holds a Lease as), ""
+	// in filesystem mode.
+	ReplicaID string
+	// ServeBinaryPath is the binary the instance's own process runs when it
+	// is not the binary under test (pre_configuration.upgrade_from until
+	// test_upgrade_instance), "" for the binary under test.
+	ServeBinaryPath string
+	// Replicas are the instance's further muster serve processes,
+	// replica 1 onwards, when pre_configuration.replicas runs more than one;
+	// the instance's own fields above are replica 0's.
+	Replicas []*ReplicaInstance
 }
 
 // MockHTTPServerInfo contains information about a running mock HTTP server

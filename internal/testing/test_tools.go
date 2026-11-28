@@ -191,8 +191,11 @@ type TestToolsHandler struct {
 	currentUser     string                   // Name of the currently active user ("default" if not set)
 	mintedTokens    map[string]string        // Named tokens minted by test_mint_token / test_broker_token_exchange
 	loginSubjects   map[string]string
-	debug           bool
-	logger          TestLogger
+	// replicaClients are the connections steps with replica: n call
+	// through, by user and replica (see ClientForReplica).
+	replicaClients map[string]MCPTestClient
+	debug          bool
+	logger         TestLogger
 }
 
 // NewTestToolsHandler creates a new test tools handler.
@@ -251,6 +254,7 @@ func (h *TestToolsHandler) GetCurrentUserName() string {
 // CloseAllUserClients closes all user MCP clients except the default one.
 // The default client is managed by the test runner.
 func (h *TestToolsHandler) CloseAllUserClients() {
+	h.dropReplicaClients()
 	for name, client := range h.userClients {
 		if name != defaultTestUser && client != nil {
 			if h.debug {
@@ -1612,12 +1616,16 @@ func (h *TestToolsHandler) handleScrapeMetrics(ctx context.Context, args map[str
 	if h.currentInstance == nil {
 		return nil, fmt.Errorf("no muster instance available to scrape")
 	}
-	if h.currentInstance.MetricsPort == 0 {
-		return nil, fmt.Errorf("muster instance %s has no metrics port", h.currentInstance.ID)
+	target, err := h.replicaTarget(args)
+	if err != nil {
+		return nil, err
+	}
+	if target.MetricsPort == 0 {
+		return nil, fmt.Errorf("muster instance %s has no metrics port", target.ID)
 	}
 
 	filter, _ := args["filter"].(string)
-	endpoint := fmt.Sprintf("http://127.0.0.1:%d/metrics", h.currentInstance.MetricsPort)
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/metrics", target.MetricsPort)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {

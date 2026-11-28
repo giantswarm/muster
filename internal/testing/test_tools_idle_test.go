@@ -59,7 +59,7 @@ func (e *fakeIdleEndpoint) requests() int {
 func TestWaitIdleNeedsTwoIdleAnswersInARow(t *testing.T) {
 	answers := []string{"ok busy reconcile: 1 in flight", "ok idle", "ok busy capability poll: 1 in flight", "ok idle", "ok idle"}
 	e := newFakeIdleEndpoint(t, func(n int) string { return answers[min(n, len(answers)-1)] })
-	waited, err := waitIdle(context.Background(), e.socket, 10*time.Second, time.Millisecond)
+	waited, err := waitIdle(context.Background(), map[string]string{"replica-0": e.socket}, 10*time.Second, time.Millisecond)
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, waited, time.Duration(0))
 	require.Equal(t, 5, e.requests(), "a busy answer between two idle ones starts the count again")
@@ -69,7 +69,7 @@ func TestWaitIdleFailsAtTheTimeoutNamingWhatWasBusy(t *testing.T) {
 	e := newFakeIdleEndpoint(t, func(int) string {
 		return "ok busy reconcile: 1 in flight; timer of workqueue.waitingLoop: due, not fired"
 	})
-	_, err := waitIdle(context.Background(), e.socket, 20*time.Millisecond, time.Millisecond)
+	_, err := waitIdle(context.Background(), map[string]string{"replica-0": e.socket}, 20*time.Millisecond, time.Millisecond)
 	require.ErrorContains(t, err, "not idle after 20ms")
 	require.ErrorContains(t, err, "reconcile: 1 in flight; timer of workqueue.waitingLoop: due, not fired")
 }
@@ -78,17 +78,17 @@ func TestWaitIdleStopsWithItsContext(t *testing.T) {
 	e := newFakeIdleEndpoint(t, func(int) string { return "ok busy reconcile: 1 in flight" })
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := waitIdle(ctx, e.socket, time.Minute, time.Millisecond)
+	_, err := waitIdle(ctx, map[string]string{"replica-0": e.socket}, time.Minute, time.Millisecond)
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorContains(t, err, "reconcile: 1 in flight")
 }
 
 func TestWaitIdleWithoutAnIdleVerb(t *testing.T) {
-	_, err := waitIdle(context.Background(), filepath.Join(t.TempDir(), "none.sock"), time.Second, time.Millisecond)
+	_, err := waitIdle(context.Background(), map[string]string{"replica-0": filepath.Join(t.TempDir(), "none.sock")}, time.Second, time.Millisecond)
 	require.ErrorContains(t, err, "answers no idle verb")
 
 	e := newFakeIdleEndpoint(t, func(int) string { return "error: unknown command \"idle\"" })
-	_, err = waitIdle(context.Background(), e.socket, time.Second, time.Millisecond)
+	_, err = waitIdle(context.Background(), map[string]string{"replica-0": e.socket}, time.Second, time.Millisecond)
 	require.ErrorContains(t, err, "unknown command")
 }
 

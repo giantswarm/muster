@@ -179,6 +179,7 @@ type managedProcess struct {
 	logCapture *logCapture
 	exited     chan struct{} // closed once the process has exited
 	waitErr    error         // result of cmd.Wait(); read only after exited is closed
+	replicaID  string        // its MUSTER_REPLICA_ID, "" for none
 }
 
 // defaultReadinessTimeout bounds how long WaitForReady waits for an instance's
@@ -381,6 +382,11 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 		return nil, fmt.Errorf("failed to start mock HTTP servers: %w", err)
 	}
 
+	// With replicas the mocks record which one each request came from.
+	if instanceReplicaCount(config) > 1 {
+		m.recordReplicasOnMocks(instanceID)
+	}
+
 	// The Valkey stand-in comes before the configuration, which names its
 	// address, and before the process, whose start a start_delay is measured
 	// from.
@@ -433,9 +439,19 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 		return nil, fmt.Errorf("failed to apply definitions: %w", err)
 	}
 
-	// Start muster serve process with log capture
-	timing := instanceTiming{intervals: instanceIntervals(config), clockSocket: clockSocketPath(m.tempDir, port), clockStart: instanceClockStart(config)}
-	managedProc, err := m.startMusterProcess(ctx, configPath, port, metricsPort, timing, logger)
+	// Start muster serve process with log capture: replica 0 in Kubernetes
+	// mode, on the binary upgrade_from names when the scenario upgrades.
+	spec := serveSpec{
+		configPath:  configPath,
+		port:        port,
+		metricsPort: metricsPort,
+		timing:      instanceTiming{intervals: instanceIntervals(config), clockSocket: clockSocketPath(m.tempDir, port), clockStart: instanceClockStart(config)},
+	}
+	if m.kubernetesFor(instanceID) != nil {
+		spec.replicaID = replicaName(0)
+	}
+	timing := spec.timing
+	managedProc, err := m.startMusterProcess(ctx, spec, logger)
 	if err != nil {
 		cleanupSetup()
 		return nil, fmt.Errorf("failed to start muster process: %w", err)
@@ -482,6 +498,8 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 	instance.Intervals = timing.intervals
 	instance.ClockSocketPath = timing.clockSocket
 	instance.ClockStart = timing.clockStart
+	instance.ReplicaID = spec.replicaID
+	instance.ServeBinaryPath = spec.binary
 	if v := m.valkeyFor(instanceID); v != nil {
 		instance.ValkeyAddr = v.addr()
 	}
@@ -495,6 +513,12 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 
 	if m.debug {
 		logger.Debug("🚀 Started muster instance %s on port %d (PID: %d)\n", instanceID, port, managedProc.cmd.Process.Pid)
+	}
+
+	// Replica 1 onwards, once replica 0 is ready and leading.
+	if err := m.startFurtherReplicas(ctx, instance, config, logger); err != nil {
+		_ = m.DestroyInstance(context.WithoutCancel(ctx), instance, logger)
+		return nil, fmt.Errorf("failed to start the replicas of %s: %w", instanceID, err)
 	}
 
 	return instance, nil
@@ -512,6 +536,9 @@ func (m *musterInstanceManager) DestroyInstance(ctx context.Context, instance *M
 		logger.Debug("🛑 Destroying muster instance %s (PID: %d)\n", instance.ID, instance.Process.Pid)
 	}
 
+	// Replica 1 onwards first, so replica 0 is the last to go.
+	furtherLogs := m.stopFurtherReplicas(instance, logger)
+
 	// Get the managed process
 	m.mu.RLock()
 	managedProc, exists := m.processes[instance.ID]
@@ -528,7 +555,7 @@ func (m *musterInstanceManager) DestroyInstance(ctx context.Context, instance *M
 		// Collect logs before cleanup
 		if managedProc.logCapture != nil {
 			managedProc.logCapture.close()
-			instance.Logs = managedProc.logCapture.getLogs()
+			instance.Logs = mergeReplicaLogs(append([]*InstanceLogs{managedProc.logCapture.getLogs()}, furtherLogs...))
 		}
 
 		// Clean up from processes map
@@ -1337,11 +1364,15 @@ func (m *musterInstanceManager) releasePort(port int, instanceID string, logger 
 // supported, muster serve inherits the probe listeners held open for them (see
 // findAvailablePort) and binds neither port itself; elsewhere the probes are
 // closed immediately before exec and muster serve binds the ports.
-func (m *musterInstanceManager) startMusterProcess(ctx context.Context, configPath string, port, metricsPort int, timing instanceTiming, logger TestLogger) (*managedProcess, error) {
-	// Get the path to the muster binary
-	musterPath, err := m.getMusterBinaryPath()
-	if err != nil {
-		return nil, fmt.Errorf("failed to find muster binary: %w", err)
+func (m *musterInstanceManager) startMusterProcess(ctx context.Context, spec serveSpec, logger TestLogger) (*managedProcess, error) {
+	configPath, port, metricsPort, timing := spec.configPath, spec.port, spec.metricsPort, spec.timing
+	// The binary under test, unless the spec names another (upgrade_from).
+	musterPath := spec.binary
+	if musterPath == "" {
+		var err error
+		if musterPath, err = m.getMusterBinaryPath(); err != nil {
+			return nil, fmt.Errorf("failed to find muster binary: %w", err)
+		}
 	}
 
 	// muster serve should use the muster subdirectory as config path
@@ -1407,12 +1438,18 @@ func (m *musterInstanceManager) startMusterProcess(ctx context.Context, configPa
 	)
 
 	// A Kubernetes-mode instance reads its API server from the kubeconfig the
-	// harness wrote next to its configuration (startKubernetes); muster's
-	// config detection honours KUBECONFIG. Read from the directory rather than
-	// passed in, so a restart runs on the same one.
-	if kubeconfig := filepath.Join(configPath, "kubeconfig"); fileExists(kubeconfig) {
+	// harness wrote next to its configuration (startKubernetes), a further
+	// replica from its own (newReplicaRelay); muster's config detection
+	// honours KUBECONFIG.
+	kubeconfig := spec.kubeconfig
+	if kubeconfig == "" {
+		kubeconfig = filepath.Join(configPath, "kubeconfig")
+	}
+	if fileExists(kubeconfig) {
 		cmd.Env = append(cmd.Env, "KUBECONFIG="+kubeconfig)
 	}
+	// Its identity as a replica and the leader-election timing.
+	cmd.Env = append(cmd.Env, leaderEnv(spec.replicaID)...)
 	// Likewise the DSNs of the instance's database (startPostgres); the
 	// harness's own environment never names one (isHarnessPostgresEnv).
 	cmd.Env = append(cmd.Env, postgresEnv(configPath)...)
@@ -1450,7 +1487,7 @@ func (m *musterInstanceManager) startMusterProcess(ctx context.Context, configPa
 	}
 
 	// Start the process; it holds the inherited sockets from here on.
-	err = cmd.Start()
+	err := cmd.Start()
 	for _, f := range inherited {
 		_ = f.Close()
 	}
@@ -1463,6 +1500,7 @@ func (m *musterInstanceManager) startMusterProcess(ctx context.Context, configPa
 		cmd:        cmd,
 		logCapture: logCapture,
 		exited:     make(chan struct{}),
+		replicaID:  spec.replicaID,
 	}
 
 	// A single goroutine owns cmd.Wait() so termination can be observed via the

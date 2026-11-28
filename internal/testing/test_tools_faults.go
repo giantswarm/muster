@@ -220,12 +220,16 @@ func (h *TestToolsHandler) handleAdvanceClock(_ context.Context, args map[string
 	if h.instanceManager == nil || h.currentInstance == nil {
 		return nil, fmt.Errorf("instance manager or current instance not available")
 	}
-	if h.currentInstance.ClockSocketPath == "" {
-		return nil, fmt.Errorf("instance %s has no clock control socket", h.currentInstance.ID)
-	}
-	total, err := clock.RemoteAdvance(h.currentInstance.ClockSocketPath, d)
+	// Every replica's clock, which stay together.
+	total, err := advanceReplicaClocks(h.currentInstance, func(socket string) (time.Duration, error) {
+		total, err := clock.RemoteAdvance(socket, d)
+		if err != nil {
+			return 0, fmt.Errorf("muster serve exposes no controllable clock (a release that ignores %s cannot be advanced): %w", clock.EnvControlSocket, err)
+		}
+		return total, nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("muster serve exposes no controllable clock (a release that ignores %s cannot be advanced): %w", clock.EnvControlSocket, err)
+		return nil, err
 	}
 	h.currentInstance.ClockOffset = total
 	// The mocks record calls on the same clock.

@@ -11,7 +11,10 @@ import (
 // Kubernetes-mode instance (reachable: false -- the proxy closes, muster's
 // watches end, its next request is refused) or gives it back (reachable:
 // true). Neither touches the control plane itself, nor the other instances
-// sharing it. args: reachable (bool, required).
+// sharing it. With replica, only that replica's relay: its process keeps
+// running cut off (a partitioned leader) while the others keep theirs.
+// args: reachable (bool, required), replica (optional; every replica when
+// omitted).
 func (h *TestToolsHandler) handleSetAPIServerReachable(_ context.Context, args map[string]interface{}) (interface{}, error) {
 	if h.instanceManager == nil || h.currentInstance == nil {
 		return nil, fmt.Errorf("instance manager or current instance not available")
@@ -20,18 +23,40 @@ func (h *TestToolsHandler) handleSetAPIServerReachable(_ context.Context, args m
 	if !ok {
 		return nil, fmt.Errorf("reachable argument (true or false) is required")
 	}
-	if err := h.instanceManager.SetAPIServerReachable(h.currentInstance.ID, reachable); err != nil {
+	index, onlyOne, err := h.replicaArg(args)
+	if err != nil {
 		return nil, err
+	}
+	views := replicaViews(h.currentInstance)
+	names := replicaNames(views)
+	var affected []string
+	addresses := []string{}
+	for i, view := range views {
+		if onlyOne && i != index {
+			continue
+		}
+		if err := h.instanceManager.SetReplicaAPIServerReachable(h.currentInstance.ID, i, reachable); err != nil {
+			return nil, err
+		}
+		affected = append(affected, names[i])
+		addresses = append(addresses, view.APIServerAddr)
 	}
 	message := "API server unreachable for this instance: its proxy is closed"
 	if reachable {
 		message = "API server reachable again for this instance"
 	}
+	if onlyOne {
+		message = fmt.Sprintf("API server unreachable for %s: its proxy is closed", names[index])
+		if reachable {
+			message = fmt.Sprintf("API server reachable again for %s", names[index])
+		}
+	}
 	return map[string]interface{}{
 		api.FieldSuccess: true,
 		api.FieldMessage: message,
 		"reachable":      reachable,
-		"address":        h.currentInstance.APIServerAddr,
+		"address":        addresses[0],
+		"replicas":       affected,
 	}, nil
 }
 

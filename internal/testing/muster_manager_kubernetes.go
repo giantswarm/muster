@@ -225,6 +225,8 @@ type instanceKubernetes struct {
 	kubeconfigPath string
 	proxy          *tcpRelay
 	proxyPort      int
+	// replicaRelays are the relays of replica 1 onwards, by index - 1.
+	replicaRelays []*replicaRelay
 }
 
 // startKubernetes prepares a Kubernetes-mode instance: the run's control
@@ -381,6 +383,10 @@ func (m *musterInstanceManager) stopKubernetes(instanceID string, logger TestLog
 	}
 	ik.proxy.shutdown()
 	m.releasePort(ik.proxyPort, instanceID, logger)
+	for _, relay := range ik.replicaRelays {
+		relay.proxy.shutdown()
+		m.releasePort(relay.proxyPort, instanceID, logger)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

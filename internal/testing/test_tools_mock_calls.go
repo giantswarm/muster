@@ -172,6 +172,7 @@ func recordedCallView(call mock.RecordedCall) map[string]interface{} {
 		"key":       call.Key,
 		"meta":      meta,
 		"principal": call.Principal,
+		"replica":   call.Replica,
 		"at":        call.At.UTC().Format(time.RFC3339Nano),
 		"answered":  call.Answered,
 	}

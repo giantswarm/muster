@@ -272,17 +272,16 @@ func (r *testRunner) collectInstanceLogs(instance *MusterInstance, result *TestS
 
 	// Get the managed process to collect logs
 	if manager, ok := r.instanceManager.(*musterInstanceManager); ok {
-		manager.mu.RLock()
-		if managedProc, exists := manager.processes[instance.ID]; exists && managedProc != nil && managedProc.logCapture != nil {
-			// Get logs without closing the capture yet (defer will handle that)
-			instance.Logs = managedProc.logCapture.getLogs()
+		// Every replica's logs so far, without closing the captures yet
+		// (DestroyInstance does that).
+		if logs := manager.InstanceLogsNow(instance); logs != nil {
+			instance.Logs = logs
 			result.InstanceLogs = instance.Logs
 			if r.debug {
 				r.logger.Debug("📋 Collected instance logs for result: stdout=%d chars, stderr=%d chars\n",
 					len(instance.Logs.Stdout), len(instance.Logs.Stderr))
 			}
 		}
-		manager.mu.RUnlock()
 	}
 }
 
@@ -892,9 +891,19 @@ func (r *testRunner) runStepWithTestTools(ctx context.Context, step TestStep, co
 		return r.runTestToolStep(ctx, step, config, scenarioContext, testToolsHandler, logger)
 	}
 
-	// For regular tools, use the current user's client from the handler
+	// For regular tools, use the current user's client from the handler, the
+	// one to the replica the step names when it names one.
 	if testToolsHandler != nil {
-		client = testToolsHandler.GetCurrentClient()
+		var err error
+		if client, err = testToolsHandler.ClientForReplica(ctx, step.Replica); err != nil {
+			return TestStepResult{
+				Step:      step,
+				StartTime: time.Now(),
+				EndTime:   time.Now(),
+				Result:    ResultError,
+				Error:     fmt.Sprintf("replica %d: %v", step.Replica, err),
+			}
+		}
 	}
 
 	// Delegate to the standard runStep for regular tools

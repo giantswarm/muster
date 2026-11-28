@@ -44,6 +44,10 @@ type RecordedCall struct {
 	// a JWT's sub claim, or the subject the mock authorization server issued
 	// an opaque token to. "" when the request was anonymous.
 	Principal string
+	// Replica is the MUSTER_REPLICA_ID of the muster serve process the
+	// request came from, when the instance runs replicas and the harness can
+	// tell (see SetReplicaResolver); "" otherwise.
+	Replica string
 	// At is when the server received the message, on the scenario clock.
 	At time.Time
 	// Answered is AnsweredOK, or the Fault that answered the call.
@@ -62,7 +66,31 @@ type callRecorder struct {
 	// subjectOf names whose an opaque bearer is; nil when the server cannot
 	// tell. Set at construction only.
 	subjectOf func(token string) string
+	// replicaOf names the replica whose connection a request came in on,
+	// from the request's remote address; nil when the instance runs none.
+	replicaOf func(remoteAddr string) string
 	faults    faultTable
+}
+
+// setReplicaResolver makes the recorder name the replica each request came
+// from with replicaOf.
+func (c *callRecorder) setReplicaResolver(replicaOf func(remoteAddr string) string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.replicaOf = replicaOf
+}
+
+// replica names the replica r came from, "" when the recorder has no
+// resolver or the resolver cannot tell. The resolver runs outside the lock
+// (it reads /proc) while the request, and so its connection, is still open.
+func (c *callRecorder) replica(r *http.Request) string {
+	c.mu.Lock()
+	replicaOf := c.replicaOf
+	c.mu.Unlock()
+	if replicaOf == nil {
+		return ""
+	}
+	return replicaOf(r.RemoteAddr)
 }
 
 // setClock makes the recorder stamp calls with now.
@@ -126,6 +154,7 @@ func (c *callRecorder) wrap(next http.Handler) http.Handler {
 			Method:    msg.Method,
 			Meta:      msg.Params.Meta,
 			Principal: c.principal(r),
+			Replica:   c.replica(r),
 			Answered:  AnsweredOK,
 		}
 		call.Key, _ = msg.Params.Meta[api.IdempotencyKeyRequestMetaKey].(string)

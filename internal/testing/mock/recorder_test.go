@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -347,4 +348,24 @@ func waitHeld(t *testing.T, srv *HTTPServer, n int) {
 		}
 		return held == n
 	}, 5*time.Second, 5*time.Millisecond, "calls held by a hang")
+}
+
+// TestRecorderNamesTheReplicaOfEachRequest: with a resolver the recorder
+// asks it for the replica of each request's remote address.
+func TestRecorderNamesTheReplicaOfEachRequest(t *testing.T) {
+	srv := startRecordingMock(t, HTTPTransportStreamableHTTP)
+	session := initializedSession(t, srv)
+	var asked []string
+	srv.SetReplicaResolver(func(remoteAddr string) string {
+		asked = append(asked, remoteAddr)
+		return "replica-1"
+	})
+	status, _, _ := mcpPost(t, srv.Endpoint(), toolCallBody(2, "check", `{}`, ""), "", session)
+	require.Equal(t, http.StatusOK, status)
+	calls := srv.Calls()
+	require.Empty(t, calls[0].Replica, "no resolver, no replica")
+	require.Equal(t, "replica-1", calls[len(calls)-1].Replica)
+	require.Len(t, asked, 1)
+	_, _, err := net.SplitHostPort(asked[0])
+	require.NoError(t, err, "the resolver gets the request's remote address, got %q", asked[0])
 }

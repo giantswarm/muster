@@ -105,7 +105,6 @@ const (
 // durableFeaturesNotImplemented lists the keys that only pending scenarios
 // may use for now.
 var durableFeaturesNotImplemented = []durableFeature{
-	{"pre_configuration.replicas", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return p.Replicas > 1 }},
 	{"pre_configuration.organizations", sliceOrganizationPrincipal, func(p *MusterPreConfiguration) bool { return len(p.Organizations) > 0 }},
 	{"pre_configuration.resources", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.Resources) > 0 }},
 	{"pre_configuration.upgrade_from", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return p.UpgradeFrom != "" }},
@@ -122,6 +121,9 @@ func validateDurableEnvironment(scenario TestScenario) error {
 	if pre != nil {
 		if pre.Replicas < 0 {
 			return fmt.Errorf("pre_configuration.replicas must be positive, got %d", pre.Replicas)
+		}
+		if pre.Replicas > 1 && instanceMode(pre) != ModeKubernetes {
+			return fmt.Errorf("pre_configuration.replicas needs mode: %s: the replicas share the instance's namespace and elect their leader on a Lease", ModeKubernetes)
 		}
 		switch pre.UpgradeFrom {
 		case "", UpgradeFromSelf, UpgradeFromPrevious:
@@ -158,12 +160,28 @@ func validateDurableEnvironment(scenario TestScenario) error {
 		}
 	}
 	for i, step := range append(append([]TestStep{}, scenario.Steps...), scenario.Cleanup...) {
-		if step.Replica != 0 {
-			return fmt.Errorf("step %d (%s): replica is not implemented yet (%s): mark the scenario pending until it is", i+1, step.ID, sliceScenarioRunner)
+		if err := validateStepReplica(step, instanceReplicaCount(pre)); err != nil {
+			return fmt.Errorf("step %d (%s): %w", i+1, step.ID, err)
 		}
 		if step.AsPrincipal != "" {
 			return fmt.Errorf("step %d (%s): as_principal is not implemented yet (%s): mark the scenario pending until it is", i+1, step.ID, sliceOrganizationPrincipal)
 		}
+	}
+	return nil
+}
+
+// validateStepReplica checks a step's replica against the replicas the
+// instance runs. It routes the step's call to muster; a test tool that acts
+// on one replica takes it as its own replica argument instead.
+func validateStepReplica(step TestStep, replicas int) error {
+	if step.Replica == 0 {
+		return nil
+	}
+	if step.Replica < 0 || step.Replica >= replicas {
+		return fmt.Errorf("replica %d is out of range: the instance runs %d (pre_configuration.replicas)", step.Replica, replicas)
+	}
+	if IsTestTool(step.Tool) {
+		return fmt.Errorf("replica routes a call to muster; %s is a test tool: give it args.replica where it acts on one replica", step.Tool)
 	}
 	return nil
 }

@@ -72,6 +72,7 @@ func TestEveryStepFieldIsActedOn(t *testing.T) {
 		"AsUser":      "test_runner.go",
 		"Headers":     "test_runner.go", // stashed in the step ctx; the client's header func sends them
 		"Elicitation": "test_runner.go", // stashed in the step ctx; the client declares elicitation.url and answers with it
+		"Replica":     "test_runner.go", // ClientForReplica picks the connection to that replica
 	}
 
 	// rejectedAtLoadTime holds the fields that are deliberately inert: accepted
@@ -82,7 +83,6 @@ func TestEveryStepFieldIsActedOn(t *testing.T) {
 		"Retry": "see TestRetryIsRejectedAtLoadTime",
 		// Part of the format for pending scenarios; a running scenario that
 		// sets one fails validation until the harness acts on it.
-		"Replica":     "see TestRunningScenarioRefusesUnbuiltDurableFeatures",
 		"AsPrincipal": "see TestRunningScenarioRefusesUnbuiltDurableFeatures",
 	}
 
