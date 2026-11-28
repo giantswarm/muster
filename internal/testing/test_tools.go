@@ -178,6 +178,10 @@ const (
 	// or due on its clock, so a scenario can assert that nothing more
 	// happens.
 	TestToolWaitIdle = "test_wait_idle"
+	// TestToolLoseLeader SIGKILLs the replica holding the leader Lease,
+	// waits until another replica holds it and brings the killed one back
+	// as a follower. Requires pre_configuration.replicas.
+	TestToolLoseLeader = "test_lose_leader"
 )
 
 // TestToolsHandler handles test-specific tools that operate on mock infrastructure.
@@ -336,6 +340,7 @@ var testToolNames = []string{
 	TestToolSetMockToolResponses,
 	TestToolAdvanceClock,
 	TestToolWaitIdle,
+	TestToolLoseLeader,
 	TestToolMeasureMetaTool,
 	TestToolValkeyFootprint,
 	TestToolDecideApproval,
@@ -422,6 +427,8 @@ func (h *TestToolsHandler) HandleTestTool(ctx context.Context, toolName string, 
 		return h.handleAdvanceClock(ctx, args)
 	case TestToolWaitIdle:
 		return h.handleWaitIdle(ctx, args)
+	case TestToolLoseLeader:
+		return h.handleLoseLeader(ctx, args)
 	case TestToolCallMetaTool:
 		return h.handleCallMetaTool(ctx, args)
 	case TestToolScrapeMetrics:
