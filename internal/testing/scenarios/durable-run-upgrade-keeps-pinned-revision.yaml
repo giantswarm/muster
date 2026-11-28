@@ -1,8 +1,8 @@
 name: "durable-run-upgrade-keeps-pinned-revision"
 description: "Editing a definition while a run waits, then rolling muster serve to a new version, changes nothing for the run in flight: it ends on the revision it started with, while a run started after the edit uses the new one; the old revision is kept while a run uses it (#1934, item 7)"
 category: "behavioral"
-concept: "workflow"
-tags: ["workflow", "durable-runs", "revision", "pinning", "upgrade", "rollout", "replicas", "postgres", "kubernetes", "clock", "issue-1934"]
+concept: "procedure"
+tags: ["procedure", "durable-runs", "revision", "pinning", "upgrade", "rollout", "replicas", "postgres", "kubernetes", "clock", "issue-1934"]
 timeout: "5m"
 pending: "giantswarm/muster#1934: durable runs, revision pinning and leader election do not exist yet"
 
@@ -13,7 +13,7 @@ pending: "giantswarm/muster#1934: durable runs, revision pinning and leader elec
 #        and muster serve is rolled to the build under test, one replica at a
 #        time, so the Lease moves during the rollout.
 # Then:  "old" still waits on revision 1. A run "new" created now starts on
-#        revision 2. The Workflow lists both revisions as in use.
+#        revision 2. The Procedure lists both revisions as in use.
 # When:  both tasks finish.
 # Then:  "old" ends having visited STARTING and WAITING only: revision 2's
 #        NOTIFYING never ran for it. "new" visits NOTIFYING and writes one
@@ -67,8 +67,8 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "Workflow"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
         metadata: { name: "pinned" }
         spec:
           mode: "live"
@@ -103,16 +103,16 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "WorkflowRun"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
         metadata: { name: "pinned-old" }
-        spec: { workflow: "pinned", subject: "fixture/old" }
+        spec: { procedure: "pinned", subject: "fixture/old" }
     expected:
       success: true
 
   - id: "old-waits-on-revision-1"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "pinned-old" }
+    args: { kind: "ProcedureRun", name: "pinned-old" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -125,8 +125,8 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "Workflow"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
         metadata: { name: "pinned" }
         spec:
           mode: "live"
@@ -172,7 +172,7 @@ steps:
 
   - id: "old-still-on-revision-1"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "pinned-old" }
+    args: { kind: "ProcedureRun", name: "pinned-old" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -185,16 +185,16 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "WorkflowRun"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
         metadata: { name: "pinned-new" }
-        spec: { workflow: "pinned", subject: "fixture/new" }
+        spec: { procedure: "pinned", subject: "fixture/new" }
     expected:
       success: true
 
   - id: "new-on-revision-2"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "pinned-new" }
+    args: { kind: "ProcedureRun", name: "pinned-new" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -204,7 +204,7 @@ steps:
 
   - id: "both-revisions-in-use"
     tool: "test_get_cr"
-    args: { kind: "Workflow", name: "pinned" }
+    args: { kind: "Procedure", name: "pinned" }
     expected:
       success: true
       json_path:
@@ -233,7 +233,7 @@ steps:
   - id: "old-ends-on-revision-1"
     description: "Revision 2's NOTIFYING never ran for it"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "pinned-old" }
+    args: { kind: "ProcedureRun", name: "pinned-old" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -245,7 +245,7 @@ steps:
 
   - id: "new-ends-on-revision-2"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "pinned-new" }
+    args: { kind: "ProcedureRun", name: "pinned-new" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -265,7 +265,7 @@ steps:
 
   - id: "revision-1-no-longer-in-use"
     tool: "test_get_cr"
-    args: { kind: "Workflow", name: "pinned" }
+    args: { kind: "Procedure", name: "pinned" }
     expected:
       success: true
       wait_for_state: "30s"

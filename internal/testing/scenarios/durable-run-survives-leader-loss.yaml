@@ -1,8 +1,8 @@
 name: "durable-run-survives-leader-loss"
 description: "With two muster serve replicas sharing one Lease, killing the leader while two runs wait hands the Lease to the other replica within seconds; the runs keep their waits, a run created after the handover is moved by the new leader, and every keyed write reached its tool exactly once across both generations of leaders (#1934)"
 category: "behavioral"
-concept: "workflow"
-tags: ["workflow", "durable-runs", "leader-election", "replicas", "postgres", "kubernetes", "clock", "issue-1934"]
+concept: "procedure"
+tags: ["procedure", "durable-runs", "leader-election", "replicas", "postgres", "kubernetes", "clock", "issue-1934"]
 timeout: "5m"
 pending: "giantswarm/muster#1934: durable runs and leader election do not exist yet"
 
@@ -66,8 +66,8 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "Workflow"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
         metadata: { name: "durable-wait" }
         spec:
           mode: "live"
@@ -103,10 +103,10 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "WorkflowRun"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
         metadata: { name: "durable-wait-a" }
-        spec: { workflow: "durable-wait", subject: "fixture/a" }
+        spec: { procedure: "durable-wait", subject: "fixture/a" }
     expected:
       success: true
 
@@ -114,16 +114,16 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "WorkflowRun"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
         metadata: { name: "durable-wait-b" }
-        spec: { workflow: "durable-wait", subject: "fixture/b" }
+        spec: { procedure: "durable-wait", subject: "fixture/b" }
     expected:
       success: true
 
   - id: "a-waits"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "durable-wait-a" }
+    args: { kind: "ProcedureRun", name: "durable-wait-a" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -134,7 +134,7 @@ steps:
 
   - id: "b-waits"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "durable-wait-b" }
+    args: { kind: "ProcedureRun", name: "durable-wait-b" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -160,7 +160,7 @@ steps:
 
   - id: "a-still-waits-unchanged"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "durable-wait-a" }
+    args: { kind: "ProcedureRun", name: "durable-wait-a" }
     expected:
       success: true
       json_path:
@@ -171,7 +171,7 @@ steps:
 
   - id: "b-still-waits-unchanged"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "durable-wait-b" }
+    args: { kind: "ProcedureRun", name: "durable-wait-b" }
     expected:
       success: true
       json_path:
@@ -184,16 +184,16 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "WorkflowRun"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
         metadata: { name: "durable-wait-c" }
-        spec: { workflow: "durable-wait", subject: "fixture/c" }
+        spec: { procedure: "durable-wait", subject: "fixture/c" }
     expected:
       success: true
 
   - id: "c-moved-by-the-new-leader"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "durable-wait-c" }
+    args: { kind: "ProcedureRun", name: "durable-wait-c" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -220,7 +220,7 @@ steps:
 
   - id: "a-ends-done"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "durable-wait-a" }
+    args: { kind: "ProcedureRun", name: "durable-wait-a" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -228,7 +228,7 @@ steps:
 
   - id: "b-ends-done"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "durable-wait-b" }
+    args: { kind: "ProcedureRun", name: "durable-wait-b" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -236,7 +236,7 @@ steps:
 
   - id: "c-ends-done"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "durable-wait-c" }
+    args: { kind: "ProcedureRun", name: "durable-wait-c" }
     expected:
       success: true
       wait_for_state: "60s"

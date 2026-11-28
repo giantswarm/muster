@@ -1,8 +1,8 @@
 name: "durable-run-wait-deadline-resumes"
 description: "A wait whose observation never changes wakes at its deadline on the clock, re-observes once and then acts on atDeadline; a wait whose condition came true between the last poll and the deadline is seen by that re-observation and proceeds instead; neither is reported past its deadline before it is (#1934)"
 category: "behavioral"
-concept: "workflow"
-tags: ["workflow", "durable-runs", "wait", "deadline", "clock", "learnings", "kubernetes", "issue-1934"]
+concept: "procedure"
+tags: ["procedure", "durable-runs", "wait", "deadline", "clock", "learnings", "kubernetes", "issue-1934"]
 timeout: "5m"
 pending: "giantswarm/muster#1934: durable runs and waits with deadlines do not exist yet"
 
@@ -53,8 +53,8 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "Workflow"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
         metadata: { name: "deadline" }
         spec:
           mode: "live"
@@ -84,10 +84,10 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "WorkflowRun"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
         metadata: { name: "deadline-stuck" }
-        spec: { workflow: "deadline", subject: "fixture/stuck" }
+        spec: { procedure: "deadline", subject: "fixture/stuck" }
     expected:
       success: true
 
@@ -95,16 +95,16 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "WorkflowRun"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
         metadata: { name: "deadline-late" }
-        spec: { workflow: "deadline", subject: "fixture/late" }
+        spec: { procedure: "deadline", subject: "fixture/late" }
     expected:
       success: true
 
   - id: "both-wait-until-ten"
     tool: "test_list_crs"
-    args: { kind: "WorkflowRun" }
+    args: { kind: "ProcedureRun" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -127,7 +127,7 @@ steps:
 
   - id: "nothing-past-its-deadline-at-0959"
     tool: "test_scrape_metrics"
-    args: { filter: "muster_workflow_waits_past_deadline" }
+    args: { filter: "muster_procedure_waits_past_deadline" }
     expected:
       success: true
       contains: ["} 0"]
@@ -162,7 +162,7 @@ steps:
 
   - id: "late-ends-done-on-the-re-observation"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "deadline-late" }
+    args: { kind: "ProcedureRun", name: "deadline-late" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -173,7 +173,7 @@ steps:
 
   - id: "stuck-escalates-after-re-observing"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "deadline-stuck" }
+    args: { kind: "ProcedureRun", name: "deadline-stuck" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -206,7 +206,7 @@ steps:
   - id: "nothing-past-its-deadline-after"
     description: "Both waits were acted on at their deadline"
     tool: "test_scrape_metrics"
-    args: { filter: "muster_workflow_waits_past_deadline" }
+    args: { filter: "muster_procedure_waits_past_deadline" }
     expected:
       success: true
       contains: ["} 0"]

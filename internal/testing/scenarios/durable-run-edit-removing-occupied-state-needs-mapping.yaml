@@ -1,8 +1,8 @@
 name: "durable-run-edit-removing-occupied-state-needs-mapping"
 description: "A revision that removes the state an open run sits in applies to new runs and leaves the open run on its own revision; moving open runs onto a newer revision takes an explicit state mapping, and one that misses an occupied state is refused, naming the run and the state (#1934, item 7)"
 category: "behavioral"
-concept: "workflow"
-tags: ["workflow", "durable-runs", "revision", "pinning", "migration", "postgres", "kubernetes", "clock", "issue-1934"]
+concept: "procedure"
+tags: ["procedure", "durable-runs", "revision", "pinning", "migration", "postgres", "kubernetes", "clock", "issue-1934"]
 timeout: "5m"
 pending: "giantswarm/muster#1934: durable runs and revision pinning do not exist yet"
 
@@ -13,7 +13,7 @@ pending: "giantswarm/muster#1934: durable runs and revision pinning do not exist
 # revision may carry `migrate`, mapping every state of an older revision that
 # open runs occupy to a state of its own; muster then moves those runs at
 # their next reconcile and records the move. A mapping that misses an
-# occupied state is refused as a whole, and the Workflow says which runs and
+# occupied state is refused as a whole, and the Procedure says which runs and
 # states it misses.
 # The alternative: refuse any revision that drops an occupied state until no
 # run sits in it. That lets one stuck run block every fix to its definition.
@@ -53,8 +53,8 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "Workflow"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
         metadata: { name: "renamed" }
         spec:
           mode: "live"
@@ -81,16 +81,16 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "WorkflowRun"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
         metadata: { name: "renamed-r1" }
-        spec: { workflow: "renamed", subject: "fixture/r1" }
+        spec: { procedure: "renamed", subject: "fixture/r1" }
     expected:
       success: true
 
   - id: "r1-waits"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "renamed-r1" }
+    args: { kind: "ProcedureRun", name: "renamed-r1" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -101,8 +101,8 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "Workflow"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
         metadata: { name: "renamed" }
         spec:
           mode: "live"
@@ -127,7 +127,7 @@ steps:
 
   - id: "revision-2-accepted"
     tool: "test_get_cr"
-    args: { kind: "Workflow", name: "renamed" }
+    args: { kind: "Procedure", name: "renamed" }
     expected:
       success: true
       wait_for_state: "30s"
@@ -136,7 +136,7 @@ steps:
 
   - id: "r1-untouched-on-revision-1"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "renamed-r1" }
+    args: { kind: "ProcedureRun", name: "renamed-r1" }
     expected:
       success: true
       json_path: { status.state: "WAITING", status.revision.generation: 1 }
@@ -145,8 +145,8 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "Workflow"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
         metadata: { name: "renamed" }
         spec:
           mode: "live"
@@ -174,7 +174,7 @@ steps:
 
   - id: "revision-3-refused-naming-run-and-state"
     tool: "test_get_cr"
-    args: { kind: "Workflow", name: "renamed" }
+    args: { kind: "Procedure", name: "renamed" }
     expected:
       success: true
       wait_for_state: "30s"
@@ -185,7 +185,7 @@ steps:
 
   - id: "r1-still-untouched"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "renamed-r1" }
+    args: { kind: "ProcedureRun", name: "renamed-r1" }
     expected:
       success: true
       json_path: { status.state: "WAITING", status.revision.generation: 1 }
@@ -194,8 +194,8 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "Workflow"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
         metadata: { name: "renamed" }
         spec:
           mode: "live"
@@ -223,7 +223,7 @@ steps:
 
   - id: "r1-moved-to-checking"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "renamed-r1" }
+    args: { kind: "ProcedureRun", name: "renamed-r1" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -235,7 +235,7 @@ steps:
     tool: "test_query_postgres"
     args:
       sql: >-
-        SELECT count(*) AS moves FROM workflow_run_history
+        SELECT count(*) AS moves FROM procedure_run_history
         WHERE run_uid = $1 AND kind = 'migrated'
       params: ["{{ .start_r1.metadata.uid }}"]
     expected:
@@ -261,7 +261,7 @@ steps:
 
   - id: "r1-ends-done-on-revision-4"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "renamed-r1" }
+    args: { kind: "ProcedureRun", name: "renamed-r1" }
     expected:
       success: true
       wait_for_state: "60s"

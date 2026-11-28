@@ -1,8 +1,8 @@
 name: "durable-run-wait-survives-restart"
 description: "A durable run waiting on an observation with a deadline keeps its state, its handle, its wait (what, since, until, what then) and its pinned revision across a crash of muster serve, resumes the same wait without calling its tools again, and ends when the observation changes; its history in Postgres is one contiguous sequence (#1934)"
 category: "behavioral"
-concept: "workflow"
-tags: ["workflow", "durable-runs", "restart", "crash", "postgres", "kubernetes", "clock", "issue-1934"]
+concept: "procedure"
+tags: ["procedure", "durable-runs", "restart", "crash", "postgres", "kubernetes", "clock", "issue-1934"]
 timeout: "5m"
 pending: "giantswarm/muster#1934: durable runs, their history in Postgres and revision pinning do not exist yet"
 
@@ -64,8 +64,8 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "Workflow"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
         metadata: { name: "durable-wait" }
         spec:
           mode: "live"
@@ -101,17 +101,17 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "WorkflowRun"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
         metadata: { name: "durable-wait-subject-1" }
-        spec: { workflow: "durable-wait", subject: "fixture/subject-1" }
+        spec: { procedure: "durable-wait", subject: "fixture/subject-1" }
     expected:
       success: true
 
   - id: "run-waits"
     description: "The run marked its subject, started its task and waits for it, on revision 1"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "durable-wait-subject-1" }
+    args: { kind: "ProcedureRun", name: "durable-wait-subject-1" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -148,7 +148,7 @@ steps:
   - id: "same-wait-after-the-crash"
     description: "The new process finds the wait as it was: same state, handle, since and deadline, on revision 1"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "durable-wait-subject-1" }
+    args: { kind: "ProcedureRun", name: "durable-wait-subject-1" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -207,7 +207,7 @@ steps:
 
   - id: "run-ends-done"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "durable-wait-subject-1" }
+    args: { kind: "ProcedureRun", name: "durable-wait-subject-1" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -223,7 +223,7 @@ steps:
       sql: >-
         SELECT count(*) = count(DISTINCT seq) AND max(seq) - min(seq) + 1 = count(*) AS gapless,
                string_agg(state, ',' ORDER BY seq) FILTER (WHERE kind = 'entered') AS entered
-        FROM workflow_run_history WHERE run_uid = $1
+        FROM procedure_run_history WHERE run_uid = $1
       params: ["{{ .start_run.metadata.uid }}"]
     expected:
       success: true

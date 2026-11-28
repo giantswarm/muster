@@ -1,8 +1,8 @@
 name: "durable-run-idle-costs-nothing"
 description: "A run waiting on an observation that doesn't change costs one poll per interval and nothing else: no status write, no history row, no tool call; the run's resource is unchanged after thirty intervals (#1934)"
 category: "behavioral"
-concept: "workflow"
-tags: ["workflow", "durable-runs", "cost", "idle", "postgres", "kubernetes", "clock", "learnings", "issue-1934"]
+concept: "procedure"
+tags: ["procedure", "durable-runs", "cost", "idle", "postgres", "kubernetes", "clock", "learnings", "issue-1934"]
 timeout: "5m"
 pending: "giantswarm/muster#1934: durable runs do not exist yet"
 
@@ -42,8 +42,8 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "Workflow"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
         metadata: { name: "idle" }
         spec:
           mode: "live"
@@ -70,16 +70,16 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "WorkflowRun"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
         metadata: { name: "idle-1" }
-        spec: { workflow: "idle", subject: "fixture/1" }
+        spec: { procedure: "idle", subject: "fixture/1" }
     expected:
       success: true
 
   - id: "waits"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "idle-1" }
+    args: { kind: "ProcedureRun", name: "idle-1" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -94,7 +94,7 @@ steps:
   - id: "run_waiting"
     description: "The resource as it is once the wait began"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "idle-1" }
+    args: { kind: "ProcedureRun", name: "idle-1" }
     expected:
       success: true
 
@@ -121,7 +121,7 @@ steps:
 
   - id: "resource-untouched"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "idle-1" }
+    args: { kind: "ProcedureRun", name: "idle-1" }
     expected:
       success: true
       json_path:
@@ -132,7 +132,7 @@ steps:
     description: "The wait began at 09:00; nothing was recorded after it"
     tool: "test_query_postgres"
     args:
-      sql: "SELECT count(*) AS rows FROM workflow_run_history WHERE run_uid = $1 AND at > '2026-11-23T09:00:00Z'"
+      sql: "SELECT count(*) AS rows FROM procedure_run_history WHERE run_uid = $1 AND at > '2026-11-23T09:00:00Z'"
       params: ["{{ .start_run.metadata.uid }}"]
     expected:
       success: true

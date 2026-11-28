@@ -1,8 +1,8 @@
 name: "durable-run-keyed-call-once-across-crash"
 description: "Every effectful call carries an idempotency key derived from run, state and attempt: retries after transient errors and the repeat after a crash between the call and its checkpoint carry the same key, so a tool that honours keys makes one effect; the run continues with the answer the repeat got (#1934)"
 category: "behavioral"
-concept: "workflow"
-tags: ["workflow", "durable-runs", "idempotency", "keys", "crash", "faults", "postgres", "kubernetes", "issue-1934"]
+concept: "procedure"
+tags: ["procedure", "durable-runs", "idempotency", "keys", "crash", "faults", "postgres", "kubernetes", "issue-1934"]
 timeout: "5m"
 pending: "giantswarm/muster#1934: durable runs and keyed calls do not exist yet"
 
@@ -71,8 +71,8 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "Workflow"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
         metadata: { name: "keyed" }
         spec:
           mode: "live"
@@ -108,10 +108,10 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "WorkflowRun"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
         metadata: { name: "keyed-1" }
-        spec: { workflow: "keyed", subject: "fixture/1" }
+        spec: { procedure: "keyed", subject: "fixture/1" }
     expected:
       success: true
 
@@ -150,7 +150,7 @@ steps:
 
   - id: "run-waits-with-the-handle"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "keyed-1" }
+    args: { kind: "ProcedureRun", name: "keyed-1" }
     expected:
       success: true
       wait_for_state: "60s"

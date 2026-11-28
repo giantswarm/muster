@@ -1,8 +1,8 @@
 name: "durable-run-stale-leader-makes-no-call"
 description: "A leader cut off from the API server while its process keeps running stops acting before another replica takes over: when a run's deadline passes during the partition, only the new leader acts on it, and the deadline's write reaches its tool once (#1934)"
 category: "behavioral"
-concept: "workflow"
-tags: ["workflow", "durable-runs", "leader-election", "fencing", "partition", "replicas", "kubernetes", "clock", "issue-1934"]
+concept: "procedure"
+tags: ["procedure", "durable-runs", "leader-election", "fencing", "partition", "replicas", "kubernetes", "clock", "issue-1934"]
 timeout: "5m"
 pending: "giantswarm/muster#1934: durable runs and leader election do not exist yet"
 
@@ -52,8 +52,8 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "Workflow"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
         metadata: { name: "deadline-notice" }
         spec:
           mode: "live"
@@ -83,16 +83,16 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "WorkflowRun"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
         metadata: { name: "deadline-notice-1" }
-        spec: { workflow: "deadline-notice", subject: "fixture/1" }
+        spec: { procedure: "deadline-notice", subject: "fixture/1" }
     expected:
       success: true
 
   - id: "run-waits"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "deadline-notice-1" }
+    args: { kind: "ProcedureRun", name: "deadline-notice-1" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -131,7 +131,7 @@ steps:
 
   - id: "escalated-by-the-new-leader"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "deadline-notice-1" }
+    args: { kind: "ProcedureRun", name: "deadline-notice-1" }
     replica: 1
     expected:
       success: true
@@ -162,7 +162,7 @@ steps:
 
   - id: "the-old-leader-follows"
     tool: "test_scrape_metrics"
-    args: { filter: "muster_workflow_controller_leader" }
+    args: { filter: "muster_procedure_controller_leader" }
     replica: 0
     expected:
       success: true

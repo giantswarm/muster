@@ -1,8 +1,8 @@
 name: "durable-run-history-append-only"
-description: "A run's history in Postgres is one row per step, observation that changed something and transition, in order and gapless; muster's own database role can insert rows but neither update nor delete them; deleting the WorkflowRun leaves its history (#1934)"
+description: "A run's history in Postgres is one row per step, observation that changed something and transition, in order and gapless; muster's own database role can insert rows but neither update nor delete them; deleting the ProcedureRun leaves its history (#1934)"
 category: "behavioral"
-concept: "workflow"
-tags: ["workflow", "durable-runs", "history", "postgres", "audit", "kubernetes", "issue-1934"]
+concept: "procedure"
+tags: ["procedure", "durable-runs", "history", "postgres", "audit", "kubernetes", "issue-1934"]
 timeout: "5m"
 pending: "giantswarm/muster#1934: durable runs and their history in Postgres do not exist yet"
 
@@ -13,7 +13,7 @@ pending: "giantswarm/muster#1934: durable runs and their history in Postgres do 
 # When:  muster's own role tries to change or remove a row.
 # Then:  Postgres refuses both: the history is evidence, and the process
 #        that writes it can't rewrite it.
-# When:  the WorkflowRun is deleted.
+# When:  the ProcedureRun is deleted.
 # Then:  its rows are still there. The live state goes; the record stays.
 #
 # A question about one run ("why did it wait, what did it call, as whom")
@@ -51,8 +51,8 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "Workflow"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
         metadata: { name: "recorded" }
         spec:
           mode: "live"
@@ -86,16 +86,16 @@ steps:
     tool: "test_apply"
     args:
       manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha2"
-        kind: "WorkflowRun"
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
         metadata: { name: "recorded-1" }
-        spec: { workflow: "recorded", subject: "fixture/1" }
+        spec: { procedure: "recorded", subject: "fixture/1" }
     expected:
       success: true
 
   - id: "run-ends-done"
     tool: "test_get_cr"
-    args: { kind: "WorkflowRun", name: "recorded-1" }
+    args: { kind: "ProcedureRun", name: "recorded-1" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -107,7 +107,7 @@ steps:
       sql: >-
         SELECT min(seq) AS first, max(seq) - min(seq) + 1 = count(*) AND count(*) = count(DISTINCT seq) AS gapless,
                string_agg(kind || ':' || coalesce(state, '') || ':' || coalesce(step, ''), ',' ORDER BY seq) AS rows
-        FROM workflow_run_history WHERE run_uid = $1
+        FROM procedure_run_history WHERE run_uid = $1
       params: ["{{ .start_run.metadata.uid }}"]
     expected:
       success: true
@@ -121,7 +121,7 @@ steps:
     args:
       sql: >-
         SELECT tool, idempotency_key <> '' AS keyed, outcome
-        FROM workflow_run_history WHERE run_uid = $1 AND kind = 'called'
+        FROM procedure_run_history WHERE run_uid = $1 AND kind = 'called'
       params: ["{{ .start_run.metadata.uid }}"]
     expected:
       success: true
@@ -135,7 +135,7 @@ steps:
     tool: "test_query_postgres"
     args:
       role: "muster"
-      sql: "UPDATE workflow_run_history SET state = 'TAMPERED' WHERE run_uid = $1"
+      sql: "UPDATE procedure_run_history SET state = 'TAMPERED' WHERE run_uid = $1"
       params: ["{{ .start_run.metadata.uid }}"]
     expected:
       success: false
@@ -145,7 +145,7 @@ steps:
     tool: "test_query_postgres"
     args:
       role: "muster"
-      sql: "DELETE FROM workflow_run_history WHERE run_uid = $1"
+      sql: "DELETE FROM procedure_run_history WHERE run_uid = $1"
       params: ["{{ .start_run.metadata.uid }}"]
     expected:
       success: false
@@ -153,13 +153,13 @@ steps:
 
   - id: "delete-the-run"
     tool: "test_delete_cr"
-    args: { kind: "WorkflowRun", name: "recorded-1" }
+    args: { kind: "ProcedureRun", name: "recorded-1" }
     expected:
       success: true
 
   - id: "run-is-gone"
     tool: "test_list_crs"
-    args: { kind: "WorkflowRun" }
+    args: { kind: "ProcedureRun" }
     expected:
       success: true
       wait_for_state: "30s"
@@ -168,7 +168,7 @@ steps:
   - id: "history-stays"
     tool: "test_query_postgres"
     args:
-      sql: "SELECT count(*) AS rows FROM workflow_run_history WHERE run_uid = $1"
+      sql: "SELECT count(*) AS rows FROM procedure_run_history WHERE run_uid = $1"
       params: ["{{ .start_run.metadata.uid }}"]
     expected:
       success: true
