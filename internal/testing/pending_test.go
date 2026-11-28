@@ -20,12 +20,26 @@ pre_configuration:
   replicas: 2
   organizations:
     - name: bumblebee
+      client_id: bumblebee-principal
+      toolset: ["tool:x_org-bumblebee_notes_list_notes", "preset:full"]
+  mcp_servers:
+    - name: pro
+      namespace: bumblebee
+      config: {type: streamable-http}
   resources:
     - namespace: org-bumblebee
       manifest: {apiVersion: v1, kind: ConfigMap, metadata: {name: x}}
   clock:
     start: "2026-11-23T09:00:00Z"
   upgrade_from: self
+  components:
+    beekeeper: {}
+    forge: {pro: {}, devctl: {}}
+  fake_github:
+    installations:
+      - {id: 101, account: giantswarm}
+  fake_runners:
+    - {name: laptop-a, slots: 2}
 steps:
   - id: "start"
     tool: "core_workflow_run_start"
@@ -59,7 +73,8 @@ func TestPendingScenarioLoadsWithTheDurableEnvironment(t *testing.T) {
 	if !pre.Postgres || pre.Replicas != 2 || pre.UpgradeFrom != UpgradeFromSelf {
 		t.Errorf("durable environment not decoded: %+v", pre.DurableEnvironment)
 	}
-	if len(pre.Organizations) != 1 || pre.Organizations[0].Name != "bumblebee" {
+	if len(pre.Organizations) != 1 || pre.Organizations[0].Name != "bumblebee" ||
+		pre.Organizations[0].ClientID != "bumblebee-principal" || len(pre.Organizations[0].Toolset) != 2 {
 		t.Errorf("organizations not decoded: %+v", pre.Organizations)
 	}
 	if len(pre.Resources) != 1 || pre.Resources[0].Manifest["kind"] != "ConfigMap" {
@@ -68,6 +83,12 @@ func TestPendingScenarioLoadsWithTheDurableEnvironment(t *testing.T) {
 	want := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
 	if pre.Clock == nil || !pre.Clock.Start.Equal(want) {
 		t.Errorf("clock.start = %v, want %v", pre.Clock, want)
+	}
+	if len(pre.MCPServers) != 1 || pre.MCPServers[0].Namespace != "bumblebee" {
+		t.Errorf("mcp server namespace not decoded: %+v", pre.MCPServers)
+	}
+	if pre.Components["beekeeper"] == nil || pre.FakeGitHub["installations"] == nil || len(pre.FakeRunners) != 1 {
+		t.Errorf("components, fake_github or fake_runners not decoded: %+v", pre.DurableEnvironment)
 	}
 	if step := scenario.Steps[0]; step.Replica != 1 || step.AsPrincipal != "bumblebee" {
 		t.Errorf("step fields not decoded: replica %d, as_principal %q", step.Replica, step.AsPrincipal)
@@ -81,10 +102,13 @@ func TestPendingScenarioIsDecodedStrictly(t *testing.T) {
 	}
 	// A scenario that is not pending keeps today's lenient decoding.
 	lenient := strings.Replace(strings.Replace(typo, "pending: ", "description2: ", 1), "durable-run-waits", "lenient", 1)
-	lenient = strings.NewReplacer("  replicas: 2\n", "", "  organizations:\n    - name: bumblebee\n", "",
+	lenient = strings.NewReplacer("  replicas: 2\n", "", "  organizations:\n    - name: bumblebee\n      client_id: bumblebee-principal\n      toolset: [\"tool:x_org-bumblebee_notes_list_notes\", \"preset:full\"]\n", "",
 		"  resources:\n    - namespace: org-bumblebee\n      manifest: {apiVersion: v1, kind: ConfigMap, metadata: {name: x}}\n", "",
 		"  clock:\n    start: \"2026-11-23T09:00:00Z\"\n", "", "  upgrade_from: self\n", "",
-		"    replica: 1\n", "", "    as_principal: bumblebee\n", "").Replace(lenient)
+		"  components:\n    beekeeper: {}\n    forge: {pro: {}, devctl: {}}\n", "",
+		"  fake_github:\n    installations:\n      - {id: 101, account: giantswarm}\n", "",
+		"  fake_runners:\n    - {name: laptop-a, slots: 2}\n", "",
+		"    replica: 1\n", "", "    as_principal: bumblebee\n", "", "      namespace: bumblebee\n", "").Replace(lenient)
 	if _, err := loadScenarioText(t, lenient); err != nil {
 		t.Fatalf("unknown key in a scenario that is not pending: %v", err)
 	}
@@ -98,6 +122,9 @@ func TestRunningScenarioRefusesUnbuiltDurableFeatures(t *testing.T) {
 		"resources":    "  resources:\n    - manifest: {apiVersion: v1, kind: ConfigMap}\n",
 		"clock":        "  clock:\n    start: \"2026-11-23T09:00:00Z\"\n",
 		"upgrade_from": "  upgrade_from: self\n",
+		"components":   "  components:\n    beekeeper: {}\n",
+		"fake_github":  "  fake_github:\n    installations: [{id: 101}]\n",
+		"fake_runners": "  fake_runners:\n    - name: laptop-a\n",
 	}
 	for name, block := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -109,6 +136,13 @@ func TestRunningScenarioRefusesUnbuiltDurableFeatures(t *testing.T) {
 			}
 		})
 	}
+	t.Run("mcp server namespace", func(t *testing.T) {
+		content := "name: x\ncategory: behavioral\nconcept: workflow\npre_configuration:\n  mcp_servers:\n    - name: pro\n      namespace: bumblebee\n      config: {type: streamable-http}\n" +
+			"steps:\n  - id: s\n    tool: core_service_list\n    expected: {success: true}\n"
+		if _, err := loadScenarioText(t, content); err == nil || !strings.Contains(err.Error(), "not implemented yet") {
+			t.Fatalf("err = %v, want a not-implemented refusal", err)
+		}
+	})
 	for name, field := range map[string]string{"replica": "    replica: 1\n", "as_principal": "    as_principal: bumblebee\n"} {
 		t.Run(name, func(t *testing.T) {
 			content := "name: x\ncategory: behavioral\nconcept: workflow\nsteps:\n  - id: s\n    tool: core_service_list\n" + field + "    expected: {success: true}\n"

@@ -30,12 +30,29 @@ type DurableEnvironment struct {
 	// upgrades it with test_upgrade_instance: UpgradeFromSelf or
 	// UpgradeFromPrevious.
 	UpgradeFrom string `yaml:"upgrade_from,omitempty"`
+
+	// Components are the programs that run for real next to muster serve
+	// (Beekeeper, the forge server's pro and devctl), by name. Their shape is
+	// open until the harness runs them: pending scenarios may use any.
+	Components map[string]interface{} `yaml:"components,omitempty"`
+	// FakeGitHub is the fake GitHub API the forge server reads and writes:
+	// installations, repositories, the board. Open until built.
+	FakeGitHub map[string]interface{} `yaml:"fake_github,omitempty"`
+	// FakeRunners are fake runners that speak Beekeeper's runner API. Open
+	// until built.
+	FakeRunners []map[string]interface{} `yaml:"fake_runners,omitempty"`
 }
 
 // OrganizationConfig is one organization of a scenario.
 type OrganizationConfig struct {
 	// Name is the organization's name; its namespace is org-<name>.
 	Name string `yaml:"name"`
+	// ClientID is the Dex client the organization's principal signs in as;
+	// <name>-principal when unset.
+	ClientID string `yaml:"client_id,omitempty"`
+	// Toolset is the principal's toolset as inline selectors
+	// ("tool:<name>", "preset:<name>", ...); ["preset:full"] when unset.
+	Toolset []string `yaml:"toolset,omitempty"`
 }
 
 // ResourceConfig is one Kubernetes object a scenario applies before muster
@@ -93,6 +110,9 @@ var durableFeaturesNotImplemented = []durableFeature{
 	{"pre_configuration.resources", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.Resources) > 0 }},
 	{"pre_configuration.clock", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return p.Clock != nil }},
 	{"pre_configuration.upgrade_from", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return p.UpgradeFrom != "" }},
+	{"pre_configuration.components", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.Components) > 0 }},
+	{"pre_configuration.fake_github", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.FakeGitHub) > 0 }},
+	{"pre_configuration.fake_runners", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.FakeRunners) > 0 }},
 }
 
 // validateDurableEnvironment checks the durable-runs keys of a scenario: their
@@ -127,6 +147,11 @@ func validateDurableEnvironment(scenario TestScenario) error {
 		return nil
 	}
 	if pre != nil {
+		for _, server := range pre.MCPServers {
+			if server.Namespace != "" {
+				return fmt.Errorf("mcp server %q: namespace is not implemented yet (%s): mark the scenario pending until it is", server.Name, sliceScenarioRunner)
+			}
+		}
 		for _, f := range durableFeaturesNotImplemented {
 			if f.used(pre) {
 				return fmt.Errorf("%s is not implemented yet (%s): mark the scenario pending until it is", f.key, f.slice)

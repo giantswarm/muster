@@ -1073,7 +1073,9 @@ pending: "giantswarm/muster#1934: durable runs do not exist yet"
 
 ### Keys of the durable-runs environment
 
-These keys are part of the format so pending scenarios can use them. A scenario
+These keys are part of the format so pending scenarios can use them. The
+contents of `components`, `fake_github` and `fake_runners` are not checked
+until the harness runs them. A scenario
 that is not pending fails validation with "not implemented yet" when it uses one
 before the harness provides it:
 
@@ -1083,12 +1085,22 @@ pre_configuration:
   replicas: 2                     # muster serve processes on one API server and database
   organizations:                  # a namespace and a principal per organization (giantswarm/muster#1730)
     - name: bumblebee
+      client_id: bumblebee-principal  # optional; <name>-principal by default
+      toolset: ["preset:full"]        # optional inline selectors; ["preset:full"] by default
+  mcp_servers:
+    - name: pro
+      namespace: bumblebee        # apply this server's MCPServer in the organization's namespace
+      config: {...}
   resources:                      # Kubernetes objects applied before muster serve starts
     - namespace: org-bumblebee
       manifest: {...}
   clock:
     start: "2026-11-23T09:00:00Z" # a frozen clock that only test_advance_clock moves
   upgrade_from: self              # self | previous: the binary test_upgrade_instance upgrades from
+  components:                     # programs that run for real (Beekeeper, the forge server); open shape
+    beekeeper: {}
+  fake_github: {...}              # the fake GitHub API under the forge server; open shape
+  fake_runners: [...]             # fake runners that speak Beekeeper's runner API; open shape
 
 steps:
   - id: "on-the-follower"
