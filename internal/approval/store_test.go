@@ -327,7 +327,7 @@ func TestStore_Flows(t *testing.T) {
 		ctx := context.Background()
 		_, err := store.GetFlow(ctx, "k")
 		require.ErrorIs(t, err, api.ErrApprovalNotFound)
-		flow := api.ApprovalPageFlow{Nonce: "n", Token: "t", Identity: alice, Redirect: "https://portal.example.com/s"}
+		flow := api.ApprovalPageFlow{State: "n", Token: "t", Identity: alice, Redirect: "https://portal.example.com/s"}
 		require.NoError(t, store.PutFlow(ctx, "k", flow, time.Minute))
 		got, err := store.GetFlow(ctx, "k")
 		require.NoError(t, err)

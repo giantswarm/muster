@@ -225,7 +225,7 @@ func (p *Page) sendToSignIn(w http.ResponseWriter, r *http.Request, store api.Ap
 		p.renderMessage(w, http.StatusForbidden, "Nothing was decided: muster cannot confirm who you are", "Nothing was approved or declined. muster cannot check sign-ins for the account this request was made for, so it cannot be decided on this page. Ask the platform's operators to enable the sign-in check for your identity provider (dex.identityCheckConnectors).")
 		return
 	}
-	flow.Nonce = rand.Text()
+	flow.State = rand.Text()
 	if err := store.PutFlow(r.Context(), key, *flow, flowTTL); err != nil {
 		p.renderStoreError(w, err)
 		return
@@ -235,9 +235,9 @@ func (p *Page) sendToSignIn(w http.ResponseWriter, r *http.Request, store api.Ap
 		p.renderMessage(w, http.StatusInternalServerError, "Nothing was decided: the approval page is misconfigured", "Nothing was approved or declined. Tell the platform's operators.")
 		return
 	}
-	sum := sha256.Sum256([]byte(identityVerifier(cookie, flow.Nonce)))
+	sum := sha256.Sum256([]byte(identityVerifier(cookie, flow.State)))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
-	signIn, err := identity.SignInURL(r.Context(), returnURL, flow.Nonce, challenge, request.Identity)
+	signIn, err := identity.SignInURL(r.Context(), returnURL, flow.State, challenge, request.Identity)
 	if err != nil {
 		logging.Warn("Approval", "Cannot start the sign-in for approval %s: %v", logging.TruncateIdentifier(request.ID), err)
 		p.renderMessage(w, http.StatusServiceUnavailable, "Nothing was decided yet: the sign-in could not be started", "Nothing was approved or declined. Open the approval link again in a moment.")
@@ -278,7 +278,7 @@ func (p *Page) finishSignIn(w http.ResponseWriter, r *http.Request, store api.Ap
 		return
 	}
 	state := r.URL.Query().Get("state")
-	if flow.Nonce == "" || subtle.ConstantTimeCompare([]byte(state), []byte(flow.Nonce)) != 1 {
+	if flow.State == "" || subtle.ConstantTimeCompare([]byte(state), []byte(flow.State)) != 1 {
 		p.renderMessage(w, http.StatusBadRequest, "Nothing was decided: the sign-in does not belong to this page", "Nothing was approved or declined. The sign-in expired or was started from another tab. Open the approval link again.")
 		return
 	}
@@ -287,13 +287,13 @@ func (p *Page) finishSignIn(w http.ResponseWriter, r *http.Request, store api.Ap
 		p.renderMessage(w, http.StatusInternalServerError, "Nothing was decided: the approval page is misconfigured", "Nothing was approved or declined. Tell the platform's operators.")
 		return
 	}
-	signedIn, err := identity.Identity(r.Context(), returnURL, r.URL.Query().Get("code"), identityVerifier(cookie, flow.Nonce))
+	signedIn, err := identity.Identity(r.Context(), returnURL, r.URL.Query().Get("code"), identityVerifier(cookie, flow.State))
 	if err != nil {
 		logging.Warn("Approval", "Sign-in for approval %s failed: %v", logging.TruncateIdentifier(request.ID), err)
 		p.renderMessage(w, http.StatusForbidden, "Nothing was decided: the sign-in could not be completed", "Nothing was approved or declined. Open the approval link again.")
 		return
 	}
-	flow.Identity, flow.Nonce = signedIn, ""
+	flow.Identity, flow.State = signedIn, ""
 	if err := store.PutFlow(r.Context(), key, *flow, flowTTL); err != nil {
 		p.renderStoreError(w, err)
 		return

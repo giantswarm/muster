@@ -52,7 +52,7 @@ func (p *Page) redeemHandoff(w http.ResponseWriter, r *http.Request, store api.A
 	}
 	p.keepRedirect(r, flow, id)
 	if p.Handoffs != nil && p.Handoffs.Redeem(r.Context(), ticket, api.HandoffKindApproval, id, request.Identity) {
-		flow.Identity, flow.Nonce = request.Identity, ""
+		flow.Identity, flow.State = request.Identity, ""
 	}
 	if err := store.PutFlow(r.Context(), key, *flow, flowTTL); err != nil {
 		p.renderStoreError(w, err)

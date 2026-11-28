@@ -262,8 +262,12 @@ func (e *ApprovalLimitError) Is(target error) bool { return target == ErrApprova
 // asked for. It is kept per browser, never on the request, so one person's
 // return cannot be swapped for another's.
 type ApprovalPageFlow struct {
-	// Nonce names the identity sign-in in flight.
-	Nonce string `json:"nonce"`
+	// State is the OAuth state of the identity sign-in in flight: the
+	// callback's state must equal it. It correlates the callback with this
+	// browser's flow only; it is not the OIDC nonce claim, which the identity
+	// provider's ID token carries.
+	// The JSON name stays "nonce" so flows in flight survive a rollout.
+	State string `json:"nonce"`
 	// Identity is who signed in in this browser, once the sign-in returned.
 	Identity SignInIdentity `json:"identity"`
 	// Token is the anti-forgery token the decision form carries.
