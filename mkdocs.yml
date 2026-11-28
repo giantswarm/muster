@@ -165,6 +165,7 @@ nav:
           - explanation/components/README.md
           - Aggregator: explanation/components/aggregator.md
           - Workflows: explanation/components/workflows.md
+          - Durable runs: explanation/components/durable-runs.md
       - Decision records:
           - explanation/decisions/README.md
           - 001 API service locator: explanation/decisions/001-api-service-locator.md
