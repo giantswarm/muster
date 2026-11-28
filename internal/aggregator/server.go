@@ -2135,6 +2135,9 @@ func (a *AggregatorServer) CallToolInternal(ctx context.Context, toolName string
 
 	logging.DebugWithAttrs("Aggregator", "Tool not found in registry, session, or core tools",
 		slog.String("tool", toolName))
+	if err := a.refusePrincipalOnlyOwner(ctx, toolName, args); err != nil {
+		return nil, err
+	}
 	if result, answered, err := a.answerSignedOutOwner(ctx, toolName, args); answered {
 		return result, err
 	}
@@ -2258,6 +2261,10 @@ func (a *AggregatorServer) dispatchResolvedTool(ctx context.Context, toolName, s
 		if serverInfo, err = a.awaitServer(ctx, serverName); err != nil {
 			return nil, err
 		}
+	}
+
+	if err := principalOnlyRefusal(ctx, serverInfo); err != nil {
+		return nil, err
 	}
 
 	if !serverInfo.RequiresSessionAuth() && serverInfo.Client != nil {
@@ -3338,7 +3345,13 @@ func (a *AggregatorServer) getOrCreateClientForToolCall(
 		return nil, nil, unseenError(view, fmt.Sprintf("server %s not found in registry", serverName))
 	}
 
-	if err := a.requireSessionAuth(ctx, serverInfo, sessionID, sub); err != nil {
+	if ShouldUsePrincipalToken(serverInfo) {
+		// muster obtains the principal's credential itself: there is no
+		// sign-in to require, only a caller that is the principal.
+		if err := principalOnlyRefusal(ctx, serverInfo); err != nil {
+			return nil, nil, err
+		}
+	} else if err := a.requireSessionAuth(ctx, serverInfo, sessionID, sub); err != nil {
 		return nil, nil, err
 	}
 
@@ -3464,6 +3477,15 @@ func (a *AggregatorServer) callToolWithTokenExchangeRetry(
 	serverInfo, exists := a.registry.GetServerInfo(serverName)
 	if !exists || !credentialRefused(callErr) {
 		return nil, callErr
+	}
+
+	if ShouldUsePrincipalToken(serverInfo) {
+		// The principal has no sign-in to be sent to. The next call opens a
+		// new connection, with a token TokenFor holds or obtains.
+		if a.connPool != nil {
+			a.connPool.Evict(sessionID, serverName)
+		}
+		return nil, fmt.Errorf("server %s refused the organization principal's token: %w", serverName, callErr)
 	}
 
 	if refusedFreshForward(client, callErr) {
@@ -3596,8 +3618,11 @@ func (a *AggregatorServer) ListToolsForContext(ctx context.Context) []mcp.Tool {
 	// to the one that logged in.
 	a.awaitSessionBootstrap(ctx, sessionID)
 	principal, isPrincipal := api.OrganizationPrincipalFromContext(ctx)
-	if !isPrincipal {
-		// An organization principal holds no person's grant.
+	if isPrincipal {
+		// An organization principal holds no person's grant; the servers
+		// that serve it are connected with its own token.
+		a.connectPrincipalServers(ctx, principal)
+	} else {
 		a.adoptSubjectGrants(ctx, sessionID, getUserSubjectFromContext(ctx))
 	}
 
@@ -3771,7 +3796,7 @@ func (a *AggregatorServer) clientForRead(ctx context.Context, serverName string)
 // the admin's configuration, not the user -- a manual login cannot fix an
 // SSO failure.
 func needsManualLogin(info *ServerInfo) bool {
-	return info.RequiresSessionAuth() && !ShouldUseTokenExchange(info) && !ShouldUseTokenForwarding(info)
+	return info.RequiresSessionAuth() && !ShouldUseTokenExchange(info) && !ShouldUseTokenForwarding(info) && !ShouldUsePrincipalToken(info)
 }
 
 // ListServersRequiringAuth returns a list of servers that require authentication

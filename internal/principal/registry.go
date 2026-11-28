@@ -47,9 +47,10 @@ type Registry struct {
 	discoveryIssuer string
 	discovery       *oidc.DiscoveryClient
 
-	// tokens holds, per client, the token muster acts as the principal with.
+	// tokens holds, per client and audience, the tokens muster obtained as
+	// the principal: its own (ActAs) and those for tool servers (TokenFor).
 	tokensMu sync.Mutex
-	tokens   map[string]*heldToken
+	tokens   map[heldKey]*heldToken
 }
 
 // New returns the registry of the configured principals. It fails on a
@@ -84,7 +85,7 @@ func New(opts Options) (*Registry, error) {
 			AllowPrivateIPHosts: []string{u.Hostname()},
 		}),
 		now:    now,
-		tokens: make(map[string]*heldToken),
+		tokens: make(map[heldKey]*heldToken),
 	}
 	for _, c := range opts.Principals {
 		ts, err := toolset.ParseInline(c.Toolset)

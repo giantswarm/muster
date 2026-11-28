@@ -26,7 +26,7 @@ func holdsSubjectGrants(info *ServerInfo) bool {
 	if info == nil || !info.RequiresSessionAuth() {
 		return false
 	}
-	if ShouldUseTokenExchange(info) || ShouldUseTokenForwarding(info) {
+	if ShouldUseTokenExchange(info) || ShouldUseTokenForwarding(info) || ShouldUsePrincipalToken(info) {
 		return false
 	}
 	return info.AuthConfig.SubjectScoped()

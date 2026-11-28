@@ -56,12 +56,13 @@ func principalCoreRefusal(p api.OrganizationPrincipal, toolName string) error {
 }
 
 // principalServerRefusal returns why the principal may not use a server, nil
-// for a server muster reaches with no caller's identity. A server that uses
-// per-session authentication is reached as a person: with the caller's own
-// token (forwardToken, forwardIdentity, tokenExchange), a person's App grants
-// (providerApps) or a person's sign-in. The principal has none of them.
+// for a server muster reaches with no caller's identity or with the
+// principal's own token (spec.auth.principalAudience). Any other server that
+// uses per-session authentication is reached as a person: with the caller's
+// own token (forwardToken, forwardIdentity, tokenExchange), a person's App
+// grants (providerApps) or a person's sign-in. The principal has none of them.
 func principalServerRefusal(p api.OrganizationPrincipal, info *ServerInfo) error {
-	if info == nil || !info.RequiresSessionAuth() {
+	if info == nil || !info.RequiresSessionAuth() || ShouldUsePrincipalToken(info) {
 		return nil
 	}
 	auth := info.AuthConfig

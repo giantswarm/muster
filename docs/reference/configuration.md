@@ -566,6 +566,7 @@ A client's own token never passes as a person. That holds on the MCP endpoints, 
 - Those servers and core tools are absent from its listings and from `servers_requiring_auth`.
 - A refused `call_tool` returns `isError: true`, the reason as text, and `needs-person` or `outside-toolset` in the result's `_meta["muster.giantswarm.io/refusal-kind"]`. The needs-person check runs first.
 - The refusal reads, for example: `server org-bumblebee/agent-manager needs a person's sign-in, which needs a person: client:bumblebee-principal, the principal of organization bumblebee, is no person`.
+- A server of `namespace` that sets `spec.auth.principalAudience` is the principal's alone: muster reaches it on the principal's session with the principal's own Dex token for that server's audience (see below), and refuses everyone else.
 - Each downstream server still makes its own authorization decision.
 
 **Audit.**
@@ -583,11 +584,21 @@ A client's own token never passes as a person. That holds on the MCP endpoints, 
 
 muster reads the Secret with one `get` by name, in its own namespace, as it reads its other Secrets: no Role in the organization's namespace is needed. Every `clientSecret.name` is one of muster's protected Secrets, which muster reads for no MCPServer ([Protected Secrets](#protected-secrets)); the Helm chart lists them there too.
 
+**Its token for a tool server (`spec.auth.principalAudience`).** Some tool servers learn which organization calls them only from a token they verify. An MCPServer of the principal's namespace names its own Dex client ID in `spec.auth.principalAudience`, and muster then reaches it only as the principal ([CRD reference](crds.md#server-for-an-organizations-principal)):
+
+- muster obtains the token at Dex as the principal, with the client Secret: `grant_type=client_credentials`, `scope=openid audience:server:client_id:<principalAudience>`. It holds the token to the rules of one it receives, requires `aud` to name the audience, and renews it as above. The inbound token is never forwarded, so this needs `clientSecret`.
+- The token goes in `Authorization: Bearer` on every request of the principal's own connection to the server, the handshake and `tools/list` included. muster connects to the server for no one else and sends it nothing before.
+- Its claims: `iss` is muster's Dex; `aud` is `[<principalAudience>, <clientId>]`; `azp` is `clientId`; `sub` is Dex's encoding of the client (base64url of the protobuf `{user_id: <clientId>}`, no connector); `exp` and `iat`. No `email`, no `act` and no organization claim: the server maps `azp` to the organization in its own configuration, and checks that `sub` is the encoding of `azp`.
+- The server's Dex client must list `clientId` in its `trustedPeers`. Otherwise Dex refuses the scope with `invalid_scope`, and the principal's calls to that server fail with it.
+
+Go callers reach the same token with `api.GetOrganizationPrincipals().TokenFor(ctx, namespace, audience)`.
+
 **On Dex.**
 
 - The client is a confidential static client with no redirect URIs.
 - `client_credentials` must be in Dex's `oauth2.grantTypes`.
 - The client requests a token for itself. A cross-client audience is accepted too, as long as `aud` also names the client.
+- Each tool server that serves principals (`principalAudience`) lists their clients in its own client's `trustedPeers`.
 
 #### Brokered Token Exchange (`tokenExchangeBroker`)
 

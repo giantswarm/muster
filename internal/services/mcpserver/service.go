@@ -230,6 +230,20 @@ func (s *Service) start(ctx, connectCtx context.Context) error {
 	// Generate starting event
 	s.generateEvent(events.ReasonMCPServerStarting, events.EventData{})
 
+	// A server that serves the organization principal only answers no request
+	// without the principal's token, initialize and tools/list included, so
+	// muster never connects to it anonymously: no probe, no listing. It is
+	// connected on the principal's session alone (Awaiting Session until
+	// then), and no person is sent to a sign-in for it.
+	if s.isRemoteServer() && s.definition.Auth.ServesOrganizationPrincipal() {
+		authErr := &mcpserver.AuthRequiredError{
+			URL: s.definition.URL,
+			Err: fmt.Errorf("server %s serves the organization principal only and is connected on its session", s.GetName()),
+		}
+		s.enterAwaitingSession(authErr)
+		return authErr
+	}
+
 	// Create and initialize the MCP client (this starts the process AND establishes MCP communication)
 	if err := s.createAndInitializeClient(connectCtx); err != nil {
 		// A Stop cancelled the connect: the state is the Stop's to settle,

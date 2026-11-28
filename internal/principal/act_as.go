@@ -11,6 +11,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/giantswarm/mcp-oauth/providers/dex"
+	"github.com/giantswarm/mcp-oauth/providers/oidc"
+
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/pkg/logging"
 	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
@@ -20,12 +23,18 @@ import (
 // that lives less than twice as long is replaced at half its lifetime.
 const renewBefore = 5 * time.Minute
 
-// heldToken is the token muster acts as one principal with, and the lock
-// that lets one caller at a time obtain a new one.
+// heldToken is a token muster holds for one principal and audience, and the
+// lock that lets one caller at a time obtain a new one.
 type heldToken struct {
 	mu      sync.Mutex
 	token   string
 	renewAt time.Time
+}
+
+// heldKey names a held token: the principal's client, and the audience it was
+// obtained for ("" for the principal's own token, the one ActAs uses).
+type heldKey struct {
+	clientID, audience string
 }
 
 // ActAs implements api.OrganizationPrincipalHandler.
@@ -34,29 +43,38 @@ func (r *Registry) ActAs(ctx context.Context, namespace string) (context.Context
 	if !ok {
 		return ctx, fmt.Errorf("no organization principal is configured for namespace %s", namespace)
 	}
-	token, err := r.token(ctx, p)
-	if err != nil {
+	if _, err := r.token(ctx, p, ""); err != nil {
 		return ctx, fmt.Errorf("act as the principal of organization %s: %w", p.Organization, err)
 	}
-	// The token muster obtained is held to the rules of one it received.
-	asPrincipal, verified, err := r.Authenticate(ctx, token)
-	if err != nil {
-		return ctx, fmt.Errorf("act as the principal of organization %s: Dex's token: %w", p.Organization, err)
-	}
-	if verified.ClientID != p.ClientID {
-		return ctx, fmt.Errorf("act as the principal of organization %s: Dex's token names client %q", p.Organization, verified.ClientID)
-	}
-	return asPrincipal, nil
+	return ContextAs(ctx, p), nil
 }
 
-// token returns the principal's held token, obtaining a new one at Dex when
-// none is held or the held one is due for renewal.
-func (r *Registry) token(ctx context.Context, p api.OrganizationPrincipal) (string, error) {
+// TokenFor implements api.OrganizationPrincipalHandler.
+func (r *Registry) TokenFor(ctx context.Context, namespace, audience string) (string, error) {
+	p, ok := r.byNamespace[namespace]
+	if !ok {
+		return "", fmt.Errorf("no organization principal is configured for namespace %s", namespace)
+	}
+	if err := dex.ValidateAudience(audience); err != nil {
+		return "", fmt.Errorf("the token of the principal of organization %s: audience %q is no Dex client ID: %w", p.Organization, audience, err)
+	}
+	token, err := r.token(ctx, p, audience)
+	if err != nil {
+		return "", fmt.Errorf("the token of the principal of organization %s for %s: %w", p.Organization, audience, err)
+	}
+	return token, nil
+}
+
+// token returns the principal's held token for audience ("" for its own),
+// obtaining a new one at Dex when none is held or the held one is due for
+// renewal. A token from Dex is verified before it is held.
+func (r *Registry) token(ctx context.Context, p api.OrganizationPrincipal, audience string) (string, error) {
+	key := heldKey{clientID: p.ClientID, audience: audience}
 	r.tokensMu.Lock()
-	held, ok := r.tokens[p.ClientID]
+	held, ok := r.tokens[key]
 	if !ok {
 		held = &heldToken{}
-		r.tokens[p.ClientID] = held
+		r.tokens[key] = held
 	}
 	r.tokensMu.Unlock()
 
@@ -65,8 +83,11 @@ func (r *Registry) token(ctx context.Context, p api.OrganizationPrincipal) (stri
 	if held.token != "" && r.now().Before(held.renewAt) {
 		return held.token, nil
 	}
-	token, lifetime, err := r.clientCredentials(ctx, p)
+	token, lifetime, err := r.clientCredentials(ctx, p, audience)
 	if err != nil {
+		return "", err
+	}
+	if err := r.verifyOwn(ctx, token, p, audience); err != nil {
 		return "", err
 	}
 	before := renewBefore
@@ -74,14 +95,59 @@ func (r *Registry) token(ctx context.Context, p api.OrganizationPrincipal) (stri
 		before = lifetime / 2
 	}
 	held.token, held.renewAt = token, r.now().Add(lifetime-before)
+	details := fmt.Sprintf("organization=%s namespace=%s expires_in=%s", p.Organization, p.Namespace, lifetime.Round(time.Second))
+	if audience != "" {
+		details += " audience=" + audience
+	}
 	logging.Audit(logging.AuditEvent{
 		Action:  "organization_principal_token",
 		Outcome: "success",
 		Subject: p.Subject(),
 		Target:  "dex",
-		Details: fmt.Sprintf("organization=%s namespace=%s expires_in=%s", p.Organization, p.Namespace, lifetime.Round(time.Second)),
+		Details: details,
 	})
 	return token, nil
+}
+
+// verifyOwn holds a token muster obtained at Dex for p to the rules of one it
+// receives (Authenticate): the principal's own token, signed by Dex, for its
+// client. A token for an audience must also name that audience in aud.
+func (r *Registry) verifyOwn(ctx context.Context, token string, p api.OrganizationPrincipal, audience string) error {
+	_, verified, err := r.Authenticate(ctx, token)
+	if err != nil {
+		return fmt.Errorf("the token Dex issued: %w", err)
+	}
+	if verified.ClientID != p.ClientID {
+		return fmt.Errorf("the token Dex issued names client %q", verified.ClientID)
+	}
+	if audience == "" {
+		return nil
+	}
+	// Authenticate verified the signature: the claims can be read now.
+	claims, err := oidc.ParseUnverifiedClaims(token)
+	if err != nil {
+		return fmt.Errorf("the token Dex issued: %w", err)
+	}
+	if !audienceNames(claims["aud"], audience) {
+		return fmt.Errorf("the token Dex issued is not for audience %s: Dex did not grant audience:server:client_id:%s (is %s among that client's trustedPeers?)", audience, audience, p.ClientID)
+	}
+	return nil
+}
+
+// audienceNames reports whether an aud claim, a string or a list, names
+// audience.
+func audienceNames(aud any, audience string) bool {
+	switch aud := aud.(type) {
+	case string:
+		return aud == audience
+	case []any:
+		for _, a := range aud {
+			if s, _ := a.(string); s == audience {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // tokenResponse is the part of Dex's token response muster reads.
@@ -93,8 +159,9 @@ type tokenResponse struct {
 
 // clientCredentials obtains the principal's own ID token at Dex with the
 // client_credentials grant, authenticating with the client Secret read in
-// muster's own namespace. It returns the token and how long it lives.
-func (r *Registry) clientCredentials(ctx context.Context, p api.OrganizationPrincipal) (string, time.Duration, error) {
+// muster's own namespace, for audience as well when one is given (Dex's
+// cross-client scope). It returns the token and how long it lives.
+func (r *Registry) clientCredentials(ctx context.Context, p api.OrganizationPrincipal, audience string) (string, time.Duration, error) {
 	ref, ok := r.secrets[p.Namespace]
 	if !ok {
 		return "", 0, fmt.Errorf("organizationPrincipals %s names no clientSecret", p.Organization)
@@ -122,7 +189,11 @@ func (r *Registry) clientCredentials(ctx context.Context, p api.OrganizationPrin
 	}
 	ctx, cancel := context.WithTimeout(ctx, dexRequestTimeout)
 	defer cancel()
-	form := url.Values{"grant_type": {"client_credentials"}, "scope": {"openid"}}
+	scope := "openid"
+	if audience != "" {
+		scope += " " + dex.AudienceScopePrefix + audience
+	}
+	form := url.Values{"grant_type": {"client_credentials"}, "scope": {scope}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoints.TokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", 0, err

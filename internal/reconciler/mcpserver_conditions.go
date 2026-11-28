@@ -116,6 +116,9 @@ func readyCondition(server *musterv1alpha1.MCPServer, data map[string]interface{
 func awaitingSessionMessage(auth *api.MCPServerAuth, data map[string]interface{}) string {
 	exchange := auth != nil && auth.TokenExchange != nil && auth.TokenExchange.Enabled
 	mechanism := "each caller's own token is forwarded to the server"
+	if auth.ServesOrganizationPrincipal() {
+		mechanism = fmt.Sprintf("the organization principal of its namespace is reached with its own token for audience %q, and no one else", auth.PrincipalAudience)
+	}
 	if exchange {
 		mechanism = fmt.Sprintf("each caller's token is exchanged (RFC 8693) at %s through connector %q",
 			auth.TokenExchange.DexTokenEndpoint, auth.TokenExchange.ConnectorID)

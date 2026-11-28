@@ -206,6 +206,7 @@ A person who can read an MCPServer can read every field of it. So a credential g
 | `requiredAudiences` | `[]string` | No | Additional audiences to request from IdP for SSO | Used with `forwardToken`, `forwardIdentity` or `tokenExchange` |
 | `tokenExchange` | `TokenExchangeConfig` | No | RFC 8693 token exchange for cross-cluster SSO | See below |
 | `authorizationServer` | `MCPServerAuthAuthorizationServer` | No | Pins the OAuth authorization server when the MCP server publishes no RFC 9728 metadata; with endpoints, a pre-registered client and a grant scope it describes one muster cannot discover or register with (GitHub) | See below |
+| `principalAudience` | `string` | No | The server's client ID at muster's Dex. The server then serves the organization principal of its namespace and no one else: muster reaches it only for calls made as that principal, with the principal's Dex token for this audience. See [Server for an organization's principal](#server-for-an-organizations-principal) | Letters, digits, `-` and `_`. Only with `type: streamable-http` and auth `type: none`, and without `forwardToken`, `forwardIdentity`, `tokenExchange`, `authorizationServer`, `providerApps` or `requiredAudiences`. Allowed in an organization's namespace |
 
 **Note on `requiredAudiences`**: When using SSO (token forwarding or token exchange) with downstream servers that require specific audience claims (e.g., Kubernetes OIDC authentication), specify the required audiences here.
 
@@ -347,7 +348,7 @@ The MCPServer CRD status reflects **infrastructure state** (network reachability
 |-----------|---------|-----------------|
 | `Connected` | Server is reachable and authenticated: muster's own connection, or a session's | 200 OK |
 | `Auth Required` | Server is reachable; a person signs in to it through muster before it connects | 401 Unauthorized |
-| `Awaiting Session` | Server is reachable and served per session with the caller's own identity (`auth.forwardToken`, `auth.tokenExchange`); no session is connected | 401, or a 200 muster discards |
+| `Awaiting Session` | Server is reachable and served per session with the caller's own identity (`auth.forwardToken`, `auth.tokenExchange`), or serves the organization principal only (`auth.principalAudience`, which muster does not probe); no session is connected | 401, or a 200 muster discards; nothing for `principalAudience` |
 | `Connecting` | Attempting to establish connection | Connection in progress |
 | `Disconnected` | Not connected (intentionally) | N/A |
 | `Failed` | The endpoint does not answer the initialize, or the token exchange is broken for every caller; retried with backoff where a retry can help | Connection refused, DNS failure, timeout, HTTP 5xx, or a 4xx other than 401 (the path is not served yet); a missing credentials Secret; `invalid_client`, an unknown connector or a token endpoint that does not answer |
@@ -364,6 +365,8 @@ The MCPServer CRD status reflects **infrastructure state** (network reachability
 - `Awaiting Session` as soon as the endpoint answers the initialize -- with a 401, or with a 200 that muster discards because the connection is made per session -- and the credentials Secret (if any) loads, while no session is connected.
 - `Connected` after a session connects with its own token, and for as long as a session holds a live connection. When the last session's connection is lost the server returns to `Awaiting Session`.
 - A caller's exchange or forwarding that fails for reasons of the caller's own token (`invalid_grant`, an expired subject token, a rejected audience) is reported on that session (`MCPServerTokenForwardingFailed` / `MCPServerTokenExchangeFailed` events) and never changes the server's state. An exchange that fails for reasons every caller shares -- the token endpoint does not answer or answers 5xx, the client credentials are rejected (`invalid_client`), the connector is unknown -- puts the server in `Failed` with the exchange error as `lastError`. It leaves `Failed` on the next successful exchange, on a restart (`core_service_restart`, `spec.restartRequestedAt`) or on a spec change.
+
+A server with `auth.principalAudience` answers nothing without the principal's token, so muster does not probe it: it reads `Awaiting Session` from the start, `Connected` while the principal's session holds its connection, and never `Auth Required`.
 
 ##### The Ready condition
 
@@ -548,6 +551,52 @@ A server that acts for the person on two systems needs two of their credentials:
 The CRD rejects the field without `type: oauth` and `authorizationServer`; filesystem mode and `core_mcpserver_validate` run the same check. `forwardToken` stays mutually exclusive with `authorizationServer`.
 
 The forwarded ID token is not audience-scoped to the server, as with `forwardToken`: the same token is accepted by every backend that trusts its issuer and audiences, so a `forwardIdentity` server must be trusted as much as a `forwardToken` backend.
+
+#### Server for an organization's principal
+
+```yaml
+apiVersion: muster.giantswarm.io/v1alpha1
+kind: MCPServer
+metadata:
+  name: beekeeper
+  namespace: org-bumblebee        # an organization's namespace
+spec:
+  type: streamable-http
+  url: "https://beekeeper.example.com/mcp"
+  auth:
+    principalAudience: beekeeper  # the server's client ID at muster's Dex
+```
+
+A server that has to know which organization calls it, to use that organization's credentials, learns it from a token it verifies. With `principalAudience`, muster reaches the server as the [organization principal](configuration.md#organization-principals-organizationprincipals) of its namespace, and only as it:
+
+- Every request of the principal's connection carries `Authorization: Bearer <ID token>`, from the handshake on (`initialize` or `server/discover`, `tools/list`, `tools/call`, the listen stream). muster obtains the token at its Dex as the principal, with the client Secret and `scope=openid audience:server:client_id:<principalAudience>`, and renews it 5 minutes before it expires.
+- The connection is the principal's session's own. muster sends nothing to the server before that: no probe at start (the server reads `Awaiting Session`), no shared connection, no listing. Its tools appear only in that principal's listings.
+- Every other caller is refused before muster connects or obtains a token: a person's call to its tools answers `server org-bumblebee/beekeeper serves the organization principal only`, and so do `core_auth_login` and `core_auth_logout` for it. It is absent from a person's `auth://status` and `servers_requiring_auth`.
+- A 401 from the server fails the call with `server <name> refused the organization principal's token`; the next call opens a new connection.
+
+The token's claims are Dex's:
+
+| Claim | Value |
+|-------|-------|
+| `iss` | muster's Dex issuer |
+| `aud` | `["<principalAudience>", "<principal's client ID>"]` |
+| `azp` | the principal's client ID, e.g. `bumblebee-principal` |
+| `sub` | Dex's encoding of the client itself: base64url, unpadded, of the protobuf `{user_id: <client ID>}` with no connector (`ChNidW1ibGViZWUtcHJpbmNpcGFs` for `bumblebee-principal`) |
+| `exp`, `iat` | the token's lifetime |
+
+The token names no organization. The server maps `azp` to the organization in its own configuration, and checks the signature against Dex's keys, `iss`, that `aud` contains its own client ID, that `azp` is a principal client it knows, and that `sub` is the encoding of `azp` (the client's own token, not a person signed in through that client).
+
+On Dex, the server's client lists every principal client it serves in `trustedPeers`; otherwise Dex refuses the scope (`invalid_scope`) and muster connects nothing. `client_credentials` must be in Dex's `oauth2.grantTypes`. Example client IDs: `forge-pro`, `forge-devctl`, `beekeeper`.
+
+```yaml
+# Dex staticClients
+- id: beekeeper
+  name: beekeeper
+  secret: <secret>
+  trustedPeers: [bumblebee-principal, wasp-principal]
+```
+
+Anyone who may write MCPServers in an organization's namespace can point one at any URL with any `principalAudience` the principal's client is a trusted peer of, and so obtain the principal's token for that audience there. `trustedPeers` on Dex decide which audiences those are.
 
 #### Cross-Cluster SSO with Token Exchange (RFC 8693)
 ```yaml

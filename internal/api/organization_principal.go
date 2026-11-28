@@ -172,6 +172,18 @@ type OrganizationPrincipalHandler interface {
 	// made with it that the principal may not make fails with an
 	// *OrganizationPrincipalCallRefusal.
 	ActAs(ctx context.Context, namespace string) (context.Context, error)
+
+	// TokenFor returns the ID token of the principal of the organization
+	// whose namespace is namespace, for audience: a tool server's Dex client
+	// ID (spec.auth.principalAudience). muster obtains it at Dex with the
+	// client Secret, client_credentials and the scope
+	// "openid audience:server:client_id:<audience>", holds it to the rules of
+	// a token it receives, requires its aud to name audience, and renews it as
+	// ActAs's. Dex issues it with aud [audience, client], azp the client and
+	// sub Dex's encoding of the client, and only when audience's client lists
+	// the principal's client in trustedPeers. It fails as ActAs does
+	// (ErrOrganizationPrincipalUnavailable when Dex does not answer).
+	TokenFor(ctx context.Context, namespace, audience string) (string, error)
 }
 
 var (

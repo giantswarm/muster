@@ -730,7 +730,10 @@ func (a *AggregatorServer) connectToolOwnersOnCall(ctx context.Context, sessionI
 	if musterIssuer := a.getMusterIssuer(); musterIssuer != "" && a.connPool != nil {
 		for _, owner := range a.registry.ServersInNameSpaceOf(exposedName, args) {
 			info, ok := a.registry.GetServerInfo(owner)
-			if !ok || !info.RequiresSessionAuth() || (!ShouldUseTokenExchange(info) && !ShouldUseTokenForwarding(info)) {
+			if !ok || !info.RequiresSessionAuth() || (!ShouldUseTokenExchange(info) && !ShouldUseTokenForwarding(info) && !ShouldUsePrincipalToken(info)) {
+				continue
+			}
+			if principalOnlyRefusal(ctx, info) != nil {
 				continue
 			}
 			if _, pooled := a.connPool.Get(sessionID, owner); pooled {

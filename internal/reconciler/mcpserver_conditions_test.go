@@ -58,6 +58,12 @@ func TestReadyConditionExplainsEachState(t *testing.T) {
 			data:    map[string]interface{}{"auth": &api.MCPServerAuth{Type: "oauth", ForwardToken: true}},
 			message: []string{"Served per session", "own token is forwarded", "no connection of its own", "No session is connected."},
 		},
+		"awaiting session, the organization principal only": {
+			state: musterv1alpha1.MCPServerStateAwaitingSession, status: metav1.ConditionTrue, reason: "AwaitingSession",
+			data: map[string]interface{}{"auth": &api.MCPServerAuth{PrincipalAudience: "beekeeper"}},
+			message: []string{"Served per session: the organization principal of its namespace is reached with its own token for audience \"beekeeper\", and no one else",
+				"No session is connected."},
+		},
 		"awaiting session, exchange never made": {
 			state: musterv1alpha1.MCPServerStateAwaitingSession, status: metav1.ConditionTrue, reason: "AwaitingSession",
 			data: map[string]interface{}{"auth": exchangeAuth()},

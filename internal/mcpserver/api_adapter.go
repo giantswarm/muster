@@ -131,6 +131,7 @@ func convertCRDAuthToAPI(src *musterv1alpha1.MCPServerAuth) *api.MCPServerAuth {
 		ProviderApps:      src.ProviderApps,
 		RequiredAudiences: src.RequiredAudiences,
 		SigV4:             convertCRDSigV4ToAPI(src.SigV4),
+		PrincipalAudience: src.PrincipalAudience,
 	}
 	if src.TokenExchange != nil {
 		auth.TokenExchange = &api.TokenExchangeConfig{
@@ -174,6 +175,7 @@ func convertAPIAuthToCRD(src *api.MCPServerAuth) *musterv1alpha1.MCPServerAuth {
 		ProviderApps:      src.ProviderApps,
 		RequiredAudiences: src.RequiredAudiences,
 		SigV4:             convertAPISigV4ToCRD(src.SigV4),
+		PrincipalAudience: src.PrincipalAudience,
 	}
 	if src.TokenExchange != nil {
 		auth.TokenExchange = &musterv1alpha1.TokenExchangeConfig{
@@ -1258,6 +1260,9 @@ func (a *Adapter) validateMCPServer(server *musterv1alpha1.MCPServer) error {
 		return err
 	}
 	if err := api.ValidateProviderApps(auth); err != nil {
+		return err
+	}
+	if err := api.ValidatePrincipalAudience(server.Spec.Type, auth); err != nil {
 		return err
 	}
 	if auth != nil && len(auth.ProviderApps) > 0 && serverNamespace != "" && serverNamespace != a.namespace {
