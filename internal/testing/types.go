@@ -353,6 +353,10 @@ type MCPServerConfig struct {
 	Labels map[string]string `yaml:"labels,omitempty"`
 	// Config contains the server-specific configuration (can include tools for mock servers)
 	Config map[string]interface{} `yaml:"config"`
+	// Namespace applies the server's MCPServer in the namespace of the named
+	// organization (pre_configuration.organizations) instead of the
+	// instance's own, so only that organization's principal sees its tools.
+	Namespace string `yaml:"namespace,omitempty"`
 }
 
 // WorkflowConfig represents a workflow configuration

@@ -1083,6 +1083,10 @@ pre_configuration:
   replicas: 2                     # muster serve processes on one API server and database
   organizations:                  # a namespace and a principal per organization (giantswarm/muster#1730)
     - name: bumblebee
+  mcp_servers:
+    - name: pro
+      namespace: bumblebee        # apply this server's MCPServer in the organization's namespace
+      config: {...}
   resources:                      # Kubernetes objects applied before muster serve starts
     - namespace: org-bumblebee
       manifest: {...}

@@ -127,6 +127,11 @@ func validateDurableEnvironment(scenario TestScenario) error {
 		return nil
 	}
 	if pre != nil {
+		for _, server := range pre.MCPServers {
+			if server.Namespace != "" {
+				return fmt.Errorf("mcp server %q: namespace is not implemented yet (%s): mark the scenario pending until it is", server.Name, sliceScenarioRunner)
+			}
+		}
 		for _, f := range durableFeaturesNotImplemented {
 			if f.used(pre) {
 				return fmt.Errorf("%s is not implemented yet (%s): mark the scenario pending until it is", f.key, f.slice)
