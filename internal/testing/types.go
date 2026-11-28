@@ -44,6 +44,10 @@ const (
 	ResultSkipped TestResult = "SKIPPED"
 	// ResultError indicates an error occurred during test execution
 	ResultError TestResult = "ERROR"
+	// ResultPending indicates a scenario marked pending: the specification
+	// of a feature that does not exist yet. It is not run unless asked for,
+	// and when it runs and fails it stays pending.
+	ResultPending TestResult = "PENDING"
 )
 
 // ExecutionMode represents the mode of test execution
@@ -106,6 +110,9 @@ type TestConfiguration struct {
 	// ServeBinary is the muster binary the run's instances serve with, set
 	// by the runner before the run header is reported.
 	ServeBinary *ServeBinary `yaml:"serve_binary,omitempty"`
+	// IncludePending runs the scenarios marked pending too. A pending
+	// scenario named by Scenario runs without it.
+	IncludePending bool `yaml:"include_pending,omitempty"`
 }
 
 // TestScenario defines a single test scenario
@@ -130,6 +137,13 @@ type TestScenario struct {
 	Tags []string `yaml:"tags,omitempty"`
 	// Skip indicates whether this scenario should be skipped
 	Skip bool `yaml:"skip,omitempty"`
+	// Pending marks the scenario as the specification of a feature that
+	// does not exist yet: "<slice>: <reason>", the issue whose pull request
+	// makes it pass and why it cannot pass before. A pending scenario is
+	// decoded strictly and validated, but not run unless the run includes
+	// pending scenarios or names it; its core_* tools need not exist yet.
+	// One that runs and passes fails the run until the marker is removed.
+	Pending string `yaml:"pending,omitempty"`
 	// PreConfiguration defines muster instance setup
 	PreConfiguration *MusterPreConfiguration `yaml:"pre_configuration,omitempty"`
 	// InstanceLogs asserts on the stdout/stderr the muster serve instance
@@ -228,6 +242,9 @@ type MusterPreConfiguration struct {
 	// production defaults, for scenarios that move time with
 	// test_advance_clock instead. See IntervalsShort and IntervalsProduction.
 	Intervals string `yaml:"intervals,omitempty"`
+
+	// The durable-runs environment; see types_durable.go.
+	DurableEnvironment `yaml:",inline"`
 }
 
 // APIServerConfig describes how the API server behaves towards a
@@ -807,6 +824,13 @@ type TestStep struct {
 	// muster the person is done on the page, so a muster sign-in that did not
 	// complete makes the retry wait for it.
 	Elicitation mcp.ElicitationResponseAction `yaml:"elicitation,omitempty"`
+	// Replica is the replica of the instance the step's call goes to when
+	// pre_configuration.replicas runs more than one; 0, the first, when
+	// unset.
+	Replica int `yaml:"replica,omitempty"`
+	// AsPrincipal calls muster as the principal of the named organization
+	// (pre_configuration.organizations) instead of as a person.
+	AsPrincipal string `yaml:"as_principal,omitempty"`
 }
 
 // TestExpectation defines what result is expected from a test step
@@ -855,6 +879,9 @@ type TestSuiteResult struct {
 	SkippedScenarios int `json:"skipped_scenarios"`
 	// ErrorScenarios is the number of scenarios that had errors
 	ErrorScenarios int `json:"error_scenarios"`
+	// PendingScenarios is the number of scenarios marked pending that were
+	// not run or ran and failed
+	PendingScenarios int `json:"pending_scenarios"`
 	// ScenarioResults contains individual scenario results
 	ScenarioResults []TestScenarioResult `json:"scenario_results"`
 	// Configuration used for this test run

@@ -88,6 +88,7 @@ muster test [flags]
       --fail-fast                    Stop test execution on first failure
       --generate-schema              Generate API schema from muster serve instance
   -h, --help                         help for test
+      --include-pending              Also run the scenarios marked pending; one that passes fails the run until its marker is removed (a pending scenario named by --scenario runs without this)
       --keep-temp-config             Keep temporary config directory after test execution for debugging
       --mcp-server                   Run as MCP server (stdio transport)
       --mock-config string           Path to mock MCP server configuration file

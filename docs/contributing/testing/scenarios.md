@@ -164,6 +164,7 @@ steps:
 - **pre_configuration**: Setup for the isolated muster instance
 - **cleanup**: Teardown steps run after test completion
 - **instance_logs**: Assertions on the muster serve instance's captured output; see [Instance log assertions](#instance-log-assertions)
+- **pending**: `"<slice>: <reason>"` marks the scenario as the specification of a feature that does not exist yet; see [Pending scenarios](#pending-scenarios)
 
 #### Step Schema
 
@@ -1028,6 +1029,59 @@ steps:
 See these scenarios for complete examples:
 - `session-multi-user-tool-isolation.yaml` - Verifies session isolation between users
 - `session-multi-user-progressive-auth.yaml` - Tests progressive tool access accumulation
+
+## Pending Scenarios
+
+A scenario can be written, reviewed and merged before the feature it specifies
+exists. Mark it pending with the slice whose pull request makes it pass and why
+it cannot pass before:
+
+```yaml
+name: "durable-run-survives-a-restart"
+pending: "giantswarm/muster#1934: durable runs do not exist yet"
+```
+
+- A pending scenario is loaded and validated, but `muster test` does not run it:
+  it is reported as `PENDING` with its reason and does not fail the run.
+- It runs when the run includes pending scenarios (`--include-pending`) or names
+  it (`--scenario <name>`). When it fails, it stays pending, and the report shows
+  the failing step. When it passes, the run fails with "passed while marked
+  pending: remove the pending marker", so the pull request that makes it pass
+  also removes the marker.
+- Its YAML is decoded strictly: a key the scenario format does not know fails at
+  load, where a scenario that is not pending has the key silently dropped.
+- Schema validation (`--validate-scenarios`, `TestCommittedScenariosValidateAgainstSchema`)
+  does not check its `core_*` tools and their arguments against `schema.json`,
+  since they may not exist yet. A `test_*` tool the runner does not register yet
+  is a note (shown with `--verbose`), unless its name is within an edit distance
+  of 2 of a registered one: that is taken for a typo and fails.
+- `skip: true` stays for a scenario that is broken and ignored; `pending` is a
+  specification that is not built yet.
+
+### Keys of the durable-runs environment
+
+These keys are part of the format so pending scenarios can use them. A scenario
+that is not pending fails validation with "not implemented yet" when it uses one
+before the harness provides it:
+
+```yaml
+pre_configuration:
+  postgres: true                  # a database of its own on the run's Postgres server
+  replicas: 2                     # muster serve processes on one API server and database
+  organizations:                  # a namespace and a principal per organization (giantswarm/muster#1730)
+    - name: bumblebee
+  resources:                      # Kubernetes objects applied before muster serve starts
+    - namespace: org-bumblebee
+      manifest: {...}
+  clock:
+    start: "2026-11-23T09:00:00Z" # a frozen clock that only test_advance_clock moves
+  upgrade_from: self              # self | previous: the binary test_upgrade_instance upgrades from
+
+steps:
+  - id: "on-the-follower"
+    replica: 1                    # the replica the step's call goes to (default 0)
+    as_principal: bumblebee       # call muster as the organization's principal
+```
 
 ## Validation and Testing
 

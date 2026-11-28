@@ -30,6 +30,7 @@ var (
 	testCategory        string
 	testConcept         string
 	testScenario        string
+	testIncludePending  bool
 	testMode            string
 	testConfigPath      string
 	testReportPath      string
@@ -192,6 +193,7 @@ func init() {
 	testCmd.Flags().StringVar(&testCategory, "category", "", "Run tests for specific category (behavioral, integration)")
 	testCmd.Flags().StringVar(&testConcept, "concept", "", "Run tests for specific concept (workflow, mcpserver, service)")
 	testCmd.Flags().StringVar(&testScenario, "scenario", "", "Run specific test scenario by name")
+	testCmd.Flags().BoolVar(&testIncludePending, "include-pending", false, "Also run the scenarios marked pending; one that passes fails the run until its marker is removed (a pending scenario named by --scenario runs without this)")
 	testCmd.Flags().StringVar(&testMode, "mode", "", "Run only the scenarios of one definition source (filesystem, kubernetes); default: both")
 
 	// Test configuration and reporting
@@ -412,6 +414,7 @@ func runTest(cmd *cobra.Command, args []string) error {
 
 	// Set scenario filter
 	testConfig.Scenario = testScenario
+	testConfig.IncludePending = testIncludePending
 
 	// Parse mode filter
 	if testMode != "" {

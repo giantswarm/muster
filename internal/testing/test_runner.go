@@ -286,8 +286,9 @@ func (r *testRunner) collectInstanceLogs(instance *MusterInstance, result *TestS
 	}
 }
 
-// runScenario executes a single test scenario with template variable support
-func (r *testRunner) runScenario(ctx context.Context, scenario TestScenario, config TestConfiguration) TestScenarioResult {
+// executeScenario executes a single test scenario with template variable
+// support; runScenario decides first whether a pending scenario runs.
+func (r *testRunner) executeScenario(ctx context.Context, scenario TestScenario, config TestConfiguration) TestScenarioResult {
 	result := TestScenarioResult{
 		Scenario:    scenario,
 		StartTime:   time.Now(),
@@ -1247,6 +1248,8 @@ func (r *testRunner) updateCounters(suiteResult *TestSuiteResult, scenarioResult
 		suiteResult.SkippedScenarios++
 	case ResultError:
 		suiteResult.ErrorScenarios++
+	case ResultPending:
+		suiteResult.PendingScenarios++
 	}
 }
 
