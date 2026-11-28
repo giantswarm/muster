@@ -20,6 +20,8 @@ pre_configuration:
   replicas: 2
   organizations:
     - name: bumblebee
+      client_id: bumblebee-principal
+      toolset: ["tool:x_org-bumblebee_notes_list_notes", "preset:full"]
   mcp_servers:
     - name: pro
       namespace: bumblebee
@@ -71,7 +73,8 @@ func TestPendingScenarioLoadsWithTheDurableEnvironment(t *testing.T) {
 	if !pre.Postgres || pre.Replicas != 2 || pre.UpgradeFrom != UpgradeFromSelf {
 		t.Errorf("durable environment not decoded: %+v", pre.DurableEnvironment)
 	}
-	if len(pre.Organizations) != 1 || pre.Organizations[0].Name != "bumblebee" {
+	if len(pre.Organizations) != 1 || pre.Organizations[0].Name != "bumblebee" ||
+		pre.Organizations[0].ClientID != "bumblebee-principal" || len(pre.Organizations[0].Toolset) != 2 {
 		t.Errorf("organizations not decoded: %+v", pre.Organizations)
 	}
 	if len(pre.Resources) != 1 || pre.Resources[0].Manifest["kind"] != "ConfigMap" {
@@ -99,7 +102,7 @@ func TestPendingScenarioIsDecodedStrictly(t *testing.T) {
 	}
 	// A scenario that is not pending keeps today's lenient decoding.
 	lenient := strings.Replace(strings.Replace(typo, "pending: ", "description2: ", 1), "durable-run-waits", "lenient", 1)
-	lenient = strings.NewReplacer("  replicas: 2\n", "", "  organizations:\n    - name: bumblebee\n", "",
+	lenient = strings.NewReplacer("  replicas: 2\n", "", "  organizations:\n    - name: bumblebee\n      client_id: bumblebee-principal\n      toolset: [\"tool:x_org-bumblebee_notes_list_notes\", \"preset:full\"]\n", "",
 		"  resources:\n    - namespace: org-bumblebee\n      manifest: {apiVersion: v1, kind: ConfigMap, metadata: {name: x}}\n", "",
 		"  clock:\n    start: \"2026-11-23T09:00:00Z\"\n", "", "  upgrade_from: self\n", "",
 		"  components:\n    beekeeper: {}\n    forge: {pro: {}, devctl: {}}\n", "",

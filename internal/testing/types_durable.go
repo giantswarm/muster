@@ -47,6 +47,12 @@ type DurableEnvironment struct {
 type OrganizationConfig struct {
 	// Name is the organization's name; its namespace is org-<name>.
 	Name string `yaml:"name"`
+	// ClientID is the Dex client the organization's principal signs in as;
+	// <name>-principal when unset.
+	ClientID string `yaml:"client_id,omitempty"`
+	// Toolset is the principal's toolset as inline selectors
+	// ("tool:<name>", "preset:<name>", ...); ["preset:full"] when unset.
+	Toolset []string `yaml:"toolset,omitempty"`
 }
 
 // ResourceConfig is one Kubernetes object a scenario applies before muster

@@ -1085,6 +1085,8 @@ pre_configuration:
   replicas: 2                     # muster serve processes on one API server and database
   organizations:                  # a namespace and a principal per organization (giantswarm/muster#1730)
     - name: bumblebee
+      client_id: bumblebee-principal  # optional; <name>-principal by default
+      toolset: ["preset:full"]        # optional inline selectors; ["preset:full"] by default
   mcp_servers:
     - name: pro
       namespace: bumblebee        # apply this server's MCPServer in the organization's namespace
