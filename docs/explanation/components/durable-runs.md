@@ -83,3 +83,25 @@ what they guard against is measured on the other replicas' clocks.
 |---|---|
 | `muster_procedure_controller_leader{lease}` | 1 while this replica leads and its fence is open, else 0. Every replica reports, so "no replica leads" is visible. |
 | `muster_procedure_controller_leader_decisions_total{lease,decision}` | This replica's decisions: `acquired`, `lost`, `released`, and `fenced` for each call the fence refused. |
+
+## Keyed calls
+
+Every effectful call a run makes carries an idempotency key that names the call, not the
+request: by default the run's UID, the state, the attempt of that state and the step
+(`<run-uid>/STARTING/1/start`). muster sends it in the request's `_meta` as
+`giantswarm.io/idempotency-key`. The retries after a transient failure carry it, and so does the
+repeat after a crash between the call and the checkpoint that records its answer. A tool that
+honours the key does the effect once. A run that loops back into a state starts a new attempt
+and makes a new call with a new key.
+
+Delivery is at least once. muster records each answer in the run's status before it makes the
+next call, so a call whose answer was recorded is never made again; only the call in flight
+when muster stopped can be repeated, with its key. Before each request muster checks the
+leader's fence (see [Leadership](#leadership)) and makes none once it is closed.
+
+| Outcome | When | What muster does |
+|---|---|---|
+| `ok` | The tool answered. | The run continues with the answer. |
+| `refusal` | The tool answered with `isError`. | No retry. |
+| `transient` | The tool could not be reached, answered HTTP 429 or 5xx, or timed out. | Up to five requests in all, 100 ms apart and doubling, on the process's own clock; then the run tries again later. |
+| `bug` | A JSON-RPC error: a request the tool can't parse, an unknown tool or argument. | No retry. |
