@@ -30,6 +30,14 @@ pre_configuration:
   clock:
     start: "2026-11-23T09:00:00Z"
   upgrade_from: self
+  components:
+    beekeeper: {}
+    forge: {pro: {}, devctl: {}}
+  fake_github:
+    installations:
+      - {id: 101, account: giantswarm}
+  fake_runners:
+    - {name: laptop-a, slots: 2}
 steps:
   - id: "start"
     tool: "core_workflow_run_start"
@@ -76,6 +84,9 @@ func TestPendingScenarioLoadsWithTheDurableEnvironment(t *testing.T) {
 	if len(pre.MCPServers) != 1 || pre.MCPServers[0].Namespace != "bumblebee" {
 		t.Errorf("mcp server namespace not decoded: %+v", pre.MCPServers)
 	}
+	if pre.Components["beekeeper"] == nil || pre.FakeGitHub["installations"] == nil || len(pre.FakeRunners) != 1 {
+		t.Errorf("components, fake_github or fake_runners not decoded: %+v", pre.DurableEnvironment)
+	}
 	if step := scenario.Steps[0]; step.Replica != 1 || step.AsPrincipal != "bumblebee" {
 		t.Errorf("step fields not decoded: replica %d, as_principal %q", step.Replica, step.AsPrincipal)
 	}
@@ -91,6 +102,9 @@ func TestPendingScenarioIsDecodedStrictly(t *testing.T) {
 	lenient = strings.NewReplacer("  replicas: 2\n", "", "  organizations:\n    - name: bumblebee\n", "",
 		"  resources:\n    - namespace: org-bumblebee\n      manifest: {apiVersion: v1, kind: ConfigMap, metadata: {name: x}}\n", "",
 		"  clock:\n    start: \"2026-11-23T09:00:00Z\"\n", "", "  upgrade_from: self\n", "",
+		"  components:\n    beekeeper: {}\n    forge: {pro: {}, devctl: {}}\n", "",
+		"  fake_github:\n    installations:\n      - {id: 101, account: giantswarm}\n", "",
+		"  fake_runners:\n    - {name: laptop-a, slots: 2}\n", "",
 		"    replica: 1\n", "", "    as_principal: bumblebee\n", "", "      namespace: bumblebee\n", "").Replace(lenient)
 	if _, err := loadScenarioText(t, lenient); err != nil {
 		t.Fatalf("unknown key in a scenario that is not pending: %v", err)
@@ -105,6 +119,9 @@ func TestRunningScenarioRefusesUnbuiltDurableFeatures(t *testing.T) {
 		"resources":    "  resources:\n    - manifest: {apiVersion: v1, kind: ConfigMap}\n",
 		"clock":        "  clock:\n    start: \"2026-11-23T09:00:00Z\"\n",
 		"upgrade_from": "  upgrade_from: self\n",
+		"components":   "  components:\n    beekeeper: {}\n",
+		"fake_github":  "  fake_github:\n    installations: [{id: 101}]\n",
+		"fake_runners": "  fake_runners:\n    - name: laptop-a\n",
 	}
 	for name, block := range cases {
 		t.Run(name, func(t *testing.T) {
