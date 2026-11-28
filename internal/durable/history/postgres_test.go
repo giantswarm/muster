@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,10 +20,9 @@ import (
 // the Postgres tests are skipped.
 const postgresDSNEnv = "MUSTER_TEST_POSTGRES_DSN"
 
-// testDatabase creates a database owned by a new login role that is not a
-// superuser (the shape of an application database), and returns that role's
-// DSN. Both are dropped when the test ends.
-func testDatabase(t *testing.T) string {
+// testDatabase creates an isolated database with an unprivileged owner.
+// With separateRoles, the runtime login owns no database objects.
+func testDatabase(t *testing.T, separateRoles bool) Options {
 	t.Helper()
 	admin := os.Getenv(postgresDSNEnv)
 	if admin == "" {
@@ -37,30 +37,43 @@ func testDatabase(t *testing.T) string {
 	_, _ = rand.Read(b)
 	name := "history_test_" + hex.EncodeToString(b)
 	password := hex.EncodeToString(b) + hex.EncodeToString(b)
+	u, err := url.Parse(admin)
+	require.NoError(t, err, "%s must be a URL", postgresDSNEnv)
+	u.Path = "/" + name
+	createLogin := func(role string) string {
+		ident := pgx.Identifier{role}.Sanitize()
+		_, err := conn.Exec(ctx, "CREATE ROLE "+ident+" LOGIN PASSWORD '"+password+"'")
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_, err := conn.Exec(ctx, "DROP ROLE "+ident)
+			assert.NoError(t, err)
+		})
+		u.User = url.UserPassword(role, password)
+		return u.String()
+	}
+
+	ownerDSN := createLogin(name)
+	opts := Options{DSN: ownerDSN}
+	if separateRoles {
+		opts = Options{DSN: createLogin(name + ` Runtime"user`), MigrateDSN: ownerDSN}
+	}
 	ident := pgx.Identifier{name}.Sanitize()
-	_, err = conn.Exec(ctx, "CREATE ROLE "+ident+" LOGIN PASSWORD '"+password+"'")
-	require.NoError(t, err)
 	_, err = conn.Exec(ctx, "CREATE DATABASE "+ident+" OWNER "+ident)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		_, _ = conn.Exec(ctx, "DROP DATABASE IF EXISTS "+ident+" WITH (FORCE)")
-		_, _ = conn.Exec(ctx, "DROP ROLE IF EXISTS "+ident)
+		_, err := conn.Exec(ctx, "DROP DATABASE "+ident+" WITH (FORCE)")
+		assert.NoError(t, err)
 	})
-
-	u, err := url.Parse(admin)
-	require.NoError(t, err, "%s must be a URL", postgresDSNEnv)
-	u.User = url.UserPassword(name, password)
-	u.Path = "/" + name
-	return u.String()
+	return opts
 }
 
 func openTestStore(t *testing.T) (*Postgres, string) {
 	t.Helper()
-	dsn := testDatabase(t)
-	s, err := OpenPostgres(context.Background(), dsn)
+	opts := testDatabase(t, false)
+	s, err := OpenPostgres(context.Background(), opts)
 	require.NoError(t, err)
 	t.Cleanup(s.Close)
-	return s, dsn
+	return s, opts.DSN
 }
 
 func TestPostgresStore(t *testing.T) {
@@ -104,6 +117,73 @@ func TestPostgresRefusesUpdateDeleteAndTruncate(t *testing.T) {
 	got, err := s.List(ctx, "run-1")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"1:entered:A:"}, summary(got))
+
+	// The revisions table is append-only in the same way.
+	require.NoError(t, s.PutRevision(ctx, Revision{ProcedureUID: "p", Generation: 1, Namespace: "n", Procedure: "p", Spec: []byte(`{}`), At: t0}))
+	for _, stmt := range []string{
+		"UPDATE " + RevisionsTableName + " SET spec = '{}' WHERE procedure_uid = 'p'",
+		"DELETE FROM " + RevisionsTableName,
+		"TRUNCATE " + RevisionsTableName,
+	} {
+		_, err := conn.Exec(ctx, stmt)
+		require.Error(t, err, stmt)
+		assert.Contains(t, err.Error(), "permission denied", stmt)
+	}
+}
+
+func TestPostgresWithSeparateRuntimeRole(t *testing.T) {
+	ctx := t.Context()
+	opts := testDatabase(t, true)
+	s, err := OpenPostgres(ctx, opts)
+	require.NoError(t, err)
+	t.Cleanup(s.Close)
+	testStore(t, s)
+	testRevisions(t, s)
+
+	v, err := schemaVersion(ctx, s.pool)
+	require.NoError(t, err)
+	require.Equal(t, SchemaVersion(), v)
+	for _, table := range []string{TableName, RevisionsTableName} {
+		for _, stmt := range []string{
+			"UPDATE " + table + " SET namespace = 'changed' WHERE false",
+			"DELETE FROM " + table + " WHERE false",
+			"TRUNCATE " + table,
+		} {
+			assertPermissionDenied(t, s.pool, stmt, table)
+		}
+	}
+	assertPermissionDenied(t, s.pool, "INSERT INTO "+schemaTable+" (version) VALUES (99)", schemaTable)
+	s.Close()
+
+	// Simulate a lost grant between starts. Reopening an up-to-date schema
+	// must restore it, and preserve the existing history and revisions.
+	owner, err := pgx.Connect(ctx, opts.MigrateDSN)
+	require.NoError(t, err)
+	defer func() { _ = owner.Close(ctx) }()
+	runtime, err := pgx.ParseConfig(opts.DSN)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, "REVOKE INSERT ON "+TableName+" FROM "+pgx.Identifier{runtime.User}.Sanitize())
+	require.NoError(t, err)
+	reopened, err := OpenPostgres(ctx, opts)
+	require.NoError(t, err)
+	t.Cleanup(reopened.Close)
+	require.NoError(t, reopened.Append(ctx, entry("after-restart", 1, KindEntered, "A")))
+	rows, err := reopened.List(ctx, "after-restart")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"1:entered:A:"}, summary(rows))
+	_, found, err := reopened.GetRevision(ctx, "uid-p", 1)
+	require.NoError(t, err)
+	assert.True(t, found)
+}
+
+func assertPermissionDenied(t *testing.T, pool *pgxpool.Pool, stmt, table string) {
+	t.Helper()
+	_, err := pool.Exec(t.Context(), stmt)
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr, stmt)
+	assert.Equal(t, "42501", pgErr.Code, stmt)
+	// The trigger adds an explanation. The ACL must refuse this first.
+	assert.Equal(t, "permission denied for table "+table, pgErr.Message, stmt)
 }
 
 func TestPostgresStoresNoStateAsNull(t *testing.T) {
@@ -139,29 +219,41 @@ func TestMigrateIsIdempotentAndRefusesNewerSchemas(t *testing.T) {
 }
 
 func TestMigrateConcurrently(t *testing.T) {
-	dsn := testDatabase(t)
-	ctx := context.Background()
-	errs := make(chan error, 3)
-	for range 3 {
-		go func() {
-			s, err := OpenPostgres(ctx, dsn)
-			if err == nil {
-				s.Close()
+	for _, tc := range []struct {
+		name          string
+		separateRoles bool
+	}{{"single role", false}, {"separate roles", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := testDatabase(t, tc.separateRoles)
+			ctx := t.Context()
+			errs := make(chan error, 3)
+			for range 3 {
+				go func() {
+					s, err := OpenPostgres(ctx, opts)
+					if err == nil {
+						s.Close()
+					}
+					errs <- err
+				}()
 			}
-			errs <- err
-		}()
-	}
-	for range 3 {
-		require.NoError(t, <-errs)
+			for range 3 {
+				require.NoError(t, <-errs)
+			}
+		})
 	}
 }
 
 func TestOpenPostgresFailsOnAnUnreachableServer(t *testing.T) {
-	_, err := OpenPostgres(context.Background(), "postgres://nobody:x@127.0.0.1:1/none?connect_timeout=1")
+	_, err := OpenPostgres(context.Background(), Options{DSN: "postgres://nobody:x@127.0.0.1:1/none?connect_timeout=1"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to reach the history database")
 
-	_, err = OpenPostgres(context.Background(), "postgres://%zz")
+	_, err = OpenPostgres(context.Background(), Options{DSN: "postgres://%zz"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to configure the history database")
+}
+
+func TestPostgresRevisions(t *testing.T) {
+	s, _ := openTestStore(t)
+	testRevisions(t, s)
 }

@@ -6,6 +6,70 @@ nothing waits, retries or resumes. A process that lasts days, such as an issue o
 describes the parts such a run rests on. They are built one at a time; each section says what
 exists today.
 
+## Definitions and runs
+
+A [`Procedure`](../../reference/crds.md#procedure) is the definition: the states a process moves
+through, the steps each state runs and the transitions between them. A
+[`ProcedureRun`](../../reference/crds.md#procedurerun) is one run of it for one subject. muster
+drives the Procedures and runs of its own namespace, on the replica that leads (see
+[Leadership](#leadership)); `procedures.enabled` turns this off
+([configuration](../../reference/configuration.md#durable-runs)). Who writes them is the chart's
+admission policy: Flux writes Procedures, because a Procedure acts as the organization, and only
+muster writes runs and the status of both. [ADR 012](../decisions/012-durable-runs-are-a-new-kind.md)
+says why this is a kind of its own and not a version of `Workflow`.
+
+A run moves like this:
+
+- **Start.** A new run is pinned to its Procedure's current revision and mode
+  (`status.revision`, `status.mode`) and enters the `start` state.
+- **Steps.** Entering a state starts a new attempt of it and runs its steps in order. A call step
+  calls `<MCPServer>.<tool>` once per attempt, as a [keyed call](#keyed-calls). Its answer is
+  kept in `status.results` by the step's id, where later expressions read it.
+- **Waits.** A `waitUntil` step begins a wait. Its deadline is fixed when it begins
+  (`status.wait.since` plus the step's `deadline`). muster polls the step's `observe` tool when
+  the wait begins and then as often as the answer's `_meta.nextPollMs` asks, a minute without
+  it. An answer that changed is recorded (an `observed` row, `status.wait.observedAt`); an answer
+  that did not writes nothing, neither status nor history, so a run that waits for days leaves
+  its object's `resourceVersion` alone. Once the condition holds, the run takes its next step.
+- **Deadlines.** At the deadline muster observes once more: the run acts on what holds at the
+  deadline, not on the last answer it saw. If the condition still does not hold, the run follows
+  `atDeadline`: `escalate` moves it to the Procedure's `escalate` state with the reason in
+  `status.escalation`; the name of a state moves it there.
+- **Transitions.** Once the steps are done, the first transition whose `when` holds fires: to
+  another state, a new attempt with new call keys, or to the end of the run with an outcome. When
+  no transition holds, or a tool refuses a call, the run escalates. A run that must escalate
+  without an `escalate` state, or from it, ends with outcome `blocked`.
+- **Pinning.** A run follows the revision it started on until it ends, whatever the Procedure
+  says now. muster compiles each new generation of a Procedure; an accepted one is stored as a
+  revision beside the history and becomes `status.currentRevision`, the revision new runs start
+  on, while open runs stay where they are. `status.revisions` counts the open runs of each
+  revision in use. A generation that does not compile is refused (`DefinitionRefused`, naming
+  where) and leaves `currentRevision` as it was.
+- **`migrate`.** A revision may map the states of an older generation onto its own. Once it is
+  accepted, every open run of that generation moves to the mapped state, recorded as a
+  `migrated` row. Where the new state begins with the same steps as the old one up to where the
+  run is, the run keeps its place, attempt and wait, so no call is made again; otherwise it
+  starts the new state afresh. A mapping that leaves out a state an open run is in is refused as
+  a whole (`MigrationRefused`, naming each run and state): no run moves, and none is stranded.
+- **Observation tools.** Before each poll, muster checks that the tool lists
+  `readOnlyHint: true`. If the tool is unavailable or lacks that hint, the run waits and
+  retries the lookup with backoff. This applies in both live and dry runs.
+- **Dry runs.** A run of a `dryRun` revision makes the calls to read-only tools (those whose
+  `readOnlyHint` is true) and holds every other call: it is recorded as a `held` row with its
+  arguments, not made. For now a dry run stops at its first held write and ends with outcome
+  `dryRun`, since nothing after it could rely on an answer it never got.
+- **The outbox.** A step's outcome and the history rows it commits are written together, in the
+  run's status (`status.pendingHistory`), with the object's `resourceVersion`, so a concurrent
+  writer conflicts instead of being overwritten. muster appends the rows to the history right
+  after and drops them from the status with its next write. A run never moves past a row that is
+  not written: a failed append is retried, with backoff, before anything else.
+- **Deletion.** A deleted run is held by the finalizer `muster.giantswarm.io/history` until its
+  last rows are written; its history stays.
+
+Every reconcile reads the run again and decides from its status alone, so a restart, a new leader
+or an upgraded build that reads the same status does the same thing next. "Now", for a run's
+waits and deadlines, is muster's clock; retries after errors run on the process's own clock.
+
 ## History
 
 Every run has a history: one row per state it entered, call it made, observation that changed
@@ -39,21 +103,21 @@ appending appends the same numbered rows again; the table keeps the first copy o
 
 ### Append-only
 
-The history is evidence, so the process that writes it must not be able to rewrite it. The
-schema revokes `UPDATE`, `DELETE` and `TRUNCATE` on the table from every role, its owner
-included, and a trigger refuses those statements should a grant ever come back. muster's own
-role can insert and select rows, nothing more:
+For separate database roles, set `MUSTER_POSTGRES_DSN` to a runtime login that owns no tables
+and `MUSTER_POSTGRES_MIGRATE_DSN` to the schema owner in the same database. On each start
+muster applies outstanding migrations as the owner. It grants the runtime login `SELECT`
+and `INSERT` on `procedure_run_history` and `procedure_revisions`, and `SELECT` on
+`procedure_run_history_schema`, which records the applied migrations.
 
-```text
-muster=> DELETE FROM procedure_run_history;
-ERROR:  permission denied for table procedure_run_history
-```
+Muster closes the owner pool after setup. The runtime login can append entries and read them
+back. PostgreSQL rejects attempts to update, delete or truncate either data table at the
+privilege check. Triggers on both tables also reject these operations if a role later gains
+the privileges.
 
-The table's owner can still grant itself the privileges back and drop the trigger. Where that
-matters, an administrator applies the schema as another role and gives muster a role that may
-only insert and select: muster reads the schema version on start and, finding it current,
-creates nothing. A muster that finds a schema newer than it knows refuses to start rather than
-write rows a newer release may not expect.
+With only `MUSTER_POSTGRES_DSN`, muster applies migrations as the runtime role. The migrations
+revoke `UPDATE`, `DELETE` and `TRUNCATE` from the owner and `PUBLIC`. An owner retains the
+power to change grants and drop triggers. In either configuration muster refuses a schema
+version newer than its build supports.
 
 ## Leadership
 
@@ -105,3 +169,29 @@ leader's fence (see [Leadership](#leadership)) and makes none once it is closed.
 | `refusal` | The tool answered with `isError`. | No retry. |
 | `transient` | The tool could not be reached, answered HTTP 429 or 5xx, or timed out. | Up to five requests in all, 100 ms apart and doubling, on the process's own clock; then the run tries again later. |
 | `bug` | A JSON-RPC error: a request the tool can't parse, an unknown tool or argument. | No retry. |
+
+## Metrics
+
+The controller reports the runs it drives, with no label per run: a question about one run is
+answered from its [history](#history). The elector's metrics are under [Leadership](#leadership).
+
+| Metric | Meaning |
+|---|---|
+| `muster_procedure_runs{namespace,procedure,state,mode}` | Open runs in each state. |
+| `muster_procedure_run_state_age_seconds{namespace,procedure,state,mode}` | How long the oldest open run in that state has been in it, on muster's clock. |
+| `muster_procedure_state_duration_seconds{procedure,state,mode}` | Histogram of the time runs spent in a state, recorded as they leave it; buckets from a second to a week. |
+| `muster_procedure_reconcile_errors_total{kind,reason}` | Errors reconciling a `run` or a `procedure`: `get`, `list`, `history` (an append failed), `status` and `conflict` (a status write), `finalizer`, `revision`, `unresolved` (a tool muster cannot resolve), `transient` (a call to retry), `poll`, `blocked`. |
+| `muster_procedure_waits_past_deadline{namespace,procedure}` | Open waits whose deadline has passed. Every Procedure muster knows reports, 0 included, so "nothing is late" is told apart from "nothing reports". |
+
+## What is not built yet
+
+- **Organization namespaces and the principal.** muster drives runs in its own namespace only,
+  and makes their calls as itself (history rows record no principal). Runs in an organization's
+  namespace, with calls made as the organization's principal, come later.
+- **Triggers.** Nothing starts a run but creating its `ProcedureRun`; muster starts none itself.
+- **Queues.** Runs do not wait for a slot: every run that is created starts.
+- **Shared observations.** Every run polls its own observations, even when several runs watch
+  the same thing.
+- **The rest of the language.** Steps are a call or a `waitUntil`. Asking a person (the
+  `answered` history kind is reserved for it), cancelling a run, and a dry run that continues past
+  a held write are still to come.

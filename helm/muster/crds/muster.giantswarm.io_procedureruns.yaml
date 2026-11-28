@@ -1,0 +1,301 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+    helm.sh/resource-policy: keep
+  name: procedureruns.muster.giantswarm.io
+spec:
+  group: muster.giantswarm.io
+  names:
+    kind: ProcedureRun
+    listKind: ProcedureRunList
+    plural: procedureruns
+    shortNames:
+    - prun
+    singular: procedurerun
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.procedure
+      name: Procedure
+      type: string
+    - jsonPath: .spec.subject
+      name: Subject
+      type: string
+    - jsonPath: .status.state
+      name: State
+      type: string
+    - jsonPath: .status.outcome
+      name: Outcome
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: ProcedureRun is one durable run of a Procedure for one subject.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              ProcedureRunSpec names the procedure and the subject a run is for. It is
+              fixed when the run is created.
+            properties:
+              procedure:
+                description: Procedure is the name of the Procedure in the run's namespace.
+                minLength: 1
+                type: string
+              subject:
+                description: |-
+                  Subject is what the run is about, for example an issue's URL.
+                  Expressions read it as subject.
+                minLength: 1
+                type: string
+            required:
+            - procedure
+            - subject
+            type: object
+            x-kubernetes-validations:
+            - message: a run's spec cannot change
+              rule: self == oldSelf
+          status:
+            description: ProcedureRunStatus is where a run is. muster writes it; nobody
+              else does.
+            properties:
+              attempts:
+                additionalProperties:
+                  type: integer
+                description: Attempts counts the entries into each state.
+                type: object
+              conditions:
+                description: 'Conditions: Blocked (the run can''t proceed and says
+                  why).'
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              ended:
+                description: Ended is true once the run has ended; Outcome is how.
+                type: boolean
+              endedAt:
+                format: date-time
+                type: string
+              enteredAt:
+                description: EnteredAt is when the run entered its state, on muster's
+                  clock.
+                format: date-time
+                type: string
+              escalation:
+                description: Escalation says why the run escalated, once it has.
+                properties:
+                  from:
+                    description: From is the state the run escalated from.
+                    type: string
+                  reason:
+                    description: |-
+                      Reason says why, in words; expressions read it as
+                      run.escalation.reason.
+                    type: string
+                required:
+                - from
+                - reason
+                type: object
+              historySeq:
+                description: |-
+                  HistorySeq is the sequence number of the last history row the run
+                  committed.
+                format: int64
+                type: integer
+              mode:
+                description: Mode is the revision's mode the run started with.
+                enum:
+                - live
+                - dryRun
+                type: string
+              outcome:
+                type: string
+              pendingHistory:
+                description: |-
+                  PendingHistory holds the rows committed with this status and not yet
+                  confirmed written to the history.
+                items:
+                  description: |-
+                    ProcedureRunHistoryEntry is a history row the run has committed and not
+                    yet confirmed written: muster writes the run's status first and the rows
+                    after, so the history holds exactly the transitions the run made.
+                  properties:
+                    arguments:
+                      x-kubernetes-preserve-unknown-fields: true
+                    at:
+                      format: date-time
+                      type: string
+                    attempt:
+                      type: integer
+                    idempotencyKey:
+                      type: string
+                    kind:
+                      type: string
+                    outcome:
+                      type: string
+                    principal:
+                      type: string
+                    seq:
+                      format: int64
+                      type: integer
+                    state:
+                      type: string
+                    step:
+                      type: string
+                    tool:
+                      type: string
+                  required:
+                  - at
+                  - kind
+                  - seq
+                  type: object
+                type: array
+              previous:
+                description: Previous is the state before it.
+                type: string
+              results:
+                description: 'Results are the steps'' answers by step id: small values
+                  only.'
+                x-kubernetes-preserve-unknown-fields: true
+              revision:
+                description: Revision is the revision of the Procedure the run is
+                  pinned to.
+                properties:
+                  generation:
+                    description: Generation is the Procedure's metadata.generation
+                      of that revision.
+                    format: int64
+                    type: integer
+                  procedureUID:
+                    description: |-
+                      ProcedureUID is the Procedure's UID, so a Procedure that was deleted
+                      and created again doesn't hand an old run a new revision of the same
+                      number.
+                    type: string
+                required:
+                - generation
+                type: object
+              state:
+                description: State is the state the run is in.
+                type: string
+              step:
+                description: Step is the index of the next step of the current state
+                  to run.
+                type: integer
+              visited:
+                description: Visited lists the states entered, in order.
+                items:
+                  type: string
+                type: array
+              wait:
+                description: Wait is the wait the run is in, if any.
+                properties:
+                  atDeadline:
+                    description: AtDeadline is what the run does at the deadline.
+                    type: string
+                  deadline:
+                    description: |-
+                      Deadline is when the wait's deadline passes: a point in time, fixed
+                      when the wait began.
+                    format: date-time
+                    type: string
+                  observedAt:
+                    description: ObservedAt is when the observation last changed.
+                    format: date-time
+                    type: string
+                  "on":
+                    description: On is the id of the waitUntil step.
+                    type: string
+                  since:
+                    description: Since is when the wait began, on muster's clock.
+                    format: date-time
+                    type: string
+                required:
+                - atDeadline
+                - deadline
+                - "on"
+                - since
+                type: object
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

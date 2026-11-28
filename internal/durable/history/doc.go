@@ -10,15 +10,12 @@
 //
 // # Append-only
 //
-// The Postgres store creates its table so that the role muster connects with
-// may insert and select rows, never update, delete or truncate them: the
-// schema revokes those privileges from every role, the table's owner
-// included, and a trigger refuses the statements should a grant ever come
-// back. A process that writes the record cannot rewrite it through the
-// statements it is allowed to run. A database administrator who wants the
-// stronger guarantee that muster cannot even re-grant itself those privileges
-// creates the schema as another role and grants muster INSERT and SELECT only;
-// see docs/explanation/components/durable-runs.md.
+// With a separate migration login, muster prepares the schema as its owner
+// on every start, grants the runtime login SELECT and INSERT on history and
+// revisions and SELECT on the schema version, then closes the owner pool.
+// With one login, the migrations revoke UPDATE, DELETE and TRUNCATE from
+// the owner and PUBLIC. Triggers on both data tables reject these operations
+// even if a role later gains those privileges.
 //
 // # Order without gaps, and retries without duplicates
 //

@@ -14,6 +14,7 @@ import (
 type Memory struct {
 	mu   sync.Mutex
 	runs map[string]map[int64]Entry
+	revs memoryRevisions
 }
 
 // NewMemory returns an empty in-memory history.

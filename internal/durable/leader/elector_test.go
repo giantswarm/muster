@@ -221,18 +221,20 @@ func TestACutOffLeaderIsFencedBeforeTheFollowerTakesOver(t *testing.T) {
 	require.Eventually(t, a.leading.Load, eventually, tick)
 
 	// b checks a's fence at the moment it starts leading.
-	var aFenceAtTakeover atomic.Value
+	aFenceAtTakeover := make(chan error, 1)
 	b.run(t, func(ctx context.Context) {
-		aFenceAtTakeover.Store(errOrNil{a.Fence().Check()})
+		aFenceAtTakeover <- a.Fence().Check()
 		<-ctx.Done()
 	})
 	require.Eventually(t, func() bool { return b.Leader() == "replica-0" }, eventually, tick)
 
 	a.client.cut.Store(true)
-	require.Eventually(t, b.leading.Load, eventually, tick)
-	got, ok := aFenceAtTakeover.Load().(errOrNil)
-	require.True(t, ok)
-	require.Error(t, got.err, "the cut-off leader's fence was closed when the follower took over")
+	select {
+	case err := <-aFenceAtTakeover:
+		require.Error(t, err, "the cut-off leader's fence was closed when the follower took over")
+	case <-time.After(eventually):
+		t.Fatal("the follower did not take over")
+	}
 	assert.ErrorIs(t, a.Fence().Check(), ErrNotLeader)
 
 	require.Eventually(t, func() bool { return a.saw(Lost) }, eventually, tick)
@@ -246,8 +248,18 @@ func TestACutOffLeaderIsFencedBeforeTheFollowerTakesOver(t *testing.T) {
 	assert.Equal(t, int32(1), *lease(t, cs).Spec.LeaseTransitions)
 }
 
-// errOrNil wraps an error so a nil one can be stored in an atomic.Value.
-type errOrNil struct{ err error }
+func TestLeaseLossWhenWorkReturnsBeforeStoppedCallback(t *testing.T) {
+	replica := newReplica(t, fake.NewClientset(), "replica-0")
+	term := &leaderTerm{ctx: t.Context(), fence: replica.fence, stopElecting: func() {}}
+	leadCtx, loseLease := context.WithCancel(t.Context())
+	defer loseLease()
+	term.lead(leadCtx, func(ctx context.Context) {
+		loseLease()
+		<-ctx.Done()
+	}, func() {})
+	term.stopped()
+	assert.True(t, term.end(), "the term lost its Lease while the caller was still running")
+}
 
 func TestWorkThatReturnsGivesTheLeaseUpAndIsStartedAgain(t *testing.T) {
 	cs := fake.NewClientset()

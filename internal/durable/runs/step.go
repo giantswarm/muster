@@ -1,0 +1,122 @@
+package runs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/giantswarm/muster/v5/internal/durable/call"
+	"github.com/giantswarm/muster/v5/internal/durable/engine"
+	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
+	"github.com/giantswarm/muster/v5/pkg/logging"
+)
+
+// call makes the action's call, or holds it in a dry run, and checkpoints
+// the outcome. A transient failure changes nothing and is retried with the
+// same key after a backoff.
+func (c *Controller) call(ctx context.Context, run *musterv1alpha1.ProcedureRun, m *runMemory,
+	rev *engine.Revision, action engine.Action,
+) (bool, Requeue, error) {
+	exposed, readOnly, ok := c.cfg.Tools.Resolve(splitTool(action.Tool))
+	if !ok {
+		c.failed(kindRun, keyOf(run), errUnresolved, fmt.Errorf("tool %s of step %s is not served", action.Tool, action.Step))
+		return false, RequeueBackoff, nil
+	}
+	if run.Status.Mode == musterv1alpha1.ProcedureModeDryRun && !readOnly {
+		return c.checkpoint(ctx, run, m, engine.ApplyHeld(rev, engineRun(run), action, c.now()))
+	}
+	caller := call.Caller{Tool: trackedTools{c}, Fence: c.cfg.Fence, Pause: c.callPause}
+	res, err := caller.Call(ctx, call.Request{Tool: exposed, Args: action.Args, Key: action.Key})
+	if err != nil {
+		if errors.Is(err, call.ErrFenced) {
+			logging.Debug(logSubsystem, "run %s: %v", keyOf(run), err)
+			return false, RequeueNone, nil
+		}
+		return false, RequeueNone, fmt.Errorf("failed to call %s for run %s: %w", action.Tool, keyOf(run), err)
+	}
+	if res.Class == call.Transient {
+		c.failed(kindRun, keyOf(run), errTransient,
+			fmt.Errorf("the call %s of step %s failed %d times: %w", action.Tool, action.Step, res.Tries, res.Err))
+		return false, RequeueBackoff, nil
+	}
+	out := engine.CallOutcome{
+		Class: res.Class, Answer: answerOf(res.Answer), Message: messageOf(res),
+		Principal: c.cfg.Tools.Principal(), Args: action.Args,
+	}
+	return c.checkpoint(ctx, run, m, engine.ApplyCall(rev, engineRun(run), action, out, c.now()))
+}
+
+// pollID names one wait of a run: its state, the attempt of that state and
+// the step.
+func pollID(a engine.Action) string {
+	return fmt.Sprintf("%s/%d/%s", a.State, a.Attempt, a.Step)
+}
+
+// observe polls the action's observation when it is due and checkpoints a
+// change; otherwise it schedules the run's wake for when it is. A wait this
+// process has no schedule for is due at once.
+func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureRun, m *runMemory,
+	rev *engine.Revision, action engine.Action,
+) (bool, Requeue, error) {
+	key := keyOf(run)
+	if id := pollID(action); m.pollID != id {
+		m.pollID, m.nextAt = id, time.Time{}
+	}
+	now := c.now()
+	if now.Before(m.nextAt) && now.Before(action.Deadline) {
+		c.wakeAt(key, m, wakeTime(now, m.nextAt, action.Deadline))
+		return false, RequeueNone, nil
+	}
+	exposed, readOnly, ok := c.cfg.Tools.Resolve(splitTool(action.Tool))
+	if !ok {
+		c.failed(kindRun, key, errUnresolved, fmt.Errorf("tool %s of wait %s is not served", action.Tool, action.Step))
+		return false, RequeueBackoff, nil
+	}
+	if !readOnly {
+		c.failed(kindRun, key, errPoll, fmt.Errorf("observation tool %s of wait %s requires readOnlyHint", action.Tool, action.Step))
+		return false, RequeueBackoff, nil
+	}
+	if err := c.cfg.Fence.Check(); err != nil {
+		logging.Debug(logSubsystem, "run %s not polled: %v", key, err)
+		return false, RequeueNone, nil
+	}
+	res, err := trackedTools{c}.CallTool(ctx, exposed, action.Args)
+	now = c.now()
+	m.nextAt = now.Add(pollInterval(res))
+	switch {
+	case err != nil:
+	case res == nil:
+		err = errors.New("the tool gave no answer")
+	case res.IsError:
+		err = errors.New(textOf(res))
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			c.failed(kindRun, key, errPoll, fmt.Errorf("the poll %s of wait %s failed: %w", action.Tool, action.Step, err))
+		}
+		c.wakeAt(key, m, wakeTime(now, m.nextAt, action.Deadline))
+		return false, RequeueNone, nil
+	}
+	st, changed := engine.ApplyObservation(rev, engineRun(run), action, answerOf(res), now)
+	if !changed {
+		c.wakeAt(key, m, wakeTime(now, m.nextAt, action.Deadline))
+		return false, RequeueNone, nil
+	}
+	wrote, req, err := c.checkpoint(ctx, run, m, st)
+	if !wrote {
+		// The change isn't recorded: poll again on the next reconcile
+		// rather than an interval later.
+		m.nextAt = time.Time{}
+	}
+	return wrote, req, err
+}
+
+// wakeTime is when a wait polls next: at nextAt, or at its deadline if that
+// comes first and is still ahead.
+func wakeTime(now, nextAt, deadline time.Time) time.Time {
+	if deadline.After(now) && deadline.Before(nextAt) {
+		return deadline
+	}
+	return nextAt
+}

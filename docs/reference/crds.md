@@ -11,6 +11,8 @@ muster provides these CRDs:
 | **MCPServer** | `muster.giantswarm.io/v1alpha1` | `MCPServer` | `mcps` | Manages MCP (Model Context Protocol) servers that provide tools |
 | **Workflow** | `muster.giantswarm.io/v1alpha1` | `Workflow` | `wf` | Defines multi-step processes for automated task execution |
 | **WorkflowExecution** | `muster.giantswarm.io/v1alpha1` | `WorkflowExecution` | `wfe` | Durable, immutable record of a single workflow run |
+| **Procedure** | `muster.giantswarm.io/v1alpha1` | `Procedure` | `proc` | Durable definition: states, steps and transitions of a process that outlives muster's process |
+| **ProcedureRun** | `muster.giantswarm.io/v1alpha1` | `ProcedureRun` | `prun` | One durable run of a Procedure for one subject |
 
 ## MCPServer
 
@@ -1264,6 +1266,232 @@ kubectl describe wfe <execution-uuid>
 ```
 
 > Prefer the `core_workflow_execution_list` / `core_workflow_execution_get` tools for programmatic access — they return the same records through muster's API in both Kubernetes and filesystem modes.
+
+---
+
+## Procedure
+
+A `Procedure` is a durable definition: the states a process moves through, the steps each state
+runs and the transitions between them. Unlike a [Workflow](#workflow), which runs inside one tool
+call, each run of a Procedure is a [ProcedureRun](#procedurerun) of its own that waits for days,
+survives restarts and leader changes, and keeps a history. See
+[Durable runs](../explanation/components/durable-runs.md#definitions-and-runs) for how a run
+moves, and [ADR 012](../explanation/decisions/012-durable-runs-are-a-new-kind.md) for why this is a
+kind of its own.
+
+muster drives the Procedures and runs of its own namespace. A Procedure acts as the organization:
+the chart's admission policy lets only Flux write one (`procedures.admissionPolicy.definitionWriters`)
+and only muster write its status.
+
+### Resource Definition
+
+```yaml
+apiVersion: muster.giantswarm.io/v1alpha1
+kind: Procedure
+metadata:
+  name: durable-wait
+spec:
+  mode: live
+  start: STARTING
+  escalate: ESCALATED
+  states:
+    STARTING:
+      steps:
+        - call: fixture.mark
+          args: { subject: "${ subject }" }
+        - id: task
+          call: fixture.start
+          args: { subject: "${ subject }" }
+      transitions:
+        - to: WAITING
+    WAITING:
+      steps:
+        - id: check
+          waitUntil: "check.status == 'done'"
+          observe: fixture.check
+          args: { handle: "${ task.handle }" }
+          deadline: 1h
+          atDeadline: escalate
+      transitions:
+        - end: done
+    ESCALATED:
+      transitions:
+        - end: escalated
+```
+
+A run of `durable-wait` calls `fixture.mark` and `fixture.start` once, keeps the answer of the
+second as `task`, then polls `fixture.check` with `task.handle` until its answer's `status` is
+`done` and ends `done`. If the answer is still not `done` an hour after the wait began, the run
+moves to `ESCALATED` and ends `escalated`.
+
+### Field Reference
+
+#### Spec Fields
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `description` | string | No | What the procedure is for |
+| `mode` | enum | No | `live` makes every call; `dryRun` (the default) makes the calls to read-only tools and holds every other call. A run keeps the mode of the revision it started on |
+| `start` | string | Yes | The state a run starts in; must name a state |
+| `escalate` | string | No | The state a run moves to when a wait's deadline passes with `atDeadline: escalate`, a call is refused, or no transition holds; must name a state. Without it, such a run ends `blocked` |
+| `states` | map of [ProcedureState](#procedurestate-fields) | Yes | The procedure's states by name, at least one |
+| `migrate` | list of [ProcedureMigration](#proceduremigration-fields) | No | Moves the open runs of older revisions onto this one. Without it, a run stays on the revision it started on until it ends |
+
+#### ProcedureState Fields
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `steps` | list of [ProcedureStep](#procedurestep-fields) | Run in order when a run enters the state |
+| `transitions` | list of [ProcedureTransition](#proceduretransition-fields) | Checked in order once the steps are done; the first whose `when` holds fires. When none holds, the run escalates |
+
+#### ProcedureStep Fields
+
+A step is either a call or a wait (`call` or `waitUntil`, never both).
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id` | string | Names the step; later expressions read its answer by it. Letters, digits and `_`, not starting with a digit. Required for a wait |
+| `call` | string | The tool the step calls, as `<MCPServer>.<tool>`. Made once per attempt of the state, with an [idempotency key](../explanation/components/durable-runs.md#keyed-calls) |
+| `args` | object | The arguments of the call or observation. A string `"${ <expression> }"` is replaced by the expression's value; `${ … }` inside a longer string by its text; `$${` writes a literal `${` |
+| `waitUntil` | string | A CEL condition the step waits for; it reads the observation by the step's `id` |
+| `observe` | string | The read-only tool a wait polls, as `<MCPServer>.<tool>`: when the wait begins, then as often as its answer's `_meta.nextPollMs` asks (a minute without it) |
+| `deadline` | string | How long the wait may last from when it began: a duration such as `30m`, `1h`, `1d` or `1d12h`. Required for a wait |
+| `atDeadline` | string | What the run does when the deadline has passed and one more observation still does not satisfy the condition: `escalate`, or the name of a state to move to. Required for a wait |
+
+Expressions are [CEL](https://cel.dev). They read `subject` (the run's subject), `run` (the run,
+for example `run.escalation.reason`) and every step's answer by its `id`; a step that has not run
+yet is `null`. Answers come from JSON, so numbers are doubles.
+
+#### ProcedureTransition Fields
+
+A transition has `to` or `end`, never both.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `when` | string | A CEL condition; empty always holds |
+| `to` | string | The state to move to |
+| `end` | string | Ends the run with this outcome |
+
+#### ProcedureMigration Fields
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `fromGeneration` | int64 | The older revision (`metadata.generation`) whose open runs move onto this one |
+| `states` | map of string | Maps a state of that revision to a state of this one. It must name every state an open run of that revision is in, or the whole revision is refused (`MigrationRefused`) |
+
+#### Status Fields
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `observedGeneration` | int64 | The generation muster last checked |
+| `currentRevision` | int64 | The last accepted generation: new runs start on it. A refused generation leaves it unchanged |
+| `revisions[]` | list | The current revision and every older one an open run still uses, oldest first: `generation` and `openRuns` |
+| `conditions[]` | list | `Accepted` (the current revision compiled and maps every open run it migrates), `DefinitionRefused` (reason `Invalid`: the generation does not compile; the message names where, such as `states.WAITING.steps[0].waitUntil: …`), `MigrationRefused` (reason `UnmappedState`: the generation's `migrate` leaves an open run's state unmapped; the message names each run and state) |
+
+Every accepted revision's spec is kept in the history database, so a run pinned to it finds it
+after a restart, a new leader or an upgrade, whatever the Procedure says now.
+
+### CLI Usage
+
+```bash
+# List procedures with their mode and current revision
+kubectl get procedures
+# or using short name
+kubectl get proc
+
+# Why a generation was refused
+kubectl get procedure durable-wait -o jsonpath='{.status.conditions}'
+```
+
+`kubectl get procedures` prints `Mode` (`spec.mode`), `Revision` (`status.currentRevision`) and
+`Age`.
+
+---
+
+## ProcedureRun
+
+A `ProcedureRun` is one durable run of a [Procedure](#procedure) for one subject. Its spec names
+the procedure and the subject. Its status says where the run is. The chart's admission policy
+lets muster's ServiceAccount and `procedures.admissionPolicy.runWriters` write the run. Only
+muster's ServiceAccount may write its status. The spec is immutable. A finalizer,
+`muster.giantswarm.io/history`, holds a deleted run until its last history rows are written; the
+rows outlive the run.
+
+### Resource Definition
+
+```yaml
+apiVersion: muster.giantswarm.io/v1alpha1
+kind: ProcedureRun
+metadata:
+  name: durable-wait-subject-1
+spec:
+  procedure: durable-wait
+  subject: fixture/subject-1
+status:                       # written by muster
+  revision: { generation: 1, procedureUID: 3f6c… }
+  mode: live
+  state: WAITING
+  previous: STARTING
+  visited: [STARTING, WAITING]
+  attempts: { STARTING: 1, WAITING: 1 }
+  step: 0
+  enteredAt: "2026-11-23T09:00:00Z"
+  results:
+    task: { handle: task-1 }
+    check: { status: running }
+  wait:
+    on: check
+    since: "2026-11-23T09:00:00Z"
+    deadline: "2026-11-23T10:00:00Z"
+    atDeadline: escalate
+    observedAt: "2026-11-23T09:00:00Z"
+  historySeq: 5
+```
+
+### Field Reference
+
+#### Spec Fields
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `procedure` | string | Yes | The name of the Procedure in the run's namespace |
+| `subject` | string | Yes | What the run is about, for example an issue's URL; expressions read it as `subject` |
+
+#### Status Fields
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `revision` | object | The revision the run is pinned to: the Procedure's `generation` and `procedureUID` (so a Procedure deleted and created again hands an old run no new revision of the same number) |
+| `mode` | enum | `live` or `dryRun`, from the revision the run started on |
+| `state` | string | The state the run is in |
+| `previous` | string | The state before it |
+| `visited` | list of string | The states entered, in order |
+| `attempts` | map of int | How many times the run entered each state; a call's key includes the attempt |
+| `step` | int | The index of the next step of the current state |
+| `enteredAt` | timestamp | When the run entered its state, on muster's clock |
+| `results` | object | The steps' answers by step `id`, small values only (a larger answer is replaced by a note that it was too large) |
+| `wait` | object | The wait the run is in: `on` (the step's `id`), `since`, `deadline` (fixed when the wait began), `atDeadline`, `observedAt` (when the observation last changed) |
+| `escalation` | object | Why the run escalated, once it has: `from` (the state) and `reason`, in words |
+| `ended` | bool | True once the run has ended |
+| `outcome` | string | How it ended: the `end` of a transition, `blocked` (it had to escalate and had nowhere to go), or `dryRun` (a dry run stopped at a call it held) |
+| `endedAt` | timestamp | When it ended |
+| `historySeq` | int64 | The sequence number of the last history row the run committed |
+| `pendingHistory[]` | list | History rows committed with this status and not yet confirmed written to the history database (the outbox) |
+| `conditions[]` | list | `Blocked`: the run cannot proceed and says why (`ProcedureNotFound`, `NoAcceptedRevision`, `RevisionNotFound`, `RevisionInvalid`, `InvalidStatus`) |
+
+### CLI Usage
+
+```bash
+# List runs with their procedure, subject, state and outcome
+kubectl get procedureruns
+# or using short name
+kubectl get prun
+
+# Where a run is and why it waits
+kubectl get prun durable-wait-subject-1 -o jsonpath='{.status.wait}'
+```
+
+`kubectl get procedureruns` prints `Procedure`, `Subject`, `State`, `Outcome` and `Age`.
 
 ---
 

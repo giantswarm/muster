@@ -172,6 +172,31 @@ failed to persist — a non-zero rate means execution history is being
 lost (and dashboards built on the `WorkflowExecution` CRD will be
 incomplete).
 
+### Durable run metrics
+
+The [durable-run](components/durable-runs.md#metrics) controller and its leader elector emit
+these instruments. None carries a label per run; one run's story is its history in Postgres.
+
+| OTel name                                       | Type                       | Attributes                                | Prometheus export name                               |
+|-------------------------------------------------|----------------------------|-------------------------------------------|------------------------------------------------------|
+| `muster.procedure_runs`                         | `Int64ObservableGauge`     | `namespace`, `procedure`, `state`, `mode` | `muster_procedure_runs`                              |
+| `muster.procedure_run_state_age`                | `Float64ObservableGauge`/s | `namespace`, `procedure`, `state`, `mode` | `muster_procedure_run_state_age_seconds`             |
+| `muster.procedure_state_duration`               | `Float64Histogram`/s       | `procedure`, `state`, `mode`              | `muster_procedure_state_duration_seconds`            |
+| `muster.procedure_reconcile_errors`             | `Int64Counter`             | `kind`, `reason`                          | `muster_procedure_reconcile_errors_total`            |
+| `muster.procedure_waits_past_deadline`          | `Int64ObservableGauge`     | `namespace`, `procedure`                  | `muster_procedure_waits_past_deadline`               |
+| `muster.procedure_controller_leader`            | `Int64ObservableGauge`     | `lease`                                   | `muster_procedure_controller_leader`                 |
+| `muster.procedure_controller_leader_decisions`  | `Int64Counter`             | `lease`, `decision`                       | `muster_procedure_controller_leader_decisions_total` |
+
+`muster_procedure_runs` counts open runs; `muster_procedure_run_state_age_seconds` is how long
+the oldest of them has been in its state, on muster's clock, and
+`muster_procedure_state_duration_seconds` records the time a run spent in a state as it leaves
+it (buckets from a second to a week). `muster_procedure_waits_past_deadline` reports every
+Procedure muster knows, 0 included, so an alert on it can tell "nothing is late" from "nothing
+reports". Only the replica that leads reports runs; every replica reports
+`muster_procedure_controller_leader` (1 while it leads and its fence is open), so "no replica
+leads" is visible. `kind` is `run` or `procedure`; `decision` is `acquired`, `lost`, `released`
+or `fenced`.
+
 ## Structured logs
 
 The aggregator emits one info-level line per tool call from the

@@ -111,8 +111,8 @@ have to be in the image; register remote servers (`streamable-http`, `sse`) inst
 ## Helm chart
 
 The chart is published in the Giant Swarm catalog. It deploys muster in *Kubernetes mode*:
-`MCPServer`, `Workflow` and `WorkflowExecution` are custom resources in the release namespace,
-reconciled by muster, and the CRDs ship with the chart.
+`MCPServer`, `Workflow`, `WorkflowExecution`, `Procedure` and `ProcedureRun` are custom resources
+in the release namespace, reconciled by muster, and the CRDs ship with the chart.
 
 ```bash
 helm repo add giantswarm https://giantswarm.github.io/giantswarm-catalog/

@@ -14,10 +14,17 @@ type Postgres struct {
 	pool *pgxpool.Pool
 }
 
-// OpenPostgres connects to the database dsn names, brings its history schema
-// to this build's version and returns the store. The caller closes it.
-func OpenPostgres(ctx context.Context, dsn string) (*Postgres, error) {
-	pool, err := pgxpool.New(ctx, dsn)
+// Options identifies the runtime login and, optionally, the schema owner
+// for the same database.
+type Options struct {
+	DSN        string
+	MigrateDSN string
+}
+
+// OpenPostgres prepares the schema and returns a store connected as the
+// runtime role. The caller closes it.
+func OpenPostgres(ctx context.Context, opts Options) (*Postgres, error) {
+	pool, err := pgxpool.New(ctx, opts.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("failed to configure the history database: %w", err)
 	}
@@ -25,11 +32,26 @@ func OpenPostgres(ctx context.Context, dsn string) (*Postgres, error) {
 		pool.Close()
 		return nil, fmt.Errorf("failed to reach the history database: %w", err)
 	}
-	if err := Migrate(ctx, pool); err != nil {
+	if opts.MigrateDSN == "" {
+		err = Migrate(ctx, pool)
+	} else {
+		err = migrateAsOwner(ctx, opts.MigrateDSN, pool.Config().ConnConfig.User)
+	}
+	if err != nil {
 		pool.Close()
 		return nil, err
 	}
 	return &Postgres{pool: pool}, nil
+}
+
+// migrateAsOwner holds owner connections only while preparing the store.
+func migrateAsOwner(ctx context.Context, dsn, runtimeRole string) error {
+	owner, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		return fmt.Errorf("failed to configure the history migration connection: %w", err)
+	}
+	defer owner.Close()
+	return migrate(ctx, owner, runtimeRole)
 }
 
 // Close releases the store's connections.

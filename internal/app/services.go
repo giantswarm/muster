@@ -76,6 +76,10 @@ type Services struct {
 	// the reconciliation system. This enables status sync when services change
 	// state at runtime (e.g., crash, health check failure, restart).
 	StateChangeBridge *reconciler.StateChangeBridge
+
+	// DurableRuns drives Procedures and their ProcedureRuns on the replica
+	// that holds the Lease; nil outside Kubernetes mode or when disabled.
+	DurableRuns *DurableRuns
 }
 
 // InitializeServices creates and registers all required services for the application.
@@ -428,6 +432,14 @@ func InitializeServices(cfg *Config) (*Services, error) {
 		logging.Info("Services", "Initialized state change bridge for runtime status sync")
 	}
 
+	// Step 7: Durable runs are custom resources: Kubernetes mode only.
+	var durableRuns *DurableRuns
+	if musterClient.IsKubernetesMode() && cfg.MusterConfig.Procedures.IsEnabled() {
+		if durableRuns, err = NewDurableRuns(cfg.MusterConfig.Procedures, musterClient, namespace); err != nil {
+			return nil, err
+		}
+	}
+
 	return &Services{
 		Orchestrator:      orch,
 		OrchestratorAPI:   orchestratorAPI,
@@ -435,6 +447,7 @@ func InitializeServices(cfg *Config) (*Services, error) {
 		AggregatorPort:    cfg.MusterConfig.Aggregator.Port,
 		ReconcileManager:  reconcileManager,
 		StateChangeBridge: stateChangeBridge,
+		DurableRuns:       durableRuns,
 	}, nil
 }
 

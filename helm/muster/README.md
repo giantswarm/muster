@@ -43,6 +43,9 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | rbac.workflowEditor.subjects[0].name | string | `"system:authenticated"` |  |
 | mcpServerSecretReferences.enabled | bool | `true` |  |
 | mcpServerClientSecrets.enabled | bool | `true` |  |
+| procedures.admissionPolicy.enabled | bool | `true` |  |
+| procedures.admissionPolicy.definitionWriters[0] | string | `"system:serviceaccount:flux-system:kustomize-controller"` |  |
+| procedures.admissionPolicy.runWriters | list | `[]` |  |
 | podAnnotations | object | `{}` |  |
 | podLabels | object | `{}` |  |
 | podSecurityContext.runAsUser | int | `1000` |  |
@@ -105,6 +108,11 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | muster.mcpServerNamespaceSelector | string | `nil` |  |
 | muster.mcpServerSelector | string | `nil` |  |
 | muster.secretBinding.protectedSecrets | list | `[]` |  |
+| muster.procedures.enabled | bool | `true` |  |
+| muster.procedures.postgres.existingSecret | string | `""` |  |
+| muster.procedures.postgres.secretKey | string | `"dsn"` |  |
+| muster.procedures.postgres.migrateSecretKey | string | `"migrate-dsn"` |  |
+| muster.procedures.postgres.existingSecretChecksum | string | `""` |  |
 | muster.toolsetPresets | object | `{}` |  |
 | muster.providerApps | list | `[]` |  |
 | muster.credentialProvider.enabled | bool | `false` |  |
@@ -313,8 +321,9 @@ Use Helm install/upgrade or Flux helm-controller to preserve it; for render-and-
 an externally managed key. Restore the encryption key with any backup of encrypted token storage.
 
 muster reads its OAuth credentials (the Dex or Google client secret, the registration token, the token
-encryption key) and the Valkey password from Secrets projected into the pod at start and never again. The
-pod template carries a checksum over them beside `checksum/config`, so a rotated credential restarts muster:
+encryption key), the Valkey password and the Postgres DSNs of durable runs from Secrets projected into the
+pod at start and never again. The pod template carries a checksum over them beside `checksum/config`, so a
+rotated credential restarts muster:
 
 - With `muster.oauth.server.existingSecret` empty the chart renders the Secret `<fullname>-oauth` from the
   values; `checksum/oauth-secret` is the SHA-256 of that Secret's data and follows every change of those
@@ -322,7 +331,9 @@ pod template carries a checksum over them beside `checksum/config`, so a rotated
 - With `muster.oauth.server.existingSecret` set the chart cannot read the Secret; `checksum/oauth-secret` is
   `muster.oauth.server.existingSecretChecksum` verbatim. A Valkey password in a Secret of its own
   (`muster.oauth.server.storage.valkey.existingSecret`) is marked the same way by
-  `muster.oauth.server.storage.valkey.existingSecretChecksum`, rendered as `checksum/valkey-secret`. Change the
+  `muster.oauth.server.storage.valkey.existingSecretChecksum`, rendered as `checksum/valkey-secret`, and the
+  Postgres DSNs (`muster.procedures.postgres.existingSecret`) by
+  `muster.procedures.postgres.existingSecretChecksum`, rendered as `checksum/postgres-secret`. Change the
   mark in the same change that rotates the Secret (a hash over the new data, a counter, a date); a Flux
   `HelmRelease` can feed it from a Secret or ConfigMap key through a `valuesFrom` entry with `targetPath`, so it
   changes with the rotation on its own. While a mark is empty, a rotation of that Secret alone leaves the

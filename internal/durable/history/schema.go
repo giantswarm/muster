@@ -12,6 +12,10 @@ import (
 // TableName is the table that holds every run's history.
 const TableName = "procedure_run_history"
 
+// RevisionsTableName is the table that holds every accepted revision of a
+// Procedure.
+const RevisionsTableName = "procedure_revisions"
+
 // schemaTable records which of the migrations below a database has applied.
 const schemaTable = "procedure_run_history_schema"
 
@@ -51,7 +55,7 @@ var migrations = []string{
 	CREATE INDEX procedure_run_history_by_name ON ` + TableName + ` (namespace, run_name);
 	CREATE FUNCTION procedure_run_history_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
 	BEGIN
-		RAISE EXCEPTION 'permission denied for table %: a run''s history is never changed or removed', TG_TABLE_NAME
+		RAISE EXCEPTION 'permission denied for table %: its rows are never changed or removed', TG_TABLE_NAME
 			USING ERRCODE = 'insufficient_privilege';
 	END
 	$$;
@@ -62,6 +66,24 @@ var migrations = []string{
 		BEFORE TRUNCATE ON ` + TableName + `
 		FOR EACH STATEMENT EXECUTE FUNCTION procedure_run_history_refuse();
 	REVOKE UPDATE, DELETE, TRUNCATE ON ` + TableName + ` FROM PUBLIC, CURRENT_USER;`,
+	// 2: every accepted revision of a Procedure, so a run pinned to an old
+	// one finds it after a restart or an upgrade. Append-only too.
+	`CREATE TABLE ` + RevisionsTableName + ` (
+		procedure_uid text        NOT NULL,
+		generation    bigint      NOT NULL CHECK (generation > 0),
+		namespace     text        NOT NULL,
+		procedure     text        NOT NULL,
+		spec          jsonb       NOT NULL,
+		at            timestamptz NOT NULL,
+		PRIMARY KEY (procedure_uid, generation)
+	);
+	CREATE TRIGGER procedure_revisions_no_update_or_delete
+		BEFORE UPDATE OR DELETE ON ` + RevisionsTableName + `
+		FOR EACH ROW EXECUTE FUNCTION procedure_run_history_refuse();
+	CREATE TRIGGER procedure_revisions_no_truncate
+		BEFORE TRUNCATE ON ` + RevisionsTableName + `
+		FOR EACH STATEMENT EXECUTE FUNCTION procedure_run_history_refuse();
+	REVOKE UPDATE, DELETE, TRUNCATE ON ` + RevisionsTableName + ` FROM PUBLIC, CURRENT_USER;`,
 }
 
 // SchemaVersion is the version of the schema this build writes.
@@ -77,11 +99,18 @@ var ErrSchemaNewer = errors.New("history schema is newer than this muster")
 // administrator has applied the schema. Two processes migrating at once
 // serialise on an advisory lock and the second finds nothing left to do.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
+	return migrate(ctx, pool, "")
+}
+
+// migrate grants the runtime login its privileges on every start when a
+// separate owner is configured. Keep the grants under the migration lock:
+// replicas starting together would otherwise update the same table ACLs.
+func migrate(ctx context.Context, pool *pgxpool.Pool, runtimeRole string) error {
 	version, err := schemaVersion(ctx, pool)
 	if err != nil {
 		return err
 	}
-	if version == SchemaVersion() {
+	if version == SchemaVersion() && runtimeRole == "" {
 		return nil
 	}
 	if version > SchemaVersion() {
@@ -101,12 +130,24 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		if err := tx.QueryRow(ctx, "SELECT coalesce(max(version), 0) FROM "+schemaTable).Scan(&applied); err != nil {
 			return fmt.Errorf("failed to read the history schema version: %w", err)
 		}
+		if applied > SchemaVersion() {
+			return fmt.Errorf("%w: database at version %d, this build knows %d", ErrSchemaNewer, applied, SchemaVersion())
+		}
 		for v := applied + 1; v <= SchemaVersion(); v++ {
 			if _, err := tx.Exec(ctx, migrations[v-1]); err != nil {
 				return fmt.Errorf("failed to apply history schema version %d: %w", v, err)
 			}
 			if _, err := tx.Exec(ctx, "INSERT INTO "+schemaTable+" (version) VALUES ($1)", v); err != nil {
 				return fmt.Errorf("failed to record history schema version %d: %w", v, err)
+			}
+		}
+		if runtimeRole != "" {
+			role := pgx.Identifier{runtimeRole}.Sanitize()
+			if _, err := tx.Exec(ctx, "GRANT SELECT, INSERT ON "+TableName+", "+RevisionsTableName+" TO "+role); err != nil {
+				return fmt.Errorf("failed to grant runtime access to history and revisions: %w", err)
+			}
+			if _, err := tx.Exec(ctx, "GRANT SELECT ON "+schemaTable+" TO "+role); err != nil {
+				return fmt.Errorf("failed to grant runtime access to the history schema version: %w", err)
 			}
 		}
 		return nil
