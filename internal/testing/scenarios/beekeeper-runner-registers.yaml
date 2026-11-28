@@ -16,7 +16,8 @@ pending: "giantswarm/beekeeper#4041: runner registration, the runner API's key c
 #        heartbeat at 09:00; ten seconds later laptop-a's is 09:00:10.
 # When:  carol registers a runner for bumblebee.
 # Then:  she is refused: she may not use namespace org-bumblebee.
-# When:  something calls the runner API without a runner's key.
+# When:  something calls the runner API without a runner's key, or with a
+#        key that belongs to no runner.
 # Then:  it gets HTTP 403, and Beekeeper logs the refusal.
 # When:  bob deregisters laptop-b.
 # Then:  laptop-b's key fails on its next call, and list_runners no longer
@@ -42,8 +43,8 @@ pending: "giantswarm/beekeeper#4041: runner registration, the runner API's key c
 # The runner API is Beekeeper's /runner/v1; an MCP register_runner comes
 # later. An organization's principal reaches Beekeeper's tools as
 # x_org-<organization>_beekeeper_<tool>, with a token of its own client for
-# Beekeeper's audience. list_runners' answer shape is this scenario's
-# proposal.
+# Beekeeper's audience. The runner API answers 403 for a missing, wrong or
+# revoked key.
 
 pre_configuration:
   mode: kubernetes
@@ -186,6 +187,13 @@ steps:
   - id: "runner-api-without-a-key"
     tool: "test_runner_api"
     args: { method: "GET", path: "/runner/v1/stream", key: "none" }
+    expected:
+      success: true
+      json_path: { status: 403 }
+
+  - id: "runner-api-with-a-wrong-key"
+    tool: "test_runner_api"
+    args: { method: "GET", path: "/runner/v1/stream", key: "wrong" }
     expected:
       success: true
       json_path: { status: 403 }

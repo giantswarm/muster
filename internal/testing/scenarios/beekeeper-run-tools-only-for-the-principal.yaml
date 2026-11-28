@@ -4,7 +4,7 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "beekeeper", "principal", "callers", "organizations", "separation", "audit", "messaging", "clock", "issue-4041"]
 timeout: "5m"
-pending: "giantswarm/beekeeper#4041: Beekeeper's caller checks and send_message do not exist yet (the principal's calls also need muster's principalAudience forwarding, the follow-up to giantswarm/muster#1730)"
+pending: "giantswarm/beekeeper#4041: Beekeeper's caller checks do not exist yet, and send_message, which the messaging steps use, is not scheduled yet (the principal's calls also need muster's principalAudience forwarding, the follow-up to giantswarm/muster#1730)"
 
 # Given: organizations bumblebee (member alice) and other; laptop-a, alice's
 #        runner for bumblebee, with three slots. bumblebee's principal has
@@ -33,9 +33,10 @@ pending: "giantswarm/beekeeper#4041: Beekeeper's caller checks and send_message 
 # not through send_message.
 #
 # alice reaches Beekeeper as x_beekeeper_<tool>, an MCPServer in muster's
-# namespace that forwards her own token, so Beekeeper sees and refuses her
-# as a person. send_message's shape, and the fake harness's message tools,
-# are this scenario's proposal.
+# namespace that exchanges her token for Beekeeper's audience
+# (tokenExchange), so Beekeeper sees and refuses her as a person: it accepts
+# a person's token only when its aud holds beekeeper. send_message's shape,
+# and the fake harness's message tools, are this scenario's proposal.
 
 pre_configuration:
   mode: kubernetes
@@ -45,7 +46,13 @@ pre_configuration:
     - { name: "bumblebee" }
     - { name: "other" }
   components:
-    beekeeper: {}
+    beekeeper:
+      person_entry:
+        oauth:
+          required: true
+          token_exchange:
+            oauth_server_ref: "dex"
+            scopes: "openid profile email groups audience:server:client_id:beekeeper"
   fake_runners:
     - name: "laptop-a"
       organization: "bumblebee"
