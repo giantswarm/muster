@@ -734,10 +734,11 @@ lifetimes on the authorization server, muster's own timers and a recorded
 call's `at` agree. The timers on that
 clock are the reconnect backoff of a remote MCPServer and the orchestrator's
 retry and health-probe ticks (`internal/orchestrator`,
-`internal/services/mcpserver`) and the age of the aggregator's core
+`internal/services/mcpserver`), the age of the aggregator's core
 catalogue and the capability poll that re-lists every connected server's
-tools (`internal/aggregator`): a tick that has become due fires at once when
-the clock passes it, so nothing waits. Production binaries never see the
+tools (`internal/aggregator`), and the reconciler's requeues and resync
+(`internal/reconciler`): a timer that has become due fires at once when the
+clock passes it, so nothing waits. Production binaries never see the
 variable and keep the system time.
 
 By default an instance runs on `intervals: short`: the harness shortens
@@ -760,8 +761,8 @@ steps:
       success: true
 ```
 
-The reconciler's resync is controller-runtime's and out of the clock's
-reach, so it stays at 2 s on both schedules. The capability poll keeps its
+The reconciler's resync stays at 2 s on both schedules: scenarios on the
+production one rely on it to pass within a few seconds. The capability poll keeps its
 production interval of 5 min on both: shortened, it would re-list every mock
 of every scenario every few seconds and count against the outage gates and
 the request budgets scenarios arm; a scenario about it advances the clock.
@@ -774,10 +775,66 @@ own key expiry -- run on the system time and are not reached by the clock;
 scenarios about them use short lifetimes.
 
 A `test_restart_instance` after an advance starts the new process at the
-system time and advances it by the same offset, so time never runs backwards
-across a restart. Under `intervals: production` a first connect that fails
-is retried 30 s later; keep the default for scenarios that do not assert the
-production schedule.
+scenario's offset (`MUSTER_TEST_CLOCK_OFFSET`), so time never runs backwards
+across a restart and the new process never runs on the system time. Under
+`intervals: production` a first connect that fails is retried 30 s later;
+keep the default for scenarios that do not assert the production schedule.
+
+**A frozen clock.** `pre_configuration.clock.start` (an RFC 3339 instant)
+freezes the instance's clock there (`MUSTER_TEST_CLOCK_START`): `muster
+serve`'s clock reads the start plus what the scenario advanced it by, and does
+not follow the system time. Its timers, tickers and requeues fire only through
+`test_advance_clock`, so every time muster stores on that clock is an exact
+string a scenario can assert, and nothing on it happens between two steps
+unless a step moves the clock. Every restart keeps the start; the mock
+authorization servers of the instance stand at the same start and move with
+`test_advance_clock`.
+
+```yaml
+pre_configuration:
+  intervals: "production"
+  clock: { start: "2026-11-23T09:00:00Z" }   # frozen; moves only by test_advance_clock
+
+steps:
+  - id: "retry-scheduled-on-the-frozen-clock"
+    tool: "core_service_status"
+    args: { name: "behind-gateway" }
+    expected:
+      json_path:
+        metadata.nextRetryAfter: "2026-11-23T09:00:30Z"   # failed at the start, 30 s backoff
+```
+
+What stays on the system time does so on a frozen clock too: request
+timeouts, the filesystem detector's debounce, the mock MCP servers. The
+authorization servers' tokens carry the frozen instants, while `muster
+serve` checks the expiry of tokens it validates through its OAuth library on
+the system time: with an authorization server, choose a start within a token
+lifetime of the real time, or the tokens look expired to muster.
+
+**Waiting for quiescence.** `test_wait_idle: {timeout}` (default 30s) returns
+once `muster serve` is idle: no reconcile queued or running, no orchestrator
+tick, reconnect or health probe, no capability poll listing, no change event
+in the filesystem detector's debounce, no timer or ticker of its clock due and
+not yet fired or fired and not yet received, and no busy probe a controller
+registered answering busy. It asks the clock control socket's `idle` verb
+until two answers 50 ms apart say idle, and answers `{idle: true, waited:
+"<duration>"}`; at the timeout the step fails naming what was busy. Wait for
+it before asserting that nothing more happens -- exactly one run, no second
+call:
+
+```yaml
+  - id: "nothing-more-happens"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+```
+
+Idle is about work `muster serve` already has. A watch event still on its way
+from the API server or a request in transit is not yet work: wait for its
+effect (`wait_for_state`) first. On a clock that follows the system time idle
+is a snapshot -- a tick may fall due a moment later -- so assert quiescence on
+a frozen clock.
 
 #### Recording fakes: what a backend received
 
@@ -1302,7 +1359,7 @@ pre_configuration:
   resources:                      # Kubernetes objects applied before muster serve starts
     - namespace: org-bumblebee
       manifest: {...}
-  clock:
+  clock:                          # built: any scenario may use it, see "A frozen clock" under "Faults and time"
     start: "2026-11-23T09:00:00Z" # a frozen clock that only test_advance_clock moves
   upgrade_from: self              # self | previous: the binary test_upgrade_instance upgrades from
   components:                     # programs that run for real (Beekeeper, the forge server); open shape

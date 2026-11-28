@@ -1,25 +1,63 @@
 package clock
 
 import (
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	k8sclock "k8s.io/utils/clock"
 )
 
-// resetForTest puts the clock back on the system time. The offset is
-// process-wide, so tests that advance it run sequentially and clean up.
-func resetForTest(t *testing.T) {
+// testStart is the frozen start of the tests' clocks.
+var testStart = time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
+
+// useForTest makes c the process clock for the rest of the test. The process
+// clock is process-wide, so tests that swap it run sequentially.
+func useForTest(t *testing.T, c *controllable) *controllable {
 	t.Helper()
-	offset.Store(0)
-	t.Cleanup(func() { offset.Store(0) })
+	prev := process()
+	current.Store(&processClock{Clock: c, controlled: c})
+	t.Cleanup(func() { current.Store(prev) })
+	return c
+}
+
+// useSystemTimeForTest makes the process clock the production one for the
+// rest of the test.
+func useSystemTimeForTest(t *testing.T) {
+	t.Helper()
+	prev := process()
+	current.Store(newProcessClock(config{}))
+	t.Cleanup(func() { current.Store(prev) })
+}
+
+// received reports whether ch holds a value, taking it.
+func received(ch <-chan time.Time) (time.Time, bool) {
+	select {
+	case v := <-ch:
+		return v, true
+	default:
+		return time.Time{}, false
+	}
+}
+
+func TestProductionProcessClockIsTheSystemTimeAndCannotMove(t *testing.T) {
+	useSystemTimeForTest(t)
+	_, isReal := Process().(k8sclock.RealClock)
+	require.True(t, isReal, "production runs on k8s.io/utils/clock.RealClock")
+	require.WithinDuration(t, time.Now(), Now(), 50*time.Millisecond)
+	require.Zero(t, Offset())
+
+	_, err := Advance(time.Minute)
+	require.ErrorIs(t, err, errNotControllable)
+	require.Zero(t, Offset())
+
+	ticker := NewTicker(time.Hour)
+	ticker.Stop()
+	require.Panics(t, func() { NewTicker(0) })
 }
 
 func TestNowFollowsTheSystemTimePlusTheOffset(t *testing.T) {
-	resetForTest(t)
+	useForTest(t, newControllable(time.Time{}, 0))
 	before := time.Now()
 	require.WithinDuration(t, before, Now(), 50*time.Millisecond)
 	require.Zero(t, Offset())
@@ -41,65 +79,54 @@ func TestNowFollowsTheSystemTimePlusTheOffset(t *testing.T) {
 }
 
 func TestAdvanceRefusesToMoveBackwards(t *testing.T) {
-	resetForTest(t)
+	useForTest(t, newControllable(testStart, 0))
 	_, err := Advance(-time.Second)
 	require.ErrorContains(t, err, "cannot move backwards")
 	require.Zero(t, Offset())
+	require.Equal(t, testStart, Now())
 }
 
 func TestNewTickerRefusesANonPositiveInterval(t *testing.T) {
+	useForTest(t, newControllable(testStart, 0))
 	require.Panics(t, func() { NewTicker(0) })
 }
 
 // TestTickerFiresWhenTheClockIsAdvancedPastItsNextTick: a ticker due in an
-// hour fires at once when the clock moves past that hour, once, and its
-// following tick is an hour after the advance.
+// hour fires when the clock moves past that hour, once, and its following
+// tick is an hour after the advance. On the frozen clock the tick is in the
+// channel when Advance returns.
 func TestTickerFiresWhenTheClockIsAdvancedPastItsNextTick(t *testing.T) {
-	resetForTest(t)
+	useForTest(t, newControllable(testStart, 0))
 	ticker := NewTicker(time.Hour)
 	defer ticker.Stop()
 
-	select {
-	case <-ticker.C:
-		t.Fatal("a ticker due in an hour must not tick before the clock moved")
-	case <-time.After(50 * time.Millisecond):
-	}
+	_, ok := received(ticker.C)
+	require.False(t, ok, "a ticker due in an hour must not tick before the clock moved")
 
 	_, err := Advance(3 * time.Hour)
 	require.NoError(t, err)
-	select {
-	case tick := <-ticker.C:
-		require.WithinDuration(t, Now(), tick, time.Second)
-	case <-time.After(5 * time.Second):
-		t.Fatal("the ticker did not fire after the clock passed its next tick")
-	}
+	tick, ok := received(ticker.C)
+	require.True(t, ok, "the ticker did not fire after the clock passed its next tick")
+	require.Equal(t, testStart.Add(3*time.Hour), tick)
 
 	// Three hours skipped yield one tick, not three; the next is an hour out.
-	select {
-	case <-ticker.C:
-		t.Fatal("skipped intervals must not be delivered as extra ticks")
-	case <-time.After(50 * time.Millisecond):
-	}
+	_, ok = received(ticker.C)
+	require.False(t, ok, "skipped intervals must not be delivered as extra ticks")
 	_, err = Advance(30 * time.Minute)
 	require.NoError(t, err)
-	select {
-	case <-ticker.C:
-		t.Fatal("half an interval after the last tick nothing is due")
-	case <-time.After(50 * time.Millisecond):
-	}
-	_, err = Advance(31 * time.Minute)
+	_, ok = received(ticker.C)
+	require.False(t, ok, "half an interval after the last tick nothing is due")
+	_, err = Advance(30 * time.Minute)
 	require.NoError(t, err)
-	select {
-	case <-ticker.C:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the ticker did not fire after a full interval on the clock")
-	}
+	tick, ok = received(ticker.C)
+	require.True(t, ok, "the ticker did not fire after a full interval on the clock")
+	require.Equal(t, testStart.Add(4*time.Hour), tick)
 }
 
-// TestTickerFiresOnTheSystemTime: without an advance the ticker is a
-// time.Ticker.
+// TestTickerFiresOnTheSystemTime: on a clock that follows the system time,
+// without an advance the ticker is a time.Ticker.
 func TestTickerFiresOnTheSystemTime(t *testing.T) {
-	resetForTest(t)
+	useForTest(t, newControllable(time.Time{}, 0))
 	ticker := NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	for i := 0; i < 3; i++ {
@@ -112,101 +139,15 @@ func TestTickerFiresOnTheSystemTime(t *testing.T) {
 }
 
 func TestStoppedTickerIsForgotten(t *testing.T) {
-	resetForTest(t)
+	c := useForTest(t, newControllable(testStart, 0))
 	ticker := NewTicker(time.Hour)
 	ticker.Stop()
 	ticker.Stop() // idempotent
-	tickers.mu.Lock()
-	_, live := tickers.m[ticker]
-	tickers.mu.Unlock()
-	require.False(t, live)
+	c.mu.Lock()
+	require.Empty(t, c.armed)
+	c.mu.Unlock()
 	_, err := Advance(2 * time.Hour)
 	require.NoError(t, err)
-	select {
-	case <-ticker.C:
-		t.Fatal("a stopped ticker must not tick")
-	case <-time.After(50 * time.Millisecond):
-	}
-}
-
-func TestStartControlWithoutTheVariableIsANoop(t *testing.T) {
-	t.Setenv(EnvControlSocket, "")
-	stop, err := StartControl()
-	require.NoError(t, err)
-	stop()
-}
-
-// TestControlSocketAdvancesTheClock: the endpoint the variable selects
-// answers advance and offset requests and refuses the rest; the socket file
-// is removed when the control stops.
-func TestControlSocketAdvancesTheClock(t *testing.T) {
-	resetForTest(t)
-	sock := filepath.Join(shortTempDir(t), "clock.sock")
-	t.Setenv(EnvControlSocket, sock)
-	stop, err := StartControl()
-	require.NoError(t, err)
-
-	offsetBefore, err := RemoteOffset(sock)
-	require.NoError(t, err)
-	require.Zero(t, offsetBefore)
-
-	total, err := RemoteAdvance(sock, 2*time.Minute)
-	require.NoError(t, err)
-	require.Equal(t, 2*time.Minute, total)
-	require.Equal(t, 2*time.Minute, Offset())
-
-	total, err = RemoteAdvance(sock, 30*time.Second)
-	require.NoError(t, err)
-	require.Equal(t, 2*time.Minute+30*time.Second, total)
-
-	_, err = RemoteAdvance(sock, -time.Second)
-	require.ErrorContains(t, err, "cannot move backwards")
-
-	_, err = request(sock, "rewind 5m")
-	require.ErrorContains(t, err, "unknown command")
-	_, err = request(sock, "advance soon")
-	require.ErrorContains(t, err, "invalid duration")
-
-	stop()
-	_, statErr := os.Stat(sock)
-	require.True(t, os.IsNotExist(statErr), "the socket file must be removed when the control stops")
-	_, err = RemoteOffset(sock)
-	require.Error(t, err, "nothing serves the socket after stop")
-}
-
-func TestStartControlReplacesAStaleSocketFile(t *testing.T) {
-	resetForTest(t)
-	sock := filepath.Join(shortTempDir(t), "clock.sock")
-	require.NoError(t, os.WriteFile(sock, nil, 0o600))
-	t.Setenv(EnvControlSocket, sock)
-	stop, err := StartControl()
-	require.NoError(t, err)
-	defer stop()
-	_, err = RemoteOffset(sock)
-	require.NoError(t, err)
-}
-
-func TestStartControlFailsOnAnUnusablePath(t *testing.T) {
-	t.Setenv(EnvControlSocket, filepath.Join(shortTempDir(t), "missing-dir", "clock.sock"))
-	_, err := StartControl()
-	require.ErrorContains(t, err, EnvControlSocket)
-}
-
-func TestRespond(t *testing.T) {
-	resetForTest(t)
-	require.Equal(t, "ok 0s", respond("offset"))
-	require.Equal(t, "ok 1m0s", respond("advance 1m"))
-	require.Equal(t, "ok 1m0s", respond("offset"))
-	require.True(t, strings.HasPrefix(respond("advance"), "error: invalid duration"))
-	require.True(t, strings.HasPrefix(respond(""), "error: unknown command"))
-}
-
-// shortTempDir returns a temporary directory short enough for a Unix socket
-// path (t.TempDir can exceed the limit under a long test name).
-func shortTempDir(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "clk")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
+	_, ok := received(ticker.C)
+	require.False(t, ok, "a stopped ticker must not tick")
 }

@@ -5,10 +5,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/muster/v5/internal/clock"
+	"github.com/giantswarm/muster/v5/internal/testing/mock"
 )
 
 func TestInstanceIntervals(t *testing.T) {
@@ -43,6 +45,43 @@ func TestTimingEnv(t *testing.T) {
 	require.Contains(t, production, "MUSTER_RECONCILER_RESYNC_INTERVAL=2s")
 	for _, knob := range []string{"MUSTER_MCPSERVER_INITIAL_BACKOFF", "MUSTER_MCPSERVER_MAX_BACKOFF", "MUSTER_ORCHESTRATOR_RETRY_INTERVAL", "MUSTER_ORCHESTRATOR_HEALTH_CHECK_INTERVAL", "MUSTER_CORE_CATALOGUE_MAX_AGE"} {
 		require.NotContains(t, production, knob, "production intervals leave the clock-reachable timers on their defaults")
+	}
+	require.NotContains(t, production, clock.EnvStart, "a clock that follows the system time has no start")
+	require.NotContains(t, production, clock.EnvOffset, "a first start has no offset")
+}
+
+// TestTimingEnvFreezesAndResumesTheClock: a frozen start and the offset of a
+// restart reach the process.
+func TestTimingEnvFreezesAndResumesTheClock(t *testing.T) {
+	start := time.Date(2026, 11, 23, 9, 0, 0, 0, time.FixedZone("CET", 3600))
+	env := strings.Join(timingEnv(instanceTiming{intervals: IntervalsShort, clockSocket: "/tmp/x/clock-1.sock", clockStart: start, clockOffset: 31 * time.Minute}), "\n")
+	require.Contains(t, env, clock.EnvStart+"=2026-11-23T08:00:00Z")
+	require.Contains(t, env, clock.EnvOffset+"=31m0s")
+}
+
+func TestInstanceClockStart(t *testing.T) {
+	require.True(t, instanceClockStart(nil).IsZero())
+	require.True(t, instanceClockStart(&MusterPreConfiguration{}).IsZero())
+	start := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
+	pre := &MusterPreConfiguration{DurableEnvironment: DurableEnvironment{Clock: &ClockConfig{Start: start}}}
+	require.Equal(t, start, instanceClockStart(pre))
+}
+
+// TestMockOAuthClock: on a frozen scenario clock the authorization server
+// stands at the same start and moves only with test_advance_clock.
+func TestMockOAuthClock(t *testing.T) {
+	require.Nil(t, mockOAuthClock(time.Time{}, false), "the server's default clock on the system time")
+
+	own := mockOAuthClock(time.Time{}, true)
+	require.IsType(t, &mock.MockClock{}, own)
+	require.WithinDuration(t, time.Now(), own.Now(), time.Minute)
+
+	start := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
+	for _, useMockClock := range []bool{false, true} {
+		frozen := mockOAuthClock(start, useMockClock)
+		require.Equal(t, start, frozen.Now())
+		frozen.(mock.Advancer).Advance(31 * time.Minute)
+		require.Equal(t, start.Add(31*time.Minute), frozen.Now())
 	}
 }
 

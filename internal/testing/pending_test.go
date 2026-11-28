@@ -119,7 +119,6 @@ func TestRunningScenarioRefusesUnbuiltDurableFeatures(t *testing.T) {
 		"replicas":     "  replicas: 2\n",
 		"organization": "  organizations:\n    - name: bumblebee\n",
 		"resources":    "  resources:\n    - manifest: {apiVersion: v1, kind: ConfigMap}\n",
-		"clock":        "  clock:\n    start: \"2026-11-23T09:00:00Z\"\n",
 		"upgrade_from": "  upgrade_from: self\n",
 		"components":   "  components:\n    beekeeper: {}\n",
 		"fake_github":  "  fake_github:\n    installations: [{id: 101}]\n",
@@ -149,6 +148,20 @@ func TestRunningScenarioRefusesUnbuiltDurableFeatures(t *testing.T) {
 				t.Fatalf("err = %v, want a not-implemented refusal", err)
 			}
 		})
+	}
+}
+
+// TestRunningScenarioMayFreezeTheClock: pre_configuration.clock has its
+// harness side, so a scenario that runs may use it.
+func TestRunningScenarioMayFreezeTheClock(t *testing.T) {
+	content := "name: x\ncategory: behavioral\nconcept: workflow\npre_configuration:\n  clock:\n    start: \"2026-11-23T09:00:00Z\"\n" +
+		"steps:\n  - id: s\n    tool: test_wait_idle\n    expected: {success: true}\n"
+	scenario, err := loadScenarioText(t, content)
+	if err != nil {
+		t.Fatalf("a running scenario with clock.start was refused: %v", err)
+	}
+	if want := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC); !instanceClockStart(scenario.PreConfiguration).Equal(want) {
+		t.Errorf("clock start = %v, want %v", instanceClockStart(scenario.PreConfiguration), want)
 	}
 }
 

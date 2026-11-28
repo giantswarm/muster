@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/giantswarm/muster/v5/internal/clock"
 	"github.com/giantswarm/muster/v5/internal/config"
 	"github.com/giantswarm/muster/v5/internal/services"
 	"github.com/giantswarm/muster/v5/internal/services/mcpserver"
@@ -45,8 +46,10 @@ func (o *Orchestrator) checkConnectedServersHealth(ctx context.Context) {
 		}
 
 		o.retryWg.Add(1)
+		untrack := clock.Track("orchestrator health probe")
 		go func(name string, checker services.HealthChecker) {
 			defer o.retryWg.Done()
+			defer untrack()
 			if health, err := checker.CheckHealth(ctx); health == services.HealthUnhealthy {
 				logging.Warn("Orchestrator", "MCPServer %s failed %d consecutive health checks; reconnecting on the next retry tick: %v",
 					name, mcpserver.HealthCheckFailureThreshold, err)

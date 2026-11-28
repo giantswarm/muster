@@ -452,10 +452,15 @@ type MusterInstance struct {
 	// or IntervalsProduction.
 	Intervals string
 	// ClockSocketPath is the Unix socket muster serve exposes its clock
-	// control on (MUSTER_TEST_CLOCK); test_advance_clock talks to it.
+	// control on (MUSTER_TEST_CLOCK); test_advance_clock and test_wait_idle
+	// talk to it.
 	ClockSocketPath string
+	// ClockStart is the instant pre_configuration.clock.start froze the
+	// instance's clock at; zero when it follows the system time.
+	ClockStart time.Time
 	// ClockOffset is how far the scenario has advanced the instance's clock.
-	// A restarted process is advanced by it again, so time never goes back.
+	// A restarted process starts at it (MUSTER_TEST_CLOCK_OFFSET), so time
+	// never goes back.
 	ClockOffset time.Duration
 }
 

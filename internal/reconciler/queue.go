@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/giantswarm/muster/v5/internal/clock"
 )
 
 // requestKey generates a unique key for a reconcile request.
@@ -33,6 +35,12 @@ type workQueue struct {
 
 	// shuttingDown indicates the queue is stopping
 	shuttingDown bool
+
+	// untrack ends the clock's tracking of the queue's work (clock.Track),
+	// held from the first request queued until the last one is done, so the
+	// test harness's idle verb waits for every reconcile queued or running.
+	// Nil while the queue is idle.
+	untrack func()
 }
 
 // NewQueue creates a new reconciliation queue.
@@ -74,7 +82,23 @@ func (q *workQueue) Add(req ReconcileRequest) {
 
 	// Add to queue
 	q.queue = append(q.queue, req)
+	q.trackLocked()
 	q.cond.Signal()
+}
+
+// trackLocked starts tracking the queue's work unless it is tracked already.
+func (q *workQueue) trackLocked() {
+	if q.untrack == nil {
+		q.untrack = clock.Track("reconcile")
+	}
+}
+
+// untrackLockedIfIdle ends the tracking once nothing is queued or processed.
+func (q *workQueue) untrackLockedIfIdle() {
+	if q.untrack != nil && len(q.queue) == 0 && len(q.processing) == 0 {
+		q.untrack()
+		q.untrack = nil
+	}
 }
 
 // Get retrieves the next request, blocking if necessary.
@@ -151,6 +175,7 @@ func (q *workQueue) Done(req ReconcileRequest) {
 		q.queue = append(q.queue, dirtyReq)
 		q.cond.Signal()
 	}
+	q.untrackLockedIfIdle()
 }
 
 // Len returns the queue length.
@@ -165,14 +190,21 @@ func (q *workQueue) Shutdown() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.shuttingDown = true
+	// What the workers still drain belongs to a stopping process.
+	if q.untrack != nil {
+		q.untrack()
+		q.untrack = nil
+	}
 	q.cond.Broadcast()
 }
 
-// delayedQueue wraps a queue with delayed requeue support.
+// delayedQueue wraps a queue with delayed requeue support. The delays run on
+// the process clock, so a controllable clock's advance brings a requeue due.
 type delayedQueue struct {
 	queue      ReconcileQueue
+	clock      clock.Clock
 	mu         sync.Mutex
-	delayedMap map[string]*time.Timer
+	delayedMap map[string]clock.Timer
 	stopCh     chan struct{}
 }
 
@@ -180,7 +212,8 @@ type delayedQueue struct {
 func NewDelayedQueue() *delayedQueue {
 	return &delayedQueue{
 		queue:      NewQueue(),
-		delayedMap: make(map[string]*time.Timer),
+		clock:      clock.Process(),
+		delayedMap: make(map[string]clock.Timer),
 		stopCh:     make(chan struct{}),
 	}
 }
@@ -203,7 +236,7 @@ func (d *delayedQueue) AddAfter(req ReconcileRequest, delay time.Duration) {
 	}
 
 	// Create new timer
-	d.delayedMap[key] = time.AfterFunc(delay, func() {
+	d.delayedMap[key] = d.clock.AfterFunc(delay, func() {
 		d.mu.Lock()
 		delete(d.delayedMap, key)
 		d.mu.Unlock()
@@ -240,7 +273,7 @@ func (d *delayedQueue) Shutdown() {
 	for _, timer := range d.delayedMap {
 		timer.Stop()
 	}
-	d.delayedMap = make(map[string]*time.Timer)
+	d.delayedMap = make(map[string]clock.Timer)
 	d.mu.Unlock()
 
 	d.queue.Shutdown()

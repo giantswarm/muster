@@ -10,6 +10,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
+	"github.com/giantswarm/muster/v5/internal/clock"
 	"github.com/giantswarm/muster/v5/pkg/logging"
 )
 
@@ -56,6 +57,10 @@ type debounceEntry struct {
 	event     ChangeEvent
 	timer     *time.Timer
 	operation ChangeOperation
+	// untrack ends the clock's tracking of the change (clock.Track): the
+	// debounce runs on the system time, out of a controllable clock's
+	// reach, so the test harness's idle verb waits for it this way.
+	untrack func()
 }
 
 // NewFilesystemDetector creates a new filesystem change detector.
@@ -239,11 +244,15 @@ func (d *FilesystemDetector) debounceEvent(event ChangeEvent, changes chan<- Cha
 	key := string(event.Type) + "/" + event.Name
 
 	// Cancel existing timer if present
+	var untrack func()
 	if entry, ok := d.pendingEvents[key]; ok {
 		entry.timer.Stop()
+		untrack = entry.untrack
 
 		// Merge operations: Create + Update = Create, Update + Delete = Delete, etc.
 		event.Operation = mergeOperations(entry.operation, event.Operation)
+	} else {
+		untrack = clock.Track("change event")
 	}
 
 	// Create new timer
@@ -261,6 +270,7 @@ func (d *FilesystemDetector) debounceEvent(event ChangeEvent, changes chan<- Cha
 		d.mu.Unlock()
 
 		if ok {
+			defer entry.untrack()
 			select {
 			case changes <- entry.event:
 				logging.Debug("FilesystemDetector", "Emitted change event: %s %s/%s",
@@ -276,6 +286,7 @@ func (d *FilesystemDetector) debounceEvent(event ChangeEvent, changes chan<- Cha
 		event:     event,
 		timer:     timer,
 		operation: event.Operation,
+		untrack:   untrack,
 	}
 }
 
@@ -345,6 +356,7 @@ func (d *FilesystemDetector) cleanupPendingEvents() {
 
 	for _, entry := range d.pendingEvents {
 		entry.timer.Stop()
+		entry.untrack()
 	}
 	d.pendingEvents = make(map[string]*debounceEntry)
 }

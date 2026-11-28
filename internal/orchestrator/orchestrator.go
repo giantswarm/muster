@@ -493,9 +493,13 @@ func (o *Orchestrator) retryFailedMCPServers(ctx context.Context) {
 			logging.Debug("Orchestrator", "All in-flight retries completed")
 			return
 		case <-ticker.C:
+			done := clock.Track("orchestrator retry tick")
 			o.attemptReconnectFailedServers(ctx)
+			done()
 		case <-healthTicker.C:
+			done := clock.Track("orchestrator health tick")
 			o.checkConnectedServersHealth(ctx)
+			done()
 		}
 	}
 }
@@ -523,8 +527,10 @@ func (o *Orchestrator) attemptReconnectFailedServers(ctx context.Context) {
 		logging.Info("Orchestrator", "Attempting to reconnect failed MCPServer: %s (backoff expired)", svc.GetName())
 
 		o.retryWg.Add(1)
+		untrack := clock.Track("orchestrator reconnect")
 		go func(service services.Service) {
 			defer o.retryWg.Done()
+			defer untrack()
 
 			if ctx.Err() != nil {
 				logging.Debug("Orchestrator", "Context cancelled, skipping retry for %s", service.GetName())

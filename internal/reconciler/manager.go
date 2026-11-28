@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/clock"
 	"github.com/giantswarm/muster/v5/internal/config"
 	"github.com/giantswarm/muster/v5/pkg/logging"
 )
@@ -281,7 +282,7 @@ func (m *Manager) processChangeEvents() {
 func (m *Manager) periodicResync() {
 	defer m.wg.Done()
 
-	ticker := time.NewTicker(m.config.ResyncInterval)
+	ticker := clock.NewTicker(m.config.ResyncInterval)
 	defer ticker.Stop()
 
 	for {
@@ -289,7 +290,9 @@ func (m *Manager) periodicResync() {
 		case <-m.ctx.Done():
 			return
 		case <-ticker.C:
+			done := clock.Track("reconciler resync")
 			m.resyncAll()
+			done()
 		}
 	}
 }
