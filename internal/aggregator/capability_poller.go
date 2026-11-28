@@ -97,6 +97,12 @@ func (a *AggregatorServer) pollCapabilities(interval time.Duration) {
 	walk := newPollWalk(len(jobs), interval)
 	logging.Debug("Aggregator", "Capability poll: re-listing %d connections, one every %s", len(jobs), walk.spacing)
 
+	// The walk is work while it starts listings, not while it waits for the
+	// next slot: that is a ticker due later (clock.Track). Each listing is
+	// tracked on its own until it is done.
+	walking := clock.Track("capability poll")
+	defer func() { walking() }()
+
 	ctx := a.refreshContext()
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, capabilityPollConcurrency)
@@ -114,8 +120,10 @@ func (a *AggregatorServer) pollCapabilities(interval time.Duration) {
 			}
 			slots <- struct{}{}
 			wg.Add(1)
+			listing := clock.Track("capability poll listing")
 			go func(job pollJob) {
 				defer wg.Done()
+				defer listing()
 				defer func() { <-slots }()
 				job.run()
 			}(jobs[started])
@@ -124,11 +132,13 @@ func (a *AggregatorServer) pollCapabilities(interval time.Duration) {
 		if started == len(jobs) {
 			return
 		}
+		walking()
 		select {
 		case <-ctx.Done():
 			return
 		case <-pace.C:
 		}
+		walking = clock.Track("capability poll")
 	}
 }
 

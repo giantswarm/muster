@@ -84,12 +84,8 @@ func (m *musterInstanceManager) startMockOAuthServers(
 		}
 		applyMockOAuthBundle(&serverConfig, oauthCfg, bundle)
 
-		// Use mock clock if configured (enables test_advance_oauth_clock tool)
-		if oauthCfg.UseMockClock {
-			serverConfig.Clock = mock.NewMockClock(time.Time{})
-			if m.debug {
-				logger.Debug("🕐 Using mock clock for OAuth server %s\n", oauthCfg.Name)
-			}
+		if serverConfig.Clock = mockOAuthClock(instanceClockStart(config), oauthCfg.UseMockClock); serverConfig.Clock != nil && m.debug {
+			logger.Debug("🕐 Using a mock clock for OAuth server %s\n", oauthCfg.Name)
 		}
 
 		// Handle simulated errors

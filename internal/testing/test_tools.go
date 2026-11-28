@@ -174,6 +174,10 @@ const (
 	// TestToolAdvanceClock moves muster serve's clock and every mock
 	// authorization server's clock forward together.
 	TestToolAdvanceClock = "test_advance_clock"
+	// TestToolWaitIdle waits until muster serve has nothing queued, running
+	// or due on its clock, so a scenario can assert that nothing more
+	// happens.
+	TestToolWaitIdle = "test_wait_idle"
 )
 
 // TestToolsHandler handles test-specific tools that operate on mock infrastructure.
@@ -327,6 +331,7 @@ var testToolNames = []string{
 	TestToolClearMockToolFaults,
 	TestToolSetMockToolResponses,
 	TestToolAdvanceClock,
+	TestToolWaitIdle,
 	TestToolMeasureMetaTool,
 	TestToolValkeyFootprint,
 }
@@ -409,6 +414,8 @@ func (h *TestToolsHandler) HandleTestTool(ctx context.Context, toolName string, 
 		return h.handleSetMockToolResponses(ctx, args)
 	case TestToolAdvanceClock:
 		return h.handleAdvanceClock(ctx, args)
+	case TestToolWaitIdle:
+		return h.handleWaitIdle(ctx, args)
 	case TestToolCallMetaTool:
 		return h.handleCallMetaTool(ctx, args)
 	case TestToolScrapeMetrics:

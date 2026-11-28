@@ -57,7 +57,7 @@ func (m *musterInstanceManager) restartInstance(ctx context.Context, instance *M
 	// step's context, and a step with a timeout cancels it as soon as the
 	// step returns, which would kill the process right after readiness. The
 	// process ends the way the first one did, through DestroyInstance.
-	timing := instanceTiming{intervals: instance.Intervals, clockSocket: instance.ClockSocketPath}
+	timing := instanceTiming{intervals: instance.Intervals, clockSocket: instance.ClockSocketPath, clockStart: instance.ClockStart, clockOffset: instance.ClockOffset}
 	proc, err := m.startMusterProcess(context.WithoutCancel(ctx), instance.ConfigPath, instance.Port, instance.MetricsPort, timing, logger)
 	if err != nil {
 		m.mu.Lock()
@@ -81,13 +81,16 @@ func (m *musterInstanceManager) restartInstance(ctx context.Context, instance *M
 	if err := m.WaitForReady(ctx, instance, logger); err != nil {
 		return err
 	}
-	// The new process starts on the system time; the scenario's clock had
-	// moved on. Advance it by the same offset, so time never runs backwards
-	// across a restart (a pod restart does not turn the wall clock back).
-	if instance.ClockOffset > 0 {
-		if _, err := clock.RemoteAdvance(instance.ClockSocketPath, instance.ClockOffset); err != nil {
-			return fmt.Errorf("failed to re-apply the clock offset of %s to the restarted instance: %w", instance.ClockOffset, err)
-		}
+	// The new process started at the scenario's offset, so time never ran
+	// backwards across the restart (a pod restart does not turn the wall
+	// clock back). A binary that ignores the offset would have run on the
+	// system time until now: refuse to carry on as if it had not.
+	offset, err := clock.RemoteOffset(instance.ClockSocketPath)
+	if err != nil {
+		return fmt.Errorf("failed to read the clock offset of the restarted instance: %w", err)
+	}
+	if offset != instance.ClockOffset {
+		return fmt.Errorf("the restarted instance's clock is %s ahead, the scenario's %s: muster serve ignores %s", offset, instance.ClockOffset, clock.EnvOffset)
 	}
 	return nil
 }

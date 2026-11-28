@@ -434,7 +434,7 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 	}
 
 	// Start muster serve process with log capture
-	timing := instanceTiming{intervals: instanceIntervals(config), clockSocket: clockSocketPath(m.tempDir, port)}
+	timing := instanceTiming{intervals: instanceIntervals(config), clockSocket: clockSocketPath(m.tempDir, port), clockStart: instanceClockStart(config)}
 	managedProc, err := m.startMusterProcess(ctx, configPath, port, metricsPort, timing, logger)
 	if err != nil {
 		cleanupSetup()
@@ -481,6 +481,7 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 	}
 	instance.Intervals = timing.intervals
 	instance.ClockSocketPath = timing.clockSocket
+	instance.ClockStart = timing.clockStart
 	if v := m.valkeyFor(instanceID); v != nil {
 		instance.ValkeyAddr = v.addr()
 	}
