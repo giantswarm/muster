@@ -58,8 +58,8 @@ pre_configuration:
     start_delay: "3s"                  # Optional: the store answers this long after muster serve started
 
   mode: "kubernetes"                   # Definition source (default: filesystem): "kubernetes" applies the
-                                       # definitions as CRs to the run's envtest API server and runs muster
-                                       # serve in Kubernetes mode; skipped without KUBEBUILDER_ASSETS
+                                       # definitions as CRs to the run's k8senv API server and runs muster
+                                       # serve in Kubernetes mode; skipped without the k8senv build and binaries
   apiserver:                           # Kubernetes mode only
     reachable_after: "5s"              # Optional: the API server refuses connections this long after muster serve started
 
@@ -525,9 +525,10 @@ pre_configuration:
         tools: [...]
 ```
 
-The harness starts one envtest control plane per `muster test` run from the
-binaries `KUBEBUILDER_ASSETS` points at (kube-apiserver, etcd), installs the
-CRDs from `helm/muster-crds/files/crds`, and shares it between every
+The harness starts one [giantswarm/k8senv](https://github.com/giantswarm/k8senv)
+control plane per `muster test` run: a kube-apiserver on kine and SQLite, no
+etcd. It installs the CRDs from `helm/muster-crds/files/crds` (cached by their
+hash, so a second run starts faster), and shares it between every
 Kubernetes-mode scenario of the run. Each instance gets its own namespace,
 its `mcp_servers` and `workflows` applied there as CRs (the same documents a
 filesystem instance reads from its config directory; that directory holds no
@@ -546,16 +547,28 @@ Kubernetes mode and fails for the harness's anonymous session; drive the
 reconciler with `test_patch_cr` instead. `core_events` returns the Kubernetes
 Events of the instance's namespace.
 
-Where `KUBEBUILDER_ASSETS` is not set, every Kubernetes-mode scenario is
-reported as **skipped** with that reason -- never as passed. `make test`
-(the go-build CI job) runs the suite without the binaries; `make test-envtest`
-(the test-envtest CI job) provisions them with setup-envtest and runs
-`muster test --mode kubernetes`. The control plane is compiled in only with the `envtest` build tag, because controller-runtime's envtest package creates a cache directory at start-up and would stop the release binary, and its scratch image, from running without a writable `/tmp`. Locally:
+The control plane needs two binaries:
+
+- `kine`, from `MUSTER_TEST_KINE` or `PATH`. `make kine` fetches the release
+  k8senv pins (a static binary, checksum-verified) into
+  `~/.local/share/k8senv/kine-<version>/`.
+- `kube-apiserver`, from `MUSTER_TEST_KUBE_APISERVER`, `KUBEBUILDER_ASSETS`
+  (where setup-envtest puts it) or `PATH`.
+
+Where either is missing, or the binary was built without the `k8senv` tag,
+every Kubernetes-mode scenario is reported as **skipped** with that reason --
+never as passed. `make test` (the go-build CI job) runs the suite without
+them; `make test-envtest` (the test-envtest CI job) provisions both and runs
+`muster test --mode kubernetes`. The control plane is compiled in only with
+the `k8senv` build tag, which keeps k8senv and its SQLite driver out of the
+release binary and its scratch image. Locally:
 
 ```bash
+make kine
 export KUBEBUILDER_ASSETS="$(go run sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.24 use -p path)"
-go build -tags envtest -o muster-envtest .
-./muster-envtest test --mode kubernetes --parallel 8 --base-port 21000
+export MUSTER_TEST_KINE="$HOME/.local/share/k8senv/kine-v0.14.12/kine"
+go build -tags k8senv -o muster-k8senv .
+./muster-k8senv test --mode kubernetes --parallel 8 --base-port 21000
 ```
 
 Three test tools act on the CRs and the API server while a scenario runs:

@@ -309,7 +309,7 @@ func (r *testRunner) executeScenario(ctx context.Context, scenario TestScenario,
 
 	// A scenario whose mode this process cannot provide is reported as
 	// skipped with the reason -- never as passed, and not as an error either:
-	// the Kubernetes-mode scenarios run where the envtest binaries are
+	// the Kubernetes-mode scenarios run where the k8senv binaries are
 	// (the test-envtest CI job) and are skipped everywhere else.
 	if reason := modeUnavailableReason(scenario); reason != "" {
 		result.Result = ResultSkipped
@@ -570,7 +570,7 @@ func (r *testRunner) executeScenario(ctx context.Context, scenario TestScenario,
 
 // modeUnavailableReason reports why the scenario's mode cannot run in this
 // process, or "" when it can. Only Kubernetes mode has a precondition: the
-// envtest binaries.
+// k8senv control plane and its binaries.
 func modeUnavailableReason(scenario TestScenario) string {
 	if instanceMode(scenario.PreConfiguration) != ModeKubernetes {
 		return ""

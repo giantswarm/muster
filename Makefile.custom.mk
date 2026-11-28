@@ -112,15 +112,37 @@ muster-integration-test: build ## Run the muster integration suite (./muster tes
 	@echo "Running muster integration suite..."
 	./muster test --parallel 50 --base-port 20000 --report test-reports
 
+# The Kubernetes-mode scenarios run on a giantswarm/k8senv control plane:
+# kube-apiserver (from setup-envtest, like the envtest-backed Go tests) on
+# kine and SQLite. KINE_VERSION is the version k8senv pins.
+KINE_VERSION ?= v0.14.12
+K8SENV_BIN_DIR ?= $(HOME)/.local/share/k8senv/kine-$(KINE_VERSION)
+KINE_ARCH ?= $(shell go env GOARCH)
+SETUP_ENVTEST = go run sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.24 use -p path
+
+.PHONY: kine
+kine: $(K8SENV_BIN_DIR)/kine ## Fetch the kine binary the k8senv control plane runs (a checksum-verified release asset).
+
+$(K8SENV_BIN_DIR)/kine:
+	mkdir -p "$(K8SENV_BIN_DIR)"
+	curl -fsSL -o "$(K8SENV_BIN_DIR)/kine-$(KINE_ARCH)" "https://github.com/k3s-io/kine/releases/download/$(KINE_VERSION)/kine-$(KINE_ARCH)"
+	curl -fsSL -o "$(K8SENV_BIN_DIR)/sha256sum-$(KINE_ARCH).txt" "https://github.com/k3s-io/kine/releases/download/$(KINE_VERSION)/sha256sum-$(KINE_ARCH).txt"
+	cd "$(K8SENV_BIN_DIR)" && sha256sum -c "sha256sum-$(KINE_ARCH).txt"
+	mv "$(K8SENV_BIN_DIR)/kine-$(KINE_ARCH)" "$@"
+	chmod 0755 "$@"
+
 .PHONY: test-envtest
-test-envtest: ## Run the envtest-backed tests: the RBAC integration tests and the Kubernetes-mode scenarios (downloads a kube-apiserver via setup-envtest).
+test-envtest: kine ## Run the Kubernetes-backed tests: the envtest RBAC integration tests and the Kubernetes-mode scenarios on k8senv (fetches kube-apiserver via setup-envtest, and kine).
 	@echo "Running envtest-backed tests..."
-	KUBEBUILDER_ASSETS="$$(go run sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.24 use -p path)" \
-		go test -tags envtest ./internal/mcpserver/ ./internal/reconciler/ ./internal/workflow/ ./internal/testing/ -run Envtest -count=1 -v
-	@echo "Running the Kubernetes-mode scenarios (mode: kubernetes) against envtest..."
-	go build -tags envtest -o $(APPLICATION)-envtest .
-	KUBEBUILDER_ASSETS="$$(go run sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.24 use -p path)" \
-		./$(APPLICATION)-envtest test --mode kubernetes --parallel 8 --base-port 21000 --readiness-timeout 60s --report test-reports-envtest
+	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST))" \
+		go test -tags envtest ./internal/mcpserver/ ./internal/reconciler/ ./internal/workflow/ -run Envtest -count=1 -v
+	@echo "Running the harness's k8senv tests..."
+	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST))" MUSTER_TEST_KINE="$(K8SENV_BIN_DIR)/kine" \
+		go test -tags k8senv ./internal/testing/ -run K8senv -count=1 -v
+	@echo "Running the Kubernetes-mode scenarios (mode: kubernetes) on k8senv..."
+	go build -tags k8senv -o $(APPLICATION)-k8senv .
+	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST))" MUSTER_TEST_KINE="$(K8SENV_BIN_DIR)/kine" \
+		./$(APPLICATION)-k8senv test --mode kubernetes --parallel 8 --base-port 21000 --readiness-timeout 60s --report test-reports-envtest
 
 .PHONY: test-vet
 test-vet: ## Run go test and go vet

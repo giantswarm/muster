@@ -11,11 +11,12 @@
 #   - branch dev-chart push for the muster chart
 #   - the standalone muster-crds chart (build, ATS tests, branch + tag push),
 #     versioned in lockstep with muster off the same git tag
-#   - the envtest-backed job (test-envtest), which needs a real kube-apiserver
-#     from setup-envtest: the RBAC integration tests and the Kubernetes-mode
-#     scenarios of `muster test` (pre_configuration.mode: kubernetes). The
-#     generated go-build job only runs `make test`, where both self-skip
-#     without KUBEBUILDER_ASSETS
+#   - the Kubernetes-backed job (test-envtest), which needs a real
+#     kube-apiserver from setup-envtest: the RBAC integration tests on envtest
+#     and the Kubernetes-mode scenarios of `muster test`
+#     (pre_configuration.mode: kubernetes) on k8senv, which also needs kine.
+#     The generated go-build job only runs `make test`, where both self-skip
+#     without the binaries
 #   - the chart test job (chart-test), which runs the helm-unittest suites and
 #     the promtool alert-rule tests. Neither is reachable from `make test`:
 #     both need helm plugins and promtool, which the architect go image does
@@ -32,9 +33,10 @@ jobs:
   # there and `muster test` reports its Kubernetes-mode scenarios
   # (pre_configuration.mode: kubernetes) as skipped. This job runs
   # `make test-envtest`, which downloads a real kube-apiserver via
-  # setup-envtest and points KUBEBUILDER_ASSETS at it, so the RBAC integration
-  # tests execute and the Kubernetes-mode scenarios run against one envtest
-  # control plane (`muster test --mode kubernetes`). Reuses the same
+  # setup-envtest and the kine release k8senv pins, so the RBAC integration
+  # tests execute on envtest and the Kubernetes-mode scenarios run on one
+  # k8senv control plane (`muster test --mode kubernetes`). Both binaries are
+  # static, so they run in the Alpine-based architect image. Reuses the same
   # `architect` image/context as go-build -- no extra module auth needed since
   # github.com/giantswarm/muster and its Go module deps are public repos.
   test-envtest:
@@ -45,7 +47,7 @@ jobs:
     - architect/tools-info
     - architect/go-cache-restore
     - run:
-        name: Run envtest-backed tests (RBAC integration tests, Kubernetes-mode scenarios)
+        name: Run Kubernetes-backed tests (RBAC integration tests, Kubernetes-mode scenarios on k8senv)
         command: make test-envtest
     - architect/go-cache-save
     - store_artifacts:
