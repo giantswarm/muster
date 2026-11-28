@@ -140,6 +140,22 @@
 // forgotten on Restart, resources that answer a bare 401 -- instead of one
 // flag per quirk. Individual flags override the bundle.
 //
+// # Recording and faults
+//
+// HTTPServer and ProtectedMCPServer are recording fakes: every JSON-RPC
+// message with a method they receive is recorded (Calls) with its tool,
+// arguments, idempotency key (api.IdempotencyKeyRequestMetaKey in _meta),
+// whole _meta, the bearer's unverified subject, the time on the scenario
+// clock (SetClock) and how it was answered. A protected server records
+// behind its OAuth middleware, so a request answered 401 is not among them;
+// both record behind the outage gate. SetToolFault makes the next calls of a
+// tool, or of every tool, be answered by a Fault -- transient (503 at the
+// transport), refusal (an isError result), bug (-32603) or hang (no answer
+// until the caller gives up or ClearToolFaults) -- and SetToolResponses
+// replaces a tool's responses without notifying anybody. A response's meta
+// is returned as the result's _meta. The record and the faults survive the
+// server's stops, starts and redeploys. A stdio Server records nothing.
+//
 // # Integration
 //
 // This package is designed to work seamlessly with the muster testing framework

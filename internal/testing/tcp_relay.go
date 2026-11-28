@@ -9,25 +9,28 @@ import (
 	"time"
 )
 
-// apiServerProxy is the TCP relay the harness puts between a Kubernetes-mode
-// instance and the shared k8senv API server. muster's kubeconfig names the
-// proxy; the proxy dials the API server. Closing it is the only way to take
-// the API server away from one instance while the others keep theirs -- an
-// shared control plane cannot pause for one instance -- and it is what
-// test_set_apiserver_reachable and pre_configuration.apiserver.reachable_after
+// tcpRelay is a TCP relay the harness puts between one instance and a server
+// the run shares between its instances: the k8senv API server of
+// Kubernetes-mode instances, and the Postgres server of instances with
+// pre_configuration.postgres. muster is configured with the relay's address
+// (its kubeconfig, its MUSTER_POSTGRES_DSN); the relay dials the server.
+// Closing it is the only way to take the server away from one instance while
+// the others keep theirs -- a shared server cannot pause for one instance --
+// and it is what test_set_apiserver_reachable,
+// pre_configuration.apiserver.reachable_after and test_set_postgres_reachable
 // operate.
 //
 // The relay is byte-for-byte, so TLS runs end to end between muster and the
-// API server; the serving certificate covers 127.0.0.1, which is what the
-// kubeconfig points at.
-type apiServerProxy struct {
+// server; the API server's serving certificate covers 127.0.0.1, which is
+// what the kubeconfig points at.
+type tcpRelay struct {
 	listenAddr string
 	targetAddr string
 
 	mu       sync.Mutex
 	listener net.Listener
 	// reserved is the allocator's probe listener the first open serves on,
-	// nil when the API server is reachable only after a delay. Taking it over
+	// nil when the server is reachable only after a delay. Taking it over
 	// instead of closing it and binding the port again closes the gap in
 	// which the port was lost: a socket closed while the harness forks a
 	// child lives on in the child until its exec, and a bind in that window
@@ -40,11 +43,11 @@ type apiServerProxy struct {
 	wg         sync.WaitGroup
 }
 
-// newAPIServerProxy returns a closed proxy for listenAddr; reserved, when not
+// newTCPRelay returns a closed relay for listenAddr; reserved, when not
 // nil, is a listener already bound to listenAddr that the first open serves
-// on, and the proxy owns it from then on.
-func newAPIServerProxy(listenAddr, targetAddr string, reserved net.Listener) *apiServerProxy {
-	return &apiServerProxy{
+// on, and the relay owns it from then on.
+func newTCPRelay(listenAddr, targetAddr string, reserved net.Listener) *tcpRelay {
+	return &tcpRelay{
 		listenAddr: listenAddr,
 		targetAddr: targetAddr,
 		reserved:   reserved,
@@ -53,21 +56,21 @@ func newAPIServerProxy(listenAddr, targetAddr string, reserved net.Listener) *ap
 }
 
 // addr is the address muster is configured with.
-func (p *apiServerProxy) addr() string {
+func (p *tcpRelay) addr() string {
 	return p.listenAddr
 }
 
-// reachable reports whether the proxy accepts connections right now.
-func (p *apiServerProxy) reachable() bool {
+// reachable reports whether the relay accepts connections right now.
+func (p *tcpRelay) reachable() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.listener != nil
 }
 
-// open starts accepting connections and relaying them to the API server: on
+// open starts accepting connections and relaying them to the server: on
 // the reserved listener the first time, on a fresh bind of listenAddr after a
-// close. Opening an open proxy is a no-op.
-func (p *apiServerProxy) open() error {
+// close. Opening an open relay is a no-op.
+func (p *tcpRelay) open() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.listener != nil {
@@ -89,10 +92,10 @@ func (p *apiServerProxy) open() error {
 }
 
 // close stops accepting and severs every relayed connection: to muster the
-// API server is gone, its watches end and its next request is refused.
-// A reserved listener not served yet is released. Closing a closed proxy is
-// a no-op.
-func (p *apiServerProxy) close() {
+// server is gone -- an API server's watches end, a database connection
+// breaks -- and its next connect is refused. A reserved listener not served
+// yet is released. Closing a closed relay is a no-op.
+func (p *tcpRelay) close() {
 	p.mu.Lock()
 	listener := p.listener
 	p.listener = nil
@@ -112,14 +115,14 @@ func (p *apiServerProxy) close() {
 	}
 }
 
-// shutdown closes the proxy and waits for its accept loop to return, so a
+// shutdown closes the relay and waits for its accept loop to return, so a
 // destroyed instance leaves no goroutine behind.
-func (p *apiServerProxy) shutdown() {
+func (p *tcpRelay) shutdown() {
 	p.close()
 	p.wg.Wait()
 }
 
-func (p *apiServerProxy) accept(listener net.Listener, generation int) {
+func (p *tcpRelay) accept(listener net.Listener, generation int) {
 	defer p.wg.Done()
 	for {
 		conn, err := listener.Accept()
@@ -135,8 +138,8 @@ func (p *apiServerProxy) accept(listener net.Listener, generation int) {
 }
 
 // track records an accepted connection under the current generation; it
-// reports false when the proxy was closed (or reopened) meanwhile.
-func (p *apiServerProxy) track(conn net.Conn, generation int) bool {
+// reports false when the relay was closed (or reopened) meanwhile.
+func (p *tcpRelay) track(conn net.Conn, generation int) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.listener == nil || p.generation != generation {
@@ -146,7 +149,7 @@ func (p *apiServerProxy) track(conn net.Conn, generation int) bool {
 	return true
 }
 
-func (p *apiServerProxy) untrack(conn net.Conn, generation int) {
+func (p *tcpRelay) untrack(conn net.Conn, generation int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.generation == generation {
@@ -154,9 +157,9 @@ func (p *apiServerProxy) untrack(conn net.Conn, generation int) {
 	}
 }
 
-// relay copies bytes both ways between an accepted connection and the API
-// server until either side closes; a close of the proxy closes both.
-func (p *apiServerProxy) relay(client net.Conn, generation int) {
+// relay copies bytes both ways between an accepted connection and the
+// server until either side closes; a close of the relay closes both.
+func (p *tcpRelay) relay(client net.Conn, generation int) {
 	defer p.untrack(client, generation)
 	defer func() { _ = client.Close() }()
 
@@ -185,9 +188,9 @@ func (p *apiServerProxy) relay(client net.Conn, generation int) {
 	<-done
 }
 
-// openAfter opens the proxy once delay has passed, unless ctx ends first --
-// the API server that is reachable only some time after muster serve started.
-func (p *apiServerProxy) openAfter(ctx context.Context, delay time.Duration, onOpen func(error)) {
+// openAfter opens the relay once delay has passed, unless ctx ends first --
+// the server that is reachable only some time after muster serve started.
+func (p *tcpRelay) openAfter(ctx context.Context, delay time.Duration, onOpen func(error)) {
 	go func() {
 		timer := time.NewTimer(delay)
 		defer timer.Stop()
@@ -198,4 +201,23 @@ func (p *apiServerProxy) openAfter(ctx context.Context, delay time.Duration, onO
 		}
 		onOpen(p.open())
 	}()
+}
+
+// newInstanceRelay returns a closed relay to target for the instance on a
+// port from the harness's allocator; what names the relay in errors. Without
+// a delay the relay's first open serves on the allocator's probe listener
+// itself; with one the probe is released at once, so until the relay opens
+// a connect is refused rather than accepted and left unanswered.
+func (m *musterInstanceManager) newInstanceRelay(instanceID, what, target string, delay time.Duration, logger TestLogger) (*tcpRelay, int, error) {
+	port, err := m.findAvailablePort(instanceID, logger)
+	if err != nil {
+		return nil, 0, fmt.Errorf("failed to find available port for the %s: %w", what, err)
+	}
+	var reserved net.Listener
+	if delay <= 0 {
+		reserved = m.takeReservedListener(port)
+	} else {
+		m.closeReservedListener(port)
+	}
+	return newTCPRelay(fmt.Sprintf("127.0.0.1:%d", port), target, reserved), port, nil
 }

@@ -116,7 +116,6 @@ func TestPendingScenarioIsDecodedStrictly(t *testing.T) {
 
 func TestRunningScenarioRefusesUnbuiltDurableFeatures(t *testing.T) {
 	cases := map[string]string{
-		"postgres":     "  postgres: true\n",
 		"replicas":     "  replicas: 2\n",
 		"organization": "  organizations:\n    - name: bumblebee\n",
 		"resources":    "  resources:\n    - manifest: {apiVersion: v1, kind: ConfigMap}\n",

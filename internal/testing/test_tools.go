@@ -131,7 +131,9 @@ const (
 	// process on the same configuration while the Valkey stand-in and the
 	// mock servers keep running, then reconnects every user client with the
 	// bearer it held -- the sessions that lived through a rollout. The steps
-	// after it run against the new process without a new sign-in.
+	// after it run against the new process without a new sign-in. With
+	// crash: true the process is SIGKILLed instead of stopped gracefully: a
+	// force-deleted pod, a node lost, an OOM kill.
 	TestToolRestartInstance = "test_restart_instance"
 	// TestToolStopValkey takes the instance's Valkey stand-in off its port,
 	// data kept: a Valkey pod being rescheduled while muster keeps running.
@@ -315,9 +317,15 @@ var testToolNames = []string{
 	TestToolSetAPIServerReachable,
 	TestToolPatchCR,
 	TestToolGetCR,
+	TestToolQueryPostgres,
+	TestToolSetPostgresReachable,
 	TestToolRedeployMockServer,
 	TestToolSetMockServerAuth,
 	TestToolGetMockServerRejections,
+	TestToolGetMockCalls,
+	TestToolSetMockToolFault,
+	TestToolClearMockToolFaults,
+	TestToolSetMockToolResponses,
 	TestToolAdvanceClock,
 	TestToolMeasureMetaTool,
 	TestToolValkeyFootprint,
@@ -391,6 +399,14 @@ func (h *TestToolsHandler) HandleTestTool(ctx context.Context, toolName string, 
 		return h.handleSetMockServerAuth(ctx, args)
 	case TestToolGetMockServerRejections:
 		return h.handleGetMockServerRejections(ctx, args)
+	case TestToolGetMockCalls:
+		return h.handleGetMockCalls(ctx, args)
+	case TestToolSetMockToolFault:
+		return h.handleSetMockToolFault(ctx, args)
+	case TestToolClearMockToolFaults:
+		return h.handleClearMockToolFaults(ctx, args)
+	case TestToolSetMockToolResponses:
+		return h.handleSetMockToolResponses(ctx, args)
 	case TestToolAdvanceClock:
 		return h.handleAdvanceClock(ctx, args)
 	case TestToolCallMetaTool:
@@ -425,6 +441,10 @@ func (h *TestToolsHandler) HandleTestTool(ctx context.Context, toolName string, 
 		return h.handlePatchCR(ctx, args)
 	case TestToolGetCR:
 		return h.handleGetCR(ctx, args)
+	case TestToolQueryPostgres:
+		return h.handleQueryPostgres(ctx, args)
+	case TestToolSetPostgresReachable:
+		return h.handleSetPostgresReachable(ctx, args)
 	case TestToolMeasureMetaTool:
 		return h.handleMeasureMetaTool(ctx, args)
 	case TestToolValkeyFootprint:
