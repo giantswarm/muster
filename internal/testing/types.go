@@ -212,9 +212,10 @@ type MusterPreConfiguration struct {
 	// Mode selects where the instance reads its definitions from:
 	// "filesystem" (default) writes them into the instance's config
 	// directory; "kubernetes" applies them as MCPServer and Workflow CRs to
-	// the run's envtest API server and runs muster serve in Kubernetes mode
-	// against it -- informers, reconciler and boot pass included. Needs the
-	// envtest binaries (KUBEBUILDER_ASSETS); without them the scenario is
+	// the run's k8senv API server and runs muster serve in Kubernetes mode
+	// against it -- informers, reconciler and boot pass included. Needs a
+	// binary built with -tags k8senv and the kine and kube-apiserver
+	// binaries (see controlPlaneBinaries); without them the scenario is
 	// reported as skipped.
 	Mode string `yaml:"mode,omitempty"`
 
@@ -415,7 +416,7 @@ type MusterInstance struct {
 	// Mode is the definition source the instance runs on: ModeFilesystem or
 	// ModeKubernetes.
 	Mode string
-	// Namespace is the instance's own namespace on the run's envtest API
+	// Namespace is the instance's own namespace on the run's k8senv API
 	// server in Kubernetes mode, "" in filesystem mode.
 	Namespace string
 	// KubeconfigPath is the kubeconfig muster serve was given in Kubernetes

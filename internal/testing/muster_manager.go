@@ -248,11 +248,11 @@ type musterInstanceManager struct {
 	// Valkey stand-ins for instances with storage type valkey, by instance ID.
 	valkeys map[string]*instanceValkey
 
-	// envtest is the run's control plane for Kubernetes-mode instances,
+	// controlPlane is the run's API server for Kubernetes-mode instances,
 	// started on the first of them; kubernetes holds what each such instance
 	// owns on it (namespace, proxy, kubeconfig), by instance ID.
-	envtest    *envtestControlPlane
-	kubernetes map[string]*instanceKubernetes
+	controlPlane *controlPlane
+	kubernetes   map[string]*instanceKubernetes
 
 	// serveBinary is the muster binary every instance of the run serves
 	// with, resolved once on first use (see ServeBinary).
@@ -303,7 +303,7 @@ func NewMusterInstanceManagerWithConfig(debug bool, basePort int, logger TestLog
 		mockOAuthServers:    make(map[string]map[string]*mock.OAuthServer),
 		protectedMCPServers: make(map[string]map[string]*mock.ProtectedMCPServer),
 		valkeys:             make(map[string]*instanceValkey),
-		envtest:             &envtestControlPlane{},
+		controlPlane:        &controlPlane{},
 		kubernetes:          make(map[string]*instanceKubernetes),
 	}, nil
 }
@@ -2347,8 +2347,8 @@ func mockToolSchema(toolMap map[string]interface{}) mcp.Tool {
 
 // Cleanup cleans up all temporary directories created by this manager
 func (m *musterInstanceManager) Cleanup() error {
-	if err := m.envtest.stop(); err != nil {
-		m.logger.Debug("⚠️  Failed to stop the envtest control plane: %v\n", err)
+	if err := m.controlPlane.stop(); err != nil {
+		m.logger.Debug("⚠️  Failed to stop the control plane: %v\n", err)
 	}
 	if m.tempDir != "" && !m.keepTempConfig {
 		return os.RemoveAll(m.tempDir)

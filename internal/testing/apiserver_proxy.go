@@ -10,10 +10,10 @@ import (
 )
 
 // apiServerProxy is the TCP relay the harness puts between a Kubernetes-mode
-// instance and the shared envtest API server. muster's kubeconfig names the
+// instance and the shared k8senv API server. muster's kubeconfig names the
 // proxy; the proxy dials the API server. Closing it is the only way to take
 // the API server away from one instance while the others keep theirs -- an
-// envtest control plane cannot pause -- and it is what
+// shared control plane cannot pause for one instance -- and it is what
 // test_set_apiserver_reachable and pre_configuration.apiserver.reachable_after
 // operate.
 //
