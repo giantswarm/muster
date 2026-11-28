@@ -22,8 +22,7 @@ import (
 )
 
 // Enforcement of the effective approval (approval.go resolves and reports
-// it). Every call is gated unless muster marks it its own
-// (api.WithoutApprovalGate); at dispatch, once the target is resolved, the call
+// it). Every call is gated: at dispatch, once the target is resolved, the call
 // runs when its effective approval is Allow, is refused as not found when it
 // is Block, and asks when it is Ask: the call is recorded as a pending
 // approval and answered with the approval page's link (approval_answer.go),
@@ -187,10 +186,6 @@ func (a *AggregatorServer) gateServerTool(ctx context.Context, toolName, server,
 		a.auditApproval(ctx, "call_refused", target, "", "", "blocked by the server's approval settings", effective)
 		return nil, nil, fmt.Errorf("tool not found: %s", toolName)
 	}
-	if run == nil && !api.ApprovalGateFromContext(ctx) {
-		// muster's own call, on no client's behalf: Block still holds.
-		return args, nil, nil
-	}
 	if run != nil {
 		return args, nil, run.check(toolName, effective)
 	}
@@ -238,9 +233,6 @@ func (a *AggregatorServer) signInFirst(ctx context.Context, server, original str
 // Workflow runs are gated by gateWorkflow.
 func (a *AggregatorServer) gateCoreTool(ctx context.Context, toolName string, args map[string]any) (map[string]any, *mcp.CallToolResult, error) {
 	run := workflowRunFromContext(ctx)
-	if run == nil && !api.ApprovalGateFromContext(ctx) {
-		return args, nil, nil
-	}
 	name := coreName(toolName)
 	effective := coreToolApproval(ctx, name, args)
 	if effective.Setting == api.ApprovalSettingBlock {

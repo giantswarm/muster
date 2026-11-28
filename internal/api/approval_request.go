@@ -335,25 +335,6 @@ func GetApprovalStore() ApprovalStore {
 	return approvalStore
 }
 
-type approvalGateKey struct{}
-
-// WithoutApprovalGate marks a context as muster's own call, made on no
-// client's behalf, which the effective approval does not ask for (Block
-// still holds). Every other dispatch is subject to its target's effective
-// approval: the gate is on by default, so a call path added later cannot
-// forget it. No production path sets it today; a workflow's steps are
-// checked against their run's up-front approval instead.
-func WithoutApprovalGate(ctx context.Context) context.Context {
-	return context.WithValue(ctx, approvalGateKey{}, true)
-}
-
-// ApprovalGateFromContext reports whether the effective approval applies to
-// a call made with ctx: always, unless WithoutApprovalGate marked it.
-func ApprovalGateFromContext(ctx context.Context) bool {
-	skipped, _ := ctx.Value(approvalGateKey{}).(bool)
-	return !skipped
-}
-
 // PostLoginRedirects is the optional capability of the registered OAuth
 // handler that checks a browser return against the operator's
 // oauth.mcpClient.postLoginRedirectAllowlist, the one check every muster page

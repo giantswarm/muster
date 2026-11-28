@@ -98,9 +98,6 @@ func (a *AggregatorServer) gateWorkflow(ctx context.Context, toolName string, ar
 		}
 		return ctx, args, nil, run.check(toolName, own)
 	}
-	if !api.ApprovalGateFromContext(ctx) {
-		return ctx, args, nil, nil
-	}
 	name := workflowName(toolName)
 	workflow, err := lookupWorkflow(name)
 	if err != nil {

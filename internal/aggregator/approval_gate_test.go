@@ -269,10 +269,9 @@ func TestGate_StoreOutageRefuses(t *testing.T) {
 	assert.Zero(t, rig.client.count("merge_pull_request"))
 }
 
-// The gate is on by default: a call that reaches dispatch without passing
-// call_tool asks like any other (a new call path cannot forget it). Only a
-// call muster explicitly marks its own is not asked; Block still holds for
-// it.
+// The gate is on for every call: one that reaches dispatch without passing
+// call_tool asks like any other (a new call path cannot forget it), and
+// Block holds for it.
 func TestGate_OnByDefault(t *testing.T) {
 	rig := newGateRig(t)
 	unmarked := api.WithSessionID(api.WithSignInIdentity(context.Background(), alice), "session-1")
@@ -281,11 +280,7 @@ func TestGate_OnByDefault(t *testing.T) {
 	approvalIDOf(t, result)
 	assert.Zero(t, rig.client.count("merge_pull_request"), "an unmarked call asks")
 
-	own := api.WithoutApprovalGate(unmarked)
-	_, err = rig.server.CallToolInternal(own, "x_github_merge_pull_request", map[string]any{})
-	require.NoError(t, err)
-	assert.Equal(t, 1, rig.client.count("merge_pull_request"))
-	_, err = rig.server.CallToolInternal(own, "x_github_delete_repository", map[string]any{})
+	_, err = rig.server.CallToolInternal(unmarked, "x_github_delete_repository", map[string]any{})
 	require.EqualError(t, err, "tool not found: x_github_delete_repository")
 }
 
