@@ -131,18 +131,25 @@ $(K8SENV_BIN_DIR)/kine:
 	mv "$(K8SENV_BIN_DIR)/kine-$(KINE_ARCH)" "$@"
 	chmod 0755 "$@"
 
+# The Postgres-backed tests and scenarios run against the server
+# MUSTER_TEST_POSTGRES_DSN names (the test-envtest CI job's second container),
+# or one the harness starts from initdb and postgres on PATH; without either
+# they are skipped. Each Postgres scenario runs once: the Kubernetes-mode ones
+# with the Kubernetes-mode scenarios, the filesystem-mode ones after them.
 .PHONY: test-envtest
-test-envtest: kine ## Run the Kubernetes-backed tests: the envtest RBAC integration tests and the Kubernetes-mode scenarios on k8senv (fetches kube-apiserver via setup-envtest, and kine).
+test-envtest: kine ## Run the Kubernetes- and Postgres-backed tests: the envtest RBAC integration tests, the Kubernetes-mode scenarios on k8senv and the Postgres scenarios (fetches kube-apiserver via setup-envtest, and kine).
 	@echo "Running envtest-backed tests..."
 	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST))" \
 		go test -tags envtest ./internal/mcpserver/ ./internal/reconciler/ ./internal/workflow/ -run Envtest -count=1 -v
-	@echo "Running the harness's k8senv tests..."
+	@echo "Running the harness's k8senv and Postgres tests..."
 	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST))" MUSTER_TEST_KINE="$(K8SENV_BIN_DIR)/kine" \
-		go test -tags k8senv ./internal/testing/ -run K8senv -count=1 -v
+		go test -tags k8senv ./internal/testing/ -run 'K8senv|PostgresServer|PostgresLocalServer' -count=1 -v
 	@echo "Running the Kubernetes-mode scenarios (mode: kubernetes) on k8senv..."
 	go build -tags k8senv -o $(APPLICATION)-k8senv .
 	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST))" MUSTER_TEST_KINE="$(K8SENV_BIN_DIR)/kine" \
 		./$(APPLICATION)-k8senv test --mode kubernetes --parallel 8 --base-port 21000 --readiness-timeout 60s --report test-reports-envtest
+	@echo "Running the filesystem-mode Postgres scenarios (postgres: true)..."
+	./$(APPLICATION)-k8senv test --mode filesystem --postgres-only --parallel 8 --base-port 21000 --readiness-timeout 60s --report test-reports-envtest
 
 .PHONY: test-vet
 test-vet: ## Run go test and go vet

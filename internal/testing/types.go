@@ -87,6 +87,8 @@ type TestConfiguration struct {
 	// Mode filter: run only the scenarios whose pre_configuration.mode is
 	// this ("filesystem" or "kubernetes"); empty runs both.
 	Mode string `yaml:"mode,omitempty"`
+	// PostgresOnly runs only the scenarios with pre_configuration.postgres.
+	PostgresOnly bool `yaml:"postgres_only,omitempty"`
 	// Parallel is the number of parallel test workers
 	Parallel int `yaml:"parallel"`
 	// StartupParallel bounds how many scenarios may be in their

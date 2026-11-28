@@ -317,6 +317,8 @@ var testToolNames = []string{
 	TestToolSetAPIServerReachable,
 	TestToolPatchCR,
 	TestToolGetCR,
+	TestToolQueryPostgres,
+	TestToolSetPostgresReachable,
 	TestToolRedeployMockServer,
 	TestToolSetMockServerAuth,
 	TestToolGetMockServerRejections,
@@ -439,6 +441,10 @@ func (h *TestToolsHandler) HandleTestTool(ctx context.Context, toolName string, 
 		return h.handlePatchCR(ctx, args)
 	case TestToolGetCR:
 		return h.handleGetCR(ctx, args)
+	case TestToolQueryPostgres:
+		return h.handleQueryPostgres(ctx, args)
+	case TestToolSetPostgresReachable:
+		return h.handleSetPostgresReachable(ctx, args)
 	case TestToolMeasureMetaTool:
 		return h.handleMeasureMetaTool(ctx, args)
 	case TestToolValkeyFootprint:

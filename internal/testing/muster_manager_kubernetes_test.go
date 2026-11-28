@@ -220,7 +220,7 @@ func TestInstanceAPIServerProxyWhileTheHarnessForks(t *testing.T) {
 	deadline := time.Now().Add(time.Second)
 	for i := 0; time.Now().Before(deadline); i++ {
 		id := fmt.Sprintf("inst-%d", i)
-		proxy, port, err := m.newInstanceAPIServerProxy(id, upstream, 0, m.logger)
+		proxy, port, err := m.newInstanceRelay(id, "api server proxy", upstream, 0, m.logger)
 		require.NoError(t, err)
 		require.NoError(t, proxy.open(), "open %d", i)
 		proxy.shutdown()
@@ -230,7 +230,7 @@ func TestInstanceAPIServerProxyWhileTheHarnessForks(t *testing.T) {
 
 func TestInstanceAPIServerProxyWithDelayRefusesUntilOpen(t *testing.T) {
 	m := newStorageTestManager(t)
-	proxy, port, err := m.newInstanceAPIServerProxy("inst", startEchoServer(t), time.Minute, m.logger)
+	proxy, port, err := m.newInstanceRelay("inst", "api server proxy", startEchoServer(t), time.Minute, m.logger)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		proxy.shutdown()

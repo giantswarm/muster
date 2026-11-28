@@ -1,0 +1,119 @@
+name: "harness-postgres-history-survives-cut-and-restart"
+description: "A scenario with pre_configuration.postgres gets a database of its own: its owner role creates a history table and grants muster's runtime role SELECT and INSERT only, the runtime role appends rows but may not update or delete them, and the rows stay readable while muster is cut off its database and after muster serve restarts (#1933)"
+category: "behavioral"
+concept: "service"
+tags: ["postgres", "harness", "restart", "durable-runs", "issue-1933"]
+timeout: "3m"
+
+# Given: the scenario's database on the run's Postgres server, with an owner
+#        role (muster's migrations, MUSTER_POSTGRES_MIGRATE_DSN) and a runtime
+#        role that owns nothing (muster's runtime, MUSTER_POSTGRES_DSN).
+# When:  the owner creates a history table and grants the runtime role
+#        SELECT and INSERT; the runtime role appends two rows and tries to
+#        rewrite and to delete one; the relay between muster and the server
+#        is closed and opened again; muster serve restarts.
+# Then:  the appends land, the rewrite and the delete are refused with
+#        "permission denied", the rows read back in order while muster is
+#        cut off, and both rows are still there after the restart.
+#
+# Durable runs keep their history in Postgres and prove it append-only by the
+# grants of muster's runtime role, not by muster's good behaviour: a role that
+# may UPDATE history can rewrite what a run did. This scenario holds the
+# harness to the shape those scenarios rely on -- two roles, a database that
+# outlives the process, a cut that touches muster's connections only.
+
+pre_configuration:
+  postgres: true
+
+steps:
+  - id: "owner-creates-history"
+    description: "The owner role creates the table and grants the runtime role SELECT and INSERT only"
+    tool: "test_query_postgres"
+    args:
+      role: "owner"
+      sql: "CREATE TABLE run_history (seq int PRIMARY KEY, state text NOT NULL); GRANT SELECT, INSERT ON run_history TO {{ .postgres.muster_role }}"
+    expected:
+      success: true
+
+  - id: "runtime-appends"
+    description: "muster's runtime role appends two rows"
+    tool: "test_query_postgres"
+    args:
+      role: "muster"
+      sql: "INSERT INTO run_history (seq, state) VALUES ($1, $2), ($3, $4)"
+      params: [1, "waiting", 2, "running"]
+    expected:
+      success: true
+      json_path:
+        affected: 2
+        count: 0
+
+  - id: "runtime-may-not-rewrite-history"
+    description: "An UPDATE as the runtime role is refused"
+    tool: "test_query_postgres"
+    args:
+      role: "muster"
+      sql: "UPDATE run_history SET state = 'done' WHERE seq = 1"
+    expected:
+      success: false
+      error_contains: ["permission denied for table run_history"]
+
+  - id: "runtime-may-not-delete-history"
+    description: "A DELETE as the runtime role is refused"
+    tool: "test_query_postgres"
+    args:
+      role: "muster"
+      sql: "DELETE FROM run_history"
+    expected:
+      success: false
+      error_contains: ["permission denied for table run_history"]
+
+  - id: "cut-muster-off-its-database"
+    description: "The relay between muster and the server closes"
+    tool: "test_set_postgres_reachable"
+    args:
+      reachable: false
+    expected:
+      success: true
+      json_path:
+        reachable: false
+
+  - id: "history-reads-back-while-cut-off"
+    description: "The harness reaches the database straight on the server"
+    tool: "test_query_postgres"
+    args:
+      role: "muster"
+      sql: "SELECT seq, state FROM run_history ORDER BY seq"
+    expected:
+      success: true
+      json_path:
+        count: 2
+        "rows.0.state": "waiting"
+        "rows.1.seq": 2
+        "rows.1.state": "running"
+
+  - id: "reconnect-muster"
+    tool: "test_set_postgres_reachable"
+    args:
+      reachable: true
+    expected:
+      success: true
+      json_path:
+        reachable: true
+
+  - id: "restart-muster"
+    description: "muster serve stops and starts on the same configuration and database"
+    tool: "test_restart_instance"
+    args: {}
+    expected:
+      success: true
+
+  - id: "history-survives-the-restart"
+    description: "Both rows are still there"
+    tool: "test_query_postgres"
+    args:
+      sql: "SELECT count(*) AS rows FROM run_history"
+    expected:
+      success: true
+      json_path:
+        "rows.0.rows": 2

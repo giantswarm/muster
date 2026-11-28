@@ -300,6 +300,7 @@ func (l *scenarioLoader) FilterScenarios(scenarios []TestScenario, config TestCo
 		l.logger.Debug("  • Concept filter: %s\n", string(config.Concept))
 		l.logger.Debug("  • Scenario filter: %s\n", config.Scenario)
 		l.logger.Debug("  • Mode filter: %s\n", config.Mode)
+		l.logger.Debug("  • Postgres only: %t\n", config.PostgresOnly)
 	}
 
 	var filtered []TestScenario
@@ -330,6 +331,11 @@ func (l *scenarioLoader) FilterScenarios(scenarios []TestScenario, config TestCo
 
 		// Apply mode filter (the definition source the instance runs on)
 		if config.Mode != "" && instanceMode(scenario.PreConfiguration) != strings.ToLower(config.Mode) {
+			continue
+		}
+
+		// Apply the Postgres filter
+		if config.PostgresOnly && !needsPostgres(scenario) {
 			continue
 		}
 

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -224,7 +223,7 @@ func instanceNamespace(instanceID string) string {
 type instanceKubernetes struct {
 	namespace      string
 	kubeconfigPath string
-	proxy          *apiServerProxy
+	proxy          *tcpRelay
 	proxyPort      int
 }
 
@@ -245,7 +244,7 @@ func (m *musterInstanceManager) startKubernetes(ctx context.Context, instanceID,
 	if config.APIServer != nil {
 		delay = config.APIServer.ReachableAfter
 	}
-	proxy, port, err := m.newInstanceAPIServerProxy(instanceID, m.controlPlane.apiServerAddr(), delay, logger)
+	proxy, port, err := m.newInstanceRelay(instanceID, "api server proxy", m.controlPlane.apiServerAddr(), delay, logger)
 	if err != nil {
 		return err
 	}
@@ -297,25 +296,6 @@ func (m *musterInstanceManager) startKubernetes(ctx context.Context, instanceID,
 		}
 	})
 	return nil
-}
-
-// newInstanceAPIServerProxy returns a closed proxy to target for the instance
-// on a port from the harness's allocator. Without a delay the proxy's first
-// open serves on the allocator's probe listener itself; with one the probe is
-// released at once, so until the proxy opens a connect is refused rather than
-// accepted and left unanswered.
-func (m *musterInstanceManager) newInstanceAPIServerProxy(instanceID, target string, delay time.Duration, logger TestLogger) (*apiServerProxy, int, error) {
-	port, err := m.findAvailablePort(instanceID, logger)
-	if err != nil {
-		return nil, 0, fmt.Errorf("failed to find available port for the api server proxy: %w", err)
-	}
-	var reserved net.Listener
-	if delay <= 0 {
-		reserved = m.takeReservedListener(port)
-	} else {
-		m.closeReservedListener(port)
-	}
-	return newAPIServerProxy(fmt.Sprintf("127.0.0.1:%d", port), target, reserved), port, nil
 }
 
 // kubernetesFor returns the instance's Kubernetes-mode state, or nil when the

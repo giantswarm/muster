@@ -13,7 +13,8 @@ import (
 // those whose harness side exists (see validateDurableEnvironment).
 type DurableEnvironment struct {
 	// Postgres gives the scenario a database of its own on the run's
-	// Postgres server, whose DSN muster serve gets.
+	// Postgres server, whose DSN muster serve gets in MUSTER_POSTGRES_DSN; a
+	// run without Postgres skips the scenario.
 	Postgres bool `yaml:"postgres,omitempty"`
 	// Replicas is the number of muster serve processes the instance runs
 	// against the same API server and Postgres database; 1 when unset.
@@ -87,7 +88,6 @@ const (
 // durableFeaturesNotImplemented lists the keys that only pending scenarios
 // may use for now.
 var durableFeaturesNotImplemented = []durableFeature{
-	{"pre_configuration.postgres", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return p.Postgres }},
 	{"pre_configuration.replicas", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return p.Replicas > 1 }},
 	{"pre_configuration.organizations", sliceOrganizationPrincipal, func(p *MusterPreConfiguration) bool { return len(p.Organizations) > 0 }},
 	{"pre_configuration.resources", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.Resources) > 0 }},

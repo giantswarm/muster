@@ -594,6 +594,115 @@ their source or the API server: a Kubernetes-mode instance costs a namespace
 and a proxy on the shared control plane, and only scenarios about the CR
 lifecycle learn anything from it.
 
+#### Postgres: a database per scenario
+
+Durable runs keep their history in Postgres (giantswarm/muster#1934).
+`pre_configuration.postgres: true` gives a scenario a database of its own on
+the run's Postgres server:
+
+```yaml
+pre_configuration:
+  postgres: true
+```
+
+The run has **one server**, started on the first scenario that asks for one
+and shared by every such scenario of the run (filesystem and Kubernetes mode
+alike). It comes from one of two places:
+
+- **A running server**, named by an admin DSN: `muster test --postgres-dsn
+  <dsn>`, or `MUSTER_TEST_POSTGRES_DSN`. The DSN's role must be a superuser
+  (it creates a role and a database per scenario), the server Postgres 13 or
+  later, its host a TCP address (the relays dial it; not a Unix socket
+  directory), and the server must accept password logins of new roles there.
+  This is how CI runs: the test-envtest job has a `postgres:18.7-alpine`
+  container next to the build container (Postgres 18 is what CloudNativePG
+  runs on the installations), and `MUSTER_TEST_POSTGRES_DSN` names it. The
+  harness cannot start a server there: the architect image runs as root, and
+  Postgres refuses to.
+- **A server the harness starts**, when no DSN is given: `initdb` and
+  `postgres` from `MUSTER_TEST_POSTGRES_BIN` (a directory, e.g.
+  `/usr/lib/postgresql/18/bin` on Debian, where they are not on `PATH`) or
+  `PATH`. Its data, its log (`postgres.log`) and its Unix socket are in the
+  run's temporary directory, under `postgres/`; it listens on 127.0.0.1 on a
+  port from the harness's port window, is tuned small (`shared_buffers`
+  16MB, `max_connections` 50) and without the durability a run never needs
+  (`fsync`, `synchronous_commit` and `full_page_writes` off), and is stopped
+  by its PID at the end of the run. A run that was killed leaves it running;
+  the next `muster test` stops it, the way it stops the instances such a run
+  left behind.
+
+With neither (or as root without a DSN) every scenario with `postgres: true`
+is reported as **skipped** with the reason -- never as passed. A DSN whose
+server is unreachable, or refuses the admin, fails the scenarios instead.
+`make test` (the go-build CI job) has no Postgres and skips them;
+`make test-envtest` runs every one of them once: the Kubernetes-mode ones with
+`--mode kubernetes`, the filesystem-mode ones with `--mode filesystem
+--postgres-only` (`--postgres-only` runs only the scenarios with
+`postgres: true`). Locally, either path:
+
+```bash
+go build -o ./muster .
+
+# A running server: a container (stop it by its ID afterwards)
+pw="$(openssl rand -hex 16)"
+id="$(docker run -d --rm -p 127.0.0.1::5432 -e POSTGRES_PASSWORD="$pw" postgres:18.7-alpine \
+  -c shared_buffers=16MB -c max_connections=50 -c fsync=off -c synchronous_commit=off -c full_page_writes=off)"
+port="$(docker port "$id" 5432 | cut -d: -f2)"
+./muster test --postgres-only --postgres-dsn "postgres://postgres:$pw@127.0.0.1:$port/postgres?sslmode=disable"
+docker stop "$id"
+
+# A server the harness starts: initdb and postgres on PATH, or their directory
+MUSTER_TEST_POSTGRES_BIN=/usr/lib/postgresql/18/bin ./muster test --postgres-only
+```
+
+Each scenario gets, created before `muster serve` starts and dropped when the
+instance is destroyed (its connections ended first):
+
+- a **database** that only its own roles may connect to;
+- an **owner role**, which owns the database and its `public` schema. muster's
+  migrations run as it;
+- a **runtime role**, which owns nothing and may create nothing. muster's
+  runtime runs as it, with what the migrations grant it. A scenario proves
+  that history is append-only by what this role is refused;
+- a **relay**: a TCP relay the harness owns, on a port from its window,
+  between muster and the server.
+
+`muster serve` gets two DSNs, both through the relay:
+`MUSTER_POSTGRES_DSN` (the runtime role) and `MUSTER_POSTGRES_MIGRATE_DSN`
+(the owner role). The harness's own environment never reaches it: a
+`MUSTER_POSTGRES_DSN` set where `muster test` runs is not passed on, nor is
+the admin DSN. The names are unique per scenario (`mt_<instance>_<hash>`, the
+roles with `_owner` and `_muster` appended), so runs can share a server, and
+a scenario's templates know them: `{{ .postgres.database }}`,
+`{{ .postgres.owner_role }}` and `{{ .postgres.muster_role }}`. The database
+outlives `test_restart_instance`: the new process gets the same DSNs.
+
+Two test tools act on the database while a scenario runs:
+
+| Tool | Args | Effect |
+|------|------|--------|
+| `test_query_postgres` | `sql` (required), `params` (list), `role` (`admin`, the default: the superuser; `owner`; `muster`: the runtime role) | Runs the statement in the scenario's database, straight on the server, so it works while muster is cut off. Placeholders are `$1`, `$2`, ...; without `params`, `sql` may hold several statements (one transaction), and the answer is the last one's. Answers `{rows: [{column: value}], count, affected}`: `count` is the number of rows, `affected` the command tag's row count (`INSERT 0 2` is 2). Values are JSON-friendly: integers and numerics as numbers, times as RFC 3339 in UTC, `bytea` as base64, `uuid` in its usual form, `json`/`jsonb` and arrays as JSON. A statement the role may not run fails the step with Postgres's message (`permission denied for table run_history (SQLSTATE 42501)`), for `expected.success: false` and `error_contains`. |
+| `test_set_postgres_reachable` | `reachable` (bool, required) | Closes (`false`) or opens (`true`) the instance's relay: closed, every connection muster holds (runtime and migrations) breaks and its next connect is refused, so its writes are held back; open again, it connects. The server and the other scenarios' databases are untouched. Answers `{reachable, address}`. |
+
+```yaml
+steps:
+  - id: "owner-creates-history"
+    tool: "test_query_postgres"
+    args:
+      role: "owner"
+      sql: "CREATE TABLE run_history (seq int PRIMARY KEY, state text); GRANT SELECT, INSERT ON run_history TO {{ .postgres.muster_role }}"
+    expected: { success: true }
+  - id: "runtime-may-not-rewrite-history"
+    tool: "test_query_postgres"
+    args: { role: "muster", sql: "UPDATE run_history SET state = 'done'" }
+    expected:
+      success: false
+      error_contains: ["permission denied for table run_history"]
+```
+
+`harness-postgres-history-survives-cut-and-restart.yaml` is the whole
+example: grants, appends, refused rewrites, a cut and a restart.
+
 #### Faults and time
 
 The faults an installation meets are named steps, each a mechanism rather
@@ -611,6 +720,7 @@ while `muster serve` runs untouched:
 | Valkey late at start / gone / back | `storage.start_delay`, `test_stop_valkey` / `test_start_valkey` | Connections refused until the store answers; the data kept (see "Storage backend and process restart") |
 | API server late at start / gone / back | `apiserver.reachable_after`, `test_set_apiserver_reachable: false\|true` | Connections refused for this instance alone (see "Kubernetes mode") |
 | Backend failing one tool's calls | `test_set_mock_tool_fault: {server, tool, fault, times, message}` | The next `times` calls of the tool (of every tool without `tool`; every call until cleared without `times`) answered by a fault: `transient` (HTTP 503, `Retry-After: 1`), `refusal` (a tool result with `isError`), `bug` (JSON-RPC -32603) or `hang` (no answer). See "Recording fakes" |
+| Database gone / back | `test_set_postgres_reachable: false\|true` | Its connections cut and the next connect refused, for this instance alone (see "Postgres") |
 | muster restarted | `test_restart_instance` | A new process on the stores of the old one |
 | muster killed | `test_restart_instance: {crash: true}` | The same, after a SIGKILL instead of a graceful stop |
 
@@ -1172,7 +1282,8 @@ pending: "giantswarm/muster#1934: durable runs do not exist yet"
 
 These keys are part of the format so pending scenarios can use them. A scenario
 that is not pending fails validation with "not implemented yet" when it uses one
-before the harness provides it:
+before the harness provides it; `postgres` it provides (see "Postgres: a
+database per scenario"):
 
 ```yaml
 pre_configuration:
