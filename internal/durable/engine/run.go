@@ -44,7 +44,7 @@ const (
 	// Settle: the status is between steps (after a migration or a crash
 	// before the next step was reached); Settle moves it on.
 	Settle
-	// Child: create the run step's child named ChildName.
+	// Child: start or recover the run step's child by ChildKey.
 	Child
 	// CancelChildren: ask each live child to cancel.
 	CancelChildren
@@ -62,19 +62,21 @@ const (
 type Action struct {
 	// HoldDeadline keeps a deadline action pending while another source it reads is unobserved.
 	HoldDeadline bool
-	element      int
-	background   bool
-	operation    *step
-	values       map[string]any
-	slot         string
-	digest       string
-	version      int64
-	task         string
-	// ChildName identifies the deterministic child for a run step.
-	ChildName string
-	Timeout   time.Duration
-	Kind      ActionKind
-	State     string
+	// Principal is the subject of the reading being applied, empty for muster.
+	Principal  string
+	element    int
+	background bool
+	operation  *step
+	values     map[string]any
+	slot       string
+	digest     string
+	version    int64
+	task       string
+	// ChildKey identifies one child across retries, independent of its object name.
+	ChildKey string
+	Timeout  time.Duration
+	Kind     ActionKind
+	State    string
 	// Step is the step's id, or "#<n>" for one without.
 	Step    string
 	Attempt int
@@ -255,8 +257,8 @@ func (r *runner) at() metav1.Time { return metav1.NewTime(r.now.UTC().Truncate(t
 // record appends a history row to the status's pending history.
 func (r *runner) record(e musterv1alpha1.ProcedureRunHistoryEntry) {
 	st := &r.run.Status
-	if e.Arguments != nil && len(e.Arguments.Raw) > history.MaxArgumentsBytes {
-		e.Arguments = encodeJSON(map[string]any{"tooLarge": true, "bytes": len(e.Arguments.Raw)})
+	if e.Arguments != nil {
+		e.Arguments = &apiextensionsv1.JSON{Raw: history.BoundedArguments(e.Arguments.Raw)}
 	}
 	st.HistorySeq++
 	e.Seq, e.At = st.HistorySeq, r.at()

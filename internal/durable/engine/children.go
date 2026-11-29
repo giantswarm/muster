@@ -8,15 +8,19 @@ import (
 )
 
 // ChildCreated checkpoints a child only after Kubernetes confirms its identity.
-func ChildCreated(rev *Revision, run Run, a Action, now time.Time) v1.ProcedureRunStatus {
+func ChildCreated(rev *Revision, run Run, a Action, name string, now time.Time) v1.ProcedureRunStatus {
 	r := runner{rev: rev, run: copyRun(run), now: now}
 	st := &r.run.Status
 	if st.Children == nil {
 		st.Children = map[string][]string{}
 	}
-	if !slices.Contains(st.Children[a.Step], a.ChildName) {
-		st.Children[a.Step] = append(st.Children[a.Step], a.ChildName)
-		r.record(v1.ProcedureRunHistoryEntry{Kind: "child", Step: a.Step, State: st.State, Outcome: a.ChildName})
+	if st.ChildNames == nil {
+		st.ChildNames = map[string]string{}
+	}
+	st.ChildNames[a.ChildKey] = name
+	if !slices.Contains(st.Children[a.Step], name) {
+		st.Children[a.Step] = append(st.Children[a.Step], name)
+		r.record(v1.ProcedureRunHistoryEntry{Kind: "child", Step: a.Step, State: st.State, Outcome: name})
 	}
 	return *st
 }
@@ -34,7 +38,7 @@ func ChildViews(rev *Revision, run Run, id string, views []any, now time.Time) v
 			return r.run.Status
 		}
 		r.keepResult(id, views)
-		r.record(v1.ProcedureRunHistoryEntry{Kind: "observed", Step: id, State: run.Status.State})
+		r.record(v1.ProcedureRunHistoryEntry{Kind: "childUpdated", Step: id, State: run.Status.State})
 	}
 	return r.run.Status
 }
@@ -43,6 +47,7 @@ func ChildViews(rev *Revision, run Run, id string, views []any, now time.Time) v
 func ChildrenCancelled(rev *Revision, run Run, now time.Time) v1.ProcedureRunStatus {
 	r := runner{rev: rev, run: copyRun(run), now: now}
 	r.run.Status.Children = nil
+	r.run.Status.ChildNames = nil
 	r.record(v1.ProcedureRunHistoryEntry{Kind: "childrenCancelled", State: run.Status.State})
 	return r.run.Status
 }

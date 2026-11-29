@@ -94,6 +94,7 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 			q = sourceSchedule{query: a.QueryKey(), reading: r, healthy: err == nil}
 			var refused *triggers.SourceRefusedError
 			if err == nil {
+				a.Principal = r.Principal
 				current.Status = engine.SourceReading(rev, current, a, r.Result, now)
 			} else if errors.As(err, &refused) {
 				q.refused = refused

@@ -290,12 +290,20 @@ Source polls follow the tool's `_meta.nextPollMs`. Queue evaluations wake on cha
 inputs.
 
 The Queue commits a batch of leases and reservations with one status update.
-A run consumes the grant for its UID and checkpoints its admission history
-before continuing. A new leader can finish either side of that handover.
+The Queue's `status.observedGeneration` identifies the policy generation it evaluated.
+A lease freezes its entry, queue and ledger versions and the timestamps of the tool
+gates it passed. The run copies those versions to `status.admission.inputs` and
+records each gate's answer in an `observed` history row before the `admitted`
+decision. A new leader can deliver the committed grant with the original answers.
 A `release` step or the end of the run frees the slot, including the end of
 a dry run. The current hold is in `status.admission.hold` on the run.
 
 ## History
+
+An `observed` tool row carries the answer in `arguments` and the reader's Dex subject
+(`client:<id>`) in `principal`. Reads as muster leave `principal` empty. A local wait
+that evaluates to true or reaches its deadline records a `decided` row. A change in
+a parent's view of a child records `childUpdated`.
 
 Every run has a history: one row per state it entered, call it made, observation that changed
 something, decision it took and the end it reached. The run's custom resource says where the
@@ -377,7 +385,12 @@ recorded next to the rule's as evidence only. Either can read an earlier tool re
 
 A `run` step retains its children in first-seen order and exposes their names, states,
 outcomes and visited states in the step result. Each new `forEach` element gets a stable
-child name. A normal end lets children finish. A `cancel` transition or the run annotation
+child name such as `fan-out-change-fixture-p2-x-1`. Children use the same normalized
+Procedure, subject and ordinal as other runs. Long names keep a readable prefix, a
+digest and the ordinal within 63 characters. A different parent or step requesting
+the same subject gets a new ordinal. On restart, muster uses the parent UID and
+creation key to recover the same child, including children with older digest names.
+A normal end lets children finish. A `cancel` transition or the run annotation
 `muster.giantswarm.io/cancel-reason`, whose value is the reason, cancels owned tasks,
 requests cancellation of each live child, then runs the definition's `onCancel` calls in
 order. `status.leaving` remains visible until muster has checkpointed these effects. A

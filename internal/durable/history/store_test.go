@@ -200,3 +200,11 @@ func testRevisions(t *testing.T, s RevisionStore) {
 func TestMemoryRevisions(t *testing.T) {
 	testRevisions(t, NewMemory())
 }
+
+func TestBoundedArguments(t *testing.T) {
+	raw := json.RawMessage(`{"answer":"` + strings.Repeat("x", MaxArgumentsBytes-13) + `"}`)
+	require.Len(t, raw, MaxArgumentsBytes)
+	require.Equal(t, raw, BoundedArguments(raw))
+	raw = append(raw, ' ')
+	require.JSONEq(t, fmt.Sprintf(`{"tooLarge":true,"bytes":%d}`, len(raw)), string(BoundedArguments(raw)))
+}

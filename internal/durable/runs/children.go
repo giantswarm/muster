@@ -2,7 +2,6 @@ package runs
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -20,8 +19,6 @@ import (
 )
 
 const (
-	// parentLabel names a child run's parent, hashed when it is too long.
-	parentLabel = "muster.giantswarm.io/parent"
 	// CancelAnnotation on a run asks muster to cancel it, with the value as
 	// the reason: its tasks, then its children, then its onCancel calls.
 	CancelAnnotation = "muster.giantswarm.io/cancel-reason"
@@ -50,42 +47,15 @@ func (c *Controller) child(ctx context.Context, parent *v1.ProcedureRun, m *runM
 	if err != nil {
 		return false, RequeueNone, err
 	}
-	label := parent.Name
-	if len(label) > 63 {
-		label = fmt.Sprintf("%x", sha256.Sum256([]byte(parent.Name)))[:63]
+	spec := v1.ProcedureRunSpec{
+		Procedure: a.Tool, Subject: a.Args["subject"].(string),
+		Args: &ext.JSON{Raw: raw}, DryRun: parent.Status.Mode == v1.ProcedureModeDryRun,
 	}
-	owner := metav1.NewControllerRef(parent, v1.GroupVersion.WithKind(v1.KindProcedureRun))
-	owner.BlockOwnerDeletion = nil
-	child := &v1.ProcedureRun{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace:       parent.Namespace,
-			Name:            a.ChildName,
-			Labels:          map[string]string{parentLabel: label},
-			OwnerReferences: []metav1.OwnerReference{*owner},
-		},
-		Spec: v1.ProcedureRunSpec{
-			Procedure: a.Tool,
-			Subject:   a.Args["subject"].(string),
-			Args:      &ext.JSON{Raw: raw},
-			DryRun:    parent.Status.Mode == v1.ProcedureModeDryRun,
-		},
+	child, err := triggers.StartChild(ctx, c.cfg.Client, parent, spec, a.ChildKey, c.now(), c.cfg.Fence.Check)
+	if err != nil {
+		return false, RequeueNone, err
 	}
-	triggers.MarkStarted(child, c.now())
-	if err := c.cfg.Fence.Check(); err != nil {
-		return false, RequeueNone, nil
-	}
-	if err := c.cfg.Client.Create(ctx, child); err != nil {
-		if !apierrors.IsAlreadyExists(err) {
-			return false, RequeueNone, err
-		}
-		if err = c.cfg.Client.Get(ctx, keyOf(child), child); err != nil {
-			return false, RequeueNone, err
-		}
-		if !metav1.IsControlledBy(child, parent) {
-			return false, RequeueNone, fmt.Errorf("child %s belongs to another parent", child.Name)
-		}
-	}
-	return c.checkpoint(ctx, parent, m, engine.ChildCreated(rev, engineRun(parent), a, c.now()))
+	return c.checkpoint(ctx, parent, m, engine.ChildCreated(rev, engineRun(parent), a, child.Name, c.now()))
 }
 
 func (c *Controller) syncChildren(ctx context.Context, parent *v1.ProcedureRun, m *runMemory, rev *engine.Revision, cancel bool) (bool, Requeue, error) {

@@ -202,6 +202,7 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 		}
 		return c.checkpoint(ctx, run, m, st)
 	}
+	action.Principal = reading.Principal
 	action.HoldDeadline = !m.waitSourcesHealthy
 	st, changed := engine.ApplyObservation(rev, engineRun(run), action, reading.Result, now)
 	if sourceRefusedCondition(&st, nil, m.sourceRefused, run.Generation, now) {

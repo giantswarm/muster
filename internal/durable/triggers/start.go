@@ -75,30 +75,40 @@ type subjectHistory struct {
 	ordinal, count int64
 }
 
+func listProcedureRuns(ctx context.Context, kube client.Client, ns, procedure string) ([]v1.ProcedureRun, error) {
+	var list v1.ProcedureRunList
+	err := kube.List(ctx, &list, client.InNamespace(ns), client.MatchingFields{v1.ProcedureRunProcedureField: procedure})
+	return list.Items, err
+}
+
 // histories includes runs created by other writers and older releases.
 func histories(ctx context.Context, kube client.Client, ns, procedure string) (map[string]*subjectHistory, error) {
-	var list v1.ProcedureRunList
-	if err := kube.List(ctx, &list, client.InNamespace(ns), client.MatchingFields{v1.ProcedureRunProcedureField: procedure}); err != nil {
+	runs, err := listProcedureRuns(ctx, kube, ns, procedure)
+	if err != nil {
 		return nil, err
 	}
 	bySubject := map[string]*subjectHistory{}
-	for i := range list.Items {
-		r := &list.Items[i]
+	for i := range runs {
+		r := &runs[i]
 		h := bySubject[r.Spec.Subject]
 		if h == nil {
 			h = &subjectHistory{}
 			bySubject[r.Spec.Subject] = h
 		}
-		if !r.Status.Ended && (h.open == nil || r.Name < h.open.Name) {
-			h.open = r
-		}
-		h.count++
-		h.ordinal = max(h.ordinal, r.Spec.Ordinal)
-		if h.latest == nil || CompareRunAge(r, h.latest) > 0 {
-			h.latest = r
-		}
+		h.add(r)
 	}
 	return bySubject, nil
+}
+
+func (h *subjectHistory) add(r *v1.ProcedureRun) {
+	if !r.Status.Ended && (h.open == nil || r.Name < h.open.Name) {
+		h.open = r
+	}
+	h.count++
+	h.ordinal = max(h.ordinal, r.Spec.Ordinal)
+	if h.latest == nil || CompareRunAge(r, h.latest) > 0 {
+		h.latest = r
+	}
 }
 
 func (h *subjectHistory) nextOrdinal() int64 {
@@ -120,7 +130,7 @@ func StartRun(ctx context.Context, kube client.Client, ns string, spec v1.Proced
 		return h.open, false, nil
 	}
 	spec.Ordinal = h.nextOrdinal()
-	return createRun(ctx, kube, ns, spec, now, nil)
+	return createRun(ctx, kube, metav1.ObjectMeta{Namespace: ns}, spec, now, nil)
 }
 
 // Read the Procedure's runs once per batch, even for many trigger subjects.
@@ -147,7 +157,7 @@ func (c *Controller) startBatch(ctx context.Context, ns, procedure string, subje
 			}
 		}
 		s.Ordinal = h.nextOrdinal()
-		run, created, err := createRun(ctx, c.client, ns, s, c.clock.Now(), c.fence.Check)
+		run, created, err := createRun(ctx, c.client, metav1.ObjectMeta{Namespace: ns}, s, c.clock.Now(), c.fence.Check)
 		if err != nil {
 			return err
 		}
@@ -160,8 +170,9 @@ func (c *Controller) startBatch(ctx context.Context, ns, procedure string, subje
 }
 
 // The API server serializes concurrent starters at the conditional Create.
-func createRun(ctx context.Context, kube client.Client, namespace string, s v1.ProcedureRunSpec, now time.Time, check func() error) (*v1.ProcedureRun, bool, error) {
-	r := &v1.ProcedureRun{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: runName(s, s.Ordinal, false)}, Spec: s}
+func createRun(ctx context.Context, kube client.Client, meta metav1.ObjectMeta, s v1.ProcedureRunSpec, now time.Time, check func() error) (*v1.ProcedureRun, bool, error) {
+	r := &v1.ProcedureRun{ObjectMeta: meta, Spec: s}
+	r.Name = runName(s, s.Ordinal, false)
 	MarkStarted(r, now)
 	for {
 		if check != nil {
@@ -181,6 +192,10 @@ func createRun(ctx context.Context, kube client.Client, namespace string, s v1.P
 			return nil, false, err
 		}
 		if other.Spec.Procedure == s.Procedure && other.Spec.Subject == s.Subject {
+			if key := meta.Annotations[childKeyAnnotation]; key != "" && !sameChild(&other, metav1.GetControllerOf(r).UID, key) {
+				// Another creator won this ordinal. Re-list before selecting its successor.
+				return nil, false, err
+			}
 			return &other, false, nil
 		}
 		fallback := runName(s, s.Ordinal, true)

@@ -86,7 +86,7 @@ func ApplyObservation(rev *Revision, run Run, action Action, answer map[string]a
 	if prev, seen := results[s.name]; !seen || !reflect.DeepEqual(normalise(prev), normalise(answer)) {
 		r.record(musterv1alpha1.ProcedureRunHistoryEntry{
 			Kind: string(history.KindObserved), State: st.State, Step: s.name, Attempt: st.Attempts[st.State],
-			Tool: s.observe, Arguments: encodeJSON(answer),
+			Tool: s.observe, Principal: action.Principal, Arguments: encodeJSON(answer),
 		})
 		r.keepResult(s.name, answer)
 		at := r.at()
@@ -126,7 +126,7 @@ func (r *runner) deadlinePassed(s *step, deadline time.Time, values map[string]a
 	}
 	reason := fmt.Sprintf("deadline %s of step %s passed; re-observed at %s, %s still unmet",
 		deadline.UTC().Format(time.RFC3339), s.name, r.now.UTC().Format(time.RFC3339), unmet)
-	r.record(musterv1alpha1.ProcedureRunHistoryEntry{Kind: string(history.KindObserved), State: st.State, Step: s.name, Attempt: st.Attempts[st.State], Outcome: "deadline", Arguments: encodeJSON(map[string]any{"deadline": deadline, "atDeadline": s.atDeadline, "unmet": unmet})})
+	r.record(musterv1alpha1.ProcedureRunHistoryEntry{Kind: string(history.KindDecided), State: st.State, Step: s.name, Attempt: st.Attempts[st.State], Outcome: "deadline", Arguments: encodeJSON(map[string]any{"deadline": deadline, "atDeadline": s.atDeadline, "unmet": unmet})})
 	switch {
 	case s.fallback != nil:
 		v, err := s.fallback.Render(values)

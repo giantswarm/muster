@@ -365,9 +365,9 @@ states:
 	run.Status = Start(rev, run, t0)
 	a := next(t, rev, run)
 	require.Equal(t, Child, a.Kind)
-	run.Status = ChildCreated(rev, run, a, t0)
+	run.Status = ChildCreated(rev, run, a, "change-s-1-1-1", t0)
 	run.Status = ChildViews(rev, run, "changes", []any{
-		map[string]any{"name": a.ChildName, "subject": "s/1/1", "state": "WORK", "ended": true, "outcome": OutcomeDryRun},
+		map[string]any{"name": "change-s-1-1-1", "subject": "s/1/1", "state": "WORK", "ended": true, "outcome": OutcomeDryRun},
 	}, t0)
 	run.Status = SettleRun(rev, run, t0)
 	assert.True(t, run.Status.Ended)

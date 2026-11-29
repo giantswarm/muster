@@ -257,9 +257,9 @@ func (r *runner) stepAction(s *step, values map[string]any, background bool) (Ac
 			}
 			a.Kind = Child
 			a.Tool = s.def.Run
-			a.ChildName = "prun-" + digest([]string{r.run.UID, st.State, fmt.Sprint(len(st.Visited)), s.def.Run, slot, str})[:40]
+			a.ChildKey = digest([]string{r.run.UID, st.State, fmt.Sprint(len(st.Visited)), s.def.Run, slot, str})[:40]
 			a.Args = map[string]any{"subject": str, "input": a.Args}
-			if slices.Contains(st.Children[s.id], a.ChildName) {
+			if st.ChildNames[a.ChildKey] != "" || slices.Contains(st.Children[s.id], "prun-"+a.ChildKey) {
 				continue
 			}
 			return a, nil
@@ -354,7 +354,7 @@ func (r *runner) wait(s *step, values map[string]any) (Action, error) {
 		r.waitPassed(s)
 		r.finishElement(s, true)
 		st.Wait = nil
-		r.record(v1.ProcedureRunHistoryEntry{Kind: string(history.KindObserved), State: st.State, Step: s.name, Outcome: "met"})
+		r.record(v1.ProcedureRunHistoryEntry{Kind: string(history.KindDecided), State: st.State, Step: s.name, Outcome: "met"})
 	}
 	return Action{}, nil
 }

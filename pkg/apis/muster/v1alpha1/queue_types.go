@@ -61,6 +61,22 @@ type QueueEntry struct {
 	Since  metav1.Time           `json:"since"`
 }
 
+// QueueLease freezes the inputs and tool readings that granted this request.
+type QueueLease struct {
+	QueueEntry `json:",inline"`
+	Inputs     *QueueInputs       `json:"inputs,omitempty"`
+	Readings   []QueueGateReading `json:"readings,omitempty"`
+}
+
+// QueueGateReading is the tool evidence delivered with a committed grant.
+type QueueGateReading struct {
+	Gate      string `json:"gate"`
+	Tool      string `json:"tool"`
+	Principal string `json:"principal,omitempty"`
+	// +kubebuilder:validation:XPreserveUnknownFields
+	Answer *apiextensionsv1.JSON `json:"answer,omitempty"`
+}
+
 type QueueReservation struct {
 	Limit     string `json:"limit"`
 	Key       string `json:"key"`
@@ -90,18 +106,21 @@ type QueueHold struct {
 type RunAdmission struct {
 	Queue      string `json:"queue"`
 	QueueEntry `json:",inline"`
-	Admitted   bool       `json:"admitted"`
-	Released   bool       `json:"released,omitempty"`
-	Hold       *QueueHold `json:"hold,omitempty"`
+	Inputs     *QueueInputs `json:"inputs,omitempty"`
+	Admitted   bool         `json:"admitted"`
+	Released   bool         `json:"released,omitempty"`
+	Hold       *QueueHold   `json:"hold,omitempty"`
 }
 
 type QueueStatus struct {
-	LedgerVersion int64              `json:"ledgerVersion"`
-	Leased        int                `json:"leased"`
-	Held          int                `json:"held"`
-	Leases        []QueueEntry       `json:"leases,omitempty"`
-	Reservations  []QueueReservation `json:"reservations,omitempty"`
-	Waiting       []string           `json:"waiting,omitempty"`
+	// ObservedGeneration is the Queue generation evaluated for this status.
+	ObservedGeneration int64              `json:"observedGeneration,omitempty"`
+	LedgerVersion      int64              `json:"ledgerVersion"`
+	Leased             int                `json:"leased"`
+	Held               int                `json:"held"`
+	Leases             []QueueLease       `json:"leases,omitempty"`
+	Reservations       []QueueReservation `json:"reservations,omitempty"`
+	Waiting            []string           `json:"waiting,omitempty"`
 	// Holds are keyed by run UID, so a replacement never inherits a decision.
 	Holds map[string]QueueHold `json:"holds,omitempty"`
 }

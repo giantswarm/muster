@@ -145,7 +145,7 @@ func (c *Controller) pollGate(ctx context.Context, it item) {
 	var reading admission.Reading
 	if err == nil && r.Result != nil {
 		// A shared answer is as old as its read, not as this poll.
-		reading = admission.Reading{At: r.At, Result: r.Result}
+		reading = admission.Reading{At: r.At, Result: r.Result, Principal: r.Principal}
 	}
 	trusted := c.trustsRef(it.key.Namespace, tool)
 	g.mu.Lock()

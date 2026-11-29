@@ -169,7 +169,7 @@ func SourceReading(rev *Revision, run Run, a Action, answer map[string]any, now 
 		st.SourceKeys[a.Step] = a.QueryKey()
 		st.Observations = encodeJSON(observed)
 	}
-	r.record(v1.ProcedureRunHistoryEntry{Kind: string(history.KindObserved), State: st.State, Tool: a.Tool, Step: a.Step, Arguments: encodeJSON(answer)})
+	r.record(v1.ProcedureRunHistoryEntry{Kind: string(history.KindObserved), State: st.State, Tool: a.Tool, Step: a.Step, Principal: a.Principal, Arguments: encodeJSON(answer)})
 	if st.Wait != nil {
 		at := r.at()
 		st.Wait.ObservedAt = &at

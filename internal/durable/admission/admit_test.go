@@ -69,7 +69,11 @@ func TestLimits(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p, err := Compile(api.QueueSpec{Limits: tc.limits, Bypass: []string{"repair"}})
 			require.NoError(t, err)
-			st := p.Admit(Snapshot{Queued: []api.QueueEntry{tc.candidate}, Leases: tc.leases, Reservations: tc.reservations, Now: now})
+			var leases []api.QueueLease
+			for _, e := range tc.leases {
+				leases = append(leases, api.QueueLease{QueueEntry: e})
+			}
+			st := p.Admit(Snapshot{Queued: []api.QueueEntry{tc.candidate}, Leases: leases, Reservations: tc.reservations, Now: now})
 			if tc.reason == "" {
 				require.Equal(t, len(tc.leases)+1, st.Leased)
 				require.Empty(t, st.Holds)
@@ -219,7 +223,7 @@ func TestDecisionGate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			l := entry("l", map[string]any{"repos": []string{tc.repo}, "footprint": tc.lease})
 			c := entry("c", map[string]any{"repos": []string{"a"}, "footprint": tc.candidate})
-			st := p.Admit(Snapshot{Queued: []api.QueueEntry{c}, Leases: []api.QueueEntry{l}, Now: now})
+			st := p.Admit(Snapshot{Queued: []api.QueueEntry{c}, Leases: []api.QueueLease{{QueueEntry: l}}, Now: now})
 			if tc.pass {
 				require.Empty(t, st.Holds)
 			} else {

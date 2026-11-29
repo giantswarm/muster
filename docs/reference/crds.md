@@ -1466,8 +1466,10 @@ spec:
 
 In a Procedure, `admit: starts` takes the lease using the step's `class` and
 `fields`. The Queue's `status.waiting` lists held run names in order.
-`status.leases` lists grants in admission order with their fields and grant
-times. `status.reservations` lists distinct slots held until a group ends.
+`status.observedGeneration` is the generation evaluated, including when the Queue
+is empty. `status.leases` lists grants in admission order with their fields, grant
+time, input versions and the tool gate readings used. `status.reservations` lists
+distinct slots held until a group ends.
 A limit with `max: null` is disabled. A limit with `max: 0` has no free
 slots. See [Queue admission](../explanation/components/durable-runs.md#queue-admission)
 for ordering, decision gates and recovery.
@@ -1554,7 +1556,8 @@ status:                       # written by muster
 | `ended` | bool | True once the run has ended |
 | `outcome` | string | How it ended: the `end` of a transition, `blocked` (it had to escalate and had nowhere to go), or `dryRun` (a dry run held writes or stopped where it needed a real answer) |
 | `endedAt` | timestamp | When it ended |
-| `admission` | object | Queue, class, fields, time and decision. A hold includes the first failed limit or gate, its reason and start time, and the queue generation, ledger version, entry version and gate reading times used |
+| `admission` | object | Queue, class, fields, time and decision. A grant keeps `inputs.entry`, `inputs.queue`, `inputs.ledger` and the timestamp of each tool gate answer in `inputs.gates.<gate>`. A hold includes the first failed limit or gate, its reason and start time, and the queue generation, ledger version, entry version and gate reading times used |
+| `childNames` | map | Maps each child creation key to the assigned name. `children` lists the names in first-seen order by step |
 | `historySeq` | int64 | The sequence number of the last history row the run committed |
 | `pendingHistory[]` | list | History rows committed with this status and not yet confirmed written to the history database (the outbox) |
 | `conditions[]` | list | `Blocked`: the run cannot proceed and says why (`ProcedureNotFound`, `NoAcceptedRevision`, `RevisionNotFound`, `RevisionInvalid`, `InvalidStatus`; `ToolNotServed` while no server serves a step's tool, retried until one does). `Stalled`: a followed task's `heartbeatAt` is older than its `maxSilence` (`HeartbeatSilent`), or a wait is past its deadline and can't be re-observed (`DeadlinePassed`). `SourceRefused`: an observation tool is not read-only (`NotReadOnly`) or its server is outside `procedures.dryRun.trustedServers` in a dry run (`HintNotTrusted`) |

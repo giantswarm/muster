@@ -174,8 +174,8 @@ spec:
                 type: integer
               leases:
                 items:
-                  description: QueueEntry identifies an incarnation of a run. Fields
-                    are frozen at grant.
+                  description: QueueLease freezes the inputs and tool readings that
+                    granted this request.
                   properties:
                     class:
                       type: string
@@ -185,6 +185,44 @@ spec:
                       description: InputError explains why this candidate has no usable
                         fields yet.
                       type: string
+                    inputs:
+                      properties:
+                        entry:
+                          format: int64
+                          type: integer
+                        gates:
+                          additionalProperties:
+                            type: string
+                          type: object
+                        ledger:
+                          format: int64
+                          type: integer
+                        queue:
+                          format: int64
+                          type: integer
+                      required:
+                      - entry
+                      - ledger
+                      - queue
+                      type: object
+                    readings:
+                      items:
+                        description: QueueGateReading is the tool evidence delivered
+                          with a committed grant.
+                        properties:
+                          answer:
+                            x-kubernetes-preserve-unknown-fields: true
+                          gate:
+                            type: string
+                          principal:
+                            type: string
+                          tool:
+                            type: string
+                        required:
+                        - gate
+                        - tool
+                        type: object
+                      type: array
                     run:
                       type: string
                     since:
@@ -204,6 +242,11 @@ spec:
                   type: object
                 type: array
               ledgerVersion:
+                format: int64
+                type: integer
+              observedGeneration:
+                description: ObservedGeneration is the Queue generation evaluated
+                  for this status.
                 format: int64
                 type: integer
               reservations:

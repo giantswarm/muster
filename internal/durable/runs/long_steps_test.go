@@ -216,14 +216,14 @@ func TestParentFollowsNewChildrenAndCancelsOnlyOnCancellation(t *testing.T) {
 			h.clock.Step(time.Minute)
 			h.reconcile("parent")
 			children := h.get("parent").Status.Children["changes"]
-			require.Len(t, children, 3)
+			require.Equal(t, []string{"fan-out-change-fixture-p-a-1", "fan-out-change-fixture-p-b-1", "fan-out-change-fixture-p-c-1"}, children)
 			for _, child := range children {
 				// The controller-runtime fake doesn't assign UIDs like an API server.
 				cr := h.get(child)
 				cr.UID = types.UID(child)
 				require.NoError(t, h.client.Update(h.ctx, cr))
 				h.reconcile(child)
-				assert.Equal(t, "parent", cr.Labels[parentLabel])
+				assert.Equal(t, "parent", cr.Labels["muster.giantswarm.io/parent"])
 			}
 			h.restart()
 			h.reconcile("parent")
