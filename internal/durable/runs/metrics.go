@@ -51,6 +51,7 @@ type metrics struct {
 	pastGauge metric.Int64ObservableGauge
 	duration  metric.Float64Histogram
 	errors    metric.Int64Counter
+	bugs      metric.Int64Counter
 }
 
 func newMetrics(meter metric.Meter, clk clock.PassiveClock) (*metrics, error) {
@@ -72,6 +73,9 @@ func newMetrics(meter metric.Meter, clk clock.PassiveClock) (*metrics, error) {
 		metric.WithDescription("Time durable runs spent in a state, recorded when they left it."), metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(stateBuckets...)); err != nil {
 		return nil, fmt.Errorf("failed to create the procedure state duration histogram: %w", err)
+	}
+	if m.bugs, err = meter.Int64Counter("muster.procedure_bugs", metric.WithDescription("New ProcedureRun bug conditions.")); err != nil {
+		return nil, err
 	}
 	if m.errors, err = meter.Int64Counter("muster.procedure_reconcile_errors",
 		metric.WithDescription("Errors reconciling Procedures and ProcedureRuns, by kind and reason."), metric.WithUnit("{error}")); err != nil {

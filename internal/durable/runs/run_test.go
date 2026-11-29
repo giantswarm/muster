@@ -215,7 +215,7 @@ func TestTransientFailuresRetryWithTheSameKey(t *testing.T) {
 	assert.Equal(t, "WAITING", h.get("flaky").Status.State)
 }
 
-func TestARefusedCallEscalates(t *testing.T) {
+func TestARefusedCallHolds(t *testing.T) {
 	h := newHarness(t)
 	h.applyProcedure("a", 1, specA)
 	h.tools.answer("fixture.start", func(int, map[string]any) (*mcp.CallToolResult, error) {
@@ -224,8 +224,9 @@ func TestARefusedCallEscalates(t *testing.T) {
 	h.createRun("refused", "a", "fixture/1")
 	h.reconcile("refused")
 	run := h.get("refused")
-	assert.Equal(t, "escalated", run.Status.Outcome)
-	assert.Contains(t, run.Status.Escalation.Reason, "not allowed")
+	assert.False(t, run.Status.Ended)
+	require.Len(t, run.Status.Refusals, 1)
+	assert.Contains(t, run.Status.Refusals[0].Reason, "not allowed")
 	entries, err := h.memory.List(h.ctx, "uid-refused")
 	require.NoError(t, err)
 	assert.Equal(t, "refusal", entries[2].Outcome)

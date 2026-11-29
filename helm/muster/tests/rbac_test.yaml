@@ -87,7 +87,7 @@ tests:
   # Durable Runs Tests
   # ==========================================
 
-  - it: reads Procedures and drives ProcedureRuns, creating and deleting neither
+  - it: reads Procedures and checkpoints ProcedureRuns
     set:
       muster.procedures.enabled: true
     asserts:
@@ -122,6 +122,9 @@ tests:
       - equal:
           path: rules
           value:
+            - apiGroups: ["muster.giantswarm.io"]
+              resources: ["procedureruns"]
+              verbs: ["create"]
             - apiGroups: ["coordination.k8s.io"]
               resources: ["leases"]
               verbs: ["get", "create", "update"]

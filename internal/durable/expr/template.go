@@ -12,7 +12,8 @@ import (
 // Template is a compiled argument tree: any JSON value in which strings may
 // hold ${ <CEL> }.
 type Template struct {
-	root node
+	reads []string
+	root  node
 }
 
 // Template parses value, decoded JSON (map[string]any, []any, string,
@@ -28,7 +29,9 @@ func (e *Env) Template(value any) (*Template, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Template{root: root}, nil
+	names := map[string]bool{}
+	collectReads(root, names)
+	return &Template{root: root, reads: slices.Sorted(maps.Keys(names))}, nil
 }
 
 // Render evaluates every expression against activation, in which a variable
@@ -157,7 +160,7 @@ func (e *Env) expression(src, at string) (*expression, error) {
 	}
 	_, p, err := e.compile(trimmed)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", x, err)
+		return nil, &PathError{Path: at, Err: fmt.Errorf("%s: %w", x, err)}
 	}
 	x.p = p
 	return x, nil

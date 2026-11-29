@@ -138,6 +138,9 @@ func (c *Controller) runEvent(oldObj, obj any) {
 		return
 	}
 	c.enqueue(item{kind: kindRun, key: keyOf(run)})
+	if owner := metav1.GetControllerOf(run); owner != nil && owner.Kind == musterv1alpha1.KindProcedureRun && owner.APIVersion == musterv1alpha1.GroupVersion.String() {
+		c.enqueue(item{kind: kindRun, key: types.NamespacedName{Namespace: run.Namespace, Name: owner.Name}})
+	}
 	old, _ := object(oldObj).(*musterv1alpha1.ProcedureRun)
 	if old != nil && old.Status.Ended == run.Status.Ended && generationOf(old) == generationOf(run) {
 		return

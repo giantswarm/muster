@@ -59,6 +59,12 @@ spec:
               ProcedureRunSpec names the procedure and the subject a run is for. It is
               fixed when the run is created.
             properties:
+              args:
+                description: Args are the immutable inputs, available in CEL as input.
+                x-kubernetes-preserve-unknown-fields: true
+              dryRun:
+                description: DryRun forces a child of a dry run to hold writes too.
+                type: boolean
               procedure:
                 description: Procedure is the name of the Procedure in the run's namespace.
                 minLength: 1
@@ -84,6 +90,15 @@ spec:
                 additionalProperties:
                   type: integer
                 description: Attempts counts the entries into each state.
+                type: object
+              cancelReason:
+                type: string
+              children:
+                additionalProperties:
+                  items:
+                    type: string
+                  type: array
+                description: Children lists the run names in creation order, by step.
                 type: object
               conditions:
                 description: 'Conditions: Blocked (the run can''t proceed and says
@@ -146,6 +161,21 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              effects:
+                additionalProperties:
+                  description: ProcedureEffect checkpoints the last call for one ensure
+                    or loop element.
+                  properties:
+                    digest:
+                      type: string
+                    version:
+                      format: int64
+                      type: integer
+                  required:
+                  - digest
+                  - version
+                  type: object
+                type: object
               ended:
                 description: Ended is true once the run has ended; Outcome is how.
                 type: boolean
@@ -172,18 +202,49 @@ spec:
                 - from
                 - reason
                 type: object
+              exhausted:
+                description: Exhausted names the budget to reset when the escalation
+                  is resolved.
+                type: string
               historySeq:
                 description: |-
                   HistorySeq is the sequence number of the last history row the run
                   committed.
                 format: int64
                 type: integer
+              iteration:
+                description: ProcedureIteration holds the ordered input and completed
+                  answers of a forEach step.
+                properties:
+                  answers:
+                    x-kubernetes-preserve-unknown-fields: true
+                  index:
+                    type: integer
+                  items:
+                    x-kubernetes-preserve-unknown-fields: true
+                required:
+                - index
+                - items
+                type: object
+              leaving:
+                description: ProcedureExit checkpoints a transition while the controller
+                  releases its handles.
+                properties:
+                  outcome:
+                    type: string
+                  to:
+                    type: string
+                type: object
               mode:
                 description: Mode is the revision's mode the run started with.
                 enum:
                 - live
                 - dryRun
                 type: string
+              observations:
+                description: Observations holds the last successful reading of each
+                  named source.
+                x-kubernetes-preserve-unknown-fields: true
               outcome:
                 type: string
               pendingHistory:
@@ -229,6 +290,30 @@ spec:
               previous:
                 description: Previous is the state before it.
                 type: string
+              refusals:
+                items:
+                  description: ProcedureRefusal holds a call until its evaluated arguments
+                    change.
+                  properties:
+                    digest:
+                      type: string
+                    reason:
+                      type: string
+                    since:
+                      format: date-time
+                      type: string
+                    slot:
+                      type: string
+                    step:
+                      type: string
+                  required:
+                  - digest
+                  - reason
+                  - since
+                  - slot
+                  - step
+                  type: object
+                type: array
               results:
                 description: 'Results are the steps'' answers by step id: small values
                   only.'
@@ -251,6 +336,12 @@ spec:
                 required:
                 - generation
                 type: object
+              sourceKeys:
+                additionalProperties:
+                  type: string
+                description: SourceKeys identifies the evaluated read associated with
+                  each stored answer.
+                type: object
               state:
                 description: State is the state the run is in.
                 type: string
@@ -258,6 +349,28 @@ spec:
                 description: Step is the index of the next step of the current state
                   to run.
                 type: integer
+              tasks:
+                additionalProperties:
+                  description: ProcedureTask is a handle followed until the run leaves
+                    its state.
+                  properties:
+                    cancel:
+                      type: string
+                    element:
+                      type: integer
+                    follow:
+                      type: string
+                    handle:
+                      type: string
+                    observed:
+                      type: boolean
+                    resultID:
+                      type: string
+                  required:
+                  - follow
+                  - handle
+                  type: object
+                type: object
               visited:
                 description: Visited lists the states entered, in order.
                 items:
@@ -281,6 +394,10 @@ spec:
                     type: string
                   "on":
                     description: On is the id of the waitUntil step.
+                    type: string
+                  party:
+                    type: string
+                  ref:
                     type: string
                   since:
                     description: Since is when the wait began, on muster's clock.

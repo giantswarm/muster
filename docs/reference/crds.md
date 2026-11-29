@@ -1333,27 +1333,44 @@ moves to `ESCALATED` and ends `escalated`.
 | `description` | string | No | What the procedure is for |
 | `mode` | enum | No | `live` makes every call; `dryRun` (the default) makes the calls to read-only tools and holds every other call. A run keeps the mode of the revision it started on |
 | `start` | string | Yes | The state a run starts in; must name a state |
-| `escalate` | string | No | The state a run moves to when a wait's deadline passes with `atDeadline: escalate`, a call is refused, or no transition holds; must name a state. Without it, such a run ends `blocked` |
+| `escalate` | string | No | The state a run moves to when a wait's deadline passes with `atDeadline: escalate`, an attempt budget runs out, or every transition is false; must name a state. Without it, such a run ends `blocked` |
+| `observe` | map | No | Named read-only sources with a `tool` and argument templates |
+| `let` | map | No | Named constants and templates, evaluated in dependency order |
+| `always` | list | No | Ordered transitions evaluated during steps and waits |
+| `ensure` | list | No | Calls issued when their evaluated arguments change |
+| `onCancel` | list | No | Cleanup calls executed on cancellation |
 | `states` | map of [ProcedureState](#procedurestate-fields) | Yes | The procedure's states by name, at least one |
 | `migrate` | list of [ProcedureMigration](#proceduremigration-fields) | No | Moves the open runs of older revisions onto this one. Without it, a run stays on the revision it started on until it ends |
+
+A revision can contain up to 256 states. Each list of steps, transitions, interrupts or cleanup calls can contain up to 256 entries. These bounds keep admission checks within the Kubernetes CEL cost budget.
 
 #### ProcedureState Fields
 
 | Field | Type | Description |
 |-------|------|-------------|
+| `attempts` | number or object | Positive visit limit or `{max, onExhausted}` with an exhaustion state |
+| `always`, `ensure` | lists | Interrupts and maintained calls scoped to this state |
 | `steps` | list of [ProcedureStep](#procedurestep-fields) | Run in order when a run enters the state |
 | `transitions` | list of [ProcedureTransition](#proceduretransition-fields) | Checked in order once the steps are done; the first whose `when` holds fires. When none holds, the run escalates |
 
 #### ProcedureStep Fields
 
-A step is either a call or a wait (`call` or `waitUntil`, never both).
+Select one operation per step.
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `id` | string | Names the step; later expressions read its answer by it. Letters, digits and `_`, not starting with a digit. Required for a wait |
 | `call` | string | The tool the step calls, as `<MCPServer>.<tool>`, a server of the run's own namespace named without a namespace. Made once per attempt of the state, with an [idempotency key](../explanation/components/durable-runs.md#keyed-calls) |
 | `args` | object | The arguments of the call or observation. A string `"${ <expression> }"` is replaced by the expression's value; `${ … }` inside a longer string by its text; `$${` writes a literal `${` |
-| `waitUntil` | string | A CEL condition the step waits for; it reads the observation by the step's `id` |
+| `waitUntil` | string | A CEL condition over named sources, followed handles, child views or the step’s own observation |
+| `if` | string | CEL condition that selects the step or element |
+| `forEach`, `as` | strings | CEL list expression and element binding |
+| `classify` | map | Rules keyed by `bug`, `refusal` or `transient`. Each has a CEL `when` and optional CEL `reason`, with `result` and `error` available |
+| `key`, `timeout` | strings | Optional call key template and call timeout |
+| `start` | string | Starts a task. `follow` reads its handle and `cancel` releases the handle on exit |
+| `run` | string | Child Procedure name. `subject` and `args` are evaluated for each child |
+| `ask` | string | Recipient of `question` with `options`. Set a `deadline`, `atDeadline` and either a `default` choice or an `escalateTo` recipient |
+| `decide` | string | Name of a decision point. In `mode: rule`, CEL `rule` selects one of `options` from `inputs` and the definition’s bindings |
 | `observe` | string | The read-only tool a wait polls, as `<MCPServer>.<tool>`: when the wait begins, then as often as its answer's `_meta.nextPollMs` asks (a minute without it) |
 | `deadline` | string | How long the wait may last from when it began: a duration such as `30m`, `1h`, `1d` or `1d12h`. Required for a wait |
 | `atDeadline` | string | What the run does when the deadline has passed and one more observation still does not satisfy the condition: `escalate`, or the name of a state to move to. Required for a wait |
@@ -1364,12 +1381,14 @@ yet is `null`. Answers come from JSON, so numbers are doubles.
 
 #### ProcedureTransition Fields
 
-A transition has `to` or `end`, never both.
+Choose one destination per transition.
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `when` | string | A CEL condition; empty always holds |
-| `to` | string | The state to move to |
+| `to` | string | A state name or `previous` to return to the preceding state |
+| `cancel` | string | Cancels the run with the given reason |
+| `in`, `notIn` | lists | State names that restrict when the transition applies |
 | `end` | string | Ends the run with this outcome |
 
 #### ProcedureMigration Fields
@@ -1386,7 +1405,7 @@ A transition has `to` or `end`, never both.
 | `observedGeneration` | int64 | The generation muster last checked |
 | `currentRevision` | int64 | The last accepted generation: new runs start on it. A refused generation leaves it unchanged |
 | `revisions[]` | list | The current revision and every older one an open run still uses, oldest first: `generation` and `openRuns` |
-| `conditions[]` | list | `Accepted` (the current revision compiled and maps every open run it migrates), `DefinitionRefused` (reason `Invalid`: the generation does not compile; the message names where, such as `states.WAITING.steps[0].waitUntil: …`), `MigrationRefused` (reason `UnmappedState`: the generation's `migrate` leaves an open run's state unmapped; the message names each run and state) |
+| `conditions[]` | list | `Accepted` (the current revision compiled and maps every open run it migrates), `DefinitionRefused` (reason `UndeclaredReference`, `TypeError` or `Invalid` with a field path such as `states.WAITING.steps.0.waitUntil`), `MigrationRefused` (reason `UnmappedState`: the generation's `migrate` leaves an open run's state unmapped; the message names each run and state) |
 
 Every accepted revision's spec is kept in the history database, so a run pinned to it finds it
 after a restart, a new leader or an upgrade, whatever the Procedure says now.
@@ -1455,7 +1474,9 @@ status:                       # written by muster
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `procedure` | string | Yes | The name of the Procedure in the run's namespace |
-| `subject` | string | Yes | What the run is about, for example an issue's URL; expressions read it as `subject` |
+| `subject` | string | Yes | What the run is about. Expressions read it as `subject` |
+| `args` | object | No | Immutable input values available as `input` |
+| `dryRun` | boolean | No | Forces dry-run mode for this run, including a child of a dry parent |
 
 #### Status Fields
 
@@ -1468,6 +1489,9 @@ status:                       # written by muster
 | `visited` | list of string | The states entered, in order |
 | `attempts` | map of int | How many times the run entered each state; a call's key includes the attempt |
 | `step` | int | The index of the next step of the current state |
+| `refusals` | list | Held calls with the step, argument digest, reason and first refusal time |
+| `cancelReason` | string | Reason supplied to a cancellation |
+| `observations` | map | Last successful reading of each named source |
 | `enteredAt` | timestamp | When the run entered its state, on muster's clock |
 | `results` | object | The steps' answers by step `id`, small values only (a larger answer is replaced by a note that it was too large) |
 | `wait` | object | The wait the run is in: `on` (the step's `id`), `since`, `deadline` (fixed when the wait began), `atDeadline`, `observedAt` (when the observation last changed) |

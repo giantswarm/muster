@@ -29,7 +29,16 @@ func (c *Controller) call(ctx context.Context, run *musterv1alpha1.ProcedureRun,
 		return c.checkpoint(ctx, run, m, engine.ApplyHeld(rev, engineRun(run), action, c.now()))
 	}
 	caller := call.Caller{Tool: trackedTools{c}, Fence: c.cfg.Fence, Pause: c.callPause}
-	res, err := caller.Call(ctx, call.Request{Tool: exposed, Args: action.Args, Key: action.Key})
+	if action.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, action.Timeout)
+		defer cancel()
+	}
+	message := ""
+	res, err := caller.Call(ctx, call.Request{Tool: exposed, Args: action.Args, Key: action.Key, Classify: func(result call.Result) call.Result {
+		result.Class, message = action.Classify(result.Class, answerOf(result.Answer), messageOf(result))
+		return result
+	}})
 	if err != nil {
 		if errors.Is(err, call.ErrFenced) {
 			logging.Debug(logSubsystem, "run %s: %v", keyOf(run), err)
@@ -39,11 +48,11 @@ func (c *Controller) call(ctx context.Context, run *musterv1alpha1.ProcedureRun,
 	}
 	if res.Class == call.Transient {
 		c.failed(kindRun, keyOf(run), errTransient,
-			fmt.Errorf("the call %s of step %s failed %d times: %w", action.Tool, action.Step, res.Tries, res.Err))
+			fmt.Errorf("the call %s of step %s failed %d times: %s", action.Tool, action.Step, res.Tries, message))
 		return false, RequeueBackoff, nil
 	}
 	out := engine.CallOutcome{
-		Class: res.Class, Answer: answerOf(res.Answer), Message: messageOf(res),
+		Class: res.Class, Answer: answerOf(res.Answer), Message: message,
 		Principal: c.cfg.Tools.Principal(), Args: action.Args,
 	}
 	return c.checkpoint(ctx, run, m, engine.ApplyCall(rev, engineRun(run), action, out, c.now()))
@@ -68,7 +77,7 @@ func (c *Controller) unresolved(ctx context.Context, run *musterv1alpha1.Procedu
 // pollID names one wait of a run: its state, the attempt of that state and
 // the step.
 func pollID(a engine.Action) string {
-	return fmt.Sprintf("%s/%d/%s", a.State, a.Attempt, a.Step)
+	return fmt.Sprintf("%s/%d/%s/%v", a.State, a.Attempt, a.Step, a.Args)
 }
 
 // observe polls the action's observation when it is due and checkpoints a
@@ -79,10 +88,10 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 ) (bool, Requeue, error) {
 	key := keyOf(run)
 	if id := pollID(action); m.pollID != id {
-		m.pollID, m.nextAt = id, time.Time{}
+		m.pollID, m.nextAt, m.lastPoll = id, time.Time{}, time.Time{}
 	}
 	now := c.now()
-	if now.Before(m.nextAt) && now.Before(action.Deadline) {
+	if now.Before(m.nextAt) && (now.Before(action.Deadline) || m.lastPoll.After(action.Deadline) || m.lastPoll.Equal(action.Deadline)) {
 		c.wakeAt(key, m, wakeTime(now, m.nextAt, action.Deadline))
 		return false, RequeueNone, nil
 	}
@@ -103,6 +112,7 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 	}
 	res, err := trackedTools{c}.CallTool(ctx, exposed, action.Args)
 	now = c.now()
+	m.lastPoll = now
 	m.nextAt = now.Add(pollInterval(res))
 	switch {
 	case err != nil:

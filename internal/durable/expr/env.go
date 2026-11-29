@@ -84,6 +84,7 @@ func NewEnv(vars Vars) (*Env, error) {
 
 // program is one compiled expression.
 type program struct {
+	reads   []string
 	vars    map[string]struct{}
 	prg     cel.Program
 	timeout time.Duration
@@ -98,12 +99,13 @@ func (e *Env) compile(src string) (*cel.Ast, *program, error) {
 	}
 	prg, err := e.cel.Program(ast,
 		cel.CostLimit(e.costLimit),
+		cel.EvalOptions(cel.OptPartialEval),
 		cel.InterruptCheckFrequency(interruptEvery),
 	)
 	if err != nil {
 		return nil, nil, fmt.Errorf("plan: %w", err)
 	}
-	return ast, &program{vars: e.vars, prg: prg, timeout: e.timeout}, nil
+	return ast, &program{vars: e.vars, prg: prg, timeout: e.timeout, reads: references(ast, e.vars)}, nil
 }
 
 // eval runs the program with values; a declared variable values has no
@@ -114,6 +116,9 @@ func (p *program) eval(values map[string]any) (ref.Val, error) {
 	out, _, err := p.prg.ContextEval(ctx, activation{vars: p.vars, values: values})
 	if err != nil {
 		return nil, err
+	}
+	if types.IsUnknown(out) {
+		return nil, ErrUnknown
 	}
 	return out, nil
 }

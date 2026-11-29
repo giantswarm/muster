@@ -182,6 +182,7 @@ these instruments. None carries a label per run; one run's story is its history 
 | `muster.procedure_runs`                         | `Int64ObservableGauge`     | `namespace`, `procedure`, `state`, `mode` | `muster_procedure_runs`                              |
 | `muster.procedure_run_state_age`                | `Float64ObservableGauge`/s | `namespace`, `procedure`, `state`, `mode` | `muster_procedure_run_state_age_seconds`             |
 | `muster.procedure_state_duration`               | `Float64Histogram`/s       | `procedure`, `state`, `mode`              | `muster_procedure_state_duration_seconds`            |
+| `muster.procedure_bugs` | `Int64Counter` | `procedure` | `muster_procedure_bugs_total` |
 | `muster.procedure_reconcile_errors`             | `Int64Counter`             | `kind`, `reason`                          | `muster_procedure_reconcile_errors_total`            |
 | `muster.procedure_waits_past_deadline`          | `Int64ObservableGauge`     | `namespace`, `procedure`                  | `muster_procedure_waits_past_deadline`               |
 | `muster.procedure_controller_leader`            | `Int64ObservableGauge`     | `lease`                                   | `muster_procedure_controller_leader`                 |
