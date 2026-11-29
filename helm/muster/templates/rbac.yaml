@@ -10,10 +10,13 @@ Muster needs access to:
     for an MCPServer while it is not in force)
   - With durable runs (muster.procedures.enabled): Procedures, ProcedureRuns,
     Triggers, Queues, Observations and their status, the Lease "muster" in
-    muster's namespace that elects the one replica driving them, and
-    ProcedureRun and Observation writes in muster's namespace and each
-    configured organization principal's namespace
-    (muster.oauth.server.organizationPrincipals)
+    muster's namespace that elects the one replica driving them, and the
+    ProcedureRun and Observation writes it makes in the namespaces it drives:
+    its own and each configured organization principal's
+    (muster.oauth.server.organizationPrincipals). Those writes are granted
+    in the ClusterRole, not by RoleBindings in organization namespaces, which
+    a platform may refuse to another namespace's ServiceAccount; the engine
+    drives no namespace without a principal but its own.
 
 Secrets access is intentionally scoped to namespaced Roles, not a ClusterRole,
 to limit blast radius. By default a Role is created in the release namespace.
@@ -44,19 +47,27 @@ rules:
   # Durable runs - muster reads Procedures, Triggers and Queues, drives
   # their ProcedureRuns (a finalizer on each run keeps its history, the run
   # tools patch a cancellation and write a signal into the status) and keeps
-  # each Queue's lease ledger in its status. It reads back the Observations
-  # it published in any namespace when a new term starts. It creates runs and
-  # Observations only in its own namespace and each configured organization
-  # principal's namespace, through the Roles below.
+  # each Queue's lease ledger in its status. A run step creates its
+  # children, a Trigger and the run start tool their runs, and the leader
+  # publishes one Observation per shared source read, removing it once its
+  # last reader has gone; a new term reads back the Observations it
+  # published. It writes runs and Observations only in the namespaces it
+  # drives: its own and each configured organization principal's.
   - apiGroups: ["muster.giantswarm.io"]
     resources: ["queues"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["muster.giantswarm.io"]
     resources: ["observations"]
-    verbs: ["get", "list"]
+    verbs: ["get", "list", "create", "delete"]
+  - apiGroups: ["muster.giantswarm.io"]
+    resources: ["observations/status"]
+    verbs: ["update"]
   - apiGroups: ["muster.giantswarm.io"]
     resources: ["procedures", "procedureruns"]
     verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["muster.giantswarm.io"]
+    resources: ["procedureruns"]
+    verbs: ["create"]
   - apiGroups: ["muster.giantswarm.io"]
     resources: ["triggers"]
     verbs: ["get", "list", "watch"]
@@ -154,7 +165,6 @@ metadata:
   labels:
     {{- include "muster.labels" . | nindent 4 }}
 rules:
-  {{- include "muster.durableNamespaceRules" . | nindent 2 }}
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
     verbs: ["get", "create", "update"]
@@ -175,44 +185,6 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "muster.serviceAccountName" . }}
     namespace: {{ .Release.Namespace }}
-{{- $musterNamespace := include "muster.namespace" . }}
-{{- $orgNamespaces := list }}
-{{- range .Values.muster.oauth.server.organizationPrincipals }}
-{{- if and .namespace (ne .namespace $musterNamespace) }}
-{{- $orgNamespaces = append $orgNamespaces .namespace }}
-{{- end }}
-{{- end }}
-{{- range ($orgNamespaces | uniq) }}
-
----
-# What the leader writes in an organization's namespace, as in its own.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: {{ include "muster.fullname" $ }}-procedure-runs
-  namespace: {{ . }}
-  labels:
-    {{- include "muster.labels" $ | nindent 4 }}
-rules:
-  {{- include "muster.durableNamespaceRules" $ | nindent 2 }}
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: {{ include "muster.fullname" $ }}-procedure-runs
-  namespace: {{ . }}
-  labels:
-    {{- include "muster.labels" $ | nindent 4 }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: {{ include "muster.fullname" $ }}-procedure-runs
-subjects:
-  - kind: ServiceAccount
-    name: {{ include "muster.serviceAccountName" $ }}
-    namespace: {{ $.Release.Namespace }}
-{{- end }}
 {{- end }}
 
 {{- range .Values.rbac.additionalSecretNamespaces }}

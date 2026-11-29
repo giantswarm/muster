@@ -87,7 +87,7 @@ tests:
   # Durable Runs Tests
   # ==========================================
 
-  - it: reads Procedures, Triggers, Queues and Observations and checkpoints ProcedureRuns
+  - it: reads Procedures, Triggers, Queues and Observations, checkpoints ProcedureRuns, and creates runs and Observations through its ClusterRole
     set:
       muster.procedures.enabled: true
     asserts:
@@ -96,7 +96,21 @@ tests:
           content:
             apiGroups: ["muster.giantswarm.io"]
             resources: ["observations"]
-            verbs: ["get", "list"]
+            verbs: ["get", "list", "create", "delete"]
+        documentIndex: 0
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["observations/status"]
+            verbs: ["update"]
+        documentIndex: 0
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["procedureruns"]
+            verbs: ["create"]
         documentIndex: 0
       - contains:
           path: rules
@@ -143,15 +157,6 @@ tests:
       - equal:
           path: rules
           value:
-            - apiGroups: ["muster.giantswarm.io"]
-              resources: ["procedureruns"]
-              verbs: ["create"]
-            - apiGroups: ["muster.giantswarm.io"]
-              resources: ["observations"]
-              verbs: ["create", "delete"]
-            - apiGroups: ["muster.giantswarm.io"]
-              resources: ["observations/status"]
-              verbs: ["update"]
             - apiGroups: ["coordination.k8s.io"]
               resources: ["leases"]
               verbs: ["get", "create", "update"]
@@ -186,7 +191,14 @@ tests:
           content:
             apiGroups: ["muster.giantswarm.io"]
             resources: ["observations"]
-            verbs: ["get", "list"]
+            verbs: ["get", "list", "create", "delete"]
+        documentIndex: 0
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["procedureruns"]
+            verbs: ["create"]
         documentIndex: 0
       - notContains:
           path: rules
@@ -217,7 +229,7 @@ tests:
             verbs: ["get", "update", "patch"]
         documentIndex: 0
 
-  - it: grants ProcedureRun and Observation writes in each configured organization principal namespace
+  - it: binds muster's ServiceAccount in no organization namespace, its ClusterRole grants the writes there
     set:
       muster.namespace: muster
       muster.oauth.server.organizationPrincipals:
@@ -231,96 +243,27 @@ tests:
           toolset: ["server:org-b/notes"]
     asserts:
       - hasDocuments:
-          count: 10
+          count: 6
       - isKind:
-          of: Role
-        documentIndex: 6
-      - equal:
-          path: metadata.name
-          value: RELEASE-NAME-muster-procedure-runs
-        documentIndex: 6
-      - equal:
-          path: metadata.namespace
-          value: org-a
-        documentIndex: 6
-      - equal:
+          of: ClusterRole
+        documentIndex: 0
+      - contains:
           path: rules
-          value:
-            - apiGroups: ["muster.giantswarm.io"]
-              resources: ["procedureruns"]
-              verbs: ["create"]
-            - apiGroups: ["muster.giantswarm.io"]
-              resources: ["observations"]
-              verbs: ["create", "delete"]
-            - apiGroups: ["muster.giantswarm.io"]
-              resources: ["observations/status"]
-              verbs: ["update"]
-        documentIndex: 6
-      - isKind:
-          of: RoleBinding
-        documentIndex: 7
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["procedureruns"]
+            verbs: ["create"]
+        documentIndex: 0
       - equal:
           path: metadata.namespace
-          value: org-a
-        documentIndex: 7
-      - equal:
-          path: roleRef
-          value:
-            apiGroup: rbac.authorization.k8s.io
-            kind: Role
-            name: RELEASE-NAME-muster-procedure-runs
-        documentIndex: 7
-      - equal:
-          path: subjects
-          value:
-            - kind: ServiceAccount
-              name: RELEASE-NAME-muster
-              namespace: NAMESPACE
-        documentIndex: 7
-      - isKind:
-          of: Role
-        documentIndex: 8
+          value: muster
+        documentIndex: 4
       - equal:
           path: metadata.namespace
-          value: org-b
-        documentIndex: 8
-      - isKind:
-          of: RoleBinding
-        documentIndex: 9
-      - equal:
-          path: metadata.namespace
-          value: org-b
-        documentIndex: 9
+          value: muster
+        documentIndex: 5
 
-  - it: skips muster's own namespace and deduplicates organization namespaces for ProcedureRun Roles
-    set:
-      muster.namespace: muster
-      muster.oauth.server.organizationPrincipals:
-        - organization: self
-          namespace: muster
-          clientId: self-principal
-          toolset: ["preset:none"]
-        - organization: org-a
-          namespace: org-a
-          clientId: org-a-principal
-          toolset: ["preset:none"]
-        - organization: org-a-dup
-          namespace: org-a
-          clientId: org-a-principal-2
-          toolset: ["preset:none"]
-    asserts:
-      - hasDocuments:
-          count: 8
-      - equal:
-          path: metadata.namespace
-          value: org-a
-        documentIndex: 6
-      - equal:
-          path: metadata.namespace
-          value: org-a
-        documentIndex: 7
-
-  - it: creates no organization ProcedureRun Roles while durable runs are disabled
+  - it: grants no durable writes for organization namespaces while durable runs are disabled
     set:
       muster.procedures.enabled: false
       muster.oauth.server.organizationPrincipals:
@@ -331,6 +274,13 @@ tests:
     asserts:
       - hasDocuments:
           count: 4
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["procedureruns"]
+            verbs: ["create"]
+        documentIndex: 0
 
   # ==========================================
   # CRD Discovery Tests

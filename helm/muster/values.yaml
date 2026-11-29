@@ -41,8 +41,8 @@ serviceAccount:
 #   - Secrets (for reading credentials: token exchange, OAuth)
 rbac:
   # Create RBAC resources (ClusterRole, ClusterRoleBinding, per-namespace Roles
-  # for secrets, and per-namespace Roles for durable runs in muster's namespace
-  # and each configured organization principal's namespace).
+  # for secrets, and the Role for durable-run leader election in muster's
+  # namespace; durable-run writes are the ClusterRole's).
   create: true
   # additionalSecretNamespaces lists namespaces beyond the release namespace where
   # broker target credential secrets may reside.

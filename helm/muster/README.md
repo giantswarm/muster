@@ -313,19 +313,18 @@ the chart grants muster's ServiceAccount:
   `procedureruns`, `triggers` and `queues`; `get` and `list` on `observations`
   (a new term reads back the Observations it published); `update` and `patch`
   on `procedures` and `procedureruns` (for finalizers, child cancellation and
-  the run cancel tool); and `get`, `update`, `patch` on `procedures/status`,
+  the run cancel tool); `get`, `update`, `patch` on `procedures/status`,
   `procedureruns/status` (also the run signal tool), `triggers/status` and
-  `queues/status`. The `ClusterRole` grants no `create` on `procedureruns` and
-  no write on `observations`.
-* Through the `<fullname>-leader-election` `Role` and `RoleBinding` in
-  `muster.namespace`: `get`, `create`, `update` on `leases` (`coordination.k8s.io`),
+  `queues/status`; and the writes it makes in the namespaces it drives:
   `create` on `procedureruns` for triggered, child and tool-started runs,
-  `create` and `delete` on `observations` and `update` on `observations/status`
-  in muster's own namespace.
-* Through a `<fullname>-procedure-runs` `Role` and `RoleBinding` in each
-  organization namespace configured in `muster.oauth.server.organizationPrincipals`
-  (other than `muster.namespace`): the same `procedureruns` and `observations`
-  writes in that organization's namespace.
+  `create` and `delete` on `observations` and `update` on `observations/status`.
+  muster drives its own namespace and each organization namespace configured in
+  `muster.oauth.server.organizationPrincipals`, and no other: the engine scopes
+  these writes by principal. The chart binds nothing in an organization's
+  namespace, since a platform may refuse a RoleBinding there to another
+  namespace's ServiceAccount.
+* Through the `<fullname>-leader-election` `Role` and `RoleBinding` in
+  `muster.namespace`: `get`, `create`, `update` on `leases` (`coordination.k8s.io`).
 
 ## Rolling on credential rotation
 
