@@ -122,7 +122,7 @@ func (c *Controller) reconcileQueue(ctx context.Context, key types.NamespacedNam
 	next.Reservations = liveReservations(next.Reservations, q.Spec, runs.Items)
 	next.ObservedGeneration = q.Generation
 	next.LedgerVersion = q.Status.LedgerVersion
-	if !equality.Semantic.DeepEqual(q.Status.Leases, next.Leases) || !equality.Semantic.DeepEqual(q.Status.Reservations, next.Reservations) {
+	if !sameGrants(q.Status.Leases, next.Leases) || !equality.Semantic.DeepEqual(q.Status.Reservations, next.Reservations) {
 		next.LedgerVersion++
 	}
 	// Only new grants get this batch's versions. Existing leases retain
@@ -191,8 +191,12 @@ func queueSnapshot(q *api.Queue, runs []api.ProcedureRun) admission.Snapshot {
 		}
 	}
 	// Keep the committed grant, even if its run has not checkpointed it yet.
+	// Its gate answers stay only until the run has them in its history.
 	for _, e := range q.Status.Leases {
-		if _, ok := active[e.UID]; ok {
+		if a, ok := active[e.UID]; ok {
+			if a.Admitted {
+				e.Readings = nil
+			}
 			s.Leases = append(s.Leases, e)
 			delete(active, e.UID)
 		}
@@ -207,6 +211,15 @@ func queueSnapshot(q *api.Queue, runs []api.ProcedureRun) admission.Snapshot {
 		}
 	}
 	return s
+}
+
+// sameGrants compares leases without their gate answers: dropping an answer
+// the run has recorded leaves the ledger as it was.
+func sameGrants(a, b []api.QueueLease) bool {
+	return slices.EqualFunc(a, b, func(x, y api.QueueLease) bool {
+		x.Readings, y.Readings = nil, nil
+		return equality.Semantic.DeepEqual(x, y)
+	})
 }
 
 func liveReservations(rs []api.QueueReservation, spec api.QueueSpec, runs []api.ProcedureRun) []api.QueueReservation {

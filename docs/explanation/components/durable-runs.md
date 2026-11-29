@@ -295,6 +295,7 @@ A lease freezes its entry, queue and ledger versions and the timestamps of the t
 gates it passed. The run copies those versions to `status.admission.inputs` and
 records each gate's answer in an `observed` history row before the `admitted`
 decision. A new leader can deliver the committed grant with the original answers.
+The lease drops the answers once its run has recorded them, without a new ledger version.
 A `release` step or the end of the run frees the slot, including the end of
 a dry run. The current hold is in `status.admission.hold` on the run.
 

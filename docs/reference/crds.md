@@ -1468,7 +1468,7 @@ In a Procedure, `admit: starts` takes the lease using the step's `class` and
 `fields`. The Queue's `status.waiting` lists held run names in order.
 `status.observedGeneration` is the generation evaluated, including when the Queue
 is empty. `status.leases` lists grants in admission order with their fields, grant
-time, input versions and the tool gate readings used. `status.reservations` lists
+time, input versions and, until their run has recorded them, the tool gate readings used. `status.reservations` lists
 distinct slots held until a group ends.
 A limit with `max: null` is disabled. A limit with `max: 0` has no free
 slots. See [Queue admission](../explanation/components/durable-runs.md#queue-admission)
