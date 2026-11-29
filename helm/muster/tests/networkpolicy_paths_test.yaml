@@ -7,6 +7,8 @@ release:
   namespace: workflows
 tests:
   - it: lets Cilium egress reach MCP backends anywhere in the cluster on 8080 and 8443
+    set:
+      networkPolicy.enabled: true
     template: templates/ciliumnetworkpolicy.yaml
     asserts:
       - contains:
@@ -18,6 +20,7 @@ tests:
   - it: lets Kubernetes egress reach MCP backends in every namespace on 8080 and 8443
     template: templates/networkpolicy.yaml
     set:
+      networkPolicy.enabled: true
       networkPolicy.flavor: kubernetes
     asserts:
       - contains:
@@ -29,6 +32,7 @@ tests:
   - it: drops the Cilium MCP backend rule when its port list is empty
     template: templates/ciliumnetworkpolicy.yaml
     set:
+      networkPolicy.enabled: true
       networkPolicy.mcpServerPorts: []
     asserts:
       - notContains:
@@ -40,6 +44,7 @@ tests:
   - it: drops the Kubernetes MCP backend rule when its port list is empty
     template: templates/networkpolicy.yaml
     set:
+      networkPolicy.enabled: true
       networkPolicy.flavor: kubernetes
       networkPolicy.mcpServerPorts: []
     asserts:
@@ -50,6 +55,8 @@ tests:
             ports: [{port: 8080, protocol: TCP}, {port: 8443, protocol: TCP}]
 
   - it: selects the gateway proxies by their component label in the Cilium flavor
+    set:
+      networkPolicy.enabled: true
     template: templates/ciliumnetworkpolicy.yaml
     asserts:
       - contains:
@@ -62,6 +69,7 @@ tests:
   - it: reaches the gateway proxies on their target ports in the Kubernetes flavor
     template: templates/networkpolicy.yaml
     set:
+      networkPolicy.enabled: true
       networkPolicy.flavor: kubernetes
     asserts:
       - contains:
@@ -75,6 +83,7 @@ tests:
   - it: removes the Kubernetes gateway rule when it is null
     template: templates/networkpolicy.yaml
     set:
+      networkPolicy.enabled: true
       networkPolicy.flavor: kubernetes
       networkPolicy.kubernetes.ingressGateway: null
     asserts:
@@ -89,6 +98,7 @@ tests:
   - it: allows the API server address range on every port by default
     template: templates/networkpolicy.yaml
     set:
+      networkPolicy.enabled: true
       networkPolicy.flavor: kubernetes
     asserts:
       - contains:
@@ -99,6 +109,7 @@ tests:
   - it: limits the API server address range to its configured ports
     template: templates/networkpolicy.yaml
     set:
+      networkPolicy.enabled: true
       networkPolicy.flavor: kubernetes
       networkPolicy.kubernetes.apiServerCIDR: 10.0.0.0/24
       networkPolicy.kubernetes.apiServerPorts: [443, 6443]
@@ -110,6 +121,8 @@ tests:
             ports: [{port: 443, protocol: TCP}, {port: 6443, protocol: TCP}]
 
   - it: admits the whole cluster without Cilium authentication by default
+    set:
+      networkPolicy.enabled: true
     template: templates/ciliumnetworkpolicy.yaml
     asserts:
       - lengthEqual: {path: spec.ingress, count: 1}
@@ -122,6 +135,7 @@ tests:
   - it: requires Cilium authentication of pods and keeps node probes open
     template: templates/ciliumnetworkpolicy.yaml
     set:
+      networkPolicy.enabled: true
       networkPolicy.cilium.ingressAuthenticationMode: required
     asserts:
       - lengthEqual: {path: spec.ingress, count: 2}
@@ -144,6 +158,7 @@ tests:
   - it: refuses an authentication mode Cilium does not know
     template: templates/ciliumnetworkpolicy.yaml
     set:
+      networkPolicy.enabled: true
       networkPolicy.cilium.ingressAuthenticationMode: optional
     asserts:
       - failedTemplate: {}

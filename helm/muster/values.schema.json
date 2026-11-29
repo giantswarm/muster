@@ -1038,7 +1038,7 @@
                 },
                 "enabled": {
                     "type": "boolean",
-                    "description": "Install the network policy for the selected flavor."
+                    "description": "Install the network policy for the selected flavor. Off by default: an installation turns it on once its destinations below are set."
                 },
                 "flavor": {
                     "type": "string",

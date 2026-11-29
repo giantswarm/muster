@@ -1277,8 +1277,9 @@ crds:
 # Egress and ingress for the muster pods. Select kubernetes on clusters
 # without the CiliumNetworkPolicy CRD.
 networkPolicy:
-  # -- Install the network policy for the selected flavor.
-  enabled: true
+  # -- Install the network policy for the selected flavor. Off by default: an
+  # installation turns it on once its destinations below are set.
+  enabled: false
   flavor: cilium  # @schema enum: [cilium, kubernetes]
   labels: {}
   annotations: {}

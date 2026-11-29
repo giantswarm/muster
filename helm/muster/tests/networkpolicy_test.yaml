@@ -22,7 +22,14 @@ tests:
       - hasDocuments:
           count: 0
 
-  - it: installs the Cilium policy for muster by default
+  - it: installs no policy by default, as an installation turns it on
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: installs the Cilium policy for muster once enabled
+    set:
+      networkPolicy.enabled: true
     template: templates/ciliumnetworkpolicy.yaml
     asserts:
       - isKind:

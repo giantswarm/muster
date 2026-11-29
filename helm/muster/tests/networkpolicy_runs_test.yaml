@@ -7,6 +7,9 @@ release:
   namespace: workflows
 tests:
   - it: confines Cilium egress to each configured backend and its own port
+    set:
+      muster.procedures.enabled: true
+      networkPolicy.enabled: true
     template: templates/ciliumnetworkpolicy.yaml
     values: [values/durable-egress.yaml]
     asserts:
@@ -43,6 +46,8 @@ tests:
     template: templates/networkpolicy.yaml
     values: [values/durable-egress.yaml]
     set:
+      muster.procedures.enabled: true
+      networkPolicy.enabled: true
       networkPolicy.flavor: kubernetes
     asserts:
       - lengthEqual: {path: spec.egress, count: 10}
@@ -78,6 +83,8 @@ tests:
   - it: selects the default history cluster in the release namespace on Cilium
     template: templates/ciliumnetworkpolicy.yaml
     set: &database
+      muster.procedures.enabled: true
+      networkPolicy.enabled: true
       muster.procedures.postgres.existingSecret: history-credentials
     asserts:
       - contains:
@@ -90,6 +97,8 @@ tests:
   - it: selects the default history cluster in the release namespace on Kubernetes
     template: templates/networkpolicy.yaml
     set:
+      muster.procedures.enabled: true
+      networkPolicy.enabled: true
       <<: *database
       networkPolicy.flavor: kubernetes
     asserts:
@@ -104,6 +113,8 @@ tests:
   - it: replaces the Postgres endpoint selector with an external CIDR on Cilium
     template: templates/ciliumnetworkpolicy.yaml
     set: &externalDatabase
+      muster.procedures.enabled: true
+      networkPolicy.enabled: true
       <<: *database
       networkPolicy.postgres.cidr: 192.0.2.15/32
     asserts:
@@ -119,6 +130,8 @@ tests:
   - it: replaces the Postgres pod selector with an external CIDR on Kubernetes
     template: templates/networkpolicy.yaml
     set:
+      muster.procedures.enabled: true
+      networkPolicy.enabled: true
       <<: *externalDatabase
       networkPolicy.flavor: kubernetes
     asserts:
@@ -135,6 +148,9 @@ tests:
   # ingress gateway). The Kubernetes policy has four. Count all rules so a
   # stray wildcard or unscoped port also fails the negative cases.
   - it: adds no Cilium rules for in-memory runs, an empty server list and OAuth off
+    set:
+      muster.procedures.enabled: true
+      networkPolicy.enabled: true
     template: templates/ciliumnetworkpolicy.yaml
     asserts: &ciliumBaseline
       - lengthEqual: {path: spec.egress, count: 6}
@@ -142,6 +158,8 @@ tests:
   - it: adds no Kubernetes rules for in-memory runs, an empty server list and OAuth off
     template: templates/networkpolicy.yaml
     set:
+      muster.procedures.enabled: true
+      networkPolicy.enabled: true
       networkPolicy.flavor: kubernetes
     asserts: &kubernetesBaseline
       - lengthEqual: {path: spec.egress, count: 6}
@@ -149,6 +167,7 @@ tests:
   - it: adds no Cilium database rule for disabled procedures even with a DSN
     template: templates/ciliumnetworkpolicy.yaml
     set: &disabledRuns
+      networkPolicy.enabled: true
       <<: *externalDatabase
       muster.procedures.enabled: false
     asserts: *ciliumBaseline
@@ -163,6 +182,8 @@ tests:
   - it: omits direct Dex egress on Cilium when the issuer uses a gateway
     template: templates/ciliumnetworkpolicy.yaml
     set: &gatewayIssuer
+      muster.procedures.enabled: true
+      networkPolicy.enabled: true
       muster.oauth.server.enabled: true
       networkPolicy.principalDex.enabled: false
     asserts: *ciliumBaseline
@@ -170,6 +191,8 @@ tests:
   - it: omits direct Dex egress on Kubernetes when the issuer uses a gateway
     template: templates/networkpolicy.yaml
     set:
+      muster.procedures.enabled: true
+      networkPolicy.enabled: true
       <<: *gatewayIssuer
       networkPolicy.flavor: kubernetes
     asserts: *kubernetesBaseline
@@ -177,6 +200,8 @@ tests:
   - it: omits direct Dex egress on Cilium with a different OAuth provider
     template: templates/ciliumnetworkpolicy.yaml
     set: &googleIssuer
+      muster.procedures.enabled: true
+      networkPolicy.enabled: true
       muster.oauth.server.enabled: true
       muster.oauth.server.provider: google
     asserts: *ciliumBaseline
@@ -184,6 +209,8 @@ tests:
   - it: omits direct Dex egress on Kubernetes with a different OAuth provider
     template: templates/networkpolicy.yaml
     set:
+      muster.procedures.enabled: true
+      networkPolicy.enabled: true
       <<: *googleIssuer
       networkPolicy.flavor: kubernetes
     asserts: *kubernetesBaseline

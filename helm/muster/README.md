@@ -217,7 +217,7 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | muster.observability.grafanaDashboard.annotations | object | `{}` |  |
 | crds.install | bool | `false` |  |
 | crds.annotations."helm.sh/resource-policy" | string | `"keep"` |  |
-| networkPolicy.enabled | bool | `true` | Install the network policy for the selected flavor. |
+| networkPolicy.enabled | bool | `false` | Install the network policy for the selected flavor. Off by default: an installation turns it on once its destinations below are set. |
 | networkPolicy.flavor | string | `"cilium"` |  |
 | networkPolicy.labels | object | `{}` |  |
 | networkPolicy.annotations | object | `{}` |  |

@@ -287,8 +287,8 @@ MUSTER_HELM_TEST_IMAGE_TAG=your-image-tag \
   metrics and creates the `ServiceMonitor`; `prometheusRule.enabled` adds alert rules and
   `grafanaDashboard.enabled` the dashboard. `muster.observability.otel.endpoint` sends traces,
   metrics and logs to an OpenTelemetry collector. See [Observability](../explanation/observability.md).
-- The network policy selects muster pods in the release namespace. Set
-  `networkPolicy.enabled: false` when the installation supplies its own policy.
+- The network policy selects muster pods in the release namespace. It is off by default: set
+  `networkPolicy.enabled: true` unless the installation supplies its own policy.
 - `muster.extraCaFile` mounts additional CA certificates for MCP servers behind a private CA.
 
 ### Egress for durable runs
