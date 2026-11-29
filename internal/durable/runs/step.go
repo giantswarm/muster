@@ -126,7 +126,9 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 			c.failed(kindRun, key, errPoll, fmt.Errorf("the poll %s of wait %s failed: %w", action.Tool, action.Step, err))
 		}
 		c.wakeAt(key, m, wakeTime(now, m.nextAt, action.Deadline))
-		return false, RequeueNone, nil
+		// The first failure marks the wait unobserved, a later one past
+		// the deadline stalls it; others change nothing.
+		return c.checkpoint(ctx, run, m, engine.FailedObservation(rev, engineRun(run), now))
 	}
 	st, changed := engine.ApplyObservation(rev, engineRun(run), action, answerOf(res), now)
 	if !changed {

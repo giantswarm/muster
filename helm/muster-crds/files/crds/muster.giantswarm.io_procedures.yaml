@@ -104,13 +104,16 @@ spec:
                     as:
                       type: string
                     ask:
+                      description: Ask addresses Question with Options to a person
+                        or team.
                       type: string
                     atDeadline:
                       description: |-
                         AtDeadline is what the run does when the deadline passes and one more
-                        observation still doesn't satisfy the condition: escalate (move to
-                        the escalate state) or the name of a state to move to.
-                      type: string
+                        observation still doesn't satisfy the condition: pass, re-observe,
+                        escalate, a state's name, {to: <state>}, {end: <outcome>} or
+                        {default: <CEL>}. An ask takes default or escalate.
+                      x-kubernetes-preserve-unknown-fields: true
                     call:
                       description: Call is the tool the step calls, as <MCPServer>.<tool>.
                       pattern: ^[^.]+\..+$
@@ -133,10 +136,12 @@ spec:
                     deadline:
                       description: |-
                         Deadline is how long the wait may last, from when it began: a
-                        duration such as 30m, 1h or 1d.
-                      pattern: ^([0-9]+(\.[0-9]+)?(ms|s|m|h|d))+$
-                      type: string
+                        duration such as 30m, 1h or 1d, or for a wait an estimate from
+                        earlier runs: {quantile, times, atLeast}.
+                      x-kubernetes-preserve-unknown-fields: true
                     decide:
+                      description: Decide names a decision point whose Rule selects
+                        the answer.
                       type: string
                     default:
                       type: string
@@ -158,8 +163,12 @@ spec:
                     key:
                       type: string
                     maxSilence:
+                      description: MaxSilence bounds the age of the heartbeatAt Follow
+                        reports.
                       type: string
                     mode:
+                      description: Mode is rule, or shadow to also record the Shadow
+                        expression's answer.
                       type: string
                     observe:
                       description: |-
@@ -172,25 +181,39 @@ spec:
                       items:
                         type: string
                       type: array
+                    party:
+                      description: Party names the person or team a wait waits for.
+                      type: string
                     question:
                       type: string
+                    reversible:
+                      description: 'Reversible: false forbids a Default on an irreversible
+                        choice.'
+                      type: boolean
                     rule:
                       type: string
                     run:
+                      description: Run starts a child Procedure with Subject for each
+                        distinct element.
+                      type: string
+                    shadow:
                       type: string
                     start:
+                      description: Start returns a handle that Follow reads and Cancel
+                        releases.
                       type: string
                     subject:
                       type: string
                     timeout:
                       type: string
                     type:
+                      description: Type is choice, yesno or score.
                       type: string
                     waitUntil:
                       description: |-
-                        WaitUntil is a CEL condition the step waits for. It reads the
-                        observation by the step's id.
-                      type: string
+                        WaitUntil is a CEL condition the step waits for, or a map of named
+                        conditions that must all hold.
+                      x-kubernetes-preserve-unknown-fields: true
                   type: object
                   x-kubernetes-validations:
                   - message: a waitUntil step needs an id, deadline and atDeadline
@@ -274,13 +297,16 @@ spec:
                     as:
                       type: string
                     ask:
+                      description: Ask addresses Question with Options to a person
+                        or team.
                       type: string
                     atDeadline:
                       description: |-
                         AtDeadline is what the run does when the deadline passes and one more
-                        observation still doesn't satisfy the condition: escalate (move to
-                        the escalate state) or the name of a state to move to.
-                      type: string
+                        observation still doesn't satisfy the condition: pass, re-observe,
+                        escalate, a state's name, {to: <state>}, {end: <outcome>} or
+                        {default: <CEL>}. An ask takes default or escalate.
+                      x-kubernetes-preserve-unknown-fields: true
                     call:
                       description: Call is the tool the step calls, as <MCPServer>.<tool>.
                       pattern: ^[^.]+\..+$
@@ -303,10 +329,12 @@ spec:
                     deadline:
                       description: |-
                         Deadline is how long the wait may last, from when it began: a
-                        duration such as 30m, 1h or 1d.
-                      pattern: ^([0-9]+(\.[0-9]+)?(ms|s|m|h|d))+$
-                      type: string
+                        duration such as 30m, 1h or 1d, or for a wait an estimate from
+                        earlier runs: {quantile, times, atLeast}.
+                      x-kubernetes-preserve-unknown-fields: true
                     decide:
+                      description: Decide names a decision point whose Rule selects
+                        the answer.
                       type: string
                     default:
                       type: string
@@ -328,8 +356,12 @@ spec:
                     key:
                       type: string
                     maxSilence:
+                      description: MaxSilence bounds the age of the heartbeatAt Follow
+                        reports.
                       type: string
                     mode:
+                      description: Mode is rule, or shadow to also record the Shadow
+                        expression's answer.
                       type: string
                     observe:
                       description: |-
@@ -342,25 +374,39 @@ spec:
                       items:
                         type: string
                       type: array
+                    party:
+                      description: Party names the person or team a wait waits for.
+                      type: string
                     question:
                       type: string
+                    reversible:
+                      description: 'Reversible: false forbids a Default on an irreversible
+                        choice.'
+                      type: boolean
                     rule:
                       type: string
                     run:
+                      description: Run starts a child Procedure with Subject for each
+                        distinct element.
+                      type: string
+                    shadow:
                       type: string
                     start:
+                      description: Start returns a handle that Follow reads and Cancel
+                        releases.
                       type: string
                     subject:
                       type: string
                     timeout:
                       type: string
                     type:
+                      description: Type is choice, yesno or score.
                       type: string
                     waitUntil:
                       description: |-
-                        WaitUntil is a CEL condition the step waits for. It reads the
-                        observation by the step's id.
-                      type: string
+                        WaitUntil is a CEL condition the step waits for, or a map of named
+                        conditions that must all hold.
+                      x-kubernetes-preserve-unknown-fields: true
                   type: object
                   x-kubernetes-validations:
                   - message: a waitUntil step needs an id, deadline and atDeadline
@@ -429,13 +475,16 @@ spec:
                           as:
                             type: string
                           ask:
+                            description: Ask addresses Question with Options to a
+                              person or team.
                             type: string
                           atDeadline:
                             description: |-
                               AtDeadline is what the run does when the deadline passes and one more
-                              observation still doesn't satisfy the condition: escalate (move to
-                              the escalate state) or the name of a state to move to.
-                            type: string
+                              observation still doesn't satisfy the condition: pass, re-observe,
+                              escalate, a state's name, {to: <state>}, {end: <outcome>} or
+                              {default: <CEL>}. An ask takes default or escalate.
+                            x-kubernetes-preserve-unknown-fields: true
                           call:
                             description: Call is the tool the step calls, as <MCPServer>.<tool>.
                             pattern: ^[^.]+\..+$
@@ -458,10 +507,12 @@ spec:
                           deadline:
                             description: |-
                               Deadline is how long the wait may last, from when it began: a
-                              duration such as 30m, 1h or 1d.
-                            pattern: ^([0-9]+(\.[0-9]+)?(ms|s|m|h|d))+$
-                            type: string
+                              duration such as 30m, 1h or 1d, or for a wait an estimate from
+                              earlier runs: {quantile, times, atLeast}.
+                            x-kubernetes-preserve-unknown-fields: true
                           decide:
+                            description: Decide names a decision point whose Rule
+                              selects the answer.
                             type: string
                           default:
                             type: string
@@ -483,8 +534,12 @@ spec:
                           key:
                             type: string
                           maxSilence:
+                            description: MaxSilence bounds the age of the heartbeatAt
+                              Follow reports.
                             type: string
                           mode:
+                            description: Mode is rule, or shadow to also record the
+                              Shadow expression's answer.
                             type: string
                           observe:
                             description: |-
@@ -497,25 +552,40 @@ spec:
                             items:
                               type: string
                             type: array
+                          party:
+                            description: Party names the person or team a wait waits
+                              for.
+                            type: string
                           question:
                             type: string
+                          reversible:
+                            description: 'Reversible: false forbids a Default on an
+                              irreversible choice.'
+                            type: boolean
                           rule:
                             type: string
                           run:
+                            description: Run starts a child Procedure with Subject
+                              for each distinct element.
+                            type: string
+                          shadow:
                             type: string
                           start:
+                            description: Start returns a handle that Follow reads
+                              and Cancel releases.
                             type: string
                           subject:
                             type: string
                           timeout:
                             type: string
                           type:
+                            description: Type is choice, yesno or score.
                             type: string
                           waitUntil:
                             description: |-
-                              WaitUntil is a CEL condition the step waits for. It reads the
-                              observation by the step's id.
-                            type: string
+                              WaitUntil is a CEL condition the step waits for, or a map of named
+                              conditions that must all hold.
+                            x-kubernetes-preserve-unknown-fields: true
                         type: object
                         x-kubernetes-validations:
                         - message: a waitUntil step needs an id, deadline and atDeadline
@@ -542,13 +612,16 @@ spec:
                           as:
                             type: string
                           ask:
+                            description: Ask addresses Question with Options to a
+                              person or team.
                             type: string
                           atDeadline:
                             description: |-
                               AtDeadline is what the run does when the deadline passes and one more
-                              observation still doesn't satisfy the condition: escalate (move to
-                              the escalate state) or the name of a state to move to.
-                            type: string
+                              observation still doesn't satisfy the condition: pass, re-observe,
+                              escalate, a state's name, {to: <state>}, {end: <outcome>} or
+                              {default: <CEL>}. An ask takes default or escalate.
+                            x-kubernetes-preserve-unknown-fields: true
                           call:
                             description: Call is the tool the step calls, as <MCPServer>.<tool>.
                             pattern: ^[^.]+\..+$
@@ -571,10 +644,12 @@ spec:
                           deadline:
                             description: |-
                               Deadline is how long the wait may last, from when it began: a
-                              duration such as 30m, 1h or 1d.
-                            pattern: ^([0-9]+(\.[0-9]+)?(ms|s|m|h|d))+$
-                            type: string
+                              duration such as 30m, 1h or 1d, or for a wait an estimate from
+                              earlier runs: {quantile, times, atLeast}.
+                            x-kubernetes-preserve-unknown-fields: true
                           decide:
+                            description: Decide names a decision point whose Rule
+                              selects the answer.
                             type: string
                           default:
                             type: string
@@ -596,8 +671,12 @@ spec:
                           key:
                             type: string
                           maxSilence:
+                            description: MaxSilence bounds the age of the heartbeatAt
+                              Follow reports.
                             type: string
                           mode:
+                            description: Mode is rule, or shadow to also record the
+                              Shadow expression's answer.
                             type: string
                           observe:
                             description: |-
@@ -610,25 +689,40 @@ spec:
                             items:
                               type: string
                             type: array
+                          party:
+                            description: Party names the person or team a wait waits
+                              for.
+                            type: string
                           question:
                             type: string
+                          reversible:
+                            description: 'Reversible: false forbids a Default on an
+                              irreversible choice.'
+                            type: boolean
                           rule:
                             type: string
                           run:
+                            description: Run starts a child Procedure with Subject
+                              for each distinct element.
+                            type: string
+                          shadow:
                             type: string
                           start:
+                            description: Start returns a handle that Follow reads
+                              and Cancel releases.
                             type: string
                           subject:
                             type: string
                           timeout:
                             type: string
                           type:
+                            description: Type is choice, yesno or score.
                             type: string
                           waitUntil:
                             description: |-
-                              WaitUntil is a CEL condition the step waits for. It reads the
-                              observation by the step's id.
-                            type: string
+                              WaitUntil is a CEL condition the step waits for, or a map of named
+                              conditions that must all hold.
+                            x-kubernetes-preserve-unknown-fields: true
                         type: object
                         x-kubernetes-validations:
                         - message: a waitUntil step needs an id, deadline and atDeadline

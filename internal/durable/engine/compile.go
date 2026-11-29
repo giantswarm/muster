@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -129,9 +128,7 @@ func compileState(env *expr.Env, spec v1.ProcedureSpec, name string) (*state, er
 			OnExhausted string `json:"onExhausted"`
 		}
 		if err = json.Unmarshal(d.Attempts.Raw, &budget.Max); err != nil {
-			decoder := json.NewDecoder(bytes.NewReader(d.Attempts.Raw))
-			decoder.DisallowUnknownFields()
-			if err = decoder.Decode(&budget); err != nil {
+			if err = decodeStrict(d.Attempts, &budget); err != nil {
 				return nil, fmt.Errorf("%s.attempts: %w", p, err)
 			}
 		}
@@ -217,10 +214,14 @@ func compileSteps(env *expr.Env, spec v1.ProcedureSpec, defs []v1.ProcedureStep,
 }
 
 func compileStep(env *expr.Env, spec v1.ProcedureSpec, d v1.ProcedureStep, p string, index int) (*step, error) {
-	if numSet(d.Call, d.WaitUntil, d.Decide, d.Ask, d.Run, d.Start) != 1 {
+	wait := ""
+	if d.WaitUntil != nil {
+		wait = "waitUntil"
+	}
+	if numSet(d.Call, wait, d.Decide, d.Ask, d.Run, d.Start) != 1 {
 		return nil, fmt.Errorf("%s: a step requires exactly one operation", p)
 	}
-	s := &step{def: d, id: d.ID, name: d.ID, call: d.Call, observe: d.Observe, atDeadline: d.AtDeadline}
+	s := &step{def: d, id: d.ID, name: d.ID, call: d.Call, observe: d.Observe}
 	if s.name == "" {
 		s.name = fmt.Sprintf("#%d", index+1)
 	}
@@ -262,10 +263,15 @@ func compileStep(env *expr.Env, spec v1.ProcedureSpec, d v1.ProcedureStep, p str
 		}
 	}
 	if d.Start != "" {
-		if d.ID == "" || d.Follow == "" {
-			return nil, fmt.Errorf("%s: start requires id and follow", p)
+		if d.ID == "" || d.Follow == "" || d.Cancel == "" {
+			return nil, fmt.Errorf("%s: start requires id, follow and cancel", p)
 		}
 		s.call = d.Start
+		if d.MaxSilence != "" {
+			if s.silence, err = expr.ParseDuration(d.MaxSilence); err != nil {
+				return nil, fmt.Errorf("%s.maxSilence: %w", p, err)
+			}
+		}
 	}
 	if d.Run != "" {
 		if d.ID == "" || d.Subject == "" {
@@ -309,66 +315,13 @@ func compileStep(env *expr.Env, spec v1.ProcedureSpec, d v1.ProcedureStep, p str
 
 func compileControls(env *expr.Env, spec v1.ProcedureSpec, s *step, p string) error {
 	d := s.def
-	var err error
 	switch {
-	case d.WaitUntil != "":
-		if d.ID == "" || d.Deadline == "" || d.AtDeadline == "" {
-			return fmt.Errorf("%s: waitUntil needs an id, deadline and atDeadline", p)
-		}
-		s.until, err = env.Condition(d.WaitUntil)
-		if err != nil {
-			return fmt.Errorf("%s.waitUntil: %w", p, err)
-		}
-		if d.AtDeadline == AtDeadlineEscalate && spec.Escalate == "" {
-			return fmt.Errorf("%s.atDeadline: escalate needs the procedure's escalate state", p)
-		}
-		if _, ok := spec.States[d.AtDeadline]; !ok && d.AtDeadline != AtDeadlineEscalate && d.AtDeadline != "pass" {
-			return fmt.Errorf("%s.atDeadline: %q is neither escalate nor a state", p, d.AtDeadline)
-		}
+	case d.WaitUntil != nil:
+		return compileWait(env, spec, s, p)
 	case d.Ask != "":
-		if d.ID == "" || d.Question == "" || len(d.Options) == 0 || d.Deadline == "" {
-			return fmt.Errorf("%s: ask requires id, question, options and deadline", p)
-		}
-		if d.AtDeadline != "default" && d.AtDeadline != AtDeadlineEscalate {
-			return fmt.Errorf("%s.atDeadline: expected default or escalate", p)
-		}
-		if d.AtDeadline == AtDeadlineEscalate && d.Default != "" {
-			return fmt.Errorf("%s.default: a default requires atDeadline: default", p)
-		}
-		if d.AtDeadline == "default" && !slices.Contains(d.Options, d.Default) {
-			return fmt.Errorf("%s.default: expected one of the options", p)
-		}
-		args := map[string]any{"to": d.Ask, "question": d.Question, "options": toAnySlice(d.Options), "deadline": d.Deadline}
-		if d.Default != "" {
-			args["default"] = d.Default
-		}
-		s.call = "klaus.create_decision"
-		s.args, err = env.Template(args)
-		if err != nil {
-			return fmt.Errorf("%s.ask: %w", p, err)
-		}
+		return compileAsk(env, s, p)
 	case d.Decide != "":
-		if d.Mode != "rule" || d.ID == "" || len(d.Options) == 0 {
-			return fmt.Errorf("%s: decide requires an id, options and rule mode", p)
-		}
-		s.inputs, err = compileTemplate(env, d.Inputs, p+".inputs")
-		if err != nil {
-			return err
-		}
-		scope, err := env.With("inputs")
-		if err != nil {
-			return err
-		}
-		s.rule, err = scope.Value(d.Rule)
-		if err != nil {
-			return fmt.Errorf("%s.rule: %w", p, err)
-		}
-	}
-	if d.Deadline != "" {
-		s.deadline, err = expr.ParseDuration(d.Deadline)
-		if err != nil {
-			return fmt.Errorf("%s.deadline: %w", p, err)
-		}
+		return compileDecide(env, s, p)
 	}
 	return nil
 }

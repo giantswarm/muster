@@ -50,25 +50,42 @@ type state struct {
 }
 
 type step struct {
-	def                              musterv1alpha1.ProcedureStep
-	guard                            *expr.Condition
-	each, key, inputs, rule, subject *expr.Template
-	classes                          []classRule
-	timeout                          time.Duration
-	background                       bool
+	def                                      musterv1alpha1.ProcedureStep
+	guard                                    *expr.Condition
+	each, key, inputs, rule, shadow, subject *expr.Template
+	classes                                  []classRule
+	timeout                                  time.Duration
+	background                               bool
 	// name is the id, or "#<n>" for a step without one; it names the step
 	// in the history and in its call's key.
-	name       string
-	id         string
-	call       string
-	observe    string
-	args       *expr.Template
-	until      *expr.Condition
-	deadline   time.Duration
-	atDeadline string
+	name    string
+	id      string
+	call    string
+	observe string
+	args    *expr.Template
+	wait
 }
 
-func (s *step) isWait() bool { return s.until != nil }
+// wait is what a waitUntil step, or an ask, waits for and does at its
+// deadline.
+type wait struct {
+	until *expr.Condition
+	// conditions are a waitUntil's named conditions, which must all hold.
+	conditions map[string]*expr.Condition
+	party      *expr.Template
+	deadline   time.Duration
+	// sample estimates the deadline from earlier runs; deadline is its floor.
+	sample     *WaitSample
+	atDeadline string
+	// outcome is the end of atDeadline {end: …}; fallback the value of
+	// atDeadline {default: …}.
+	outcome  string
+	fallback *expr.Template
+	// silence bounds the age of a followed task's heartbeat.
+	silence time.Duration
+}
+
+func (s *step) isWait() bool { return s.until != nil || s.conditions != nil }
 
 type transition struct {
 	in, notIn []string

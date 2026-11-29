@@ -49,7 +49,7 @@ func CheckMigration(rev *Revision, open []OpenRun) error {
 // as a new attempt.
 func Migrate(old, rev *Revision, run Run, now time.Time) (musterv1alpha1.ProcedureRunStatus, bool) {
 	st := run.Status
-	if st.Ended || st.Leaving != nil || st.Revision == nil || st.Revision.Generation == rev.Generation {
+	if st.Ended || st.Leaving != nil || st.PendingCall != nil || st.Revision == nil || st.Revision.Generation == rev.Generation {
 		return st, false
 	}
 	mapping, ok := rev.Migration(st.Revision.Generation)
@@ -90,6 +90,10 @@ func Migrate(old, rev *Revision, run Run, now time.Time) (musterv1alpha1.Procedu
 		if !keepsWait {
 			s.Wait = nil
 		}
+	} else if len(s.Tasks) > 0 {
+		// The old steps began tasks: cancel them before the state starts over.
+		s.Step, s.Wait, s.Iteration, s.Refusals = 0, nil, nil, nil
+		s.Leaving = &musterv1alpha1.ProcedureExit{To: to}
 	} else {
 		s.Attempts[to]++
 		s.Step, s.Wait = 0, nil

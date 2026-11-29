@@ -8,9 +8,11 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/clock"
 
+	"github.com/giantswarm/muster/v5/internal/durable/engine"
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
 
@@ -24,6 +26,8 @@ type openRun struct {
 	enteredAt                         time.Time
 	// deadline is the deadline of the wait the run is in; zero for none.
 	deadline time.Time
+	// stalled says whether the run has a true Stalled condition.
+	stalled bool
 }
 
 // metrics publishes the controller's view of the runs, with no label per
@@ -37,6 +41,9 @@ type openRun struct {
 //   - muster_procedure_reconcile_errors_total{kind,reason}.
 //   - muster_procedure_waits_past_deadline{namespace,procedure}: open waits
 //     whose deadline has passed, 0 for every Procedure known.
+//   - muster_procedure_stalls{namespace,procedure}: open runs stalled on a
+//     silent heartbeat or a wait past its deadline, 0 for every Procedure
+//     known.
 //
 // Ages and deadlines are measured on the injected clock.
 type metrics struct {
@@ -46,12 +53,13 @@ type metrics struct {
 	runs       map[types.NamespacedName]openRun
 	procedures map[types.NamespacedName]struct{}
 
-	runsGauge metric.Int64ObservableGauge
-	ageGauge  metric.Float64ObservableGauge
-	pastGauge metric.Int64ObservableGauge
-	duration  metric.Float64Histogram
-	errors    metric.Int64Counter
-	bugs      metric.Int64Counter
+	runsGauge  metric.Int64ObservableGauge
+	ageGauge   metric.Float64ObservableGauge
+	pastGauge  metric.Int64ObservableGauge
+	stallGauge metric.Int64ObservableGauge
+	duration   metric.Float64Histogram
+	errors     metric.Int64Counter
+	bugs       metric.Int64Counter
 }
 
 func newMetrics(meter metric.Meter, clk clock.PassiveClock) (*metrics, error) {
@@ -69,6 +77,10 @@ func newMetrics(meter metric.Meter, clk clock.PassiveClock) (*metrics, error) {
 		metric.WithDescription("Open waits whose deadline has passed, by Procedure; 0 for every Procedure known.")); err != nil {
 		return nil, fmt.Errorf("failed to create the waits past deadline gauge: %w", err)
 	}
+	if m.stallGauge, err = meter.Int64ObservableGauge("muster.procedure_stalls",
+		metric.WithDescription("Open runs stalled on a silent heartbeat or a wait past its deadline, by Procedure; 0 for every Procedure known.")); err != nil {
+		return nil, fmt.Errorf("failed to create the procedure stalls gauge: %w", err)
+	}
 	if m.duration, err = meter.Float64Histogram("muster.procedure_state_duration",
 		metric.WithDescription("Time durable runs spent in a state, recorded when they left it."), metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(stateBuckets...)); err != nil {
@@ -81,7 +93,7 @@ func newMetrics(meter metric.Meter, clk clock.PassiveClock) (*metrics, error) {
 		metric.WithDescription("Errors reconciling Procedures and ProcedureRuns, by kind and reason."), metric.WithUnit("{error}")); err != nil {
 		return nil, fmt.Errorf("failed to create the procedure reconcile errors counter: %w", err)
 	}
-	if _, err := meter.RegisterCallback(m.observe, m.runsGauge, m.ageGauge, m.pastGauge); err != nil {
+	if _, err := meter.RegisterCallback(m.observe, m.runsGauge, m.ageGauge, m.pastGauge, m.stallGauge); err != nil {
 		return nil, fmt.Errorf("failed to register the procedure run gauges: %w", err)
 	}
 	return m, nil
@@ -98,6 +110,7 @@ func (m *metrics) observe(_ context.Context, o metric.Observer) error {
 	count := map[stateKey]int64{}
 	oldest := map[stateKey]time.Time{}
 	past := map[procedureKey]int64{}
+	stalls := map[procedureKey]int64{}
 	for key := range m.procedures {
 		past[procedureKey{key.Namespace, key.Name}] = 0
 	}
@@ -108,6 +121,9 @@ func (m *metrics) observe(_ context.Context, o metric.Observer) error {
 			oldest[k] = r.enteredAt
 		}
 		pk := procedureKey{r.namespace, r.procedure}
+		if r.stalled {
+			stalls[pk]++
+		}
 		if !r.deadline.IsZero() && r.deadline.Before(now) {
 			past[pk]++
 		} else if _, ok := past[pk]; !ok {
@@ -126,8 +142,9 @@ func (m *metrics) observe(_ context.Context, o metric.Observer) error {
 		o.ObserveFloat64(m.ageGauge, age, attrs)
 	}
 	for k, n := range past {
-		o.ObserveInt64(m.pastGauge, n,
-			metric.WithAttributes(attribute.String("namespace", k.namespace), attribute.String("procedure", k.procedure)))
+		attrs := metric.WithAttributes(attribute.String("namespace", k.namespace), attribute.String("procedure", k.procedure))
+		o.ObserveInt64(m.pastGauge, n, attrs)
+		o.ObserveInt64(m.stallGauge, stalls[k], attrs)
 	}
 	return nil
 }
@@ -143,7 +160,8 @@ func (m *metrics) observeRun(run *musterv1alpha1.ProcedureRun) {
 		delete(m.runs, key)
 		return
 	}
-	r := openRun{namespace: run.Namespace, procedure: run.Spec.Procedure, state: st.State, mode: string(st.Mode)}
+	r := openRun{namespace: run.Namespace, procedure: run.Spec.Procedure, state: st.State, mode: string(st.Mode),
+		stalled: meta.IsStatusConditionTrue(st.Conditions, engine.ConditionStalled)}
 	if st.EnteredAt != nil {
 		r.enteredAt = st.EnteredAt.Time
 	}

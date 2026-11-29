@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/giantswarm/muster/v5/internal/durable/call"
 	"github.com/giantswarm/muster/v5/internal/durable/expr"
 	"github.com/giantswarm/muster/v5/internal/durable/history"
@@ -46,6 +48,7 @@ func ApplyCall(rev *Revision, run Run, action Action, out CallOutcome, now time.
 		return r.run.Status
 	}
 	st := &r.run.Status
+	st.PendingCall = nil
 	row := musterv1alpha1.ProcedureRunHistoryEntry{
 		Kind: string(history.KindCalled), State: action.State, Step: action.Step, Attempt: action.Attempt,
 		Tool: action.Tool, IdempotencyKey: action.Key, Principal: out.Principal, Outcome: string(out.Class),
@@ -66,15 +69,25 @@ func ApplyCall(rev *Revision, run Run, action Action, out CallOutcome, now time.
 
 // ApplyHeld folds a call a dry run held into the run: the call is recorded as
 // held and the run ends with outcome dryRun, since nothing after it can rely
-// on an answer it never got.
+// on an answer it never got. A run that is leaving its state holds its
+// cleanup the same way and goes on leaving.
 func ApplyHeld(rev *Revision, run Run, action Action, now time.Time) musterv1alpha1.ProcedureRunStatus {
 	r := &runner{rev: rev, run: copyRun(run), now: now}
+	st := &r.run.Status
 	r.record(musterv1alpha1.ProcedureRunHistoryEntry{
 		Kind: string(history.KindHeld), State: action.State, Step: action.Step, Attempt: action.Attempt,
 		Tool: action.Tool, IdempotencyKey: action.Key, Outcome: "held", Arguments: encodeJSON(action.Args),
 	})
-	r.end(OutcomeDryRun)
-	return r.run.Status
+	st.PendingCall = nil
+	if st.Leaving == nil {
+		r.end(OutcomeDryRun)
+		return *st
+	}
+	if action.task != "" || action.background {
+		r.succeeded(action, nil)
+	}
+	r.settle()
+	return *st
 }
 
 // ApplyObservation folds an answer to action, an Observe, made at now, into
@@ -85,6 +98,7 @@ func ApplyObservation(rev *Revision, run Run, action Action, answer map[string]a
 	r := &runner{rev: rev, run: copyRun(run), now: now}
 	st := &r.run.Status
 	s := rev.states[st.State].steps[st.Step]
+	r.reobserved()
 	if s.def.Ask != "" {
 		r.answer(s, answer)
 		r.settle()
@@ -104,18 +118,19 @@ func ApplyObservation(rev *Revision, run Run, action Action, answer map[string]a
 	if s.each != nil {
 		values[s.def.As] = action.values[s.def.As]
 	}
-	holds, err := s.until.Holds(values)
+	holds, err := r.waitHolds(s, values)
 	if err != nil && !errors.Is(err, expr.ErrUnknown) {
 		r.bug("ExpressionError", err.Error())
 		return *st, true
 	}
 	switch {
 	case holds:
+		r.waitPassed(s)
 		st.Wait = nil
 		r.finishElement(s, answer)
 		r.settle()
 	case !now.Before(action.Deadline):
-		r.deadlinePassed(s, action.Deadline)
+		r.deadlinePassed(s, action.Deadline, values)
 		r.settle()
 	}
 	return *st, !reflect.DeepEqual(run.Status, *st)
@@ -123,20 +138,42 @@ func ApplyObservation(rev *Revision, run Run, action Action, answer map[string]a
 
 // deadlinePassed acts on a wait's atDeadline after an observation at or
 // after its deadline didn't satisfy the condition.
-func (r *runner) deadlinePassed(s *step, deadline time.Time) {
+func (r *runner) deadlinePassed(s *step, deadline time.Time, values map[string]any) {
+	st := &r.run.Status
+	unmet := ""
+	if s.until != nil {
+		unmet = s.until.String()
+	} else if st.Wait != nil {
+		unmet = strings.Join(st.Wait.Unmet, ", ")
+	}
 	reason := fmt.Sprintf("deadline %s of step %s passed; re-observed at %s, %s still unmet",
-		deadline.UTC().Format(time.RFC3339), s.name, r.now.UTC().Format(time.RFC3339), s.until.String())
-	if s.atDeadline == AtDeadlineEscalate {
+		deadline.UTC().Format(time.RFC3339), s.name, r.now.UTC().Format(time.RFC3339), unmet)
+	switch {
+	case s.fallback != nil:
+		v, err := s.fallback.Render(values)
+		if err != nil {
+			r.bug("ExpressionError", fmt.Sprintf("%s.atDeadline.default: %v", s.name, err))
+			return
+		}
+		st.Wait = nil
+		r.finishElement(s, v)
+	case s.outcome != "":
+		r.beginExit("", s.outcome, "")
+	case s.atDeadline == AtDeadlineEscalate:
 		r.escalate(reason)
-		return
-	}
-	if s.atDeadline == "pass" {
-		r.run.Status.Wait = nil
+	case s.atDeadline == atDeadlinePass:
+		st.Wait = nil
 		r.finishElement(s, nil)
-		return
+	case s.atDeadline == atDeadlineReobserve:
+		next := deadline.Add(s.deadline)
+		if !next.After(r.now) {
+			next = r.now.Add(s.deadline)
+		}
+		st.Wait.Deadline = metav1.NewTime(next)
+	default:
+		st.Escalation = &musterv1alpha1.ProcedureRunEscalation{From: st.State, Reason: reason}
+		r.beginExit(s.atDeadline, "", "")
 	}
-	r.run.Status.Escalation = &musterv1alpha1.ProcedureRunEscalation{From: r.run.Status.State, Reason: reason}
-	r.beginExit(s.atDeadline, "", "")
 }
 
 // escalate moves the run to its escalate state, or blocks it there is none
@@ -173,6 +210,7 @@ func (r *runner) enter(name string) {
 		st.Attempts = map[string]int{}
 	}
 	st.Attempts[name]++
+	r.unstall()
 	for slot := range st.Effects {
 		if !strings.HasPrefix(slot, "ensure.") {
 			delete(st.Effects, slot)
@@ -196,6 +234,7 @@ func (r *runner) enter(name string) {
 func (r *runner) end(outcome string) {
 	st := &r.run.Status
 	st.Ended, st.Outcome, st.Wait = true, outcome, nil
+	r.unstall()
 	at := r.at()
 	st.EndedAt = &at
 	r.record(musterv1alpha1.ProcedureRunHistoryEntry{Kind: string(history.KindEnded), State: st.State, Outcome: outcome})

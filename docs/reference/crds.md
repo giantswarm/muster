@@ -1338,7 +1338,7 @@ moves to `ESCALATED` and ends `escalated`.
 | `let` | map | No | Named constants and templates, evaluated in dependency order |
 | `always` | list | No | Ordered transitions evaluated during steps and waits |
 | `ensure` | list | No | Calls issued when their evaluated arguments change |
-| `onCancel` | list | No | Cleanup calls executed on cancellation |
+| `onCancel` | list | No | Cleanup calls executed in order on cancellation, after owned tasks and children; each may have `if` and `forEach` |
 | `states` | map of [ProcedureState](#procedurestate-fields) | Yes | The procedure's states by name, at least one |
 | `migrate` | list of [ProcedureMigration](#proceduremigration-fields) | No | Moves the open runs of older revisions onto this one. Without it, a run stays on the revision it started on until it ends |
 
@@ -1355,25 +1355,25 @@ A revision can contain up to 256 states. Each list of steps, transitions, interr
 
 #### ProcedureStep Fields
 
-Select one operation per step.
+Select one operation per step. Give each long step an `id` so later steps can read its result.
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `id` | string | Names the step; later expressions read its answer by it. Letters, digits and `_`, not starting with a digit. Required for a wait |
 | `call` | string | The tool the step calls, as `<MCPServer>.<tool>`, a server of the run's own namespace named without a namespace. Made once per attempt of the state, with an [idempotency key](../explanation/components/durable-runs.md#keyed-calls) |
 | `args` | object | The arguments of the call or observation. A string `"${ <expression> }"` is replaced by the expression's value; `${ … }` inside a longer string by its text; `$${` writes a literal `${` |
-| `waitUntil` | string | A CEL condition over named sources, followed handles, child views or the step’s own observation |
+| `waitUntil` | string or map | A CEL condition over named sources, followed handles, child views or the step’s own observation, or a map of named conditions that must all hold. `party` names the person or team the run is waiting for |
 | `if` | string | CEL condition that selects the step or element |
 | `forEach`, `as` | strings | CEL list expression and element binding |
 | `classify` | map | Rules keyed by `bug`, `refusal` or `transient`. Each has a CEL `when` and optional CEL `reason`, with `result` and `error` available |
 | `key`, `timeout` | strings | Optional call key template and call timeout |
-| `start` | string | Starts a task. `follow` reads its handle and `cancel` releases the handle on exit |
+| `start`, `follow`, `cancel` | tool references | `start` starts a task and returns a string `handle`. `follow` reads it and `cancel` releases it on state exit. `maxSilence` bounds the age of a reported `heartbeatAt` and the time between follows |
 | `run` | string | Child Procedure name. `subject` and `args` are evaluated for each child |
-| `ask` | string | Recipient of `question` with `options`. Set a `deadline`, `atDeadline` and either a `default` choice or an `escalateTo` recipient |
-| `decide` | string | Name of a decision point. In `mode: rule`, CEL `rule` selects one of `options` from `inputs` and the definition’s bindings |
+| `ask` | string | Recipient of `question` with `options`. Set a `deadline`, `atDeadline` and either a `default` choice or an `escalateTo` recipient. An optional `key` shares the decision across runs; `reversible: false` forbids a `default` |
+| `decide` | string | Name of a decision point. `type` is `choice`, `yesno` or `score`. In `mode: rule`, CEL `rule` selects one of `options` from `inputs` and the definition’s bindings; `mode: shadow` also records the `shadow` expression's answer as evidence |
 | `observe` | string | The read-only tool a wait polls, as `<MCPServer>.<tool>`: when the wait begins, then as often as its answer's `_meta.nextPollMs` asks (a minute without it) |
-| `deadline` | string | How long the wait may last from when it began: a duration such as `30m`, `1h`, `1d` or `1d12h`. Required for a wait |
-| `atDeadline` | string | What the run does when the deadline has passed and one more observation still does not satisfy the condition: `escalate`, or the name of a state to move to. Required for a wait |
+| `deadline` | string or object | A duration such as `1h`, or `{quantile: 0.9, times: 2, atLeast: 30m}` to estimate a wait from earlier runs |
+| `atDeadline` | string or object | After a fresh read, `pass`, `re-observe`, `escalate`, apply a CEL `{default: …}`, move to `{to: …}` or finish with `{end: …}`. An ask uses `default` or `escalate` |
 
 Expressions are [CEL](https://cel.dev). They read `subject` (the run's subject), `run` (the run,
 for example `run.escalation.reason`) and every step's answer by its `id`; a step that has not run
@@ -1381,7 +1381,7 @@ yet is `null`. Answers come from JSON, so numbers are doubles.
 
 #### ProcedureTransition Fields
 
-Choose one destination per transition.
+Choose one destination per transition: `to`, `end` or `cancel`. The value of `cancel` is the reason recorded on the run.
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -1494,14 +1494,17 @@ status:                       # written by muster
 | `observations` | map | Last successful reading of each named source |
 | `enteredAt` | timestamp | When the run entered its state, on muster's clock |
 | `results` | object | The steps' answers by step `id`, small values only (a larger answer is replaced by a note that it was too large) |
-| `wait` | object | The wait the run is in: `on` (the step's `id`), `since`, `deadline` (fixed when the wait began), `atDeadline`, `observedAt` (when the observation last changed) |
+| `wait` | object | The wait the run is in: `on` (the step's `id`), `since`, `deadline` (fixed when the wait began; `sampled` once estimated from earlier runs), `atDeadline`, `observedAt` (when the observation last changed), `party` and `ref` (who the run waits for, and the decision), `unmet` (the named conditions that don't hold yet) and `unobservedSince` (the first failed poll since the last successful one) |
+| `tasks`, `children` | maps | Owned task handles by slot, and child run names by step in creation order |
+| `pendingCall` | object | A `start` or `ask` frozen before its first delivery: `slot`, `tool`, `key` and `args`. It is replayed with the same key until its answer is checkpointed |
+| `leaving` | object | A pending exit (`to` a state or an `outcome`) whose cleanup of tasks, children and `onCancel` calls is not yet checkpointed |
 | `escalation` | object | Why the run escalated, once it has: `from` (the state) and `reason`, in words |
 | `ended` | bool | True once the run has ended |
 | `outcome` | string | How it ended: the `end` of a transition, `blocked` (it had to escalate and had nowhere to go), or `dryRun` (a dry run stopped at a call it held) |
 | `endedAt` | timestamp | When it ended |
 | `historySeq` | int64 | The sequence number of the last history row the run committed |
 | `pendingHistory[]` | list | History rows committed with this status and not yet confirmed written to the history database (the outbox) |
-| `conditions[]` | list | `Blocked`: the run cannot proceed and says why (`ProcedureNotFound`, `NoAcceptedRevision`, `RevisionNotFound`, `RevisionInvalid`, `InvalidStatus`; `ToolNotServed` while no server serves a step's tool, retried until one does) |
+| `conditions[]` | list | `Blocked`: the run cannot proceed and says why (`ProcedureNotFound`, `NoAcceptedRevision`, `RevisionNotFound`, `RevisionInvalid`, `InvalidStatus`; `ToolNotServed` while no server serves a step's tool, retried until one does). `Stalled`: a followed task's `heartbeatAt` is older than its `maxSilence` (`HeartbeatSilent`), or a wait is past its deadline and can't be re-observed (`DeadlinePassed`) |
 
 ### CLI Usage
 
