@@ -184,6 +184,7 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | muster.oauth.server.delegation.actorToken.enabled | bool | `false` |  |
 | muster.oauth.server.delegation.actorToken.audience | string | `""` |  |
 | muster.oauth.server.delegation.actorToken.expirationSeconds | int | `3600` |  |
+| muster.oauth.server.organizationPrincipals | list | `[]` |  |
 | muster.oauth.server.tokenExchangeBroker | object | `{}` |  |
 | muster.oauth.server.trustedProxyCIDRs | list | `[]` |  |
 | muster.oauth.server.resourceIdentifier | string | `""` |  |

@@ -69,6 +69,11 @@ func (a *AggregatorServer) newSessionClient(ctx context.Context, serverInfo *Ser
 			return nil, err
 		}
 	}
+	if p, ok := api.OrganizationPrincipalFromContext(ctx); ok {
+		if err := principalServerRefusal(p, serverInfo); err != nil {
+			return nil, err
+		}
+	}
 
 	if ShouldUseTokenExchange(serverInfo) {
 		var err error

@@ -18,8 +18,9 @@ import (
 )
 
 // TestProtectedSecrets: only muster's own Secrets
-// (secretBinding.protectedSecrets) are protected, in muster's namespace. The
-// Secrets muster's configuration names are not: an MCPServer may share them.
+// (secretBinding.protectedSecrets and the organization principals' client
+// Secrets) are protected, in muster's namespace. The other Secrets muster's
+// configuration names are not: an MCPServer may share them.
 func TestProtectedSecrets(t *testing.T) {
 	cfg := &Config{MusterConfig: &config.MusterConfig{
 		SecretBinding: config.SecretBindingConfig{ProtectedSecrets: []string{"muster-oauth", "valkey", ""}},
@@ -27,18 +28,26 @@ func TestProtectedSecrets(t *testing.T) {
 			ProviderApps: []config.ProviderAppConfig{
 				{Name: "github", ClientCredentialsSecretRef: &config.BrokerSecretRefConfig{Name: "github-oauth-client"}},
 			},
-			OAuth: config.OAuthConfig{Server: config.OAuthServerConfig{TokenExchangeBroker: config.TokenExchangeBrokerConfig{
-				Targets: map[string]config.BrokerTargetConfig{
-					"gazelle": {ClientCredentialsSecretRef: &config.BrokerSecretRefConfig{Name: "gazelle-token-exchange-credentials"}},
+			OAuth: config.OAuthConfig{Server: config.OAuthServerConfig{
+				TokenExchangeBroker: config.TokenExchangeBrokerConfig{
+					Targets: map[string]config.BrokerTargetConfig{
+						"gazelle": {ClientCredentialsSecretRef: &config.BrokerSecretRefConfig{Name: "gazelle-token-exchange-credentials"}},
+					},
 				},
-			}}},
+				OrganizationPrincipals: []config.OrganizationPrincipalConfig{
+					{Organization: "bumblebee", Namespace: "org-bumblebee", ClientSecret: &config.OrganizationPrincipalSecretRef{Name: "bumblebee-principal"}},
+					{Organization: "wasp", Namespace: "org-wasp"},
+				},
+			}},
 		},
 	}}
 
 	assert.Equal(t, []types.NamespacedName{
 		{Namespace: "muster", Name: "muster-oauth"},
 		{Namespace: "muster", Name: "valkey"},
+		{Namespace: "muster", Name: "bumblebee-principal"},
 	}, protectedSecrets(cfg, "muster"))
+	assert.Equal(t, []string{"muster-oauth", "valkey", ""}, cfg.MusterConfig.SecretBinding.ProtectedSecrets, "the configured list is left as it is")
 }
 
 // TestCredentialsOptions_SecretReferencePolicy: in Kubernetes mode an

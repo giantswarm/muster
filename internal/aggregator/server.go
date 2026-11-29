@@ -2033,6 +2033,14 @@ func (a *AggregatorServer) CallToolInternal(ctx context.Context, toolName string
 	sub := getUserSubjectFromContext(ctx)
 	sessionID := getSessionIDFromContext(ctx)
 
+	// Every call made as an organization principal, a workflow's steps and
+	// muster's own runs included, stays within what the principal may do.
+	if p, ok := api.OrganizationPrincipalFromContext(ctx); ok {
+		if err := a.refuseForPrincipal(ctx, p, toolName, args); err != nil {
+			return nil, err
+		}
+	}
+
 	// A session whose servers are still connecting (its fan-out runs in the
 	// background) cannot resolve a tool of theirs yet: hold the call for the
 	// servers that could own the name, and only those.
@@ -3587,7 +3595,11 @@ func (a *AggregatorServer) ListToolsForContext(ctx context.Context) []mcp.Tool {
 	// their servers' tools visible to every session of that person, not only
 	// to the one that logged in.
 	a.awaitSessionBootstrap(ctx, sessionID)
-	a.adoptSubjectGrants(ctx, sessionID, getUserSubjectFromContext(ctx))
+	principal, isPrincipal := api.OrganizationPrincipalFromContext(ctx)
+	if !isPrincipal {
+		// An organization principal holds no person's grant.
+		a.adoptSubjectGrants(ctx, sessionID, getUserSubjectFromContext(ctx))
+	}
 
 	mcpServerTools := a.GetToolsForSession(ctx, sessionID)
 	coreTools, workflowSteps := a.coreTools()
@@ -3596,6 +3608,9 @@ func (a *AggregatorServer) ListToolsForContext(ctx context.Context) []mcp.Tool {
 	allTools = append(allTools, mcpServerTools...)
 	allTools = append(allTools, coreTools...)
 	deriveWorkflowReadOnlyHints(allTools, workflowSteps)
+	if isPrincipal {
+		allTools = a.principalTools(principal, allTools)
+	}
 
 	logging.DebugWithAttrs("Aggregator", "ListToolsForContext: returning tools",
 		slog.Int("total", len(allTools)),
@@ -3775,6 +3790,11 @@ func needsManualLogin(info *ServerInfo) bool {
 // This is part of the server-side meta-tools migration (Issue #343) to provide
 // better visibility into which servers need authentication.
 func (a *AggregatorServer) ListServersRequiringAuth(ctx context.Context) []api.ServerAuthInfo {
+	if _, ok := api.OrganizationPrincipalFromContext(ctx); ok {
+		// A sign-in needs a person: none would unlock anything for the
+		// principal.
+		return nil
+	}
 	sessionID := getSessionIDFromContext(ctx)
 	servers := a.registry.GetAllServers()
 	view := api.CallerVisibility(ctx)

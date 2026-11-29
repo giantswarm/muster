@@ -292,7 +292,7 @@ func (s *OAuthHTTPServer) setupMCPRoutes(mux *http.ServeMux) {
 	// Create middleware to inject access token into context for downstream use
 	accessTokenInjector := s.createAccessTokenInjectorMiddleware(s.mcpHandler)
 
-	protected := s.oauthHandler.ValidateToken(accessTokenInjector)
+	protected := s.withOrganizationPrincipals(s.oauthHandler.ValidateToken(accessTokenInjector))
 	mux.Handle("/mcp", protected)
 	mux.Handle("/sse", protected)
 	mux.Handle("/message", protected)
@@ -313,6 +313,13 @@ func (s *OAuthHTTPServer) createAccessTokenInjectorMiddleware(next http.Handler)
 
 		// Get user info from context (set by ValidateToken middleware)
 		userInfo, ok := oauthhandler.UserInfoFromContext(ctx)
+		if ok && s.isClientOwnToken(userInfo) {
+			// An organization principal's token was served ahead of
+			// mcp-oauth (withOrganizationPrincipals); any other client's
+			// own token never passes as a person.
+			s.refuseClientOwnToken(w, r, userInfo)
+			return
+		}
 		if ok && s.isDelegated(userInfo) {
 			s.serveDelegated(w, r, userInfo, next)
 			return
@@ -604,9 +611,15 @@ func (s *OAuthHTTPServer) withValidatedSubject(next http.Handler) http.Handler {
 			return
 		}
 		// These endpoints act as the person: they bind a sandbox to them or
-		// drop their tokens. A token naming an acting party (RFC 8693 §4.1
-		// act) lets that party act for the person, whatever the issuer's
-		// delegation policy, so it may not.
+		// drop their tokens. A client's own token names no person, and an
+		// organization principal is no person either.
+		if s.isClientOwnToken(userInfo) {
+			s.refuseClientOwnToken(w, r, userInfo)
+			return
+		}
+		// A token naming an acting party (RFC 8693 §4.1 act) lets that party
+		// act for the person, whatever the issuer's delegation policy, so it
+		// may not.
 		if namesActor(userInfo) {
 			const reason = "a token naming an acting party cannot act as the person on this endpoint"
 			logging.Audit(logging.AuditEvent{

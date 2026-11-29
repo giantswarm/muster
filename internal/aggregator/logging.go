@@ -59,6 +59,7 @@ func logDispatch(ctx context.Context, serverName, toolName string, start time.Ti
 	attrs := []slog.Attr{
 		slog.String("subject", logging.TruncateIdentifier(getUserSubjectFromContext(ctx))),
 	}
+	attrs = append(attrs, principalAttrs(ctx)...)
 	if serverName != "" {
 		attrs = append(attrs, slog.String("server", serverName))
 	}

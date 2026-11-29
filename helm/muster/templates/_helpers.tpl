@@ -199,10 +199,10 @@ muster.oauth.server.acknowledgeUnauthenticatedExposure.
 Secrets of muster's namespace no MCPServer may have muster read
 (secretBinding.protectedSecrets, giantswarm/giantswarm#38827): every Secret
 the chart mounts into muster -- the OAuth and Valkey credentials, the extra CA,
-Secrets of .Values.volumes --, the ingress TLS Secrets, and
-muster.secretBinding.protectedSecrets. A JSON list. Secrets muster's
-configuration names (provider Apps, broker targets) are not protected: an
-MCPServer may share one.
+Secrets of .Values.volumes --, the ingress TLS Secrets, the client Secrets of
+the organization principals, and muster.secretBinding.protectedSecrets. A JSON
+list. Other Secrets muster's configuration names (provider Apps, broker
+targets) are not protected: an MCPServer may share one.
 */}}
 {{- define "muster.protectedSecrets" -}}
 {{- $names := list -}}
@@ -232,6 +232,9 @@ MCPServer may share one.
 {{- range .Values.ingress.tls -}}
 {{- with .secretName -}}{{- $names = append $names . -}}{{- end -}}
 {{- end -}}
+{{- end -}}
+{{- range $s.organizationPrincipals -}}
+{{- with .clientSecret -}}{{- with .name -}}{{- $names = append $names . -}}{{- end -}}{{- end -}}
 {{- end -}}
 {{- range .Values.muster.secretBinding.protectedSecrets -}}
 {{- $names = append $names . -}}

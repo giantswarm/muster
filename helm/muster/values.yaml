@@ -984,6 +984,29 @@ muster:
           audience: ""
           expirationSeconds: 3600  # @schema minimum: 600
 
+      # Organization principals: the identity an organization's triggers and
+      # runs act as when no person calls them, a confidential client of
+      # muster's Dex (dex.issuerUrl) with the client_credentials grant. muster
+      # accepts the client's own ID token (sub naming the client, aud naming
+      # it) for that organization only: it sees the MCP servers of
+      # `namespace` and no other, every call it makes is bounded by `toolset`
+      # (workflow steps included), and muster refuses it whatever needs a
+      # person (a sign-in, a server reached with the caller's identity, a
+      # change to muster's configuration). A Dex client's own token that no
+      # entry names is refused. clientSecret (optional) names a Secret in
+      # muster's own namespace with the client's ID and secret (keys client-id
+      # and client-secret unless clientIdKey and clientSecretKey say
+      # otherwise): muster reads it to act as the principal itself. The chart
+      # adds it to the protected Secrets, so no MCPServer can reference it.
+      # Example:
+      #   - organization: bumblebee
+      #     namespace: org-bumblebee
+      #     clientId: bumblebee-principal
+      #     toolset: ["server:org-bumblebee/beekeeper", "tool:core_mcpserver_list"]
+      #     clientSecret:
+      #       name: bumblebee-principal
+      organizationPrincipals: []
+
       # Brokered RFC 8693 token exchange: muster as a shared token broker.
       # An external confidential client POSTs a token-exchange request with an
       # `audience` parameter to /oauth/token and receives a token issued by the
