@@ -38,8 +38,9 @@ func TestRunToolAuthorization(t *testing.T) {
 	p.caller = func(context.Context) (client.Client, string) { return nil, "no session token" }
 	_, err := p.ExecuteTool(h.ctx, api.ProcedureRunList, nil)
 	require.ErrorContains(t, err, "no session token")
-	// The controller's local observation authority covers only this read.
-	ctx := context.WithValue(h.ctx, localRunReader{}, ns)
+	// muster calling as itself lists the runs of its own namespace, and
+	// does nothing else without a session.
+	ctx := api.WithMusterCaller(h.ctx)
 	_, err = p.ExecuteTool(ctx, api.ProcedureRunList, nil)
 	require.NoError(t, err)
 	_, err = p.ExecuteTool(ctx, api.ProcedureRunList, map[string]any{"namespace": "org-b"})

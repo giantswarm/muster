@@ -103,9 +103,6 @@ func (c *Controller) readTool(ctx context.Context, ref string, args map[string]a
 	if !readOnly {
 		return r, fmt.Errorf("%s: source requires readOnlyHint", ref)
 	}
-	if ref == "muster.list_runs" && tool == "core_"+api.ProcedureRunList {
-		ctx = context.WithValue(ctx, localRunReader{}, c.cfg.Namespace)
-	}
 	res, err := trackedTools{c}.CallTool(ctx, tool, args)
 	r.At, r.Interval = c.now(), pollInterval(res)
 	switch {

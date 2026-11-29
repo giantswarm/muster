@@ -33,8 +33,6 @@ func NewRunTools(kube client.Client, namespace string, caller func(context.Conte
 	return &RunTools{kube: kube, namespace: namespace, caller: caller, clock: clk}
 }
 
-type localRunReader struct{}
-
 func (p *RunTools) authorize(ctx context.Context, verb, ns, name string) error {
 	if principal, ok := api.OrganizationPrincipalFromContext(ctx); ok {
 		if h := api.GetOrganizationPrincipals(); h != nil {
@@ -45,7 +43,9 @@ func (p *RunTools) authorize(ctx context.Context, verb, ns, name string) error {
 		}
 		return fmt.Errorf("principal may not %s procedure runs in namespace %q", verb, ns)
 	}
-	if local, _ := ctx.Value(localRunReader{}).(string); verb == "list" && ns == local {
+	// muster calling as itself (a run's observe of muster.list_runs) reads
+	// the runs of its own namespace, and nothing more.
+	if api.IsMusterCaller(ctx) && verb == "list" && ns == p.namespace {
 		return nil
 	}
 	kube, msg := p.caller(ctx)
