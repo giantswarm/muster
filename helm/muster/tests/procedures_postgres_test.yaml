@@ -154,3 +154,19 @@ tests:
       - matchRegex:
           path: data["config.yaml"]
           pattern: "protectedSecrets:\\n(\\s+- .+\\n)*\\s+- muster-postgres\\n"
+
+  - it: renders the observation bounds with durable runs
+    template: templates/configmap.yaml
+    set:
+      muster.procedures.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^observations:\\n  interval:\\n    max: 10m\\n    min: 1s\\n"
+
+  - it: renders no observation bounds while durable runs are off
+    template: templates/configmap.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^observations:"

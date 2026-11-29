@@ -377,7 +377,8 @@ muster:
 
   # Shared observations: muster polls one source once for all its readers.
   # The interval a source asks for (_meta.nextPollMs) is held between min and
-  # max; a waiting run's deadline can still bring a poll forward.
+  # max; a waiting run's deadline can still bring a poll forward. Rendered
+  # only with muster.procedures.enabled.
   observations:
     interval:
       min: 1s

@@ -257,9 +257,11 @@ data:
     toolsetPresets:
       {{- toYaml . | nindent 6 }}
     {{- end }}
+    {{- if .Values.muster.procedures.enabled }}
     {{- with .Values.muster.observations }}
     observations:
       {{- toYaml . | nindent 6 }}
+    {{- end }}
     {{- end }}
     procedures:
       enabled: {{ .Values.muster.procedures.enabled }}
