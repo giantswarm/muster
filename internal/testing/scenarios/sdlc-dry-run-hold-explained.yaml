@@ -230,7 +230,11 @@ steps:
 
   - id: "201-change-stopped-at-its-offer"
     tool: "test_get_cr"
-    args: { kind: "ProcedureRun", name: "sdlc-change-https-github-com-example-org-items-issues-201-example-org-service-a-1", namespace: "org-team-a" }
+    # Its readable name, sdlc-change-https-github-com-example-org-items-issues-201-example-org-service-a-1,
+    # has 81 characters, over the 63 muster allows a run name, so it is cut
+    # and carries the digest of its procedure and subject (the rule in
+    # trigger-one-run-per-subject).
+    args: { kind: "ProcedureRun", name: "sdlc-change-https-github-com-4fb595a7e86efc3d1500f6d74d4edb67-1", namespace: "org-team-a" }
     expected:
       success: true
       json_path: { status.outcome: "dryRun", status.dryRun.stoppedAt.step: "impl", status.dryRun.stoppedAt.why: "start-would-follow" }
