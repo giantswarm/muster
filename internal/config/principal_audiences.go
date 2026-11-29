@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/giantswarm/mcp-oauth/providers/dex"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // PrincipalAudienceConfig lets muster send an organization principal's token
@@ -23,8 +24,9 @@ type PrincipalAudienceConfig struct {
 
 	// URLs are the MCP server URLs (spec.url) the principal's token for
 	// Audience may be sent to: absolute https URLs (http only for a loopback
-	// host), with no user info, query or fragment. A server's URL matches
-	// one when the two are equal normalised (normalizeServerURL). Required.
+	// host or a Service's cluster DNS name), with no user info, query or
+	// fragment. A server's URL matches one when the two are equal normalised
+	// (normalizeServerURL). Required.
 	URLs []string `yaml:"urls"`
 }
 
@@ -88,8 +90,10 @@ func normalizeServerURL(raw string) (string, error) {
 }
 
 // validatePrincipalAudienceURL checks a listed URL: it normalises, and it is
-// https, or http for a loopback host as muster's own baseUrl may be in
-// development.
+// https, or http for a host whose traffic stays on the node or in the cluster:
+// a loopback host, as muster's own baseUrl may be in development, or a
+// Kubernetes Service's cluster DNS name (isClusterServiceHost), as the
+// platform's own tool servers are reached in the cluster.
 func validatePrincipalAudienceURL(raw string) error {
 	if _, err := normalizeServerURL(raw); err != nil {
 		return err
@@ -98,11 +102,35 @@ func validatePrincipalAudienceURL(raw string) error {
 	if strings.EqualFold(u.Scheme, "https") {
 		return nil
 	}
-	switch strings.ToLower(u.Hostname()) {
+	host := strings.ToLower(u.Hostname())
+	switch host {
 	case "localhost", "127.0.0.1", "::1":
 		return nil
 	}
-	return fmt.Errorf("%q is not an https URL (http is allowed for localhost, 127.0.0.1 and ::1 only)", raw)
+	if isClusterServiceHost(host) {
+		return nil
+	}
+	return fmt.Errorf("%q is not an https URL (http is allowed for localhost, 127.0.0.1, ::1 and a Service's <name>.<namespace>.svc or <name>.<namespace>.svc.cluster.local only)", raw)
+}
+
+// isClusterServiceHost reports whether host, lower-case, is a Kubernetes
+// Service's DNS name in the cluster: <name>.<namespace>.svc or
+// <name>.<namespace>.svc.cluster.local, the name a DNS-1035 and the namespace a
+// DNS-1123 label. Nothing else is: no shorter or longer name, no other cluster
+// domain, no IP address, no trailing dot.
+func isClusterServiceHost(host string) bool {
+	rest, ok := strings.CutSuffix(host, ".svc.cluster.local")
+	if !ok {
+		rest, ok = strings.CutSuffix(host, ".svc")
+	}
+	if !ok {
+		return false
+	}
+	name, namespace, ok := strings.Cut(rest, ".")
+	if !ok || strings.Contains(namespace, ".") {
+		return false
+	}
+	return len(validation.IsDNS1035Label(name)) == 0 && len(validation.IsDNS1123Label(namespace)) == 0
 }
 
 // ValidatePrincipalAudiences checks aggregator.oauth.server.principalAudiences:

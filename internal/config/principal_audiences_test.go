@@ -106,6 +106,8 @@ func TestValidatePrincipalAudiences(t *testing.T) {
 			entry("beekeeper", "https://beekeeper.example.com/mcp", "https://beekeeper-eu.example.com/mcp"),
 		}},
 		"http on a loopback host":   {audiences: []PrincipalAudienceConfig{entry("beekeeper", "http://127.0.0.1:8080/mcp", "http://localhost/mcp", "http://[::1]:8080/mcp")}},
+		"http on a cluster Service": {audiences: []PrincipalAudienceConfig{entry("agent-manager", "http://agent-manager.agent-platform.svc.cluster.local:8080/mcp", "http://agent-manager.agent-platform.svc:8080/mcp")}},
+		"http on another host":      {audiences: []PrincipalAudienceConfig{entry("pro", "http://pro.pro.svc.example.com/mcp")}, want: "is not an https URL"},
 		"without principals":        {audiences: []PrincipalAudienceConfig{entry("beekeeper", "https://beekeeper.example.com/mcp")}, principals: []OrganizationPrincipalConfig{}, want: "need organizationPrincipals"},
 		"no audience":               {audiences: []PrincipalAudienceConfig{entry("", "https://beekeeper.example.com/mcp")}, want: "principalAudiences[0]: audience is required"},
 		"an audience of two scopes": {audiences: []PrincipalAudienceConfig{entry("beekeeper openid", "https://beekeeper.example.com/mcp")}, want: "is no Dex client ID"},
@@ -140,5 +142,45 @@ func TestValidatePrincipalAudiences(t *testing.T) {
 				t.Fatalf("ValidatePrincipalAudiences = %v, want %q", err, tt.want)
 			}
 		})
+	}
+}
+
+// Plain http is accepted for a Service's cluster DNS name in exactly its two
+// forms, and for no host that only looks like one.
+func TestValidatePrincipalAudienceURLClusterService(t *testing.T) {
+	accepted := []string{
+		"http://agent-manager.agent-platform.svc.cluster.local:8080/mcp",
+		"http://agent-manager.agent-platform.svc:8080/mcp",
+		"http://pro.pro.svc/mcp",
+		"HTTP://Pro.Pro.SVC.Cluster.Local/mcp",
+		"http://p1.org-a.svc.cluster.local/mcp",
+	}
+	for _, raw := range accepted {
+		if err := validatePrincipalAudienceURL(raw); err != nil {
+			t.Errorf("validatePrincipalAudienceURL(%q) = %v, want nil", raw, err)
+		}
+	}
+	refused := []string{
+		"http://pro.svc/mcp",                       // no namespace
+		"http://pro.svc.cluster.local/mcp",         // no namespace
+		"http://pod.pro.pro.svc.cluster.local/mcp", // a name below the Service
+		"http://pro.pro.svc.cluster.local./mcp",    // a trailing dot
+		"http://pro.pro.svc.cluster.local.attacker.example.com/mcp",
+		"http://pro.pro.svc.example.com/mcp",
+		"http://pro.pro.svc.cluster.example/mcp", // another cluster domain
+		"http://pro.pro/mcp",                     // the search path decides
+		"http://pro/mcp",
+		"http://1pro.pro.svc/mcp", // a Service name starts with a letter
+		"http://pro_a.pro.svc/mcp",
+		"http://pro.-pro.svc/mcp",
+		"http://.pro.svc/mcp",
+		"http://10.96.0.10/mcp", // a ClusterIP
+		"http://svc/mcp",
+	}
+	for _, raw := range refused {
+		err := validatePrincipalAudienceURL(raw)
+		if err == nil || !strings.Contains(err.Error(), "is not an https URL") {
+			t.Errorf("validatePrincipalAudienceURL(%q) = %v, want the https refusal", raw, err)
+		}
 	}
 }
