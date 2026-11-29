@@ -150,6 +150,8 @@ rules:
   - apiGroups: ["muster.giantswarm.io"]
     resources: ["procedureruns"]
     verbs: ["create"]
+  # The leader publishes one Observation per shared source read, and
+  # removes it once its last reader has gone.
   - apiGroups: ["muster.giantswarm.io"]
     resources: ["observations"]
     verbs: ["get", "list", "create", "delete"]

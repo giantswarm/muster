@@ -317,3 +317,30 @@ states:
 	h.drain()
 	require.Equal(t, "timeout", h.get("job").Status.Outcome)
 }
+
+func TestObservationFailingSourceKeepsItsLastPace(t *testing.T) {
+	h := newHarness(t)
+	h.applyProcedure("job", 1, specD)
+	h.tools.answer("fixture.check", func(int, map[string]any) (*mcp.CallToolResult, error) {
+		r := mcp.NewToolResultText(`{"status":"running"}`)
+		r.Meta = mcp.NewMetaFromMap(map[string]any{MetaNextPollMs: float64((5 * time.Minute).Milliseconds())})
+		return r, nil
+	})
+	h.createRun("job", "job", "one")
+	h.reconcile("job")
+	h.drain()
+	answered := h.clock.Now()
+	h.tools.answer("fixture.check", func(int, map[string]any) (*mcp.CallToolResult, error) { return nil, errors.New("source unavailable") })
+	h.clock.Step(5 * time.Minute)
+	h.drain()
+	require.Equal(t, 2, h.tools.count("fixture.check"))
+	for range 4 {
+		h.clock.Step(time.Minute)
+		h.drain()
+		require.Equal(t, 2, h.tools.count("fixture.check"), "a failure is retried at the source's last pace, not the default")
+	}
+	h.clock.Step(time.Minute)
+	h.drain()
+	require.Equal(t, 3, h.tools.count("fixture.check"))
+	require.Equal(t, answered, h.get("job").Status.Wait.UnobservedSince.UTC())
+}

@@ -84,3 +84,62 @@ states:
 	run.Status = SharedDeadline(rev, run, t0)
 	require.NotEmpty(t, run.Status.Conditions)
 }
+
+func TestAnonymousObserveWaitForgetsItsAnswer(t *testing.T) {
+	rev := compile(t, 1, `
+start: A
+states:
+  A:
+    steps: [{waitUntil: 'false', observe: s.t, deadline: 1h, atDeadline: B}]
+    transitions: [{end: done}]
+  B:
+    transitions: [{to: A}]
+`)
+	const path = "states.A.steps.0"
+	run := Run{}
+	run.Status = Start(rev, run, t0)
+	run.Status = SettleRun(rev, run, t0)
+	observe := func(at time.Time) {
+		t.Helper()
+		a, err := Next(rev, run)
+		require.NoError(t, err)
+		require.Equal(t, Observe, a.Kind)
+		run.Status, _ = ApplyObservation(rev, run, a, map[string]any{"v": 1.0}, at)
+	}
+	observe(t0)
+	require.Contains(t, decodeResults(run.Status.Results), path)
+	require.NotNil(t, run.Status.Wait.ObservedAt)
+	later := t0.Add(time.Hour)
+	observe(later)
+	require.Equal(t, "A", run.Status.State)
+	require.Equal(t, 2, run.Status.Attempts["A"])
+	require.NotContains(t, decodeResults(run.Status.Results), path, "re-entering the state forgets the answer")
+	observe(later)
+	require.NotNil(t, run.Status.Wait.ObservedAt, "the same answer is recorded again in the new attempt")
+	row := run.Status.PendingHistory[len(run.Status.PendingHistory)-1]
+	require.Equal(t, path, row.Step)
+	require.Equal(t, 2, row.Attempt)
+}
+
+func TestAnonymousObserveWaitDropsItsAnswerWhenDone(t *testing.T) {
+	rev := compile(t, 1, `
+start: A
+states:
+  A:
+    steps: [{waitUntil: 'false', observe: s.t, deadline: 1h, atDeadline: pass, forEach: "[1, 2]", as: x}]
+    transitions: [{end: done}]
+`)
+	run := Run{}
+	run.Status = Start(rev, run, t0)
+	run.Status = SettleRun(rev, run, t0)
+	for i, at := range []time.Time{t0, t0.Add(time.Hour), t0.Add(time.Hour), t0.Add(2 * time.Hour)} {
+		a, err := Next(rev, run)
+		require.NoError(t, err)
+		require.Equal(t, Observe, a.Kind, "poll %d", i)
+		run.Status, _ = ApplyObservation(rev, run, a, map[string]any{"v": 1.0}, at)
+		if i%2 == 1 {
+			require.NotContains(t, decodeResults(run.Status.Results), "states.A.steps.0", "poll %d ends an element", i)
+		}
+	}
+	require.True(t, run.Status.Ended)
+}

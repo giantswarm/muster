@@ -61,11 +61,13 @@ func (r *runner) finishElement(s *step, answer any) {
 		it.Index++
 		if it.Index < len(decodeList(it.Items)) {
 			r.keepResult(s.id, nil)
+			r.forgetAnswer(s)
 			return
 		}
 		st.Iteration = nil
 		answer = answers
 	}
 	r.keepResult(s.id, answer)
+	r.forgetAnswer(s)
 	st.Step++
 }

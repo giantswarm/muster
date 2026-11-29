@@ -161,7 +161,7 @@ func TestEventReadUsesNativePollAsPrincipal(t *testing.T) {
 	agg.err = errors.New("events unavailable")
 	r, err = h.c.sources.Observe(t.Context(), src)
 	require.ErrorIs(t, err, agg.err)
-	require.Equal(t, 15*time.Second, r.Interval)
+	require.Equal(t, 7*time.Second, r.Interval, "a failing source keeps the pace it last asked for")
 	require.Zero(t, h.tools.total())
 }
 

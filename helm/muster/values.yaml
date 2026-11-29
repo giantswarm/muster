@@ -375,14 +375,17 @@ muster:
     # adds every Secret it mounts and the ingress TLS Secrets.
     protectedSecrets: []  # @schema item: string
 
-  # Durable runs: Procedures and their ProcedureRuns in muster's namespace,
-  # driven by the one replica that holds the Lease "muster" there. Who may
-  # write them is procedures.admissionPolicy.
-  # Shared tool and event polling bounds, before an earlier wait deadline.
+  # Shared observations: muster polls one source once for all its readers.
+  # The interval a source asks for (_meta.nextPollMs) is held between min and
+  # max; a waiting run's deadline can still bring a poll forward.
   observations:
     interval:
       min: 1s
       max: 10m
+
+  # Durable runs: Procedures and their ProcedureRuns in muster's namespace,
+  # driven by the one replica that holds the Lease "muster" there. Who may
+  # write them is procedures.admissionPolicy.
   procedures:
     # Drive durable runs and render what they need: their RBAC, the Lease
     # Role and procedures.admissionPolicy. Off by default; muster renders

@@ -89,9 +89,10 @@ existing caller identity. A change of principal or toolset starts a separate rea
 
 Tools default to one minute between polls and event streams to 15 seconds. The source can
 suggest a different interval with `_meta.nextPollMs`. Configuration bounds the suggestion
-with `observations.interval.min` and `max` (defaults `1s` and `10m`). An earlier wait deadline
-brings the poll forward for every reader of that key. A deadline action waits for its
-observation inputs to answer at or after the deadline.
+with `observations.interval.min` and `max` (defaults `1s` and `10m`). A failing source is
+polled at the pace it last asked for, without a backoff, so its recovery is seen at the next
+interval. An earlier wait deadline brings the poll forward for every reader of that key. A
+deadline action waits for its observation inputs to answer at or after the deadline.
 
 An Observation records `lastAttemptAt` and `lastAnswerAt`, including successful unchanged
 answers. A failed poll makes it `Unobserved` since the last answer, or since its first

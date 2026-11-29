@@ -10,7 +10,6 @@ import (
 
 	"go.opentelemetry.io/otel/metric"
 	ext "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
-
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/clock"
 
@@ -47,6 +46,9 @@ type observation struct {
 	readers             map[item]demand
 	timer               clock.Timer
 	due                 time.Time
+	// pace is the interval of the last successful answer: a failing source
+	// is polled at that pace, without a backoff.
+	pace time.Duration
 }
 
 type readership struct {
@@ -240,6 +242,11 @@ func (s *sourceReads) observe(ctx context.Context, src triggers.Source, p api.Or
 	defer s.mu.Unlock()
 	if e != s.entries[key] {
 		return r, err
+	}
+	if err == nil {
+		e.pace = r.Interval
+	} else if e.pace > 0 {
+		r.Interval = e.pace
 	}
 	old := e.status.Condition
 	kind, reason := "Observing", ""
