@@ -13,6 +13,7 @@ muster provides these CRDs:
 | **WorkflowExecution** | `muster.giantswarm.io/v1alpha1` | `WorkflowExecution` | `wfe` | Durable, immutable record of a single workflow run |
 | **Procedure** | `muster.giantswarm.io/v1alpha1` | `Procedure` | `proc` | Durable definition: states, steps and transitions of a process that outlives muster's process |
 | **ProcedureRun** | `muster.giantswarm.io/v1alpha1` | `ProcedureRun` | `prun` | One durable run of a Procedure for one subject |
+| **Trigger** | `muster.giantswarm.io/v1alpha1` | `Trigger` | | Starts a ProcedureRun for an observed subject or due time |
 
 ## MCPServer
 
@@ -1475,10 +1476,13 @@ status:                       # written by muster
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `procedure` | string | Yes | The name of the Procedure in the run's namespace |
+| `procedure` | string | Yes | The name of the Procedure in the run's namespace; a selectable field |
 | `subject` | string | Yes | What the run is about. Expressions read it as `subject` |
 | `args` | object | No | Immutable input values available as `input` |
 | `dryRun` | boolean | No | Forces dry-run mode for this run, including a child of a dry parent |
+| `version` | string | No | The subject version that started this run |
+| `ordinal` | integer | No | The sequence number of the triggered run for this Procedure and subject |
+| `fields`, `queue` | object, string | No | Admission inputs supplied by the Trigger |
 
 #### Status Fields
 
@@ -1521,6 +1525,47 @@ kubectl get prun durable-wait-subject-1 -o jsonpath='{.status.wait}'
 ```
 
 `kubectl get procedureruns` prints `Procedure`, `Subject`, `State`, `Outcome` and `Age`.
+
+---
+
+## Trigger
+
+A namespaced Trigger starts ProcedureRuns from a list, an event stream, or a schedule.
+For example, this trigger starts one run per invoice returned by a read-only list tool.
+
+```yaml
+apiVersion: muster.giantswarm.io/v1alpha1
+kind: Trigger
+metadata:
+  name: invoices
+spec:
+  procedure: invoice
+  source:
+    tool: ledger.list
+    args: { account: incoming }
+    items: result.invoices
+    key: item.id
+    version: item.updatedAt
+  interval: { min: 1m, max: 10m }
+  subject: item.id
+  fields: { owner: item.owner }
+```
+
+| Field | Meaning |
+|---|---|
+| `source.tool` | A read-only `server.tool`. CEL `items` selects a list from `result`. CEL `key` and `version` select nonempty strings from each `item`. For a log, `cursor` selects the next cursor and `gap` selects the truncation flag. The next request can use `${ cursor }` in its arguments. |
+| `source.events` | `{server, name, arguments}` identifies an MCP `events/poll` subscription. The event ID supplies the key and version. A page with `hasMore` and an advancing cursor is drained immediately. The organization's principal needs a `server:<name>` grant for native event reads. |
+| `source.schedule` | `{cron, timeZone}` uses five cron fields and an IANA time zone. Use `subject: item.due` for the UTC RFC 3339 due time. The first reconciliation schedules the next occurrence. After downtime the trigger catches up one due time per checkpoint. |
+| `interval` | Bounds on the source's requested polling interval. Defaults to one second through ten minutes. |
+| `subject`, `procedure` | A CEL expression giving the subject string, and the Procedure name in the same namespace. |
+| `fields`, `queue` | Optional named CEL expressions over the item and the queue name to put on the run. |
+| `onGap` | An ordered list of `{call, args}` notifications. `${ gap.cursor }` reads the cursor preceding the first truncated answer. Calls are keyed by Trigger UID, gap number and step, so a receiver can deduplicate a replay. |
+
+`status.seen` records the latest batch's keys and versions. The runs themselves decide what starts.
+An open run keeps its subject through edits. After the run ends, a different version starts its
+successor, including a return to an earlier version. Inspect `status.lastAnswerAt`,
+`status.nextPollAt` and `status.condition` for freshness. `Unobserved` names the failure and when
+observation stopped. `Gap` means the source reported missing events. Returned items still start runs.
 
 ---
 

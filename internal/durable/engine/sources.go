@@ -71,6 +71,13 @@ func Sources(rev *Revision, run Run) ([]Action, error) {
 	return actions, nil
 }
 
+// Shared says whether other readers may share the action's reading: a named
+// observation's or a wait's own observe's, not the follow of a task the run
+// started or the answer to a question it asked.
+func (a Action) Shared() bool {
+	return a.task == "" && (a.operation == nil || a.operation.def.Ask == "")
+}
+
 // PollCap bounds how long a follow may wait for its next poll: a task's
 // maxSilence, so a silent heartbeat is seen in time. Zero for no bound.
 func (a Action) PollCap() time.Duration {

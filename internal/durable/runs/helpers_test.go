@@ -41,6 +41,9 @@ type toolCall struct {
 	args map[string]any
 	key  any
 	at   time.Time
+	// as is the organization principal the call was made as; empty for
+	// muster itself.
+	as string
 }
 
 // answerFunc answers the nth request (from 1) of a tool.
@@ -91,7 +94,11 @@ func (f *fakeTools) Resolve(server, tool string) (string, bool, bool) {
 func (f *fakeTools) CallTool(ctx context.Context, exposed string, args map[string]any) (*mcp.CallToolResult, error) {
 	ref := strings.Replace(strings.TrimPrefix(exposed, "x_"), "_", ".", 1)
 	f.mu.Lock()
-	f.calls = append(f.calls, toolCall{ref: ref, args: args, key: api.CallerMeta(ctx)[call.MetaKey], at: f.clock.Now()})
+	as := ""
+	if p, ok := api.OrganizationPrincipalFromContext(ctx); ok {
+		as = p.Subject()
+	}
+	f.calls = append(f.calls, toolCall{ref: ref, args: args, key: api.CallerMeta(ctx)[call.MetaKey], at: f.clock.Now(), as: as})
 	n := 0
 	for _, c := range f.calls {
 		if c.ref == ref {
@@ -215,7 +222,10 @@ func newHarness(t *testing.T) *harness {
 		t:   t,
 		ctx: t.Context(),
 		client: fake.NewClientBuilder().WithScheme(testScheme()).
-			WithStatusSubresource(&musterv1alpha1.Procedure{}, &musterv1alpha1.ProcedureRun{}).Build(),
+			WithIndex(&musterv1alpha1.ProcedureRun{}, musterv1alpha1.ProcedureRunProcedureField, func(o ctrlclient.Object) []string {
+				return []string{o.(*musterv1alpha1.ProcedureRun).Spec.Procedure}
+			}).
+			WithStatusSubresource(&musterv1alpha1.Procedure{}, &musterv1alpha1.ProcedureRun{}, &musterv1alpha1.Trigger{}).Build(),
 		clock:   clk,
 		memory:  memory,
 		history: &flakyHistory{Store: memory},

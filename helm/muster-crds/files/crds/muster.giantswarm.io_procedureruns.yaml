@@ -65,15 +65,31 @@ spec:
               dryRun:
                 description: DryRun forces a child of a dry run to hold writes too.
                 type: boolean
+              fields:
+                x-kubernetes-preserve-unknown-fields: true
+              ordinal:
+                description: Ordinal is the sequence number of a triggered run for
+                  this subject.
+                format: int64
+                minimum: 1
+                type: integer
               procedure:
                 description: Procedure is the name of the Procedure in the run's namespace.
                 minLength: 1
+                type: string
+              queue:
+                description: Queue and Fields are the admission inputs supplied by
+                  a trigger.
                 type: string
               subject:
                 description: |-
                   Subject is what the run is about, for example an issue's URL.
                   Expressions read it as subject.
                 minLength: 1
+                type: string
+              version:
+                description: Version is the subject version at creation; two edits
+                  may restore the same value.
                 type: string
             required:
             - procedure
@@ -449,6 +465,8 @@ spec:
                 type: object
             type: object
         type: object
+    selectableFields:
+    - jsonPath: .spec.procedure
     served: true
     storage: true
     subresources:

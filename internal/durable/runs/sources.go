@@ -45,21 +45,24 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 		dueForDeadline := !deadline.IsZero() && !now.Before(deadline) && schedule.last.Before(deadline)
 		if schedule.query != query || !now.Before(schedule.next) || dueForDeadline {
 			schedule = sourceSchedule{query: query, last: now, next: now.Add(DefaultPollInterval)}
-			name, read, ok := c.cfg.Tools.Resolve(splitTool(a.Tool))
+			_, read, ok := c.cfg.Tools.Resolve(splitTool(a.Tool))
 			if ok && read {
 				if err := c.cfg.Fence.Check(); err != nil {
 					return false, RequeueNone, nil
 				}
-				res, err := trackedTools{c}.CallTool(ctx, name, a.Args)
+				r, err := c.read(ctx, run.Namespace, a, deadline)
 				polled = true
-				interval := pollInterval(res)
+				interval := r.Interval
 				if limit := a.PollCap(); limit > 0 {
 					interval = min(interval, limit)
 				}
-				schedule.next = now.Add(interval)
-				if err == nil && res != nil && !res.IsError {
+				// A shared answer goes stale an interval after it was read.
+				if schedule.next = r.At.Add(interval); !schedule.next.After(now) {
+					schedule.next = now.Add(interval)
+				}
+				if err == nil {
 					schedule.healthy = true
-					current.Status = engine.SourceReading(rev, current, a, answerOf(res), now)
+					current.Status = engine.SourceReading(rev, current, a, r.Result, now)
 				}
 			}
 			if !schedule.healthy {

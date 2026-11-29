@@ -66,6 +66,26 @@ func (c *Controller) Run(ctx context.Context, cache ctrlcache.Cache) error {
 	}
 	defer func() { _ = procs.RemoveEventHandler(procReg) }()
 
+	trigs, err := cache.GetInformer(ctx, &musterv1alpha1.Trigger{})
+	if err != nil {
+		return fmt.Errorf("failed to watch triggers: %w", err)
+	}
+	trigReg, err := trigs.AddEventHandler(toolscache.ResourceEventHandlerFuncs{
+		AddFunc: c.triggerEvent,
+		UpdateFunc: func(oldObj, obj any) {
+			// A Trigger's own status writes don't wake it: its timer does.
+			before, after := object(oldObj), object(obj)
+			if before == nil || after == nil || before.GetGeneration() != after.GetGeneration() {
+				c.triggerEvent(obj)
+			}
+		},
+		DeleteFunc: c.triggerEvent,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to watch triggers: %w", err)
+	}
+	defer func() { _ = trigs.RemoveEventHandler(trigReg) }()
+
 	logging.Info(logSubsystem, "reconciling durable runs in namespace %s", c.cfg.Namespace)
 	var wg sync.WaitGroup
 	for range workers {
@@ -99,6 +119,8 @@ func (c *Controller) processNext(ctx context.Context, q queue) bool {
 	switch it.kind {
 	case kindRun:
 		req, err = c.ReconcileRun(ctx, it.key)
+	case kindTrigger:
+		err = c.reconcileTrigger(ctx, it)
 	case kindProcedure:
 		err = c.ReconcileProcedure(ctx, it.key)
 	}
@@ -156,9 +178,18 @@ func generationOf(run *musterv1alpha1.ProcedureRun) int64 {
 }
 
 func (c *Controller) procedureEvent(obj any) {
+	c.objectEvent(kindProcedure, obj)
+}
+
+func (c *Controller) triggerEvent(obj any) {
+	c.objectEvent(kindTrigger, obj)
+}
+
+// objectEvent enqueues an object of the controller's namespace as kind.
+func (c *Controller) objectEvent(kind itemKind, obj any) {
 	o := object(obj)
 	if o == nil || o.GetNamespace() != c.cfg.Namespace {
 		return
 	}
-	c.enqueue(item{kind: kindProcedure, key: keyOf(o)})
+	c.enqueue(item{kind: kind, key: keyOf(o)})
 }
