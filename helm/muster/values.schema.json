@@ -1026,10 +1026,15 @@
                     }
                 },
                 "enabled": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "description": "Install the network policy for the selected flavor."
                 },
                 "flavor": {
-                    "type": "string"
+                    "type": "string",
+                    "enum": [
+                        "cilium",
+                        "kubernetes"
+                    ]
                 },
                 "kubernetes": {
                     "type": "object",
@@ -1039,7 +1044,8 @@
                             "type": "array"
                         },
                         "apiServerCIDR": {
-                            "type": "string"
+                            "type": "string",
+                            "description": "Set this to the API server address range before using default-deny egress. The compatibility default allows all IPv4 destinations on every port."
                         },
                         "clusterCIDR": {
                             "type": "string"
@@ -1055,6 +1061,110 @@
                 "labels": {
                     "type": "object",
                     "additionalProperties": false
+                },
+                "postgres": {
+                    "type": "object",
+                    "description": "Destination for run history, used only with durable runs and a Postgres Secret.",
+                    "required": [
+                        "podLabels",
+                        "port"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                        "cidr": {
+                            "type": "string",
+                            "description": "External database CIDR. When set, this replaces namespace and podLabels."
+                        },
+                        "namespace": {
+                            "type": "string",
+                            "description": "Database pod namespace. An empty value uses the Helm release namespace."
+                        },
+                        "podLabels": {
+                            "type": "object",
+                            "description": "Labels of the database pods. The default selects a CloudNativePG cluster.",
+                            "properties": {
+                                "cnpg.io/cluster": {
+                                    "type": "string"
+                                }
+                            },
+                            "additionalProperties": {
+                                "type": "string"
+                            },
+                            "minProperties": 1
+                        },
+                        "port": {
+                            "type": "integer",
+                            "maximum": 65535,
+                            "minimum": 1
+                        }
+                    }
+                },
+                "principalAudienceServers": {
+                    "type": "array",
+                    "description": "In-cluster MCP servers muster calls with spec.auth.principalAudience. Give each backend its own namespace, pod labels and TCP target port.",
+                    "items": {
+                        "type": "object",
+                        "required": [
+                            "namespace",
+                            "podLabels",
+                            "port"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                            "namespace": {
+                                "type": "string",
+                                "minLength": 1
+                            },
+                            "podLabels": {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": "string"
+                                },
+                                "minProperties": 1
+                            },
+                            "port": {
+                                "type": "integer",
+                                "maximum": 65535,
+                                "minimum": 1
+                            }
+                        }
+                    }
+                },
+                "principalDex": {
+                    "type": "object",
+                    "description": "Direct Dex token endpoint for client_credentials when muster uses Dex as its OAuth provider. Set enabled to false when the issuer is reached through an ingress gateway.",
+                    "required": [
+                        "namespace",
+                        "podLabels",
+                        "port"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                        "enabled": {
+                            "type": "boolean"
+                        },
+                        "namespace": {
+                            "type": "string",
+                            "minLength": 1
+                        },
+                        "podLabels": {
+                            "type": "object",
+                            "properties": {
+                                "app.kubernetes.io/name": {
+                                    "type": "string"
+                                }
+                            },
+                            "additionalProperties": {
+                                "type": "string"
+                            },
+                            "minProperties": 1
+                        },
+                        "port": {
+                            "type": "integer",
+                            "maximum": 65535,
+                            "minimum": 1
+                        }
+                    }
                 }
             }
         },

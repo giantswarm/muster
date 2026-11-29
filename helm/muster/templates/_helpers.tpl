@@ -292,3 +292,17 @@ its binding.
 {{- define "muster.proceduresAdmissionName" -}}
 {{- printf "%s-procedures" (include "muster.fullname" .) -}}
 {{- end }}
+
+{{/* The same destinations and feature gates feed both network policy flavors. */}}
+{{- define "muster.runEgressPeers" -}}
+{{- $policy := .Values.networkPolicy -}}
+{{- $peers := $policy.principalAudienceServers -}}
+{{- if include "muster.postgresSecret" . -}}
+{{- $peers = append $peers $policy.postgres -}}
+{{- end -}}
+{{- $oauth := .Values.muster.oauth.server -}}
+{{- if and $oauth.enabled (eq ($oauth.provider | default "dex") "dex") $policy.principalDex.enabled -}}
+{{- $peers = append $peers $policy.principalDex -}}
+{{- end -}}
+{{- $peers | toJson -}}
+{{- end -}}

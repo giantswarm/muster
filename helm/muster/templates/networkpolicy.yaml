@@ -108,6 +108,24 @@ spec:
     {{- end }}
     {{- end }}
 
+    {{- range include "muster.runEgressPeers" . | fromJsonArray }}
+    - to:
+        {{- if .cidr }}
+        - ipBlock:
+            cidr: {{ .cidr | quote }}
+        {{- else }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace | default $.Release.Namespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .podLabels | nindent 14 }}
+        {{- end }}
+      ports:
+        - port: {{ .port }}
+          protocol: TCP
+    {{- end }}
+
     {{- with .Values.networkPolicy.kubernetes.additionalEgress }}
     # Additional in-cluster egress entries supplied via values (e.g. MCP servers
     # on non-80/443 ports). Each item is appended verbatim to the egress list.

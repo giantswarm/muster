@@ -114,6 +114,11 @@ The chart is published in the Giant Swarm catalog. It deploys muster in *Kuberne
 `MCPServer`, `Workflow`, `WorkflowExecution`, `Procedure` and `ProcedureRun` are custom resources
 in the release namespace, reconciled by muster, and the CRDs ship with the chart.
 
+The chart installs a CiliumNetworkPolicy by default. On clusters without the Cilium CRD,
+set `networkPolicy.flavor: kubernetes`. For default-deny egress, also set
+`networkPolicy.kubernetes.apiServerCIDR` to the cluster's API server address range.
+Its compatibility default of `0.0.0.0/0` permits all IPv4 egress on every port.
+
 ```bash
 helm repo add giantswarm https://giantswarm.github.io/giantswarm-catalog/
 helm repo update
@@ -267,9 +272,36 @@ MUSTER_HELM_TEST_IMAGE_TAG=your-image-tag \
   metrics and creates the `ServiceMonitor`; `prometheusRule.enabled` adds alert rules and
   `grafanaDashboard.enabled` the dashboard. `muster.observability.otel.endpoint` sends traces,
   metrics and logs to an OpenTelemetry collector. See [Observability](../explanation/observability.md).
-- `networkPolicy` and the Cilium variant restrict ingress to the aggregator and metrics ports;
-  `podDisruptionBudget`, `autoscaling`, `resources` and `affinity` are the usual knobs.
+- The network policy selects muster pods in the release namespace. Set
+  `networkPolicy.enabled: false` when the installation supplies its own policy.
 - `muster.extraCaFile` mounts additional CA certificates for MCP servers behind a private CA.
+
+### Egress for durable runs
+
+When `muster.procedures.enabled` is true and `muster.procedures.postgres.existingSecret`
+names the DSN Secret, the policy allows TCP 5432 to pods labeled
+`cnpg.io/cluster: muster-history` in the release namespace. Configure `networkPolicy.postgres`
+to match the database behind the DSNs. For an external database, set `cidr` and `port`.
+A CIDR replaces the pod selector. When changing pod label keys in Helm values, set any
+unwanted default key to `null` so Helm removes it during the values merge.
+
+List each in-cluster MCP backend called with `spec.auth.principalAudience` under
+`networkPolicy.principalAudienceServers`. Each entry allows one TCP pod port in one namespace.
+The list is empty by default. This example adds the catalog server.
+
+```yaml
+networkPolicy:
+  principalAudienceServers:
+    - namespace: tools
+      podLabels:
+        app.kubernetes.io/name: catalog
+      port: 8443
+```
+
+When muster's OAuth server uses Dex, `networkPolicy.principalDex` allows the principal's
+`client_credentials` request to Dex pods on their HTTPS port (5554 by default). Set its
+namespace, pod labels and target port to match the issuer. For an issuer reached through
+an ingress gateway, set `networkPolicy.principalDex.enabled: false` and allow the gateway path.
 
 ### Upgrades and CRDs
 

@@ -387,9 +387,7 @@ muster:
     # revision of a Procedure. Without existingSecret, muster keeps both in
     # memory and loses them when it restarts: a trial, not production. A
     # configured database is never replaced by memory: muster waits for it.
-    # With a network policy, allow muster's egress to the database through
-    # networkPolicy.kubernetes.additionalEgress or
-    # networkPolicy.cilium.additionalEgress.
+    # Set networkPolicy.postgres to the database that the DSNs address.
     postgres:
       # A Secret of the release namespace holding the DSNs, for example
       # postgres://muster:<password>@postgres.db.svc:5432/muster?sslmode=verify-full
@@ -1276,14 +1274,37 @@ crds:
   annotations:
     helm.sh/resource-policy: keep
 
-# NetworkPolicy. flavor selects the kind rendered: CiliumNetworkPolicy
-# (uses entity selectors + FQDN egress) or vanilla networking.k8s.io/v1
-# NetworkPolicy (CIDR-only).
+# Egress and ingress for the muster pods. Select kubernetes on clusters
+# without the CiliumNetworkPolicy CRD.
 networkPolicy:
-  enabled: false
-  flavor: cilium
+  # -- Install the network policy for the selected flavor.
+  enabled: true
+  flavor: cilium  # @schema enum: [cilium, kubernetes]
   labels: {}
   annotations: {}
+  # -- Destination for run history, used only with durable runs and a Postgres Secret.
+  postgres:
+    # -- External database CIDR. When set, this replaces namespace and podLabels.
+    cidr: ""
+    # -- Database pod namespace. An empty value uses the Helm release namespace.
+    namespace: ""
+    # -- Labels of the database pods. The default selects a CloudNativePG cluster.
+    podLabels:  # @schema additionalProperties: {type: string} ; minProperties: 1 ; required: true
+      cnpg.io/cluster: muster-history
+    port: 5432  # @schema type: integer ; minimum: 1 ; maximum: 65535 ; required: true
+  # -- Direct Dex token endpoint for client_credentials when muster uses Dex as its OAuth provider.
+  # Set enabled to false when the issuer is reached through an ingress gateway.
+  principalDex:
+    enabled: true
+    namespace: dex  # @schema minLength: 1 ; required: true
+    podLabels:  # @schema additionalProperties: {type: string} ; minProperties: 1 ; required: true
+      app.kubernetes.io/name: dex
+    port: 5554  # @schema type: integer ; minimum: 1 ; maximum: 65535 ; required: true
+  # @schema item: object ; itemAdditionalProperties: false ; itemRequired: [namespace, podLabels, port]
+  # @schema itemProperties: {namespace: {type: string, minLength: 1}, podLabels: {type: object, minProperties: 1, additionalProperties: {type: string}}, port: {type: integer, minimum: 1, maximum: 65535}}
+  # -- In-cluster MCP servers muster calls with spec.auth.principalAudience.
+  # Give each backend its own namespace, pod labels and TCP target port.
+  principalAudienceServers: []
   cilium:
     # Allow egress to the `cluster` entity on 80/443 — for Dex / OIDC / MCP
     # servers reached via a ClusterIP whose backend listens directly on 80/443.
@@ -1320,6 +1341,8 @@ networkPolicy:
     #               protocol: TCP
     additionalEgress: []
   kubernetes:
+    # -- Set this to the API server address range before using default-deny egress.
+    # The compatibility default allows all IPv4 destinations on every port.
     apiServerCIDR: 0.0.0.0/0
     # Empty disables the cluster CIDR egress rule. Set to your cluster's
     # pod/service CIDR to allow in-cluster ingress access on 80/443

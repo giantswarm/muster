@@ -217,17 +217,23 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | muster.observability.grafanaDashboard.annotations | object | `{}` |  |
 | crds.install | bool | `false` |  |
 | crds.annotations."helm.sh/resource-policy" | string | `"keep"` |  |
-| networkPolicy.enabled | bool | `false` |  |
+| networkPolicy.enabled | bool | `true` | Install the network policy for the selected flavor. |
 | networkPolicy.flavor | string | `"cilium"` |  |
 | networkPolicy.labels | object | `{}` |  |
 | networkPolicy.annotations | object | `{}` |  |
+| networkPolicy.postgres | object | `{"cidr":"","namespace":"","podLabels":{"cnpg.io/cluster":"muster-history"},"port":5432}` | Destination for run history, used only with durable runs and a Postgres Secret. |
+| networkPolicy.postgres.cidr | string | `""` | External database CIDR. When set, this replaces namespace and podLabels. |
+| networkPolicy.postgres.namespace | string | `""` | Database pod namespace. An empty value uses the Helm release namespace. |
+| networkPolicy.postgres.podLabels | object | `{"cnpg.io/cluster":"muster-history"}` | Labels of the database pods. The default selects a CloudNativePG cluster. |
+| networkPolicy.principalDex | object | `{"enabled":true,"namespace":"dex","podLabels":{"app.kubernetes.io/name":"dex"},"port":5554}` | Direct Dex token endpoint for client_credentials when muster uses Dex as its OAuth provider. Set enabled to false when the issuer is reached through an ingress gateway. |
+| networkPolicy.principalAudienceServers | list | `[]` | In-cluster MCP servers muster calls with spec.auth.principalAudience. Give each backend its own namespace, pod labels and TCP target port. |
 | networkPolicy.cilium.allowClusterIngress | bool | `false` |  |
 | networkPolicy.cilium.ingressGateway.endpointSelector."k8s:io.kubernetes.pod.namespace" | string | `"envoy-gateway-system"` |  |
 | networkPolicy.cilium.ingressGateway.endpointSelector."app.kubernetes.io/name" | string | `"envoy"` |  |
 | networkPolicy.cilium.ingressGateway.ports[0] | int | `10080` |  |
 | networkPolicy.cilium.ingressGateway.ports[1] | int | `10443` |  |
 | networkPolicy.cilium.additionalEgress | list | `[]` |  |
-| networkPolicy.kubernetes.apiServerCIDR | string | `"0.0.0.0/0"` |  |
+| networkPolicy.kubernetes.apiServerCIDR | string | `"0.0.0.0/0"` | Set this to the API server address range before using default-deny egress. The compatibility default allows all IPv4 destinations on every port. |
 | networkPolicy.kubernetes.clusterCIDR | string | `""` |  |
 | networkPolicy.kubernetes.worldExcludedCIDRs[0] | string | `"10.0.0.0/8"` |  |
 | networkPolicy.kubernetes.worldExcludedCIDRs[1] | string | `"172.16.0.0/12"` |  |
