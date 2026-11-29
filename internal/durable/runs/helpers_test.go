@@ -98,80 +98,11 @@ func newFakeTools(clk clock.PassiveClock) *fakeTools {
 	}
 }
 
-func (f *fakeTools) setPrincipal(p api.OrganizationPrincipal) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.principals[p.Namespace] = p
-}
-
-func (f *fakeTools) serveIn(namespace, ref string, readOnly bool, fn answerFunc) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.scoped[namespace] == nil {
-		f.scoped[namespace] = map[string]bool{}
-		f.scopedAnswer[namespace] = map[string]answerFunc{}
-	}
-	f.scoped[namespace][ref] = readOnly
-	f.scopedAnswer[namespace][ref] = fn
-}
-
 func (f *fakeTools) Resolve(server, tool string) (string, bool, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	ro, ok := f.readOnly[server+"."+tool]
 	return "x_" + server + "_" + tool, ro, ok
-}
-
-func (f *fakeTools) ResolveInNamespace(namespace, server, tool string) (string, bool, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	ref := server + "." + tool
-	if tools, hasScoped := f.scoped[namespace]; hasScoped {
-		ro, ok := tools[ref]
-		if !ok {
-			return "", false, false
-		}
-		exposed := "x_" + namespace + "_" + server + "_" + tool
-		f.exposedToNS[exposed] = [2]string{namespace, ref}
-		return exposed, ro, true
-	}
-	if _, hasPrincipal := f.principals[namespace]; hasPrincipal && namespace != ns {
-		// An organization namespace with a fake principal never falls back
-		// to muster's un-namespaced fixture tools unless explicitly served.
-		return "", false, false
-	}
-	ro, ok := f.readOnly[ref]
-	return "x_" + server + "_" + tool, ro, ok
-}
-
-func (f *fakeTools) Principal(namespace string) (string, bool) {
-	f.mu.Lock()
-	p, ok := f.principals[namespace]
-	fallback := f.principal
-	f.mu.Unlock()
-	if ok {
-		return p.Subject(), true
-	}
-	if subject, ok := (APITools{}).Principal(namespace); ok {
-		return subject, true
-	}
-	return fallback, false
-}
-
-func (f *fakeTools) ActAs(ctx context.Context, namespace string) (context.Context, api.OrganizationPrincipal, error) {
-	f.mu.Lock()
-	f.actAsCalls[namespace]++
-	n := f.actAsCalls[namespace]
-	hook := f.actAsHook
-	p, ok := f.principals[namespace]
-	f.mu.Unlock()
-	if hook != nil {
-		return hook(ctx, namespace, n)
-	}
-	if ok {
-		return api.WithOrganizationPrincipal(ctx, p), p, nil
-	}
-	return (APITools{}).ActAs(ctx, namespace)
 }
 
 func (f *fakeTools) CallTool(ctx context.Context, exposed string, args map[string]any) (*mcp.CallToolResult, error) {
@@ -212,36 +143,6 @@ func (f *fakeTools) CallTool(ctx context.Context, exposed string, args map[strin
 		called <- ref
 	}
 	return res, err
-}
-
-func (f *fakeTools) requestsIn(namespace, ref string) []toolCall {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []toolCall
-	for _, c := range f.calls {
-		if c.namespace == namespace && c.ref == ref {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
-func (f *fakeTools) callsIn(namespace string) []toolCall {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []toolCall
-	for _, c := range f.calls {
-		if c.namespace == namespace {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
-func (f *fakeTools) actAsCount(namespace string) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.actAsCalls[namespace]
 }
 
 func (f *fakeTools) answer(ref string, a answerFunc) {

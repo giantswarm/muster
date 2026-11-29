@@ -36,7 +36,7 @@ type Tools interface {
 	// that principal. It fails when namespace has no configured principal,
 	// its client Secret cannot be read, or Dex refuses or does not answer
 	// (wrapping api.ErrOrganizationPrincipalUnavailable when Dex does not
-	// answer).
+	// answer); ctx is then returned as it was.
 	ActAs(ctx context.Context, namespace string) (context.Context, api.OrganizationPrincipal, error)
 }
 

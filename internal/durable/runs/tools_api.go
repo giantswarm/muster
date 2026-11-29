@@ -86,17 +86,18 @@ func (APITools) Principal(namespace string) (string, bool) {
 func (APITools) ActAs(ctx context.Context, namespace string) (context.Context, api.OrganizationPrincipal, error) {
 	h := api.GetOrganizationPrincipals()
 	if h == nil {
-		return nil, api.OrganizationPrincipal{}, errors.New("organization principal is unavailable")
+		return ctx, api.OrganizationPrincipal{}, errors.New("organization principal is unavailable")
 	}
-	ctx, err := h.ActAs(ctx, namespace)
+	asPrincipal, err := h.ActAs(ctx, namespace)
 	if err != nil {
-		return nil, api.OrganizationPrincipal{}, err
+		return ctx, api.OrganizationPrincipal{}, err
 	}
-	p, ok := api.OrganizationPrincipalFromContext(ctx)
+	// A context that acts as anyone but namespace's principal is never used.
+	p, ok := api.OrganizationPrincipalFromContext(asPrincipal)
 	if !ok || p.Namespace != namespace {
-		return nil, p, errors.New("organization principal context does not match namespace " + namespace)
+		return ctx, api.OrganizationPrincipal{}, errors.New("organization principal context does not match namespace " + namespace)
 	}
-	return ctx, p, nil
+	return asPrincipal, p, nil
 }
 
 var _ Tools = APITools{}

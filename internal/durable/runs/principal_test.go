@@ -14,69 +14,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/yaml"
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/durable/history"
 	v1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
-
-func orgPrincipal(org string) api.OrganizationPrincipal {
-	return api.OrganizationPrincipal{
-		Organization:    org,
-		Namespace:       org,
-		ClientID:        org + "-principal",
-		Issuer:          "https://dex.example.com",
-		Toolset:         []string{"server:" + org + "/notes"},
-		MusterNamespace: ns,
-	}
-}
-
-func (h *harness) applyProcedureIn(namespace, name string, generation int64, src string) *v1.Procedure {
-	h.t.Helper()
-	var spec v1.ProcedureSpec
-	require.NoError(h.t, yaml.Unmarshal([]byte(src), &spec))
-	proc := &v1.Procedure{
-		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name, UID: types.UID("uid-" + namespace + "-" + name), Generation: generation},
-		Spec:       spec,
-	}
-	require.NoError(h.t, h.client.Create(h.ctx, proc))
-	require.NoError(h.t, h.c.ReconcileProcedure(h.ctx, types.NamespacedName{Namespace: namespace, Name: name}))
-	require.NoError(h.t, h.client.Get(h.ctx, types.NamespacedName{Namespace: namespace, Name: name}, proc))
-	require.Equal(h.t, generation, proc.Status.CurrentRevision, "procedure %s/%s failed to accept: %+v", namespace, name, proc.Status.Conditions)
-	return proc
-}
-
-func (h *harness) createRunIn(namespace, name, procedure, subject string) *v1.ProcedureRun {
-	h.t.Helper()
-	run := &v1.ProcedureRun{
-		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name, UID: types.UID("uid-" + namespace + "-" + name)},
-		Spec:       v1.ProcedureRunSpec{Procedure: procedure, Subject: subject},
-	}
-	require.NoError(h.t, h.client.Create(h.ctx, run))
-	return run
-}
-
-func (h *harness) reconcileIn(namespace, name string) Requeue {
-	h.t.Helper()
-	k := types.NamespacedName{Namespace: namespace, Name: name}
-	for range 10 {
-		req, err := h.c.ReconcileRun(h.ctx, k)
-		require.NoError(h.t, err)
-		if req != RequeueNow {
-			return req
-		}
-	}
-	h.t.Fatalf("run %s/%s keeps asking to be reconciled at once", namespace, name)
-	return RequeueNone
-}
-
-func (h *harness) getIn(namespace, name string) *v1.ProcedureRun {
-	h.t.Helper()
-	run := &v1.ProcedureRun{}
-	require.NoError(h.t, h.client.Get(h.ctx, types.NamespacedName{Namespace: namespace, Name: name}, run))
-	return run
-}
 
 // Encodes principal-accepted-only-for-its-organization: org-a's trigger polls
 // and its run calls as client:org-a-principal; org-b's server and namespace
