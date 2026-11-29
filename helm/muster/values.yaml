@@ -1317,7 +1317,7 @@ networkPolicy:
     # Does NOT cover an ingress gateway (different target ports) — see
     # `ingressGateway` below.
     allowClusterIngress: false
-    # -- Cilium mutual authentication required of muster's in-cluster callers:
+    # -- Cilium mutual authentication required of the pods that call muster:
     # empty or "required". When set, kubelet probes from the host and the remote
     # nodes still reach the aggregator port without it.
     ingressAuthenticationMode: ""  # @schema enum: ["", required]

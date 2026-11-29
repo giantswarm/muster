@@ -131,7 +131,7 @@ list. Both flavors reach the ingress gateway's proxies (envoy-gateway's
 load balancer's address is translated before egress policy applies.
 
 On Cilium with mutual authentication, set `networkPolicy.cilium.ingressAuthenticationMode:
-required`: in-cluster callers must then authenticate, while kubelet probes from the host
+required`: pods that call muster must then authenticate, while kubelet probes from the host
 and the remote nodes still reach the aggregator port.
 
 ```bash

@@ -1001,7 +1001,7 @@
                         },
                         "ingressAuthenticationMode": {
                             "type": "string",
-                            "description": "Cilium mutual authentication required of muster's in-cluster callers: empty or \"required\". When set, kubelet probes from the host and the remote nodes still reach the aggregator port without it.",
+                            "description": "Cilium mutual authentication required of the pods that call muster: empty or \"required\". When set, kubelet probes from the host and the remote nodes still reach the aggregator port without it.",
                             "enum": [
                                 "",
                                 "required"

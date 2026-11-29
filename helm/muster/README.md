@@ -229,7 +229,7 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | networkPolicy.principalAudienceServers | list | `[]` | In-cluster MCP servers muster calls with spec.auth.principalAudience. Give each backend its own namespace, pod labels and TCP target port. |
 | networkPolicy.mcpServerPorts | list | `[8080,8443]` | TCP ports muster may reach on every in-cluster peer. Organizations register MCPServers at runtime, so the chart can't name their pods; these ports cover the backends behind them. An empty list removes the rule. |
 | networkPolicy.cilium.allowClusterIngress | bool | `false` |  |
-| networkPolicy.cilium.ingressAuthenticationMode | string | `""` | Cilium mutual authentication required of muster's in-cluster callers: empty or "required". When set, kubelet probes from the host and the remote nodes still reach the aggregator port without it. |
+| networkPolicy.cilium.ingressAuthenticationMode | string | `""` | Cilium mutual authentication required of the pods that call muster: empty or "required". When set, kubelet probes from the host and the remote nodes still reach the aggregator port without it. |
 | networkPolicy.cilium.ingressGateway.endpointSelector."k8s:io.kubernetes.pod.namespace" | string | `"envoy-gateway-system"` |  |
 | networkPolicy.cilium.ingressGateway.endpointSelector."app.kubernetes.io/component" | string | `"proxy"` |  |
 | networkPolicy.cilium.ingressGateway.ports[0] | int | `10080` |  |

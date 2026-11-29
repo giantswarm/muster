@@ -19,13 +19,20 @@ spec:
       {{- include "muster.selectorLabels" . | nindent 6 }}
 
   ingress:
+    {{- with .Values.networkPolicy.cilium.ingressAuthenticationMode }}
+    # Pods anywhere in the cluster, authenticated. Cilium authenticates
+    # endpoints only: the host and the remote nodes get the rule below.
+    - fromEndpoints:
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: Exists
+      authentication:
+        mode: {{ . | quote }}
+    {{- else }}
     # Allow traffic from cluster to muster service port
     - fromEntities:
         - cluster
-      {{- with .Values.networkPolicy.cilium.ingressAuthenticationMode }}
-      authentication:
-        mode: {{ . | quote }}
-      {{- end }}
+    {{- end }}
       toPorts:
         - ports:
             - port: "{{ .Values.muster.aggregator.port }}"
@@ -41,7 +48,7 @@ spec:
               protocol: TCP
             {{- end }}
     {{- if .Values.networkPolicy.cilium.ingressAuthenticationMode }}
-    # Kubelet probes come from the node and can't authenticate.
+    # Kubelet probes come from the nodes, which can't authenticate.
     - fromEntities:
         - host
         - remote-node

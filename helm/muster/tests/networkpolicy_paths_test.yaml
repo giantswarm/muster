@@ -109,22 +109,32 @@ tests:
             to: [{ipBlock: {cidr: 10.0.0.0/24}}]
             ports: [{port: 443, protocol: TCP}, {port: 6443, protocol: TCP}]
 
-  - it: asks no Cilium authentication of callers by default
+  - it: admits the whole cluster without Cilium authentication by default
     template: templates/ciliumnetworkpolicy.yaml
     asserts:
       - lengthEqual: {path: spec.ingress, count: 1}
+      - equal:
+          path: spec.ingress[0].fromEntities
+          value: [cluster]
       - notExists:
           path: spec.ingress[0].authentication
 
-  - it: requires Cilium authentication of in-cluster callers and keeps node probes open
+  - it: requires Cilium authentication of pods and keeps node probes open
     template: templates/ciliumnetworkpolicy.yaml
     set:
       networkPolicy.cilium.ingressAuthenticationMode: required
     asserts:
       - lengthEqual: {path: spec.ingress, count: 2}
       - equal:
+          path: spec.ingress[0].fromEndpoints
+          value: [{matchExpressions: [{key: "k8s:io.kubernetes.pod.namespace", operator: Exists}]}]
+      - notExists:
+          path: spec.ingress[0].fromEntities
+      - equal:
           path: spec.ingress[0].authentication
           value: {mode: required}
+      - notExists:
+          path: spec.ingress[1].authentication
       - equal:
           path: spec.ingress[1]
           value:
