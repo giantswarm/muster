@@ -910,6 +910,33 @@
                         }
                     }
                 },
+                "procedures": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "enabled": {
+                            "type": "boolean"
+                        },
+                        "postgres": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "existingSecret": {
+                                    "type": "string"
+                                },
+                                "existingSecretChecksum": {
+                                    "type": "string"
+                                },
+                                "migrateSecretKey": {
+                                    "type": "string"
+                                },
+                                "secretKey": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                },
                 "providerApps": {
                     "type": "array"
                 },
@@ -1080,6 +1107,33 @@
                 },
                 "runAsUser": {
                     "type": "integer"
+                }
+            }
+        },
+        "procedures": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "admissionPolicy": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "definitionWriters": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        },
+                        "enabled": {
+                            "type": "boolean"
+                        },
+                        "runWriters": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    }
                 }
             }
         },

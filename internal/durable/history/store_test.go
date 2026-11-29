@@ -134,3 +134,34 @@ func TestValidate(t *testing.T) {
 		})
 	}
 }
+
+// testRevisions runs the behaviour every RevisionStore shares against s.
+func testRevisions(t *testing.T, s RevisionStore) {
+	ctx := context.Background()
+	r := Revision{ProcedureUID: "uid-p", Generation: 1, Namespace: "org-a", Procedure: "p", Spec: json.RawMessage(`{"start":"A"}`), At: t0}
+	require.NoError(t, s.PutRevision(ctx, r))
+	again := r
+	again.Spec = json.RawMessage(`{"start":"CHANGED"}`)
+	require.NoError(t, s.PutRevision(ctx, again), "a revision recorded again is a no-op")
+
+	got, ok, err := s.GetRevision(ctx, "uid-p", 1)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.JSONEq(t, `{"start":"A"}`, string(got.Spec))
+	assert.Equal(t, "org-a", got.Namespace)
+	assert.Equal(t, "p", got.Procedure)
+	assert.True(t, got.At.Equal(t0))
+
+	_, ok, err = s.GetRevision(ctx, "uid-p", 2)
+	require.NoError(t, err)
+	assert.False(t, ok)
+
+	for _, bad := range []Revision{{Generation: 1, Spec: r.Spec, At: t0}, {ProcedureUID: "u", Spec: r.Spec, At: t0},
+		{ProcedureUID: "u", Generation: 1, Spec: json.RawMessage(`{`), At: t0}, {ProcedureUID: "u", Generation: 1, Spec: r.Spec}} {
+		assert.Error(t, s.PutRevision(ctx, bad))
+	}
+}
+
+func TestMemoryRevisions(t *testing.T) {
+	testRevisions(t, NewMemory())
+}

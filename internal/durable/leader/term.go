@@ -77,6 +77,12 @@ func (t *leaderTerm) lead(leadCtx context.Context, work func(context.Context), a
 	work(workCtx)
 
 	t.mu.Lock()
+	// client-go cancels leadCtx before calling OnStoppedLeading. The work
+	// can return first. Record the cause before we cancel the election
+	// ourselves on a voluntary return or caller shutdown.
+	if leadCtx.Err() != nil && t.ctx.Err() == nil {
+		t.lost = true
+	}
 	t.phase = over
 	t.fence.setLeading(false)
 	t.mu.Unlock()
@@ -86,14 +92,15 @@ func (t *leaderTerm) lead(leadCtx context.Context, work func(context.Context), a
 	t.stopElecting()
 }
 
-// stopped records that the elector stopped leading or campaigning. The Lease
-// was lost when the work was still running and the caller had not ended ctx:
-// the elector gave up because it could not renew.
+// stopped closes the fence immediately and records a loss if the guarded
+// work has not yet observed the cancelled leadership context.
 func (t *leaderTerm) stopped() {
 	t.fence.setLeading(false)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.lost = t.phase == leading && t.ctx.Err() == nil
+	if t.phase == leading && t.ctx.Err() == nil {
+		t.lost = true
+	}
 }
 
 // end waits for the work to return once the elector's Run returned, and

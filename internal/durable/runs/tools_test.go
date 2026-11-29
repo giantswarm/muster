@@ -1,0 +1,196 @@
+package runs
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"sigs.k8s.io/yaml"
+
+	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/durable/call"
+	"github.com/giantswarm/muster/v5/internal/durable/history"
+	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
+)
+
+func TestAnswerOf(t *testing.T) {
+	structured := mcp.NewToolResultStructured(map[string]any{"status": "done", "n": 1}, "done")
+	for name, tc := range map[string]struct {
+		res  *mcp.CallToolResult
+		want map[string]any
+	}{
+		"no result":          {nil, nil},
+		"no content":         {&mcp.CallToolResult{}, nil},
+		"structured content": {structured, map[string]any{"status": "done", "n": float64(1)}},
+		"a JSON object":      {mcp.NewToolResultText(`{"handle":"task-1"}`), map[string]any{"handle": "task-1"}},
+		"plain text":         {mcp.NewToolResultText("posted"), map[string]any{"text": "posted"}},
+		"a JSON array":       {mcp.NewToolResultText(`[1,2]`), map[string]any{"text": "[1,2]"}},
+		"non-object structure": {&mcp.CallToolResult{StructuredContent: []int{1}, Content: []mcp.Content{&mcp.TextContent{Text: "x"}}},
+			map[string]any{"text": "x"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, answerOf(tc.res))
+		})
+	}
+}
+
+func TestPollInterval(t *testing.T) {
+	withMeta := func(v any) *mcp.CallToolResult {
+		res := mcp.NewToolResultText("{}")
+		res.Meta = mcp.NewMetaFromMap(map[string]any{MetaNextPollMs: v})
+		return res
+	}
+	for name, tc := range map[string]struct {
+		res  *mcp.CallToolResult
+		want time.Duration
+	}{
+		"no result":       {nil, DefaultPollInterval},
+		"no meta":         {mcp.NewToolResultText("{}"), DefaultPollInterval},
+		"float":           {withMeta(float64(1800000)), 30 * time.Minute},
+		"int":             {withMeta(5000), 5 * time.Second},
+		"int64":           {withMeta(int64(2000)), 2 * time.Second},
+		"int32":           {withMeta(int32(3000)), 3 * time.Second},
+		"float32":         {withMeta(float32(4000)), 4 * time.Second},
+		"json number":     {withMeta(json.Number("60000")), time.Minute},
+		"bad json number": {withMeta(json.Number("soon")), DefaultPollInterval},
+		"a string":        {withMeta("60000"), DefaultPollInterval},
+		"zero":            {withMeta(0), DefaultPollInterval},
+		"too often":       {withMeta(1), MinPollInterval},
+		"forever":         {withMeta(1e300), time.Duration(1<<63 - 1)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, pollInterval(tc.res))
+		})
+	}
+}
+
+func TestMessageOf(t *testing.T) {
+	assert.Equal(t, "503", messageOf(call.Result{Err: errors.New("503")}))
+	assert.Equal(t, "not allowed", messageOf(call.Result{Answer: mcp.NewToolResultError("not allowed")}))
+	assert.Empty(t, messageOf(call.Result{Answer: mcp.NewToolResultText("fine")}))
+}
+
+func TestWakeTime(t *testing.T) {
+	next, deadline := t0.Add(30*time.Minute), t0.Add(10*time.Minute)
+	assert.Equal(t, deadline, wakeTime(t0, next, deadline), "the deadline comes first")
+	assert.Equal(t, next, wakeTime(t0, next, t0.Add(time.Hour)))
+	assert.Equal(t, next, wakeTime(t0, next, t0.Add(-time.Minute)), "a passed deadline doesn't make it due at once")
+}
+
+type stubResolver map[string]api.ServerTool
+
+func (s stubResolver) ResolveServerTool(server, tool string) (api.ServerTool, bool) {
+	t, ok := s[server+"."+tool]
+	return t, ok
+}
+
+type stubAggregator struct {
+	api.AggregatorHandler
+	called string
+	// asMuster is whether the last call was marked as muster calling as itself.
+	asMuster bool
+	// err, when set, is the error every call returns.
+	err error
+}
+
+func (s *stubAggregator) CallToolInternal(ctx context.Context, name string, _ map[string]any) (*mcp.CallToolResult, error) {
+	s.called = name
+	s.asMuster = api.IsMusterCaller(ctx)
+	if s.err != nil {
+		return nil, s.err
+	}
+	return mcp.NewToolResultText("ok"), nil
+}
+
+func TestAPITools(t *testing.T) {
+	previousResolver, previousAggregator := api.GetServerToolResolver(), api.GetAggregator()
+	t.Cleanup(func() {
+		api.RegisterServerToolResolver(previousResolver)
+		api.RegisterAggregator(previousAggregator)
+	})
+	var tools APITools
+	api.RegisterServerToolResolver(nil)
+	api.RegisterAggregator(nil)
+	_, _, ok := tools.Resolve("fixture", "check")
+	assert.False(t, ok, "nothing resolves without an aggregator")
+	_, err := tools.CallTool(t.Context(), "x_fixture_check", nil)
+	assert.Equal(t, call.Transient, call.Classify(nil, err), "a call before the aggregator is up is retried")
+
+	api.RegisterServerToolResolver(stubResolver{"fixture.check": {Exposed: "x_fixture_check", ReadOnly: true}})
+	agg := &stubAggregator{}
+	api.RegisterAggregator(agg)
+	exposed, readOnly, ok := tools.Resolve("fixture", "check")
+	assert.True(t, ok)
+	assert.True(t, readOnly)
+	assert.Equal(t, "x_fixture_check", exposed)
+	_, _, ok = tools.Resolve("fixture", "missing")
+	assert.False(t, ok)
+	res, err := tools.CallTool(t.Context(), exposed, nil)
+	require.NoError(t, err)
+	assert.False(t, res.IsError)
+	assert.Equal(t, "x_fixture_check", agg.called)
+	assert.True(t, agg.asMuster, "muster calls as itself")
+	assert.Empty(t, tools.Principal())
+
+	// A tool whose server muster may not see is refused, not retried.
+	agg.err = api.NotVisible(errors.New("tool not found: x_fixture_check"))
+	res, err = tools.CallTool(t.Context(), exposed, nil)
+	require.NoError(t, err)
+	assert.True(t, res.IsError)
+	assert.Equal(t, call.Refusal, call.Classify(res, err))
+	assert.Contains(t, textOf(res), "tool not found: x_fixture_check")
+	// Any other failure keeps its error and its class.
+	agg.err = errors.New("connection refused")
+	_, err = tools.CallTool(t.Context(), exposed, nil)
+	assert.Equal(t, call.Transient, call.Classify(nil, err))
+}
+
+func TestHistoryRevisionsKeepTheSpec(t *testing.T) {
+	var spec musterv1alpha1.ProcedureSpec
+	require.NoError(t, yaml.Unmarshal([]byte(specD), &spec))
+	store := HistoryRevisions{Store: history.NewMemory()}
+	ctx := t.Context()
+	r := StoredRevision{Namespace: ns, Procedure: "p", ProcedureUID: "uid-p", Generation: 3, Spec: spec, At: t0}
+	require.NoError(t, store.Put(ctx, r))
+
+	got, ok, err := store.Get(ctx, "uid-p", 3)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, r, got)
+	_, ok, err = store.Get(ctx, "uid-p", 4)
+	require.NoError(t, err)
+	assert.False(t, ok)
+
+	assert.Error(t, store.Put(ctx, StoredRevision{ProcedureUID: "uid-p", Generation: 0, Spec: spec, At: t0}),
+		"the store's own checks apply")
+}
+
+func TestNewNeedsItsCollaborators(t *testing.T) {
+	h := newHarness(t)
+	full := h.c.cfg
+	for name, change := range map[string]func(*Config){
+		"client":    func(c *Config) { c.Client = nil },
+		"namespace": func(c *Config) { c.Namespace = "" },
+		"history":   func(c *Config) { c.History = nil },
+		"revisions": func(c *Config) { c.Revisions = nil },
+		"tools":     func(c *Config) { c.Tools = nil },
+		"fence":     func(c *Config) { c.Fence = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := full
+			change(&cfg)
+			_, err := New(cfg)
+			assert.ErrorContains(t, err, "needs")
+		})
+	}
+	c, err := New(Config{Client: full.Client, Namespace: ns, History: full.History, Revisions: full.Revisions, Tools: full.Tools, Fence: full.Fence})
+	require.NoError(t, err, "the clock, meter and hooks are optional")
+	defer c.cfg.Track(TrackRun)()
+	c.cfg.BusyProbe("x", nil)()
+	assert.WithinDuration(t, time.Now(), c.now(), time.Minute, "the process's own clock by default")
+}

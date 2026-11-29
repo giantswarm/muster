@@ -69,6 +69,7 @@ namespace: "default"            # Kubernetes namespace for CR discovery (default
 | `auth` | `AuthConfig` | see below | Authentication settings for CLI |
 | `toolsetPresets` | `map[string]Preset` | `{}` | Toolset presets an agent's `X-muster-Toolset` header can name as `preset:<name>`; `read-only`, `none` and `full` are built in and cannot be redefined. See [Toolsets](toolsets.md). |
 | `secretBinding` | `SecretBindingConfig` | `{}` | The admission policy muster requires before it reads a Secret for an MCPServer, and the Secrets it never reads for one. See [Protected Secrets](#protected-secrets). |
+| `procedures` | `ProceduresConfig` | enabled, no database | Durable runs and the Postgres database of their history. See [Durable runs](#durable-runs). |
 
 ### Protected Secrets
 
@@ -124,6 +125,52 @@ gets no new right.
 - The sign-ins of such a server go with its namespace's servers: a server that
   appears later in a namespace of the same name starts with none of the old
   namespace's tokens, grants, client registrations or flows.
+
+### Durable runs
+
+In Kubernetes mode muster drives the [durable runs](../explanation/components/durable-runs.md)
+of its namespace: `Procedure` and `ProcedureRun` objects, on the one replica that holds the
+Lease `muster` there. Their history and every accepted revision of a Procedure are kept in
+Postgres.
+
+```yaml
+procedures:
+  enabled: true
+  postgres:
+    dsnFile: /etc/muster/secrets/postgres-dsn
+    migrateDsnFile: /etc/muster/secrets/postgres-migrate-dsn
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `enabled` | `bool` | `true` | Drive durable runs. It takes effect in Kubernetes mode only; in filesystem mode there are none. Helm: `muster.procedures.enabled`, `false` by default, which the chart renders here explicitly. |
+| `postgres.dsn` | `string` | `""` | The DSN of muster's runtime role, which inserts and selects history rows. Prefer `dsnFile`. Without `dsn` and `dsnFile`, `MUSTER_POSTGRES_DSN`. |
+| `postgres.dsnFile` | `string` | `""` | A file holding that DSN, such as a mounted Secret key; read at start. A missing or empty file stops the start. Helm: `muster.procedures.postgres.existingSecret` and `secretKey`. |
+| `postgres.migrateDsn` | `string` | `""` | The DSN of the role that owns the history schema and applies its migrations at start; the runtime role then creates nothing. Without it, the runtime role applies them and owns the table. Without `migrateDsn` and `migrateDsnFile`, `MUSTER_POSTGRES_MIGRATE_DSN`. Needs a runtime DSN. |
+| `postgres.migrateDsnFile` | `string` | `""` | A file holding that DSN. A file that does not exist means no migrate DSN (the chart mounts the Secret key optionally); an empty one stops the start. Helm: `muster.procedures.postgres.migrateSecretKey`. |
+
+The migrate DSN is recommended: a runtime role that owns the table could grant itself the
+`UPDATE` and `DELETE` the schema revokes, and one that owns nothing cannot rewrite the history.
+
+Without a DSN, muster keeps the history and the revisions in memory, logs a warning, and loses
+them on restart: enough for a trial. A configured database is never replaced by memory: muster
+serves its other traffic meanwhile and retries the first connection (1 s doubling to 8 s,
+logging each failure) until the database answers, and no replica takes the Lease before its
+database answered. A database whose history schema is newer than this build stops muster.
+
+The replica's identity as the Lease's holder is `K8S_POD_NAME` (the chart sets it), else
+`MUSTER_REPLICA_ID`, else `<hostname>-<pid>`. The election's timing comes from the environment,
+each a Go duration; a follower takes over a Lease not renewed for the lease duration, and the
+leader stops making calls once its renewals have failed for the renew deadline:
+
+| Variable | Default |
+|----------|---------|
+| `MUSTER_LEADER_LEASE_DURATION` | `15s` |
+| `MUSTER_LEADER_RENEW_DEADLINE` | `10s` |
+| `MUSTER_LEADER_RETRY_PERIOD` | `2s` |
+
+The lease duration is whole seconds, and the renew deadline plus the retry period must stay
+below it; muster refuses to start otherwise.
 
 ### Toolset Presets
 

@@ -179,6 +179,7 @@ nav:
           - 009 SSO via token forwarding: explanation/decisions/009-sso-token-forwarding.md
           - 010 Server-side meta-tools: explanation/decisions/010-server-side-meta-tools.md
           - 011 Session connection pool: explanation/decisions/011-session-connection-pool.md
+          - 012 Durable runs are a new kind: explanation/decisions/012-durable-runs-are-a-new-kind.md
       - MCP 2026-07-28 analysis:
           - explanation/mcp-2026-07-28/README.md
           - Stateless protocol: explanation/mcp-2026-07-28/01-stateless-protocol.md

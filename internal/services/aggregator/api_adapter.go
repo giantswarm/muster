@@ -270,6 +270,23 @@ func (a *APIAdapter) DeregisterServer(name string) error {
 // Register registers this adapter with the API package
 func (a *APIAdapter) Register() {
 	api.RegisterAggregator(a)
+	api.RegisterServerToolResolver(a)
+}
+
+// ResolveServerTool implements api.ServerToolResolver.
+func (a *APIAdapter) ResolveServerTool(server, tool string) (api.ServerTool, bool) {
+	if a.service == nil {
+		return api.ServerTool{}, false
+	}
+	manager := a.service.GetManager()
+	if manager == nil {
+		return api.ServerTool{}, false
+	}
+	aggregatorServer := manager.GetAggregatorServer()
+	if aggregatorServer == nil {
+		return api.ServerTool{}, false
+	}
+	return aggregatorServer.ResolveServerTool(server, tool)
 }
 
 // AuthorizationServerConflict implements api.AuthorizationServerConflictChecker.

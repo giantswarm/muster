@@ -78,6 +78,9 @@
 //  7. **Definition Loading**: Load component definitions from configuration directories
 //  8. **Service Instantiation**: Create concrete service instances from definitions
 //  9. **Aggregator Service**: MCP aggregator for external tool access (when enabled)
+//  10. **Durable Runs** (procedures.go): in Kubernetes mode, the Procedures and
+//     ProcedureRuns of muster's namespace, driven by the replica that holds the
+//     Lease "muster"
 //
 // ### Service Dependencies and Registration
 //

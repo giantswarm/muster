@@ -1,0 +1,220 @@
+package engine
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/giantswarm/muster/v5/internal/durable/call"
+	"github.com/giantswarm/muster/v5/internal/durable/history"
+	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
+)
+
+// Run is what the engine reads of a ProcedureRun.
+type Run struct {
+	UID     string
+	Subject string
+	Status  musterv1alpha1.ProcedureRunStatus
+}
+
+// ActionKind is the kind of external thing a run needs next.
+type ActionKind int
+
+const (
+	// None: the run needs nothing; it has ended or is blocked.
+	None ActionKind = iota
+	// Call: make the step's call.
+	Call
+	// Observe: poll the step's observation, now or when it is due.
+	Observe
+	// Settle: the status is between steps (after a migration or a crash
+	// before the next step was reached); Settle moves it on.
+	Settle
+)
+
+// Action is the one external thing a run needs next.
+type Action struct {
+	Kind  ActionKind
+	State string
+	// Step is the step's id, or "#<n>" for one without.
+	Step    string
+	Attempt int
+	// Tool is the call's or observation's tool, as <MCPServer>.<tool>.
+	Tool string
+	// Args are the evaluated arguments.
+	Args map[string]any
+	// Key is a call's idempotency key.
+	Key string
+	// Deadline is when an observed wait's deadline passes.
+	Deadline time.Time
+}
+
+// Start pins rev on a run that has no status yet and enters the start
+// state.
+func Start(rev *Revision, run Run, now time.Time) musterv1alpha1.ProcedureRunStatus {
+	st := musterv1alpha1.ProcedureRunStatus{
+		Revision: &musterv1alpha1.ProcedureRunRevision{Generation: rev.Generation, ProcedureUID: rev.ProcedureUID},
+		Mode:     rev.Spec.Mode,
+	}
+	if st.Mode == "" {
+		st.Mode = musterv1alpha1.ProcedureModeDryRun
+	}
+	run.Status = st
+	r := &runner{rev: rev, run: run, now: now}
+	r.enter(rev.Spec.Start)
+	r.settle()
+	return r.run.Status
+}
+
+// Next returns what the run needs next. It errs only for a status that
+// doesn't fit the revision, such as a state the revision doesn't have.
+func Next(rev *Revision, run Run) (Action, error) {
+	st := run.Status
+	if st.Ended || st.State == "" {
+		return Action{}, nil
+	}
+	s, ok := rev.states[st.State]
+	if !ok {
+		return Action{}, fmt.Errorf("revision %d of %s has no state %q", rev.Generation, rev.Name, st.State)
+	}
+	if st.Step >= len(s.steps) {
+		return Action{Kind: Settle, State: st.State}, nil
+	}
+	step := s.steps[st.Step]
+	if step.isWait() && st.Wait == nil {
+		return Action{Kind: Settle, State: st.State}, nil
+	}
+	args, err := renderArgs(rev, run, step)
+	if err != nil {
+		return Action{}, err
+	}
+	a := Action{State: st.State, Step: step.name, Attempt: st.Attempts[st.State], Args: args}
+	if step.isWait() {
+		a.Kind, a.Tool, a.Deadline = Observe, step.observe, st.Wait.Deadline.Time
+		return a, nil
+	}
+	a.Kind, a.Tool, a.Key = Call, step.call, call.Key(run.UID, st.State, a.Attempt, step.name)
+	return a, nil
+}
+
+// SettleRun moves a status that sits between steps on to its next step or
+// transition.
+func SettleRun(rev *Revision, run Run, now time.Time) musterv1alpha1.ProcedureRunStatus {
+	r := &runner{rev: rev, run: copyRun(run), now: now}
+	r.settle()
+	return r.run.Status
+}
+
+func renderArgs(rev *Revision, run Run, s *step) (map[string]any, error) {
+	v, err := s.args.Render(activation(rev, run))
+	if err != nil {
+		return nil, fmt.Errorf("the arguments of step %s: %w", s.name, err)
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("the arguments of step %s are not an object", s.name)
+	}
+	return m, nil
+}
+
+// activation is what expressions read: the subject, the run and the answer
+// of every step that has one.
+func activation(rev *Revision, run Run) map[string]any {
+	st := run.Status
+	runVars := map[string]any{
+		"state":    st.State,
+		"previous": st.Previous,
+		"visited":  toAnySlice(st.Visited),
+		"attempts": toAnyMap(st.Attempts),
+	}
+	if st.Escalation != nil {
+		runVars["escalation"] = map[string]any{"from": st.Escalation.From, "reason": st.Escalation.Reason}
+	}
+	a := map[string]any{varSubject: run.Subject, varRun: runVars}
+	results := decodeResults(st.Results)
+	for _, id := range rev.stepIDs {
+		if v, ok := results[id]; ok {
+			a[id] = v
+		}
+	}
+	return a
+}
+
+func toAnySlice(s []string) []any {
+	out := make([]any, len(s))
+	for i, v := range s {
+		out[i] = v
+	}
+	return out
+}
+
+func toAnyMap(m map[string]int) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = int64(v)
+	}
+	return out
+}
+
+func decodeResults(j *apiextensionsv1.JSON) map[string]any {
+	out := map[string]any{}
+	if j != nil && len(j.Raw) > 0 {
+		_ = json.Unmarshal(j.Raw, &out)
+	}
+	return out
+}
+
+func encodeJSON(v any) *apiextensionsv1.JSON {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	return &apiextensionsv1.JSON{Raw: raw}
+}
+
+func copyRun(run Run) Run {
+	run.Status = *run.Status.DeepCopy()
+	return run
+}
+
+// runner applies one change to a copy of a run's status.
+type runner struct {
+	rev *Revision
+	run Run
+	now time.Time
+}
+
+func (r *runner) at() metav1.Time { return metav1.NewTime(r.now.UTC().Truncate(time.Second)) }
+
+// record appends a history row to the status's pending history.
+func (r *runner) record(e musterv1alpha1.ProcedureRunHistoryEntry) {
+	st := &r.run.Status
+	st.HistorySeq++
+	e.Seq, e.At = st.HistorySeq, r.at()
+	st.PendingHistory = append(st.PendingHistory, e)
+}
+
+// HistoryEntries converts a status's pending rows into history entries of
+// the run.
+func HistoryEntries(runUID, namespace, name, procedure string, st musterv1alpha1.ProcedureRunStatus) []history.Entry {
+	out := make([]history.Entry, 0, len(st.PendingHistory))
+	revision := ""
+	if st.Revision != nil {
+		revision = fmt.Sprint(st.Revision.Generation)
+	}
+	for _, p := range st.PendingHistory {
+		e := history.Entry{
+			RunUID: runUID, Seq: p.Seq, At: p.At.UTC(), Namespace: namespace, Run: name, Procedure: procedure,
+			Revision: revision, Mode: string(st.Mode), Kind: history.Kind(p.Kind), State: p.State, Step: p.Step,
+			Attempt: p.Attempt, Tool: p.Tool, IdempotencyKey: p.IdempotencyKey, Principal: p.Principal, Outcome: p.Outcome,
+		}
+		if p.Arguments != nil {
+			e.Arguments = p.Arguments.Raw
+		}
+		out = append(out, e)
+	}
+	return out
+}

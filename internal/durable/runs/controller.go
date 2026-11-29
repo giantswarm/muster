@@ -1,0 +1,252 @@
+package runs
+
+import (
+	"errors"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/workqueue"
+	"k8s.io/utils/clock"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/giantswarm/muster/v5/internal/durable/history"
+	"github.com/giantswarm/muster/v5/internal/durable/leader"
+)
+
+// Finalizer keeps a deleted run until its last history rows are written.
+const Finalizer = "muster.giantswarm.io/history"
+
+// The kinds of work Config.Track is told about.
+const (
+	TrackRun       = "procedure-run"
+	TrackProcedure = "procedure"
+)
+
+// logSubsystem names the controller in muster's logs.
+const logSubsystem = "ProcedureRuns"
+
+// The error backoff of the work queue, on the process's own clock.
+const (
+	backoffBase = 100 * time.Millisecond
+	backoffMax  = 5 * time.Minute
+)
+
+// workers is how many objects Run reconciles at a time.
+const workers = 2
+
+// Config configures a Controller.
+type Config struct {
+	// Client reads and writes Procedures, ProcedureRuns and their status.
+	Client ctrlclient.Client
+	// Namespace is muster's namespace, the only one reconciled.
+	Namespace string
+	// History is where the runs' history rows are appended.
+	History history.Store
+	// Revisions keeps every accepted revision's spec.
+	Revisions RevisionStore
+	// Tools resolves and calls downstream tools.
+	Tools Tools
+	// Fence is checked before every effectful call and every write.
+	Fence leader.Fence
+	// Clock is muster's clock: what "now" is for runs, and what their polls
+	// and deadlines wait on. The process's own clock when nil.
+	Clock clock.WithTickerAndDelayedExecution
+	// Meter receives the controller's metrics; none when nil.
+	Meter metric.Meter
+	// Track, when set, is told when a reconcile, a call or a poll begins
+	// and, through the function it returns, when it ends.
+	Track func(kind string) (done func())
+	// BusyProbe, when set, registers a probe that reports whether work is
+	// queued; Run registers one while it leads.
+	BusyProbe func(name string, probe func() (bool, string)) (unregister func())
+}
+
+// Requeue says when ReconcileRun wants the run reconciled again, besides on
+// its next event or its scheduled wake.
+type Requeue int
+
+const (
+	// RequeueNone: on the next event or wake only.
+	RequeueNone Requeue = iota
+	// RequeueNow: at once; a write conflicted with a newer object.
+	RequeueNow
+	// RequeueBackoff: after the work queue's backoff, on the process's own
+	// clock; something failed that may succeed later.
+	RequeueBackoff
+)
+
+// itemKind is the kind of object a queue item names.
+type itemKind int
+
+const (
+	kindRun itemKind = iota
+	kindProcedure
+)
+
+func (k itemKind) String() string {
+	if k == kindProcedure {
+		return "procedure"
+	}
+	return "run"
+}
+
+// item is what the work queue holds.
+type item struct {
+	kind itemKind
+	key  types.NamespacedName
+}
+
+type queue = workqueue.TypedRateLimitingInterface[item]
+
+type queueHolder struct{ q queue }
+
+// runMemory is what the controller keeps of one run between reconciles. None
+// of it is needed to decide what the run does; losing it costs a repeated
+// append or an early poll.
+type runMemory struct {
+	uid types.UID
+	// flushed is the last history row confirmed written.
+	flushed int64
+	// written is the history sequence of the last status this process wrote.
+	written int64
+	// timer wakes the run for its next poll.
+	timer clock.Timer
+	// pollID names the wait the poll schedule is for; nextAt is when it
+	// polls next.
+	pollID string
+	nextAt time.Time
+}
+
+// Controller reconciles Procedures and ProcedureRuns.
+type Controller struct {
+	cfg     Config
+	metrics *metrics
+	revs    *revisionCache
+	queue   atomic.Pointer[queueHolder]
+	// callPause overrides call.Caller's pause between retries; tests set it.
+	callPause func(int) time.Duration
+
+	mu   sync.Mutex
+	runs map[types.NamespacedName]*runMemory
+}
+
+// New returns a Controller for cfg.
+func New(cfg Config) (*Controller, error) {
+	switch {
+	case cfg.Client == nil:
+		return nil, errors.New("the durable-run controller needs a Kubernetes client")
+	case cfg.Namespace == "":
+		return nil, errors.New("the durable-run controller needs muster's namespace")
+	case cfg.History == nil:
+		return nil, errors.New("the durable-run controller needs a history store")
+	case cfg.Revisions == nil:
+		return nil, errors.New("the durable-run controller needs a revision store")
+	case cfg.Tools == nil:
+		return nil, errors.New("the durable-run controller needs its tools")
+	case cfg.Fence == nil:
+		return nil, errors.New("the durable-run controller needs the leader's fence")
+	}
+	if cfg.Clock == nil {
+		cfg.Clock = clock.RealClock{}
+	}
+	if cfg.Meter == nil {
+		cfg.Meter = noop.NewMeterProvider().Meter("")
+	}
+	if cfg.Track == nil {
+		cfg.Track = func(string) func() { return func() {} }
+	}
+	if cfg.BusyProbe == nil {
+		cfg.BusyProbe = func(string, func() (bool, string)) func() { return func() {} }
+	}
+	c := &Controller{cfg: cfg, revs: newRevisionCache(), runs: map[types.NamespacedName]*runMemory{}}
+	m, err := newMetrics(cfg.Meter, cfg.Clock)
+	if err != nil {
+		return nil, err
+	}
+	c.metrics = m
+	c.queue.Store(&queueHolder{q: newQueue()})
+	return c, nil
+}
+
+func newQueue() queue {
+	return workqueue.NewTypedRateLimitingQueueWithConfig(
+		workqueue.NewTypedItemExponentialFailureRateLimiter[item](backoffBase, backoffMax),
+		workqueue.TypedRateLimitingQueueConfig[item]{},
+	)
+}
+
+func (c *Controller) now() time.Time { return c.cfg.Clock.Now() }
+
+// enqueue adds an item to the current work queue. It takes no lock of the
+// controller's, so a clock may call it from a timer while holding its own.
+func (c *Controller) enqueue(it item) {
+	if h := c.queue.Load(); h != nil {
+		h.q.Add(it)
+	}
+}
+
+// memory returns what the controller keeps of the run, fresh when the run
+// is new to it or was deleted and created again under the same name.
+func (c *Controller) memory(key types.NamespacedName, uid types.UID) *runMemory {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m := c.runs[key]
+	if m == nil || m.uid != uid {
+		if m != nil && m.timer != nil {
+			m.timer.Stop()
+		}
+		m = &runMemory{uid: uid}
+		c.runs[key] = m
+	}
+	return m
+}
+
+// forgetRun drops what the controller keeps of a run that is gone.
+func (c *Controller) forgetRun(key types.NamespacedName) {
+	c.mu.Lock()
+	m := c.runs[key]
+	delete(c.runs, key)
+	c.mu.Unlock()
+	if m != nil && m.timer != nil {
+		m.timer.Stop()
+	}
+	c.metrics.forgetRun(key)
+}
+
+// forgetAll drops everything kept in memory, as a restart would.
+func (c *Controller) forgetAll() {
+	c.mu.Lock()
+	runs := c.runs
+	c.runs = map[types.NamespacedName]*runMemory{}
+	c.mu.Unlock()
+	for _, m := range runs {
+		if m.timer != nil {
+			m.timer.Stop()
+		}
+	}
+	c.revs.reset()
+}
+
+// wakeAt schedules the run's next reconcile at at, on the injected clock,
+// replacing the run's earlier wake.
+func (c *Controller) wakeAt(key types.NamespacedName, m *runMemory, at time.Time) {
+	c.stopWake(m)
+	it := item{kind: kindRun, key: key}
+	d := at.Sub(c.now())
+	if d <= 0 {
+		c.enqueue(it)
+		return
+	}
+	m.timer = c.cfg.Clock.AfterFunc(d, func() { c.enqueue(it) })
+}
+
+func (c *Controller) stopWake(m *runMemory) {
+	if m.timer != nil {
+		m.timer.Stop()
+		m.timer = nil
+	}
+}
