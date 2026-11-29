@@ -3,6 +3,7 @@ apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
   name: {{ include "muster.fullname" . }}
+  namespace: {{ .Release.Namespace }}
   labels:
     {{- include "muster.labels" . | nindent 4 }}
     {{- with .Values.networkPolicy.labels }}
@@ -18,9 +19,20 @@ spec:
       {{- include "muster.selectorLabels" . | nindent 6 }}
 
   ingress:
+    {{- with .Values.networkPolicy.cilium.ingressAuthenticationMode }}
+    # Pods anywhere in the cluster, authenticated. Cilium authenticates
+    # endpoints only: the host and the remote nodes get the rule below.
+    - fromEndpoints:
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: Exists
+      authentication:
+        mode: {{ . | quote }}
+    {{- else }}
     # Allow traffic from cluster to muster service port
     - fromEntities:
         - cluster
+    {{- end }}
       toPorts:
         - ports:
             - port: "{{ .Values.muster.aggregator.port }}"
@@ -35,6 +47,16 @@ spec:
             - port: "{{ .Values.muster.observability.metrics.prometheus.port }}"
               protocol: TCP
             {{- end }}
+    {{- if .Values.networkPolicy.cilium.ingressAuthenticationMode }}
+    # Kubelet probes come from the nodes, which can't authenticate.
+    - fromEntities:
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - port: "{{ .Values.muster.aggregator.port }}"
+              protocol: TCP
+    {{- end }}
 
   egress:
     # Allow DNS resolution
@@ -111,6 +133,19 @@ spec:
             - port: "443"
               protocol: TCP
 
+    {{- with .Values.networkPolicy.mcpServerPorts }}
+    # MCP servers in the cluster. Organizations register MCPServers at runtime,
+    # so the chart can't select their pods: every in-cluster peer on these ports.
+    - toEntities:
+        - cluster
+      toPorts:
+        - ports:
+            {{- range . }}
+            - port: "{{ . }}"
+              protocol: TCP
+            {{- end }}
+    {{- end }}
+
     # Egress to the agentgateway data-plane for the upstream-proxy path.
     # No-op when agentgateway isn't deployed in the release namespace.
     - toEndpoints:
@@ -136,6 +171,24 @@ spec:
               protocol: TCP
     {{- end }}
     {{- end }}
+    {{- end }}
+
+    {{- range include "muster.runEgressPeers" . | fromJsonArray }}
+    {{- if .cidr }}
+    - toCIDR:
+        - {{ .cidr | quote }}
+    {{- else }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .namespace | default $.Release.Namespace | quote }}
+            {{- range $key, $value := .podLabels }}
+            {{ printf "k8s:%s" $key | quote }}: {{ $value | quote }}
+            {{- end }}
+    {{- end }}
+      toPorts:
+        - ports:
+            - port: {{ .port | quote }}
+              protocol: TCP
     {{- end }}
 
     {{- with .Values.networkPolicy.cilium.additionalEgress }}

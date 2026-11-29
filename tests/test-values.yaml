@@ -1,8 +1,8 @@
 # Test values for ATS smoke tests
 # Minimal configuration for deployment testing
 
-ciliumNetworkPolicy:
-  enabled: false
+networkPolicy:
+  flavor: kubernetes
 
 crds:
   install: true

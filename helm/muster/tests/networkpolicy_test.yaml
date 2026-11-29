@@ -5,17 +5,31 @@ templates:
 release:
   name: muster
 tests:
-  - it: renders neither when disabled
+  - it: renders neither policy when disabled with the Cilium flavor
+    values: [values/durable-egress.yaml]
     set:
       networkPolicy.enabled: false
     asserts:
       - hasDocuments:
           count: 0
 
-  - it: cilium flavor renders CiliumNetworkPolicy
+  - it: renders neither policy when disabled with the Kubernetes flavor
+    values: [values/durable-egress.yaml]
+    set:
+      networkPolicy.enabled: false
+      networkPolicy.flavor: kubernetes
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: installs no policy by default, as an installation turns it on
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: installs the Cilium policy for muster once enabled
     set:
       networkPolicy.enabled: true
-      networkPolicy.flavor: cilium
     template: templates/ciliumnetworkpolicy.yaml
     asserts:
       - isKind:
