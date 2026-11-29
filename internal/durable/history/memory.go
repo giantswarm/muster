@@ -41,6 +41,10 @@ func (m *Memory) Append(_ context.Context, entries ...Entry) error {
 			continue
 		}
 		e.Arguments = slices.Clone(e.Arguments)
+		e.ObservationVersions = slices.Clone(e.ObservationVersions)
+		e.Listed = cloneBool(e.Listed)
+		e.Destructive = cloneBool(e.Destructive)
+		e.Idempotent = cloneBool(e.Idempotent)
 		rows[e.Seq] = e
 	}
 	return nil
@@ -55,7 +59,19 @@ func (m *Memory) List(_ context.Context, runUID string) ([]Entry, error) {
 	for _, seq := range slices.Sorted(maps.Keys(rows)) {
 		e := rows[seq]
 		e.Arguments = slices.Clone(e.Arguments)
+		e.ObservationVersions = slices.Clone(e.ObservationVersions)
+		e.Listed = cloneBool(e.Listed)
+		e.Destructive = cloneBool(e.Destructive)
+		e.Idempotent = cloneBool(e.Idempotent)
 		out = append(out, e)
 	}
 	return out, nil
+}
+
+func cloneBool(b *bool) *bool {
+	if b == nil {
+		return nil
+	}
+	v := *b
+	return &v
 }

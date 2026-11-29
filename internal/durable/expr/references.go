@@ -2,19 +2,84 @@ package expr
 
 import (
 	"errors"
+	"hash/fnv"
 	"maps"
 	"slices"
 
 	"github.com/google/cel-go/cel"
 	"github.com/google/cel-go/common/ast"
 	"github.com/google/cel-go/common/types"
+	"github.com/google/cel-go/common/types/ref"
 )
 
 // ErrUnknown means a source has yet to answer.
 var ErrUnknown = errors.New("an observation has not answered")
 
-// Unknown marks a declared observation that has never answered.
-func Unknown(name string) any { return types.NewUnknown(1, types.NewAttributeTrail(name)) }
+// UnknownError wraps ErrUnknown with the root variable names that produced
+// CEL's unknown result.
+type UnknownError struct {
+	Names []string
+}
+
+func (e *UnknownError) Error() string { return ErrUnknown.Error() }
+func (e *UnknownError) Unwrap() error { return ErrUnknown }
+
+// UnknownNames returns the sorted root variable names carried by an unknown
+// evaluation error, or nil when err carries none.
+func UnknownNames(err error) []string {
+	var u *UnknownError
+	if errors.As(err, &u) {
+		return slices.Clone(u.Names)
+	}
+	return nil
+}
+
+// unknownID gives each root variable a stable non-zero CEL unknown ID so
+// MergeUnknowns keeps distinct attribute trails separate.
+func unknownID(name string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(name))
+	id := int64(h.Sum64() & 0x7fffffffffffffff)
+	if id == 0 {
+		return 1
+	}
+	return id
+}
+
+// Unknown marks one or more declared names whose values are unknown in CEL.
+func Unknown(names ...string) any {
+	var unk *types.Unknown
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		unk = types.MergeUnknowns(unk, types.NewUnknown(unknownID(name), types.NewAttributeTrail(name)))
+	}
+	if unk == nil {
+		return types.NewUnknown(1, nil)
+	}
+	return unk
+}
+
+func unknownError(v ref.Val) error {
+	u, ok := v.(*types.Unknown)
+	if !ok {
+		return ErrUnknown
+	}
+	seen := map[string]bool{}
+	for _, id := range u.IDs() {
+		trails, _ := u.GetAttributeTrails(id)
+		for _, trail := range trails {
+			if name := trail.Variable(); name != "" {
+				seen[name] = true
+			}
+		}
+	}
+	if len(seen) == 0 {
+		return ErrUnknown
+	}
+	return &UnknownError{Names: slices.Sorted(maps.Keys(seen))}
+}
 
 // DeferredError lets CEL propagate a let binding's error only if it is read.
 func DeferredError(err error) any { return types.NewErr("%s", err) }

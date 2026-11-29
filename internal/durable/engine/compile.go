@@ -193,6 +193,9 @@ func numSet(fields ...string) int {
 	return n
 }
 
+// errReadOnlyDeclared marks a definition refusal for a step that declares readOnly.
+var errReadOnlyDeclared = errors.New("readOnly declared on step")
+
 func compileSteps(env *expr.Env, spec v1.ProcedureSpec, defs []v1.ProcedureStep, path string, callsOnly bool) ([]*step, error) {
 	var result []*step
 	for i, d := range defs {
@@ -205,7 +208,10 @@ func compileSteps(env *expr.Env, spec v1.ProcedureSpec, defs []v1.ProcedureStep,
 			return nil, err
 		}
 		if callsOnly {
-			s.name = p
+			s.slotPrefix = p
+			if d.ID == "" {
+				s.name = p
+			}
 			s.background = true
 		}
 		result = append(result, s)
@@ -214,6 +220,9 @@ func compileSteps(env *expr.Env, spec v1.ProcedureSpec, defs []v1.ProcedureStep,
 }
 
 func compileStep(env *expr.Env, spec v1.ProcedureSpec, d v1.ProcedureStep, p string, index int) (*step, error) {
+	if d.ReadOnly != nil {
+		return nil, fmt.Errorf("%w: %s.readOnly: readOnlyHint comes from the tool's server and cannot be declared on a step", errReadOnlyDeclared, p)
+	}
 	wait := ""
 	if d.WaitUntil != nil {
 		wait = "waitUntil"
@@ -257,14 +266,22 @@ func compileStep(env *expr.Env, spec v1.ProcedureSpec, d v1.ProcedureStep, p str
 	if s.args, err = compileTemplate(env, d.Args, p+".args"); err != nil {
 		return nil, err
 	}
+	if d.DryRun != "" {
+		if d.Call == "" {
+			return nil, fmt.Errorf("%s.dryRun: dryRun applies to call steps only", p)
+		}
+		if s.dryRun, err = env.Value(d.DryRun); err != nil {
+			return nil, fmt.Errorf("%s.dryRun: %w", p, err)
+		}
+	}
 	if d.Timeout != "" {
 		if s.timeout, err = expr.ParseDuration(d.Timeout); err != nil {
 			return nil, fmt.Errorf("%s.timeout: %w", p, err)
 		}
 	}
 	if d.Start != "" {
-		if d.ID == "" || d.Follow == "" || d.Cancel == "" {
-			return nil, fmt.Errorf("%s: start requires id, follow and cancel", p)
+		if d.ID == "" || d.Follow == "" {
+			return nil, fmt.Errorf("%s: start requires id and follow", p)
 		}
 		s.call = d.Start
 		if d.MaxSilence != "" {
@@ -329,9 +346,15 @@ func compileControls(env *expr.Env, spec v1.ProcedureSpec, s *step, p string) er
 	return nil
 }
 
+// ReasonReadOnlyDeclared is the DefinitionRefused condition reason when a
+// Procedure step attempts to declare readOnly.
+const ReasonReadOnlyDeclared = "ReadOnlyDeclared"
+
 // DefinitionReason is the condition reason for a refused revision.
 func DefinitionReason(err error) string {
 	switch {
+	case errors.Is(err, errReadOnlyDeclared):
+		return ReasonReadOnlyDeclared
 	case strings.Contains(err.Error(), "undeclared reference"):
 		return "UndeclaredReference"
 	case strings.Contains(err.Error(), "no matching overload"), strings.Contains(err.Error(), "not bool"):

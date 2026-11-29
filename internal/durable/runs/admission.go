@@ -114,7 +114,7 @@ func (c *Controller) reconcileQueue(ctx context.Context, key types.NamespacedNam
 		slices.Sort(next.Waiting)
 		next.Held = len(next.Waiting)
 	} else {
-		snap.Readings = c.gateReadings(item{kindQueue, key}, policy.Sources(snap.Queued))
+		snap.Readings = c.gateReadings(item{kindQueue, key}, policy.Sources(snap.Queued), queuedDryOnly(snap.Queued, runs.Items))
 		next = policy.Admit(snap)
 	}
 	// Once the matching run has ended, even an active child lease cannot
@@ -242,4 +242,20 @@ func encodeFields(fields map[string]any) *apiextensionsv1.JSON {
 		return nil
 	}
 	return &apiextensionsv1.JSON{Raw: raw}
+}
+
+func queuedDryOnly(queued []api.QueueEntry, runs []api.ProcedureRun) bool {
+	if len(queued) == 0 {
+		return false
+	}
+	modes := make(map[string]api.ProcedureMode, len(runs))
+	for i := range runs {
+		modes[string(runs[i].UID)] = runs[i].Status.Mode
+	}
+	for _, e := range queued {
+		if modes[e.UID] != api.ProcedureModeDryRun {
+			return false
+		}
+	}
+	return true
 }

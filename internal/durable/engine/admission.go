@@ -60,11 +60,11 @@ func (r *runner) implicitAdmit() Action {
 // class and fields each time the run reaches it; a value not observed yet,
 // or an expression that fails, leaves the request with an input error, so
 // it waits in the queue and explains why.
-func (r *runner) admission(s *step, values map[string]any) Action {
+func (r *runner) admission(s *step, values map[string]any) (Action, error) {
 	st := &r.run.Status
 	a := Action{Kind: Release, Queue: s.def.Release, State: st.State, Step: s.name, Attempt: st.Attempts[st.State], operation: s}
 	if s.def.Admit == "" {
-		return a
+		return a, nil
 	}
 	a.Kind, a.Queue = Admit, s.def.Admit
 	class, err := s.class.Render(values)
@@ -75,6 +75,9 @@ func (r *runner) admission(s *step, values map[string]any) Action {
 	str, ok := class.(string)
 	switch {
 	case errors.Is(err, expr.ErrUnknown):
+		if r.hasHeldUnknown(err) {
+			return Action{}, err
+		}
 		a.InputError = "waiting for admission field observations"
 	case err != nil:
 		a.InputError = err.Error()
@@ -83,7 +86,7 @@ func (r *runner) admission(s *step, values map[string]any) Action {
 	default:
 		a.Args = map[string]any{"class": str, "fields": fields}
 	}
-	return a
+	return a, nil
 }
 
 // AdmissionRequest returns the class and fields an Admit asks for, or why it

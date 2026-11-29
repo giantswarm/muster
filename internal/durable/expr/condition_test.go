@@ -204,3 +204,29 @@ func TestLimits(t *testing.T) {
 		assert.False(t, ok)
 	})
 }
+
+func TestUnknownNamesPropagation(t *testing.T) {
+	env := newEnv(t)
+	c, err := env.Condition("check.status == 'done' && start.ok")
+	require.NoError(t, err)
+
+	_, err = c.Holds(map[string]any{"check": Unknown("check"), "start": Unknown("start")})
+	require.ErrorIs(t, err, ErrUnknown)
+	assert.Equal(t, []string{"check", "start"}, UnknownNames(err))
+
+	_, err = c.Holds(map[string]any{"check": map[string]any{"status": "done"}, "start": Unknown("start")})
+	require.ErrorIs(t, err, ErrUnknown)
+	assert.Equal(t, []string{"start"}, UnknownNames(err))
+
+	ok, err := c.Holds(map[string]any{"check": map[string]any{"status": "open"}, "start": Unknown("start")})
+	require.NoError(t, err, "false short-circuits unknown on the right")
+	assert.False(t, ok)
+
+	tmpl, err := env.Template(map[string]any{"v": "${ check.status }"})
+	require.NoError(t, err)
+	_, err = tmpl.Render(map[string]any{"check": Unknown("check", "upstream")})
+	require.ErrorIs(t, err, ErrUnknown)
+	assert.Equal(t, []string{"check", "upstream"}, UnknownNames(err))
+	assert.Nil(t, UnknownNames(nil))
+	assert.Nil(t, UnknownNames(ErrUnknown))
+}

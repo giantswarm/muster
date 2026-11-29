@@ -50,7 +50,7 @@ states:
 
 func TestLongStepDefinitionRefusals(t *testing.T) {
 	for _, tc := range []struct{ step, reason string }{
-		{"{id: x, start: fixture.begin, follow: fixture.read, maxSilence: 1m}", "cancel"},
+		{"{id: x, start: fixture.begin, maxSilence: 1m}", "follow"},
 		{"{id: x, start: fixture.begin, follow: fixture.read, cancel: fixture.cancel, maxSilence: forever}", "duration"},
 		{"{id: x, ask: a, question: q, options: [one], default: one, reversible: false}", "irreversible"},
 		{"{id: x, ask: a, question: q, options: [one], default: two}", "option"},

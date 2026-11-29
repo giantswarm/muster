@@ -2,11 +2,13 @@ package runs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/giantswarm/muster/v5/internal/durable/call"
@@ -57,6 +59,8 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 	now := c.now()
 	tasksFresh := false
 	taskAnswers := map[string]time.Time{}
+	dryRun := run.Status.Mode == v1.ProcedureModeDryRun
+	var sourceRefused *triggers.SourceRefusedError
 	for _, a := range actions {
 		var limit time.Time
 		if waitSources[a.Step] {
@@ -67,7 +71,7 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 			if c.cfg.Fence.Check() != nil {
 				return false, RequeueNone, nil
 			}
-			r, err := c.read(ctx, run.Namespace, a, limit)
+			r, err := c.read(ctx, run.Namespace, a, limit, dryRun)
 			if !a.Shared() && call.IsRefusal(err) {
 				// The follow of the run's own task is refused, for example
 				// as not visible to muster: recorded, as a call's refusal,
@@ -86,8 +90,14 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 				}
 			}
 			q = sourceSchedule{query: a.QueryKey(), reading: r, healthy: err == nil}
+			var refused *triggers.SourceRefusedError
 			if err == nil {
 				current.Status = engine.SourceReading(rev, current, a, r.Result, now)
+			} else if errors.As(err, &refused) {
+				if sourceRefused == nil {
+					sourceRefused = refused
+				}
+				q.next = now.Add(DefaultPollInterval)
 			} else if !a.Shared() {
 				c.failed(kindRun, keyOf(run), errPoll, err)
 			}
@@ -110,6 +120,11 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 		if !q.next.IsZero() && (m.sourceWake.IsZero() || q.next.Before(m.sourceWake)) {
 			m.sourceWake = q.next
 		}
+	}
+	if sourceRefused != nil {
+		setCondition(&current.Status.Conditions, ConditionSourceRefused, metav1.ConditionTrue, sourceRefused.Reason, sourceRefused.Error(), run.Generation, now)
+	} else if len(actions) > 0 && !engine.InlineWait(rev, current) {
+		meta.RemoveStatusCondition(&current.Status.Conditions, ConditionSourceRefused)
 	}
 	healthy, failed := true, false
 	for name := range waitSources {

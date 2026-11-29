@@ -1368,15 +1368,17 @@ The API server refuses a step that sets more than one of `call`, `ask`, `decide`
 | `class`, `fields` | string, object | Templates for the admission class and dimensions, rendered each time the run reaches the step. They read what a call's `args` read. Until a named source they read has answered, the request waits with an input error |
 | `release` | string | Give back this Queue's lease and continue |
 | `call` | string | The tool the step calls, as `<MCPServer>.<tool>`, a server of the run's own namespace named without a namespace. Made once per attempt of the state, with an [idempotency key](../explanation/components/durable-runs.md#keyed-calls) |
+| `dryRun` | string | Optional CEL expression giving the assumed result of a held `call` step during a dry run, allowing the dry run to continue past it |
+| `readOnly` | boolean | Forbidden on a step: `readOnlyHint` comes from the tool's server. Present in the schema so admission does not prune it, and refused at compile time (`DefinitionRefused`, reason `ReadOnlyDeclared`) |
 | `args` | object | The arguments of the call or observation. A string `"${ <expression> }"` is replaced by the expression's value; `${ … }` inside a longer string by its text; `$${` writes a literal `${` |
 | `waitUntil` | string or map | A CEL condition over named sources, followed handles, child views or the step’s own observation, or a map of named conditions that must all hold. `party` names the person or team the run is waiting for |
 | `if` | string | CEL condition that selects the step or element |
 | `forEach`, `as` | strings | CEL list expression and element binding |
 | `classify` | map | Rules keyed by `bug`, `refusal` or `transient`. Each has a CEL `when` and optional CEL `reason`, with `result` and `error` available |
 | `key`, `timeout` | strings | Optional call key template and call timeout |
-| `start`, `follow`, `cancel` | tool references | `start` starts a task and returns a string `handle`. `follow` reads it and `cancel` releases it on state exit. `maxSilence` bounds the age of a reported `heartbeatAt` and the time between follows |
+| `start`, `follow`, `cancel` | tool references | `start` starts a task and returns a string `handle`. `follow` reads it. Optional `cancel` releases it on state exit; without `cancel`, an in-flight task is left to finish and recorded in `status.leaving.leftToFinish`. `maxSilence` bounds the age of a reported `heartbeatAt` and the time between follows |
 | `run` | string | Child Procedure name. `subject` and `args` are evaluated for each child |
-| `ask` | string | Recipient of `question` with `options`. Set a `deadline`, `atDeadline` and either a `default` choice or an `escalateTo` recipient. An optional `key` shares the decision across runs; `reversible: false` forbids a `default` |
+| `ask` | string | Recipient of `question` with `options`. Set a `deadline`, `atDeadline` and either a `default` choice (or `atDeadline: {default: <CEL>}`) or an `escalateTo` recipient. An optional `key` shares the decision across runs; `reversible: false` forbids a default |
 | `decide` | string | Name of a decision point. `type` is `choice`, `yesno` or `score`. In `mode: rule`, CEL `rule` selects one of `options` from `inputs` and the definition’s bindings; `mode: shadow` also records the `shadow` expression's answer as evidence |
 | `observe` | string | The read-only tool a wait polls, as `<MCPServer>.<tool>`: when the wait begins, then as often as its answer's `_meta.nextPollMs` asks (a minute without it) |
 | `deadline` | string or object | A duration such as `1h`, a wait expression returning a duration string, or `{quantile: 0.9, times: 2, atLeast: 30m}` to estimate a wait from earlier runs |
@@ -1412,7 +1414,7 @@ Choose one destination per transition: `to`, `end` or `cancel`. The value of `ca
 | `observedGeneration` | int64 | The generation muster last checked |
 | `currentRevision` | int64 | The last accepted generation: new runs start on it. A refused generation leaves it unchanged |
 | `revisions[]` | list | The current revision and every older one an open run still uses, oldest first: `generation` and `openRuns` |
-| `conditions[]` | list | `Accepted` (the current revision compiled and maps every open run it migrates), `DefinitionRefused` (reason `UndeclaredReference`, `TypeError` or `Invalid` with a field path such as `states.WAITING.steps.0.waitUntil`), `MigrationRefused` (reason `UnmappedState`: the generation's `migrate` leaves an open run's state unmapped; the message names each run and state) |
+| `conditions[]` | list | `Accepted` (the current revision compiled and maps every open run it migrates), `DefinitionRefused` (reason `ReadOnlyDeclared`, `UndeclaredReference`, `TypeError` or `Invalid` with a field path such as `states.WAITING.steps.0.waitUntil`), `MigrationRefused` (reason `UnmappedState`: the generation's `migrate` leaves an open run's state unmapped; the message names each run and state) |
 
 Every accepted revision's spec is kept in the history database, so a run pinned to it finds it
 after a restart, a new leader or an upgrade, whatever the Procedure says now.
@@ -1545,15 +1547,17 @@ status:                       # written by muster
 | `tasks`, `children` | maps | Owned task handles by slot, and child run names by step in creation order |
 | `signals` | object | Latest JSON value by signal name, available as `signals.<name>` in CEL. Each delivery creates a `signalled` history row and wakes the run. Values are limited to 4,096 encoded bytes each and 64 KiB in total. |
 | `pendingCall` | object | A `start` or `ask` frozen before its first delivery: `slot`, `tool`, `key` and `args`. It is replayed with the same key until its answer is checkpointed |
-| `leaving` | object | A pending exit (`to` a state or an `outcome`) whose cleanup of tasks, children and `onCancel` calls is not yet checkpointed |
+| `leaving` | object | A pending exit (`to` a state or an `outcome`) whose cleanup of tasks, children and `onCancel` calls is not yet checkpointed; `leftToFinish` lists handles of started tasks without a `cancel` tool that were left running |
 | `escalation` | object | Why the run escalated, once it has: `from` (the state) and `reason`, in words |
+| `heldWrites` | int | Number of writes held instead of executed during this run |
+| `dryRun` | object | Present on a run that ended `dryRun`: `stoppedAt` (`state`, `step`, `why`: `unknown-result`, `start-would-follow`, or `ask-without-default`, and `unknown` names when applicable) or `wouldEnd` (the end transition reached after holding writes) |
 | `ended` | bool | True once the run has ended |
-| `outcome` | string | How it ended: the `end` of a transition, `blocked` (it had to escalate and had nowhere to go), or `dryRun` (a dry run stopped at a call it held) |
+| `outcome` | string | How it ended: the `end` of a transition, `blocked` (it had to escalate and had nowhere to go), or `dryRun` (a dry run held writes or stopped where it needed a real answer) |
 | `endedAt` | timestamp | When it ended |
 | `admission` | object | Queue, class, fields, time and decision. A hold includes the first failed limit or gate, its reason and start time, and the queue generation, ledger version, entry version and gate reading times used |
 | `historySeq` | int64 | The sequence number of the last history row the run committed |
 | `pendingHistory[]` | list | History rows committed with this status and not yet confirmed written to the history database (the outbox) |
-| `conditions[]` | list | `Blocked`: the run cannot proceed and says why (`ProcedureNotFound`, `NoAcceptedRevision`, `RevisionNotFound`, `RevisionInvalid`, `InvalidStatus`; `ToolNotServed` while no server serves a step's tool, retried until one does). `Stalled`: a followed task's `heartbeatAt` is older than its `maxSilence` (`HeartbeatSilent`), or a wait is past its deadline and can't be re-observed (`DeadlinePassed`) |
+| `conditions[]` | list | `Blocked`: the run cannot proceed and says why (`ProcedureNotFound`, `NoAcceptedRevision`, `RevisionNotFound`, `RevisionInvalid`, `InvalidStatus`; `ToolNotServed` while no server serves a step's tool, retried until one does). `Stalled`: a followed task's `heartbeatAt` is older than its `maxSilence` (`HeartbeatSilent`), or a wait is past its deadline and can't be re-observed (`DeadlinePassed`). `SourceRefused`: an observation tool is not read-only (`NotReadOnly`) or its server is outside `procedures.dryRun.trustedServers` in a dry run (`HintNotTrusted`) |
 
 ### CLI Usage
 
@@ -1616,9 +1620,12 @@ spec:
 
 `status.seen` records the latest batch's keys and versions. The runs themselves decide what starts.
 An open run keeps its subject through edits. After the run ends, a different version starts its
-successor, including a return to an earlier version. Inspect `status.lastAnswerAt`,
-`status.nextPollAt` and `status.condition` for freshness. `Unobserved` names the failure and when
-observation stopped. `Gap` means the source reported missing events. Returned items still start runs.
+successor, including a return to an earlier version; switching the target Procedure from `dryRun`
+to `live` also starts one live run for each subject whose last run ended `dryRun` without waiting
+for a version change. Inspect `status.lastAnswerAt`, `status.nextPollAt` and `status.condition`
+for freshness. `Unobserved` names the failure and when observation stopped. `SourceRefused` means
+the source tool does not declare `readOnlyHint: true` or its server is not trusted for a dry-run
+Procedure. `Gap` means the source reported missing events. Returned items still start runs.
 
 ---
 

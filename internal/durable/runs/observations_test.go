@@ -181,7 +181,7 @@ func TestObservationBoundsNamespacesAndConcurrentReads(t *testing.T) {
 		for _, speed := range []string{"slow", "fast"} {
 			for range 10 {
 				wg.Go(func() {
-					_, err := h.c.read(h.ctx, ns, engine.Action{Tool: "fixture.check", Args: map[string]any{"speed": speed}}, time.Time{})
+					_, err := h.c.read(h.ctx, ns, engine.Action{Tool: "fixture.check", Args: map[string]any{"speed": speed}}, time.Time{}, false)
 					if err != nil {
 						t.Error(err)
 					}
@@ -197,7 +197,7 @@ func TestObservationBoundsNamespacesAndConcurrentReads(t *testing.T) {
 	}{{time.Second, 4}, {time.Minute - time.Second, 5}, {9 * time.Minute, 7}} {
 		h.clock.Step(tc.step)
 		for _, speed := range []string{"slow", "fast"} {
-			_, err := h.c.read(h.ctx, "org-a", engine.Action{Tool: "fixture.check", Args: map[string]any{"speed": speed}}, time.Time{})
+			_, err := h.c.read(h.ctx, "org-a", engine.Action{Tool: "fixture.check", Args: map[string]any{"speed": speed}}, time.Time{}, false)
 			require.NoError(t, err)
 		}
 		require.Equal(t, tc.count, h.tools.count("fixture.check"))

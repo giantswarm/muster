@@ -195,8 +195,10 @@ spec:
               conditions:
                 description: |-
                   Conditions: Blocked (the run can't proceed and says why), Bug (a
-                  classified bug parks the run) and Stalled (a silent heartbeat, or a
-                  wait past its deadline that can't be re-observed).
+                  classified bug parks the run), SourceRefused (an observation source's
+                  tool is not read-only or its hint is not trusted in a dry run), and
+                  Stalled (a silent heartbeat, or a wait past its deadline that can't be
+                  re-observed).
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -255,6 +257,43 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              dryRun:
+                description: DryRun says where a dry run stopped or what outcome it
+                  would have reached.
+                properties:
+                  stoppedAt:
+                    description: StoppedAt says where and why the run stopped before
+                      reaching an end.
+                    properties:
+                      state:
+                        description: State is the state in which the run stopped.
+                        type: string
+                      step:
+                        description: Step is the step id (or path) at which the run
+                          stopped.
+                        type: string
+                      unknown:
+                        description: Unknown lists the names whose results were unknown,
+                          when applicable.
+                        items:
+                          type: string
+                        type: array
+                      why:
+                        description: |-
+                          Why explains why the run stopped: unknown-result, start-would-follow,
+                          or ask-without-default.
+                        type: string
+                    required:
+                    - state
+                    - step
+                    - why
+                    type: object
+                  wouldEnd:
+                    description: |-
+                      WouldEnd is the end outcome the run would have reached had its held
+                      writes taken effect.
+                    type: string
+                type: object
               effects:
                 additionalProperties:
                   description: ProcedureEffect checkpoints the last call for one ensure
@@ -300,6 +339,28 @@ spec:
                 description: Exhausted names the budget to reset when the escalation
                   is resolved.
                 type: string
+              heldUnknowns:
+                additionalProperties:
+                  description: |-
+                    ProcedureDryRunOrigin records the state and step whose held write left a
+                    step result unknown during a dry run.
+                  properties:
+                    state:
+                      type: string
+                    step:
+                      type: string
+                  required:
+                  - state
+                  - step
+                  type: object
+                description: |-
+                  HeldUnknowns tracks step ids whose writes were held without an assumed
+                  result, mapped to the state and step that produced them.
+                type: object
+              heldWrites:
+                description: HeldWrites counts the writes this dry run recorded without
+                  making.
+                type: integer
               historySeq:
                 description: |-
                   HistorySeq is the sequence number of the last history row the run
@@ -324,6 +385,13 @@ spec:
                 description: ProcedureExit checkpoints a transition while the controller
                   releases its handles.
                 properties:
+                  leftToFinish:
+                    description: |-
+                      LeftToFinish lists handles of started tasks without a cancel tool that
+                      were left to finish when the run left.
+                    items:
+                      type: string
+                    type: array
                   outcome:
                     type: string
                   to:
@@ -376,10 +444,18 @@ spec:
                       type: string
                     attempt:
                       type: integer
+                    destructiveHint:
+                      type: boolean
                     idempotencyKey:
                       type: string
+                    idempotentHint:
+                      type: boolean
                     kind:
                       type: string
+                    listed:
+                      type: boolean
+                    observationVersions:
+                      x-kubernetes-preserve-unknown-fields: true
                     outcome:
                       type: string
                     principal:
@@ -387,6 +463,8 @@ spec:
                     seq:
                       format: int64
                       type: integer
+                    server:
+                      type: string
                     state:
                       type: string
                     step:

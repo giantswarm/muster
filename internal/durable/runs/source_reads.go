@@ -14,10 +14,43 @@ import (
 	"github.com/giantswarm/muster/v5/internal/durable/triggers"
 )
 
+// checkSource refuses a source tool of namespace ns that is served but not
+// annotated read-only, and, when requireTrusted is set (a dry run's source),
+// one whose server is not trusted to declare readOnlyHint. An unserved tool
+// passes: its read fails as unavailable.
+func (c *Controller) checkSource(ns, ref string, requireTrusted bool) error {
+	if ref == "" {
+		return nil
+	}
+	server, tool := splitTool(ref)
+	info, listed := c.cfg.Tools.Resolve(ns, server, tool)
+	if !listed {
+		return nil
+	}
+	if !info.ReadOnly {
+		return &triggers.SourceRefusedError{
+			Reason:  triggers.ReasonNotReadOnly,
+			Tool:    ref,
+			Message: fmt.Sprintf("%s: readOnlyHint is false", ref),
+		}
+	}
+	if requireTrusted && !c.isTrustedServer(server) {
+		return &triggers.SourceRefusedError{
+			Reason:  triggers.ReasonHintNotTrusted,
+			Tool:    ref,
+			Message: fmt.Sprintf("%s: server %s is not in procedures.dryRun.trustedServers", ref, server),
+		}
+	}
+	return nil
+}
+
 // Observe reads a shared source as the namespace's organization principal.
 // A failed ActAs still keys the reading by the configured principal, so the
 // failure shows on the same Observation its successful reads use.
 func (s *sourceReads) Observe(ctx context.Context, src triggers.Source) (triggers.Reading, error) {
+	if err := s.c.checkSource(src.Namespace, src.Tool, src.RequireTrusted); err != nil {
+		return triggers.Reading{At: s.c.now(), Interval: DefaultPollInterval}, err
+	}
 	asPrincipal, p, err := s.c.cfg.Tools.ActAs(ctx, src.Namespace)
 	if err == nil {
 		ctx = asPrincipal
@@ -61,9 +94,12 @@ func (s *sourceReads) read(ctx context.Context, src triggers.Source) (triggers.R
 // past deadline, only an answer read at or after it will do. Otherwise, and
 // always for the follow of a task or the answer to a question, which muster
 // started, it reads as muster.
-func (c *Controller) read(ctx context.Context, ns string, a engine.Action, deadline time.Time) (triggers.Reading, error) {
+func (c *Controller) read(ctx context.Context, ns string, a engine.Action, deadline time.Time, requireTrusted bool) (triggers.Reading, error) {
+	if err := c.checkSource(ns, a.Tool, requireTrusted); err != nil {
+		return triggers.Reading{At: c.now(), Interval: DefaultPollInterval}, err
+	}
 	if a.Shared() {
-		src := triggers.Source{Namespace: ns, Tool: a.Tool, Arguments: a.Args, NotBefore: deadline}
+		src := triggers.Source{Namespace: ns, Tool: a.Tool, Arguments: a.Args, NotBefore: deadline, RequireTrusted: requireTrusted}
 		if _, ok := c.cfg.Tools.Principal(ns); ok {
 			return c.sources.Observe(ctx, src)
 		}
@@ -80,14 +116,18 @@ func (c *Controller) readTool(ctx context.Context, ns, ref string, args map[stri
 		return r, err
 	}
 	server, toolName := splitTool(ref)
-	tool, readOnly, ok := c.cfg.Tools.Resolve(ns, server, toolName)
+	tool, ok := c.cfg.Tools.Resolve(ns, server, toolName)
 	if !ok {
 		return r, fmt.Errorf("%s: source tool is unavailable", ref)
 	}
-	if !readOnly {
-		return r, fmt.Errorf("%s: source requires readOnlyHint", ref)
+	if !tool.ReadOnly {
+		return r, &triggers.SourceRefusedError{
+			Reason:  triggers.ReasonNotReadOnly,
+			Tool:    ref,
+			Message: fmt.Sprintf("%s: readOnlyHint is false", ref),
+		}
 	}
-	res, err := (&trackedTools{c: c}).CallTool(ctx, tool, args)
+	res, err := (&trackedTools{c: c}).CallTool(ctx, tool.Exposed, args)
 	r.At, r.Interval = c.now(), pollInterval(res)
 	switch {
 	case err != nil:
@@ -107,12 +147,12 @@ func (s *sourceReads) Notify(ctx context.Context, ns, ref string, args map[strin
 		return err
 	}
 	server, toolName := splitTool(ref)
-	tool, _, ok := s.c.cfg.Tools.Resolve(ns, server, toolName)
+	tool, ok := s.c.cfg.Tools.Resolve(ns, server, toolName)
 	if !ok {
 		return fmt.Errorf("gap notification tool %s is unavailable", ref)
 	}
 	caller := call.Caller{Tool: s.c.cfg.Tools, Fence: s.c.cfg.Fence, Tries: 1}
-	out, err := caller.Call(ctx, call.Request{Tool: tool, Args: args, Key: key})
+	out, err := caller.Call(ctx, call.Request{Tool: tool.Exposed, Args: args, Key: key})
 	if err != nil {
 		return err
 	}

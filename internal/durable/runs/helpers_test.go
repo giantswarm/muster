@@ -60,6 +60,8 @@ type fakeTools struct {
 
 	mu           sync.Mutex
 	readOnly     map[string]bool
+	destructive  map[string]*bool
+	idempotent   map[string]*bool
 	answers      map[string]answerFunc
 	scoped       map[string]map[string]bool
 	scopedAnswer map[string]map[string]answerFunc
@@ -81,9 +83,11 @@ func text(s string) answerFunc {
 
 func newFakeTools(clk clock.PassiveClock) *fakeTools {
 	return &fakeTools{
-		clock:     clk,
-		principal: "muster",
-		readOnly:  map[string]bool{"fixture.mark": false, "fixture.start": false, "fixture.check": true, "fixture.notify": false},
+		clock:       clk,
+		principal:   "muster",
+		readOnly:    map[string]bool{"fixture.mark": false, "fixture.start": false, "fixture.check": true, "fixture.notify": false},
+		destructive: map[string]*bool{},
+		idempotent:  map[string]*bool{},
 		answers: map[string]answerFunc{
 			"fixture.mark":   text(`{"marked":true}`),
 			"fixture.start":  text(`{"handle":"task-1"}`),
@@ -209,16 +213,17 @@ func (f *flakyHistory) fail(failing bool) {
 // harness is a controller over a fake API server, an in-memory history and
 // fake tools, on a fake clock that starts at t0.
 type harness struct {
-	t       *testing.T
-	ctx     context.Context
-	client  ctrlclient.WithWatch
-	clock   *clocktesting.FakeClock
-	memory  *history.Memory
-	history *flakyHistory
-	tools   *fakeTools
-	fence   *fence
-	reader  *sdkmetric.ManualReader
-	c       *Controller
+	t              *testing.T
+	ctx            context.Context
+	client         ctrlclient.WithWatch
+	clock          *clocktesting.FakeClock
+	memory         *history.Memory
+	history        *flakyHistory
+	tools          *fakeTools
+	fence          *fence
+	reader         *sdkmetric.ManualReader
+	c              *Controller
+	trustedServers []string
 
 	mu      sync.Mutex
 	tracked map[string]int
@@ -242,12 +247,13 @@ func newHarness(t *testing.T) *harness {
 				return []string{o.(*musterv1alpha1.ProcedureRun).Spec.Procedure}
 			}).
 			WithStatusSubresource(&musterv1alpha1.Procedure{}, &musterv1alpha1.ProcedureRun{}, &musterv1alpha1.Trigger{}, &musterv1alpha1.Queue{}, &musterv1alpha1.Observation{}).Build(),
-		clock:   clk,
-		memory:  memory,
-		history: &flakyHistory{Store: memory},
-		tools:   newFakeTools(clk),
-		fence:   &fence{},
-		tracked: map[string]int{},
+		clock:          clk,
+		memory:         memory,
+		history:        &flakyHistory{Store: memory},
+		tools:          newFakeTools(clk),
+		fence:          &fence{},
+		trustedServers: []string{"fixture"},
+		tracked:        map[string]int{},
 	}
 	h.restart()
 	return h
@@ -261,7 +267,8 @@ func (h *harness) restart() {
 	c, err := New(Config{
 		Client: h.client, Namespace: ns, History: h.history, Revisions: HistoryRevisions{Store: h.memory},
 		Tools: h.tools, Fence: h.fence, Clock: h.clock,
-		Meter: sdkmetric.NewMeterProvider(sdkmetric.WithReader(h.reader)).Meter("test"),
+		DryRunTrustedServers: h.trustedServers,
+		Meter:                sdkmetric.NewMeterProvider(sdkmetric.WithReader(h.reader)).Meter("test"),
 		Track: func(kind string) func() {
 			h.mu.Lock()
 			h.tracked[kind]++

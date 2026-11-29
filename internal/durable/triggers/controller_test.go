@@ -284,3 +284,45 @@ func TestMalformedAnswersNeverAdvanceCursor(t *testing.T) {
 		require.Empty(t, h.runs())
 	}
 }
+
+func TestSourceRefusedConditionAndDryRunModeTransition(t *testing.T) {
+	h := newHarness(t, listSpec())
+	mode := v1.ProcedureModeDryRun
+	h.ctrl.SetProcedureMode(func(context.Context, string, string) v1.ProcedureMode { return mode })
+
+	h.source.err = &SourceRefusedError{Reason: ReasonNotReadOnly, Message: "board.list: readOnlyHint is false"}
+	st := h.step()
+	require.NotNil(t, st.Condition)
+	require.Equal(t, ConditionSourceRefused, st.Condition.Type)
+	require.Contains(t, st.Condition.Reason, "readOnlyHint is false")
+	require.True(t, h.source.read.RequireTrusted, "dryRun procedure requests trusted source read")
+	require.Empty(t, h.runs())
+
+	h.source.err = nil
+	h.source.reading = board("v1")
+	h.clk.Step(time.Minute)
+	st = h.step()
+	require.Equal(t, observing, st.Condition.Type)
+	require.Len(t, h.runs(), 1)
+
+	// Mark the first dry run ended dryRun; another poll in dryRun mode with the same version starts nothing.
+	r := h.runs()[0]
+	r.Status.Mode = v1.ProcedureModeDryRun
+	r.Status.Ended = true
+	r.Status.Outcome = "dryRun"
+	require.NoError(t, h.kube.Status().Update(t.Context(), &r))
+	h.clk.Step(time.Minute)
+	h.step()
+	require.Len(t, h.runs(), 1)
+
+	// Switching the procedure to live starts one live run for the dry-ended subject without waiting for a version change.
+	mode = v1.ProcedureModeLive
+	h.clk.Step(time.Minute)
+	h.step()
+	require.False(t, h.source.read.RequireTrusted, "live procedure does not require trustedServers for source read")
+	require.Len(t, h.runs(), 2)
+	// Subsequent polls with the live run open or ended with a live outcome start nothing more.
+	h.clk.Step(time.Minute)
+	h.step()
+	require.Len(t, h.runs(), 2)
+}

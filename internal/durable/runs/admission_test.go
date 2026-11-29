@@ -209,23 +209,23 @@ func TestGateSharesReadsAndPreservesLastSuccessfulTime(t *testing.T) {
 	src := admission.Source{Tool: "fixture.check", Arguments: "{}"}
 	q1, q2 := item{kindQueue, key("one")}, item{kindQueue, key("two")}
 	want := map[admission.Source]bool{src: true}
-	require.Empty(t, h.c.gateReadings(q1, want))
-	require.Empty(t, h.c.gateReadings(q2, want))
+	require.Empty(t, h.c.gateReadings(q1, want, false))
+	require.Empty(t, h.c.gateReadings(q2, want, false))
 	h.c.pollGate(h.ctx, sourceItem(ns, src))
 	for _, k := range []item{q1, q2} {
-		require.Equal(t, t0, h.c.gateReadings(k, want)[src].At)
+		require.Equal(t, t0, h.c.gateReadings(k, want, false)[src].At)
 	}
 	require.Equal(t, 1, h.tools.count("fixture.check"))
 	h.clock.Step(time.Minute)
 	h.tools.answer("fixture.check", func(int, map[string]any) (*mcp.CallToolResult, error) { return nil, errors.New("source down") })
 	h.c.pollGate(h.ctx, sourceItem(ns, src))
-	require.Equal(t, t0, h.c.gateReadings(q1, want)[src].At)
+	require.Equal(t, t0, h.c.gateReadings(q1, want, false)[src].At)
 	h.c.removeGateReader(q1)
 	h.c.removeGateReader(q2)
 	require.False(t, h.clock.HasWaiters())
 	h.c.pollGate(h.ctx, sourceItem(ns, src))
 	require.Equal(t, 2, h.tools.count("fixture.check"))
-	h.c.gateReadings(q1, map[admission.Source]bool{{Tool: "fixture.mark", Arguments: "{}"}: true})
+	h.c.gateReadings(q1, map[admission.Source]bool{{Tool: "fixture.mark", Arguments: "{}"}: true}, false)
 	h.c.pollGate(h.ctx, sourceItem(ns, admission.Source{Tool: "fixture.mark", Arguments: "{}"}))
 	require.Zero(t, h.tools.count("fixture.mark"))
 	h.c.forgetAll()

@@ -132,11 +132,19 @@ func (c *Controller) startBatch(ctx context.Context, ns, procedure string, subje
 	if err != nil {
 		return err
 	}
+	live := c.procedureMode(ctx, ns, procedure) == v1.ProcedureModeLive
 	for _, entry := range subjects {
 		s := entry.spec
 		h := bySubject[s.Subject]
-		if h != nil && (h.open != nil || h.latest.Spec.Version == s.Version) {
+		if h != nil && h.open != nil {
 			continue
+		}
+		if h != nil && h.latest.Spec.Version == s.Version {
+			// Switching a Procedure to live lets each subject whose last run
+			// ended in a dry run start once more, live, without a new version.
+			if !live || h.latest.Status.Mode != v1.ProcedureModeDryRun {
+				continue
+			}
 		}
 		s.Ordinal = h.nextOrdinal()
 		run, created, err := createRun(ctx, c.client, ns, s, c.clock.Now(), c.fence.Check)

@@ -72,19 +72,26 @@ type Entry struct {
 	// for none.
 	Attempt int
 
-	// Tool, IdempotencyKey and Principal describe a call: the tool as the
-	// definition names it, the key that makes a retry of it a no-op and the
-	// subject it was made as.
+	// Tool, Server, IdempotencyKey and Principal describe a call: the tool as
+	// the definition names it, its MCPServer name, the key that makes a retry
+	// of it a no-op and the subject it was made as.
 	Tool           string
+	Server         string
+	Listed         *bool
+	Destructive    *bool
+	Idempotent     *bool
 	IdempotencyKey string
 	Principal      string
-	// Outcome is the result in one word: ok, refusal, transient, held, the
-	// end a run reached.
+	// Outcome is the result in one word: ok, refusal, transient, not-read-only,
+	// hint-not-trusted, not-listed, the end a run reached.
 	Outcome string
 	// Arguments holds the event's data as a JSON object: a call's evaluated
 	// arguments, the values an observation changed to, a decision's rule and
 	// inputs, an error. It must stay small; large values are not kept.
 	Arguments json.RawMessage
+	// ObservationVersions records the versions of the named observations read
+	// when a dry run held a write, as a JSON object keyed by observation name.
+	ObservationVersions json.RawMessage
 }
 
 // MaxArgumentsBytes bounds an entry's Arguments. A run keeps small values
@@ -112,6 +119,10 @@ func (e Entry) Validate() error {
 		return fmt.Errorf("%w: arguments of %d bytes exceed %d", ErrInvalidEntry, len(e.Arguments), MaxArgumentsBytes)
 	case len(e.Arguments) > 0 && !json.Valid(e.Arguments):
 		return fmt.Errorf("%w: arguments are not JSON", ErrInvalidEntry)
+	case len(e.ObservationVersions) > MaxArgumentsBytes:
+		return fmt.Errorf("%w: observation_versions of %d bytes exceed %d", ErrInvalidEntry, len(e.ObservationVersions), MaxArgumentsBytes)
+	case len(e.ObservationVersions) > 0 && !json.Valid(e.ObservationVersions):
+		return fmt.Errorf("%w: observation_versions are not JSON", ErrInvalidEntry)
 	}
 	return nil
 }

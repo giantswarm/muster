@@ -84,6 +84,14 @@ var migrations = []string{
 		BEFORE TRUNCATE ON ` + RevisionsTableName + `
 		FOR EACH STATEMENT EXECUTE FUNCTION procedure_run_history_refuse();
 	REVOKE UPDATE, DELETE, TRUNCATE ON ` + RevisionsTableName + ` FROM PUBLIC, CURRENT_USER;`,
+	// 3: dry-run held-write details: server, catalogue listing, tool hints and
+	// observation versions.
+	`ALTER TABLE ` + TableName + `
+		ADD COLUMN server               text,
+		ADD COLUMN listed               boolean,
+		ADD COLUMN destructive_hint     boolean,
+		ADD COLUMN idempotent_hint      boolean,
+		ADD COLUMN observation_versions jsonb;`,
 }
 
 // SchemaVersion is the version of the schema this build writes.

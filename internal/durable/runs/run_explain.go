@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/giantswarm/muster/v5/internal/durable/triggers"
@@ -17,6 +18,7 @@ import (
 // outbox, effect digests and raw observation cache are internal details.
 type runView struct {
 	Name         string                     `json:"name"`
+	UID          types.UID                  `json:"uid,omitempty"`
 	Namespace    string                     `json:"namespace"`
 	Procedure    string                     `json:"procedure"`
 	Subject      string                     `json:"subject"`
@@ -31,6 +33,8 @@ type runView struct {
 	Children     map[string][]string        `json:"children,omitempty"`
 	Escalation   *v1.ProcedureRunEscalation `json:"escalation,omitempty"`
 	Conditions   []metav1.Condition         `json:"conditions,omitempty"`
+	HeldWrites   int                        `json:"heldWrites"`
+	DryRun       *v1.ProcedureRunDryRun     `json:"dryRun,omitempty"`
 	Ended        bool                       `json:"ended"`
 	Outcome      string                     `json:"outcome,omitempty"`
 	CancelReason string                     `json:"cancelReason,omitempty"`
@@ -38,10 +42,10 @@ type runView struct {
 
 func explainRun(r *v1.ProcedureRun) runView {
 	st := &r.Status
-	return runView{Name: r.Name, Namespace: r.Namespace, Procedure: r.Spec.Procedure, Subject: r.Spec.Subject,
+	return runView{Name: r.Name, UID: r.UID, Namespace: r.Namespace, Procedure: r.Spec.Procedure, Subject: r.Spec.Subject,
 		State: st.State, Mode: st.Mode, Revision: st.Revision, Visited: append([]string{}, st.Visited...), Admission: st.Admission,
 		Wait: st.Wait, Refusals: st.Refusals, PendingCall: st.PendingCall, Children: st.Children, Escalation: st.Escalation, Conditions: st.Conditions,
-		Ended: st.Ended, Outcome: st.Outcome, CancelReason: st.CancelReason}
+		HeldWrites: st.HeldWrites, DryRun: st.DryRun, Ended: st.Ended, Outcome: st.Outcome, CancelReason: st.CancelReason}
 }
 
 func subjectFilter(value any) (map[string]bool, error) {
@@ -82,6 +86,10 @@ func (p *RunTools) listRuns(ctx context.Context, ns string, args map[string]any)
 	if err != nil {
 		return nil, err
 	}
+	subject, err := stringArg(args, "subject", false)
+	if err != nil {
+		return nil, err
+	}
 	requested, err := subjectFilter(args["subjects"])
 	if err != nil {
 		return nil, err
@@ -99,7 +107,9 @@ func (p *RunTools) listRuns(ctx context.Context, ns string, args map[string]any)
 	runs := []runView{}
 	for i := range list.Items {
 		run := &list.Items[i]
-		if state != "" && run.Status.State != state || requested != nil && !requested[run.Spec.Subject] {
+		if state != "" && run.Status.State != state ||
+			subject != "" && run.Spec.Subject != subject ||
+			requested != nil && !requested[run.Spec.Subject] {
 			continue
 		}
 		runs = append(runs, explainRun(run))

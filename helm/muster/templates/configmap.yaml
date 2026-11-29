@@ -265,6 +265,11 @@ data:
     {{- end }}
     procedures:
       enabled: {{ .Values.muster.procedures.enabled }}
+      {{- with .Values.muster.procedures.dryRun.trustedServers }}
+      dryRun:
+        trustedServers:
+          {{- toYaml . | nindent 10 }}
+      {{- end }}
       {{- if include "muster.postgresSecret" . }}
       postgres:
         dsnFile: "/etc/muster/secrets/postgres-dsn"

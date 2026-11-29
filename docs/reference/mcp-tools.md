@@ -1296,8 +1296,8 @@ muster's namespace for other callers.
 | `core_procedure_run_start` | `procedure`, `subject`, optional `args` object | `run`, `uid`, `created`. A repeat returns the open run with its original inputs. After it ends, a start creates its successor. |
 | `core_procedure_run_cancel` | `run`, `reason` | Acknowledges the cancellation request. Get the run to follow cleanup and see the final outcome. |
 | `core_procedure_run_signal` | `run`, `name`, `value` | Records the JSON value and wakes the run. The encoded value can be up to 4,096 bytes. |
-| `core_procedure_run_get` | `run` | State, revision, mode, visited states, wait, admission or hold, refusals, pending call, children and outcome. |
-| `core_procedure_run_list` | Optional `procedure`, `state`; `workflow` and `subjects` for a dependency read | `count` and `runs`, oldest first, with the same explanation as get. |
+| `core_procedure_run_get` | `run` | State, UID, revision, mode, visited states, wait, admission or hold, refusals, pending call, children, `heldWrites`, `dryRun` (`stoppedAt` / `wouldEnd`) and outcome. |
+| `core_procedure_run_list` | Optional `procedure`, `state`, `subject`; `workflow` and `subjects` for a dependency read | `count` and `runs`, oldest first, with the same explanation as get. |
 
 For a person, the Kubernetes API checks their own session's identity for `create` (start),
 `patch` (cancel or signal), `get` or `list` on `procedureruns` in the namespace. Get, cancel

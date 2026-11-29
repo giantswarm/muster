@@ -111,6 +111,7 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | muster.observations.interval.min | string | `"1s"` |  |
 | muster.observations.interval.max | string | `"10m"` |  |
 | muster.procedures.enabled | bool | `false` |  |
+| muster.procedures.dryRun.trustedServers | list | `[]` |  |
 | muster.procedures.postgres.existingSecret | string | `""` |  |
 | muster.procedures.postgres.secretKey | string | `"dsn"` |  |
 | muster.procedures.postgres.migrateSecretKey | string | `"migrate-dsn"` |  |

@@ -17,6 +17,24 @@ type ServerTool struct {
 	// so an organization principal's call can reach CallToolInternal and
 	// receive the permanent needs-person refusal.
 	SessionAuth bool
+	// DestructiveHint is the tool's destructiveHint annotation; nil defaults
+	// to true per the MCP specification.
+	DestructiveHint *bool
+	// IdempotentHint is the tool's idempotentHint annotation; nil defaults to
+	// false per the MCP specification.
+	IdempotentHint *bool
+}
+
+// IsDestructive reports the tool's effective destructiveHint, defaulting to
+// true when omitted per the MCP specification.
+func (t ServerTool) IsDestructive() bool {
+	return t.DestructiveHint == nil || *t.DestructiveHint
+}
+
+// IsIdempotent reports the tool's effective idempotentHint, defaulting to
+// false when omitted per the MCP specification.
+func (t ServerTool) IsIdempotent() bool {
+	return t.IdempotentHint != nil && *t.IdempotentHint
 }
 
 // ServerToolResolver finds a tool by its namespace, server name and tool name,

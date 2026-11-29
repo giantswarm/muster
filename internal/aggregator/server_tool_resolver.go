@@ -44,13 +44,23 @@ func (a *AggregatorServer) ResolveServerTool(namespace, server, tool string) (ap
 	}
 	info.mu.RLock()
 	var (
-		found    bool
-		readOnly bool
+		found           bool
+		readOnly        bool
+		destructiveHint *bool
+		idempotentHint  *bool
 	)
 	for _, t := range info.Tools {
 		if t.Name == tool {
 			found = true
 			readOnly = t.Annotations.ReadOnlyHint != nil && *t.Annotations.ReadOnlyHint
+			if t.Annotations.DestructiveHint != nil {
+				v := *t.Annotations.DestructiveHint
+				destructiveHint = &v
+			}
+			if t.Annotations.IdempotentHint != nil {
+				v := *t.Annotations.IdempotentHint
+				idempotentHint = &v
+			}
 			break
 		}
 	}
@@ -58,7 +68,12 @@ func (a *AggregatorServer) ResolveServerTool(namespace, server, tool string) (ap
 	if !found {
 		return api.ServerTool{}, false
 	}
-	return api.ServerTool{Exposed: a.registry.ExposedToolName(key, tool), ReadOnly: readOnly}, true
+	return api.ServerTool{
+		Exposed:         a.registry.ExposedToolName(key, tool),
+		ReadOnly:        readOnly,
+		DestructiveHint: destructiveHint,
+		IdempotentHint:  idempotentHint,
+	}, true
 }
 
 var _ api.ServerToolResolver = (*AggregatorServer)(nil)

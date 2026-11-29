@@ -169,6 +169,9 @@ func activation(rev *Revision, run Run) map[string]any {
 			a[id] = v
 		}
 	}
+	for id := range st.HeldUnknowns {
+		a[id] = expr.Unknown(id)
+	}
 	for id, task := range st.Tasks {
 		if !task.Observed {
 			if task.ResultID != "" {
@@ -189,7 +192,11 @@ func activation(rev *Revision, run Run) map[string]any {
 		v, err := rev.let[name].Render(a)
 		switch {
 		case errors.Is(err, expr.ErrUnknown):
-			a[name] = expr.Unknown(name)
+			if names := expr.UnknownNames(err); len(names) > 0 {
+				a[name] = expr.Unknown(names...)
+			} else {
+				a[name] = expr.Unknown(name)
+			}
 		case err != nil:
 			a[name] = expr.DeferredError(err)
 		default:
@@ -268,10 +275,14 @@ func HistoryEntries(runUID, namespace, name, procedure string, st musterv1alpha1
 		e := history.Entry{
 			RunUID: runUID, Seq: p.Seq, At: p.At.UTC(), Namespace: namespace, Run: name, Procedure: procedure,
 			Revision: revision, Mode: string(st.Mode), Kind: history.Kind(p.Kind), State: p.State, Step: p.Step,
-			Attempt: p.Attempt, Tool: p.Tool, IdempotencyKey: p.IdempotencyKey, Principal: p.Principal, Outcome: p.Outcome,
+			Attempt: p.Attempt, Tool: p.Tool, Server: p.Server, Listed: p.Listed, Destructive: p.Destructive,
+			Idempotent: p.Idempotent, IdempotencyKey: p.IdempotencyKey, Principal: p.Principal, Outcome: p.Outcome,
 		}
 		if p.Arguments != nil {
 			e.Arguments = p.Arguments.Raw
+		}
+		if p.ObservationVersions != nil {
+			e.ObservationVersions = p.ObservationVersions.Raw
 		}
 		out = append(out, e)
 	}

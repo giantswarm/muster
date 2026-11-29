@@ -21,26 +21,26 @@ var errNoAggregator = errors.New("the aggregator is not available")
 type APITools struct{}
 
 // Resolve implements Tools.
-func (t APITools) Resolve(namespace, server, tool string) (string, bool, bool) {
+func (t APITools) Resolve(namespace, server, tool string) (api.ServerTool, bool) {
 	r := api.GetServerToolResolver()
 	if r == nil {
-		return "", false, false
+		return api.ServerTool{}, false
 	}
 	resolved, ok := r.ResolveServerTool(namespace, server, tool)
 	if ok {
-		return resolved.Exposed, resolved.ReadOnly, true
+		return resolved, true
 	}
 	// A server requiring per-session auth has no shared tools, so muster
 	// itself cannot resolve it. When the namespace has an organization
-	// principal, return its exposed name with readOnly=false so live
-	// effectful calls reach CallToolInternal and receive the permanent
-	// needs-person refusal instead of retrying as unresolved.
+	// principal, return its exposed name, not read-only, so live effectful
+	// calls reach CallToolInternal and receive the permanent needs-person
+	// refusal instead of retrying as unresolved.
 	if resolved.SessionAuth {
 		if _, hasPrincipal := t.Principal(namespace); hasPrincipal {
-			return resolved.Exposed, false, true
+			return api.ServerTool{Exposed: resolved.Exposed, SessionAuth: true}, true
 		}
 	}
-	return "", false, false
+	return api.ServerTool{}, false
 }
 
 // CallTool implements Tools. A call whose ctx acts as the namespace's

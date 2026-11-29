@@ -37,6 +37,17 @@ type ProceduresConfig struct {
 	// accepted revision of a Procedure. Without one, both are kept in memory
 	// and lost when muster restarts.
 	Postgres PostgresConfig `yaml:"postgres,omitempty"`
+
+	// DryRun configures dry-run behaviour for durable Procedures.
+	DryRun DryRunConfig `yaml:"dryRun,omitempty"`
+}
+
+// DryRunConfig configures dry-run mode for durable Procedures.
+type DryRunConfig struct {
+	// TrustedServers lists the MCPServer names whose readOnlyHint annotation
+	// a dry run trusts. Tools on any other server count as writes during a
+	// dry run, whatever they declare.
+	TrustedServers []string `yaml:"trustedServers,omitempty"`
 }
 
 // IsEnabled reports whether durable runs are on.

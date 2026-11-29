@@ -46,6 +46,7 @@ func (*RunTools) GetTools() []api.ToolMetadata {
 			Name: api.ProcedureRunList, Annotations: api.ReadOnlyAnnotations(),
 			Description: "List and explain runs, oldest first. A workflow filter returns dependency items with visited states.",
 			Args: []api.ArgMetadata{ns, filter, text("state", "Filter by current state.", false),
+				text("subject", "Filter by exact subject.", false),
 				text("workflow", "Procedure to observe for dependencies.", false), subjects},
 		},
 	}

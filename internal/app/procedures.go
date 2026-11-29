@@ -78,6 +78,7 @@ type postgresStore interface {
 type DurableRuns struct {
 	namespace    string
 	postgres     config.PostgresConfig
+	dryRun       config.DryRunConfig
 	observations config.ObservationsConfig
 	client       ctrlclient.Client
 	elector      *leader.Elector
@@ -124,6 +125,7 @@ func NewDurableRuns(cfg config.MusterConfig, client ctrlclient.Client, namespace
 		return nil, err
 	}
 	d := newDurableRuns(cfg.Procedures.Postgres, client, namespace, elector)
+	d.dryRun = cfg.Procedures.DryRun
 	d.observations = cfg.Observations
 	d.newCache = func() (ctrlcache.Cache, error) {
 		// Watch muster's own namespace and every configured organization
@@ -256,13 +258,15 @@ func (d *DurableRuns) run(ctx context.Context) {
 	}
 	defer closeStore()
 	controller, err := runs.New(runs.Config{
-		Client:          d.client,
-		MinPollInterval: d.observations.Interval.Min, MaxPollInterval: d.observations.Interval.Max,
-		Namespace: d.namespace,
-		History:   store,
-		Revisions: runs.HistoryRevisions{Store: store},
-		Tools:     runs.APITools{},
-		Fence:     d.elector.Fence(),
+		Client:               d.client,
+		MinPollInterval:      d.observations.Interval.Min,
+		MaxPollInterval:      d.observations.Interval.Max,
+		DryRunTrustedServers: d.dryRun.TrustedServers,
+		Namespace:            d.namespace,
+		History:              store,
+		Revisions:            runs.HistoryRevisions{Store: store},
+		Tools:                runs.APITools{},
+		Fence:                d.elector.Fence(),
 		// The process clock is what "now" is for runs: when their waits
 		// began, when their deadlines pass, when they poll next. A test
 		// harness freezes and advances it, and its idle verb waits on the
