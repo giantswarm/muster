@@ -43,19 +43,21 @@ func (t APITools) Resolve(namespace, server, tool string) (string, bool, bool) {
 	return "", false, false
 }
 
-// CallTool implements Tools. muster calls as itself (api.WithMusterCaller),
-// so it sees the servers of its own namespace. A tool whose server it may
-// not see answers as a refusal naming why: retrying can't change that.
+// CallTool implements Tools. A call whose ctx acts as the namespace's
+// organization principal (ActAs) is made as that principal; any other call
+// is muster calling as itself (api.WithMusterCaller), which sees the servers
+// of muster's own namespace only. A tool whose server the caller may not see
+// fails with an api.NotVisible error, which call.Classify takes as a
+// refusal: retrying can't change it.
 func (APITools) CallTool(ctx context.Context, exposed string, args map[string]any) (*mcp.CallToolResult, error) {
 	agg := api.GetAggregator()
 	if agg == nil {
 		return nil, errNoAggregator
 	}
-	res, err := agg.CallToolInternal(api.WithMusterCaller(ctx), exposed, args)
-	if errors.Is(err, api.ErrNotVisible) {
-		return mcp.NewToolResultError(err.Error()), nil
+	if _, asPrincipal := api.OrganizationPrincipalFromContext(ctx); !asPrincipal {
+		ctx = api.WithMusterCaller(ctx)
 	}
-	return res, err
+	return agg.CallToolInternal(ctx, exposed, args)
 }
 
 // organizationPrincipal is the one lookup of the organization principal

@@ -198,13 +198,19 @@ func TestAPITools(t *testing.T) {
 	_, _, err = tools.ActAs(t.Context(), "org-a")
 	assert.ErrorContains(t, err, "namespace")
 
+	// A call acting as the organization principal is the principal's, not
+	// muster's own.
+	_, err = tools.CallTool(asCtx, exposed, nil)
+	require.NoError(t, err)
+	assert.False(t, agg.asMuster, "a principal's call is not muster calling as itself")
+
 	// A tool whose server muster may not see is refused, not retried.
 	agg.err = api.NotVisible(errors.New("tool not found: x_fixture_check"))
 	res, err = tools.CallTool(t.Context(), exposed, nil)
-	require.NoError(t, err)
-	assert.True(t, res.IsError)
+	assert.Nil(t, res)
+	assert.ErrorIs(t, err, api.ErrNotVisible)
+	assert.ErrorContains(t, err, "tool not found: x_fixture_check")
 	assert.Equal(t, call.Refusal, call.Classify(res, err))
-	assert.Contains(t, textOf(res), "tool not found: x_fixture_check")
 	// Any other failure keeps its error and its class.
 	agg.err = errors.New("connection refused")
 	_, err = tools.CallTool(t.Context(), exposed, nil)

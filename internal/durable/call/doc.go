@@ -21,7 +21,8 @@
 // # Outcomes
 //
 // An answer is ok, a refusal (the tool answered with isError, an organization
-// principal call refusal, or a permanent ActAs refusal), transient (the tool
+// principal call refusal, a tool on a server the caller may not see, or a
+// permanent ActAs refusal), transient (the tool
 // could not be reached or answered with HTTP 429 or a 5xx, the call timed out,
 // or Dex did not answer) or a bug (a JSON-RPC error: a request the tool can't
 // parse or a tool or argument that doesn't exist). Only transient failures are

@@ -57,12 +57,13 @@ func Refuse(err error) error {
 	return &refusalError{err: err}
 }
 
-// IsRefusal reports whether err is a permanent refusal error: either an
-// *api.OrganizationPrincipalCallRefusal or an error wrapped with Refuse.
+// IsRefusal reports whether err is a permanent refusal error: an
+// *api.OrganizationPrincipalCallRefusal, a tool whose server the caller may
+// not see (api.ErrNotVisible), or an error wrapped with Refuse.
 func IsRefusal(err error) bool {
 	var principalRefusal *api.OrganizationPrincipalCallRefusal
 	var permanentRefusal *refusalError
-	return errors.As(err, &principalRefusal) || errors.As(err, &permanentRefusal)
+	return errors.As(err, &principalRefusal) || errors.As(err, &permanentRefusal) || errors.Is(err, api.ErrNotVisible)
 }
 
 // Classify returns the class of a call's result and error.

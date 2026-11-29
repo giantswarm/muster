@@ -72,6 +72,7 @@ func TestClassify(t *testing.T) {
 	}
 	dexDown := fmt.Errorf("act as org-a: %w", api.ErrOrganizationPrincipalUnavailable)
 	actAsRefusal := Refuse(errors.New("organizationPrincipals org-a names no clientSecret"))
+	hidden := fmt.Errorf("call: %w", api.NotVisible(errors.New("tool not found: x_org-b_notes_add")))
 
 	for name, tc := range map[string]struct {
 		res  *mcp.CallToolResult
@@ -84,6 +85,7 @@ func TestClassify(t *testing.T) {
 		"outside toolset":     {err: outsideToolset, want: Refusal},
 		"needs person":        {err: needsPerson, want: Refusal},
 		"permanent ActAs":     {err: actAsRefusal, want: Refusal},
+		"server not visible":  {err: hidden, want: Refusal},
 		"unknown method":      {err: fmt.Errorf("call: %w", mcp.ErrMethodNotFound), want: Bug},
 		"invalid params":      {err: fmt.Errorf("call: %w", mcp.ErrInvalidParams), want: Bug},
 		"internal error":      {err: mcp.ErrInternalError, want: Bug},
@@ -99,6 +101,7 @@ func TestClassify(t *testing.T) {
 	assert.Nil(t, Refuse(nil))
 	assert.True(t, IsRefusal(outsideToolset))
 	assert.True(t, IsRefusal(actAsRefusal))
+	assert.True(t, IsRefusal(hidden))
 	assert.False(t, IsRefusal(dexDown))
 	assert.False(t, IsRefusal(nil))
 	assert.EqualError(t, actAsRefusal, "organizationPrincipals org-a names no clientSecret")
@@ -132,6 +135,7 @@ func TestRefusalsAndBugsAreNotRetried(t *testing.T) {
 		"refusal":           {ans: refused, want: Refusal},
 		"principal refusal": {ans: answer{err: principalRefusal}, want: Refusal},
 		"actAs refusal":     {ans: answer{err: Refuse(errors.New("no clientSecret"))}, want: Refusal},
+		"hidden server":     {ans: answer{err: api.NotVisible(errors.New("tool not found: t"))}, want: Refusal},
 		"bug":               {ans: answer{err: mcp.ErrInvalidParams}, want: Bug},
 	} {
 		t.Run(name, func(t *testing.T) {

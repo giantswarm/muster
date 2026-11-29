@@ -116,8 +116,8 @@ An Observation belongs to one namespace: runs, Triggers and Queue gates share a 
 with readers of their own namespace, so one organization's answer never reaches another's
 runs. The namespace's organization principal authorizes shared reads when present; a principal
 that cannot act shows on its Observation as `Unobserved`. In muster's own namespace without a
-principal, runs share reads as muster. Task follows and decision responses keep their existing
-caller identity. A change of principal or toolset starts a separate reading.
+principal, runs share reads as muster. Task follows and decision responses read as muster
+calling as itself. A change of principal or toolset starts a separate reading.
 
 Tools default to one minute between polls and event streams to 15 seconds. The source can
 suggest a different interval with `_meta.nextPollMs`. Configuration bounds the suggestion
@@ -146,11 +146,14 @@ Runs in an organization's namespace act as that organization's configured
 - **Reads.** Trigger sources, Queue gates, a run's named observations and a wait's own `observe`
   read as the organization's principal, in the run's namespace, through that namespace's
   [shared observations](#shared-observations). A task's `follow` and an `ask`'s answer
-  (`klaus.decision`) stay as muster.
+  (`klaus.decision`) stay as muster calling as itself: when muster serves MCPServers of several
+  namespaces, they see the servers of muster's own namespace only, so a follow or an answer
+  tool served from the organization's namespace is refused as not visible.
 - **Transient vs. permanent failures.** A transient Dex failure (`ErrOrganizationPrincipalUnavailable`)
   retries with backoff on the process's own clock. Any other `ActAs` failure (such as a missing
-  client Secret or a Dex client refusal) and any call refusal enforced for the principal
-  (`outside-toolset` or `needs-person`) are permanent: they are handled by the run's existing
+  client Secret or a Dex client refusal), any call refusal enforced for the principal
+  (`outside-toolset` or `needs-person`) and a tool on a server the caller may not see are
+  permanent: they are handled by the run's existing
   refusal path, recorded in `status.refusals` with the reason and in the history with the
   principal's subject, and not retried until the step's evaluated arguments change. A Procedure's
   `classify` rules cannot override a principal refusal or Dex unavailability.
@@ -390,10 +393,13 @@ repeat after a crash between the call and the checkpoint that records its answer
 honours the key does the effect once. A run that loops back into a state starts a new attempt
 and makes a new call with a new key.
 
-muster makes a run's calls as itself. When it serves MCPServers of several namespaces
-(`mcpServerNamespaceSelector`), a call as muster sees the servers of muster's own namespace and
-no other; it carries no person's token, so it never asks the API server what a person may see.
-A tool on a server of another namespace answers as a refusal that names why.
+A run in a namespace with an organization principal makes its calls as that principal, which
+sees the servers of its organization's namespace. Every other call of a run is muster calling as
+itself, and so are the follow of a task and the answer to a question, which muster started: when
+muster serves MCPServers of several namespaces (`mcpServerNamespaceSelector`), such a call sees
+the servers of muster's own namespace and no other; it carries no person's token, so it never
+asks the API server what a person may see. A tool on a server the caller may not see is a
+refusal that names why, not a transient failure.
 
 Delivery is at least once. muster records each answer in the run's status before it makes the
 next call, so a call whose answer was recorded is never made again; only the call in flight
@@ -403,7 +409,7 @@ leader's fence (see [Leadership](#leadership)) and makes none once it is closed.
 | Outcome | When | What muster does |
 |---|---|---|
 | `ok` | The tool answered. | The run continues with the answer. |
-| `refusal` | The tool answered with `isError`, a refusal rule matched, or its server is one muster may not see. | Records the reason and holds the step until its evaluated arguments change. |
+| `refusal` | The tool answered with `isError`, a refusal rule matched, the organization principal may not make the call, or its server is one the caller may not see. | Records the reason and holds the step until its evaluated arguments change. |
 | `transient` | The tool could not be reached, answered HTTP 429 or 5xx, or timed out. | Up to five requests in all, 100 ms apart and doubling, on the process's own clock; then the run tries again later. |
 | `bug` | A protocol error or a bug rule matched. | Sets the run’s `Bug` condition and increments `muster_procedure_bugs_total`. |
 
