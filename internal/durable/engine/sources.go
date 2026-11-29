@@ -48,6 +48,10 @@ func ExpireSources(rev *Revision, run Run, actions []Action, now time.Time) (v1.
 // Sources lists the named reads and task follows for this run.
 func Sources(rev *Revision, run Run) ([]Action, error) {
 	var actions []Action
+	if (&runner{rev: rev, run: run}).awaitsQueue() {
+		// A run waiting in its Queue reads nothing until it is admitted.
+		return nil, nil
+	}
 	values := activation(rev, run)
 	for _, name := range slices.Sorted(maps.Keys(rev.sources)) {
 		s := rev.sources[name]

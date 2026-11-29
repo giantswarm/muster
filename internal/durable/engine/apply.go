@@ -220,6 +220,10 @@ func (r *runner) enter(name string) {
 	st.Refusals = nil
 	st.Step = 0
 	st.Wait = nil
+	if a := st.Admission; a != nil && !a.Admitted {
+		// Leaving the state withdraws a request its admit step made.
+		st.Admission = nil
+	}
 	at := r.at()
 	st.EnteredAt = &at
 	results := decodeResults(st.Results)

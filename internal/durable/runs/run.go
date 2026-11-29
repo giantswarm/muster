@@ -284,7 +284,11 @@ func (c *Controller) advance(ctx context.Context, run *musterv1alpha1.ProcedureR
 		if err != nil {
 			return c.block(ctx, run, m, ReasonInvalidStatus, err.Error())
 		}
-		if req, ok, err := c.unblock(ctx, run, m, ReasonInvalidStatus); !ok {
+		reasons := []string{ReasonInvalidStatus}
+		if run.Status.Admission == nil || action.Queue == "" || action.Queue == run.Status.Admission.Queue {
+			reasons = append(reasons, "QueueMismatch")
+		}
+		if req, ok, err := c.unblock(ctx, run, m, reasons...); !ok {
 			return req, err
 		}
 		var (
@@ -307,6 +311,8 @@ func (c *Controller) advance(ctx context.Context, run *musterv1alpha1.ProcedureR
 			wrote, req, err = c.sample(ctx, run, m, rev, action)
 		case engine.Call:
 			wrote, req, err = c.call(ctx, run, m, rev, action)
+		case engine.Admit, engine.Release:
+			wrote, req, err = c.admissionStep(ctx, run, m, rev, action)
 		case engine.Observe:
 			wrote, req, err = c.observe(ctx, run, m, rev, action)
 		}

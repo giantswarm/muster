@@ -87,10 +87,17 @@ tests:
   # Durable Runs Tests
   # ==========================================
 
-  - it: reads Procedures and Triggers and checkpoints ProcedureRuns
+  - it: reads Procedures, Triggers and Queues and checkpoints ProcedureRuns
     set:
       muster.procedures.enabled: true
     asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["queues"]
+            verbs: ["get", "list", "watch"]
+        documentIndex: 0
       - contains:
           path: rules
           content:
@@ -109,7 +116,7 @@ tests:
           path: rules
           content:
             apiGroups: ["muster.giantswarm.io"]
-            resources: ["procedures/status", "procedureruns/status", "triggers/status"]
+            resources: ["procedures/status", "procedureruns/status", "triggers/status", "queues/status"]
             verbs: ["get", "update", "patch"]
         documentIndex: 0
 
@@ -179,7 +186,14 @@ tests:
           path: rules
           content:
             apiGroups: ["muster.giantswarm.io"]
-            resources: ["procedures/status", "procedureruns/status", "triggers/status"]
+            resources: ["queues"]
+            verbs: ["get", "list", "watch"]
+        documentIndex: 0
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["procedures/status", "procedureruns/status", "triggers/status", "queues/status"]
             verbs: ["get", "update", "patch"]
         documentIndex: 0
 

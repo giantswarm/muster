@@ -27,7 +27,9 @@ type ProcedureRunSpec struct {
 	Ordinal int64 `json:"ordinal,omitempty"`
 	// Version is the subject version at creation; two edits may restore the same value.
 	Version string `json:"version,omitempty"`
-	// Queue and Fields are the admission inputs supplied by a trigger.
+	// Queue and Fields are the admission inputs supplied by a trigger: the
+	// run waits in Queue with Fields, its class in fields.class, before it
+	// takes its first step. An admit step's fields mean the same.
 	Queue string `json:"queue,omitempty"`
 	// +kubebuilder:validation:XPreserveUnknownFields
 	Fields *apiextensionsv1.JSON `json:"fields,omitempty"`
@@ -149,6 +151,8 @@ type ProcedureIteration struct {
 
 // ProcedureRunStatus is where a run is. muster writes it; nobody else does.
 type ProcedureRunStatus struct {
+	// Admission is the run's queue request and its last observed decision.
+	Admission *RunAdmission       `json:"admission,omitempty"`
 	Iteration *ProcedureIteration `json:"iteration,omitempty"`
 	// PendingCall is a start or ask request frozen before delivery.
 	PendingCall  *ProcedurePendingCall `json:"pendingCall,omitempty"`

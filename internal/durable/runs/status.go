@@ -62,6 +62,7 @@ const (
 func engineRun(run *musterv1alpha1.ProcedureRun) engine.Run {
 	return engine.Run{
 		DryRun: run.Spec.DryRun, Namespace: run.Namespace, Input: run.Spec.Args,
+		Queue: run.Spec.Queue, Fields: run.Spec.Fields,
 		UID: string(run.UID), Subject: run.Spec.Subject, Status: run.Status,
 	}
 }

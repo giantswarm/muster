@@ -18,6 +18,7 @@ import (
 	"github.com/giantswarm/muster/v5/internal/durable/history"
 	"github.com/giantswarm/muster/v5/internal/durable/leader"
 	"github.com/giantswarm/muster/v5/internal/durable/triggers"
+	api "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
 
 // Finalizer keeps a deleted run until its last history rows are written.
@@ -28,6 +29,7 @@ const (
 	TrackRun       = "procedure-run"
 	TrackProcedure = "procedure"
 	TrackTrigger   = "trigger"
+	TrackQueue     = "queue"
 )
 
 // logSubsystem names the controller in muster's logs.
@@ -90,9 +92,17 @@ const (
 	kindRun itemKind = iota
 	kindProcedure
 	kindTrigger
+	kindQueue
+	kindGate
 )
 
 func (k itemKind) String() string {
+	if k == kindQueue {
+		return "queue"
+	}
+	if k == kindGate {
+		return "gate"
+	}
 	if k == kindTrigger {
 		return "trigger"
 	}
@@ -134,6 +144,7 @@ type runMemory struct {
 
 // Controller reconciles Procedures and ProcedureRuns.
 type Controller struct {
+	gateReads     gateObservations
 	cfg           Config
 	metrics       *metrics
 	revs          *revisionCache
@@ -144,8 +155,10 @@ type Controller struct {
 	// callPause overrides call.Caller's pause between retries; tests set it.
 	callPause func(int) time.Duration
 
-	mu   sync.Mutex
-	runs map[types.NamespacedName]*runMemory
+	mu           sync.Mutex
+	reservations map[types.NamespacedName][]api.QueueReservation
+	policies     map[types.NamespacedName]compiledQueue
+	runs         map[types.NamespacedName]*runMemory
 }
 
 // New returns a Controller for cfg.
@@ -242,6 +255,8 @@ func (c *Controller) forgetAll() {
 	c.mu.Lock()
 	runs, timers := c.runs, c.triggerTimers
 	c.runs, c.triggerTimers = map[types.NamespacedName]*runMemory{}, map[types.NamespacedName]clock.Timer{}
+	c.reservations = nil
+	c.policies = nil
 	c.mu.Unlock()
 	for _, m := range runs {
 		if m.timer != nil {
@@ -253,6 +268,7 @@ func (c *Controller) forgetAll() {
 	}
 	c.sources.answers.Clear()
 	c.revs.reset()
+	c.gateReads.reset()
 }
 
 // wakeAt schedules the run's next reconcile at at, on the injected clock,

@@ -1,0 +1,155 @@
+package runs
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/clock"
+
+	"github.com/giantswarm/muster/v5/internal/durable/admission"
+	"github.com/giantswarm/muster/v5/internal/durable/engine"
+)
+
+// Gate observations are shared by the Queues of this controller's
+// namespace. Only source reads have a clock wake, on the injected clock; a
+// successful read wakes admission.
+type gateObservations struct {
+	mu      sync.Mutex
+	sources map[admission.Source]*gateSource
+}
+
+type gateSource struct {
+	readers map[item]bool
+	timer   clock.Timer
+	reading admission.Reading
+}
+
+func (g *gateObservations) remove(key item) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, s := range g.sources {
+		if !s.readers[key] {
+			continue
+		}
+		delete(s.readers, key)
+		if len(s.readers) == 0 {
+			if s.timer != nil {
+				s.timer.Stop()
+				s.timer = nil
+			}
+		}
+	}
+}
+
+func (g *gateObservations) reset() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, s := range g.sources {
+		if s.timer != nil {
+			s.timer.Stop()
+		}
+	}
+	g.sources = nil
+}
+
+func sourceItem(ns string, src admission.Source) item {
+	return item{kindGate, types.NamespacedName{Namespace: ns, Name: src.Tool + "\n" + src.Arguments}}
+}
+
+func (c *Controller) gateReadings(key item, want map[admission.Source]bool) map[admission.Source]admission.Reading {
+	g := &c.gateReads
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.sources == nil {
+		g.sources = map[admission.Source]*gateSource{}
+	}
+	for src, s := range g.sources {
+		if !want[src] {
+			delete(s.readers, key)
+			if len(s.readers) == 0 && s.timer != nil {
+				s.timer.Stop()
+				s.timer = nil
+			}
+		}
+	}
+	out := map[admission.Source]admission.Reading{}
+	for src := range want {
+		s := g.sources[src]
+		if s == nil {
+			s = &gateSource{readers: map[item]bool{}}
+			g.sources[src] = s
+		}
+		if len(s.readers) == 0 {
+			c.enqueue(sourceItem(key.key.Namespace, src))
+		}
+		s.readers[key] = true
+		if !s.reading.At.IsZero() {
+			out[src] = s.reading
+		}
+	}
+	// Retain a bounded number of last answers across a gap between waiters.
+	// A returning waiter can explain a stale reading even when its poll fails.
+	const idleLimit = 256
+	if len(g.sources) > idleLimit {
+		var idle []admission.Source
+		for src, s := range g.sources {
+			if len(s.readers) == 0 {
+				idle = append(idle, src)
+			}
+		}
+		slices.SortFunc(idle, func(a, b admission.Source) int { return g.sources[a].reading.At.Compare(g.sources[b].reading.At) })
+		for _, src := range idle[:max(0, len(idle)-idleLimit)] {
+			delete(g.sources, src)
+		}
+	}
+	return out
+}
+
+func (c *Controller) pollGate(ctx context.Context, it item) {
+	tool, args, _ := strings.Cut(it.key.Name, "\n")
+	src := admission.Source{Tool: tool, Arguments: args}
+	g := &c.gateReads
+	g.mu.Lock()
+	s := g.sources[src]
+	active := s != nil && len(s.readers) > 0
+	g.mu.Unlock()
+	if !active || c.cfg.Fence.Check() != nil {
+		return
+	}
+	var arguments map[string]any
+	_ = json.Unmarshal([]byte(args), &arguments)
+	// A gate reads through the same path as a run's named observations: as
+	// the namespace's organization principal, sharing its answers, when the
+	// namespace has one, and as muster otherwise.
+	r, err := c.read(ctx, it.key.Namespace, engine.Action{Tool: tool, Args: arguments}, time.Time{})
+	next := r.Interval
+	if next <= 0 {
+		next = DefaultPollInterval
+	}
+	var reading admission.Reading
+	if err == nil && r.Result != nil {
+		// A shared answer is as old as its read, not as this poll.
+		reading = admission.Reading{At: r.At, Result: r.Result}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.sources[src] != s || len(s.readers) == 0 || ctx.Err() != nil {
+		return
+	}
+	if !reading.At.IsZero() {
+		// Every reader is a Queue; a fresh reading re-evaluates its holds.
+		s.reading = reading
+		for reader := range s.readers {
+			c.enqueue(reader)
+		}
+	}
+	if s.timer != nil {
+		s.timer.Stop()
+	}
+	s.timer = c.wake(it, c.now().Add(next))
+}

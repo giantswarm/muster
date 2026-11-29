@@ -225,7 +225,7 @@ func newHarness(t *testing.T) *harness {
 			WithIndex(&musterv1alpha1.ProcedureRun{}, musterv1alpha1.ProcedureRunProcedureField, func(o ctrlclient.Object) []string {
 				return []string{o.(*musterv1alpha1.ProcedureRun).Spec.Procedure}
 			}).
-			WithStatusSubresource(&musterv1alpha1.Procedure{}, &musterv1alpha1.ProcedureRun{}, &musterv1alpha1.Trigger{}).Build(),
+			WithStatusSubresource(&musterv1alpha1.Procedure{}, &musterv1alpha1.ProcedureRun{}, &musterv1alpha1.Trigger{}, &musterv1alpha1.Queue{}).Build(),
 		clock:   clk,
 		memory:  memory,
 		history: &flakyHistory{Store: memory},

@@ -35,7 +35,7 @@ spec:
       - apiGroups: ["muster.giantswarm.io"]
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE", "DELETE"]
-        resources: ["procedures", "procedures/status", "procedureruns", "procedureruns/status", "triggers", "triggers/status"]
+        resources: ["procedures", "procedures/status", "procedureruns", "procedureruns/status", "triggers", "triggers/status", "queues", "queues/status"]
   variables:
     # A request without a subresource has no subResource key (the admission
     # request's field is omitempty), and reading a missing key is an
@@ -45,9 +45,9 @@ spec:
     - name: user
       expression: "string(request.userInfo.username)"
     - name: definition
-      expression: "request.resource.resource in ['procedures', 'triggers'] && variables.subResource == ''"
+      expression: "request.resource.resource in ['procedures', 'triggers', 'queues'] && variables.subResource == ''"
     - name: definitionStatus
-      expression: "request.resource.resource in ['procedures', 'triggers'] && variables.subResource == 'status'"
+      expression: "request.resource.resource in ['procedures', 'triggers', 'queues'] && variables.subResource == 'status'"
     - name: collector
       expression: >-
         request.operation == 'DELETE' &&
@@ -61,12 +61,12 @@ spec:
   validations:
     - expression: "!variables.definition || variables.collector || variables.user in variables.definitionWriters"
       messageExpression: >-
-        'only definition writers may write Procedures and Triggers (writers: ' +
+        'only definition writers may write Procedures, Triggers and Queues (writers: ' +
         variables.definitionWriters.join(', ') + '; refused: ' + variables.user + ')'
       reason: Forbidden
     - expression: "!variables.definitionStatus || variables.user == variables.muster"
       messageExpression: >-
-        'only muster writes the status of Procedures and Triggers (writer: ' +
+        'only muster writes the status of Procedures, Triggers and Queues (writer: ' +
         variables.muster + '; refused: ' + variables.user + ')'
       reason: Forbidden
     - expression: "request.resource.resource != 'procedureruns' || variables.subResource != '' || variables.collector || variables.user in variables.runWriters"

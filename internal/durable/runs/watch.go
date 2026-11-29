@@ -47,6 +47,17 @@ func (c *Controller) Run(ctx context.Context, cache ctrlcache.Cache) error {
 	if err != nil {
 		return fmt.Errorf("failed to watch procedures: %w", err)
 	}
+	queues, err := cache.GetInformer(ctx, &musterv1alpha1.Queue{})
+	if err != nil {
+		return fmt.Errorf("failed to watch queues: %w", err)
+	}
+	queueReg, err := queues.AddEventHandler(toolscache.ResourceEventHandlerFuncs{
+		AddFunc: func(obj any) { c.queueEvent(nil, obj) }, UpdateFunc: c.queueEvent, DeleteFunc: func(obj any) { c.queueEvent(obj, nil) },
+	})
+	if err != nil {
+		return fmt.Errorf("failed to watch queues: %w", err)
+	}
+	defer func() { _ = queues.RemoveEventHandler(queueReg) }()
 	runReg, err := runs.AddEventHandler(toolscache.ResourceEventHandlerFuncs{
 		AddFunc:    func(obj any) { c.runEvent(nil, obj) },
 		UpdateFunc: c.runEvent,
@@ -121,6 +132,10 @@ func (c *Controller) processNext(ctx context.Context, q queue) bool {
 		req, err = c.ReconcileRun(ctx, it.key)
 	case kindTrigger:
 		err = c.reconcileTrigger(ctx, it)
+	case kindQueue:
+		err = c.reconcileQueue(ctx, it.key)
+	case kindGate:
+		c.pollGate(ctx, it)
 	case kindProcedure:
 		err = c.ReconcileProcedure(ctx, it.key)
 	}
@@ -164,6 +179,7 @@ func (c *Controller) runEvent(oldObj, obj any) {
 		c.enqueue(item{kind: kindRun, key: types.NamespacedName{Namespace: run.Namespace, Name: owner.Name}})
 	}
 	old, _ := object(oldObj).(*musterv1alpha1.ProcedureRun)
+	c.admissionEvent(old, run)
 	if old != nil && old.Status.Ended == run.Status.Ended && generationOf(old) == generationOf(run) {
 		return
 	}
