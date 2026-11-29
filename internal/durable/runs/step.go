@@ -7,8 +7,6 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/equality"
-	"k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/durable/call"
@@ -184,7 +182,7 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 			// call's, not a poll it tries again.
 			c.failed(kindRun, key, errRefused, fmt.Errorf("the poll %s of wait %s was refused: %w", action.Tool, action.Step, err))
 			st := engine.RefuseRead(rev, engineRun(run), action, err.Error(), now)
-			meta.RemoveStatusCondition(&st.Conditions, ConditionSourceRefused)
+			sourceRefusedCondition(&st, nil, m.sourceRefused, run.Generation, now)
 			return c.checkpoint(ctx, run, m, st)
 		}
 		if !action.Shared() && ctx.Err() == nil {
@@ -194,11 +192,7 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 		// The first failure marks the wait unobserved, a later one past
 		// the deadline stalls it; others change nothing.
 		st := engine.FailedObservation(rev, engineRun(run), action, reading.LastAnswer.IsZero(), now)
-		if refused != nil {
-			setCondition(&st.Conditions, ConditionSourceRefused, metav1.ConditionTrue, refused.Reason, refused.Error(), run.Generation, now)
-		} else {
-			meta.RemoveStatusCondition(&st.Conditions, ConditionSourceRefused)
-		}
+		sourceRefusedCondition(&st, refused, m.sourceRefused, run.Generation, now)
 		if reading.Ref != "" {
 			st.Wait.Ref = reading.Ref
 			markFailure(st.Wait, reading)
@@ -210,7 +204,7 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 	}
 	action.HoldDeadline = !m.waitSourcesHealthy
 	st, changed := engine.ApplyObservation(rev, engineRun(run), action, reading.Result, now)
-	if meta.RemoveStatusCondition(&st.Conditions, ConditionSourceRefused) {
+	if sourceRefusedCondition(&st, nil, m.sourceRefused, run.Generation, now) {
 		changed = true
 	}
 	if w := st.Wait; w != nil && w.Since.Equal(&run.Status.Wait.Since) && w.On == action.Step && reading.Ref != "" {

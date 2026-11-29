@@ -152,6 +152,9 @@ type runMemory struct {
 	waitReadings       map[string]sourceSchedule
 	sources            map[string]sourceSchedule
 	sourceWake         time.Time
+	// sourceRefused is the first refused source refreshSources found this
+	// reconcile; an inline wait's observe writes it into SourceRefused.
+	sourceRefused *triggers.SourceRefusedError
 }
 
 // Controller reconciles Procedures and ProcedureRuns.

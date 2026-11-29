@@ -22,6 +22,8 @@ type sourceSchedule struct {
 	next    time.Time
 	reading triggers.Reading
 	healthy bool
+	// refused is the source's refusal, kept until it is read again.
+	refused *triggers.SourceRefusedError
 }
 
 // refreshSources consumes one snapshot of the active state's dependencies.
@@ -94,9 +96,7 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 			if err == nil {
 				current.Status = engine.SourceReading(rev, current, a, r.Result, now)
 			} else if errors.As(err, &refused) {
-				if sourceRefused == nil {
-					sourceRefused = refused
-				}
+				q.refused = refused
 				q.next = now.Add(DefaultPollInterval)
 			} else if !a.Shared() {
 				c.failed(kindRun, keyOf(run), errPoll, err)
@@ -116,15 +116,19 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 				taskAnswers[a.Step] = q.reading.At
 			}
 		}
+		if sourceRefused == nil {
+			sourceRefused = q.refused
+		}
 		readings[a.Step] = q
 		if !q.next.IsZero() && (m.sourceWake.IsZero() || q.next.Before(m.sourceWake)) {
 			m.sourceWake = q.next
 		}
 	}
-	if sourceRefused != nil {
-		setCondition(&current.Status.Conditions, ConditionSourceRefused, metav1.ConditionTrue, sourceRefused.Reason, sourceRefused.Error(), run.Generation, now)
-	} else if len(actions) > 0 && !engine.InlineWait(rev, current) {
-		meta.RemoveStatusCondition(&current.Status.Conditions, ConditionSourceRefused)
+	// One writer per reconcile: an inline wait's observe sets SourceRefused
+	// from its own read and these sources together; otherwise this does.
+	m.sourceRefused = sourceRefused
+	if !engine.InlineWait(rev, current) && (sourceRefused != nil || len(actions) > 0) {
+		sourceRefusedCondition(&current.Status, nil, sourceRefused, run.Generation, now)
 	}
 	healthy, failed := true, false
 	for name := range waitSources {
@@ -241,4 +245,18 @@ func (c *Controller) sample(ctx context.Context, run *v1.ProcedureRun, m *runMem
 		return false, RequeueBackoff, nil
 	}
 	return c.checkpoint(ctx, run, m, engine.SampledDeadline(rev, engineRun(run), a, d, c.now()))
+}
+
+// sourceRefusedCondition sets SourceRefused from the wait's own refused read,
+// else from the state's refused sources, and removes it when neither is
+// refused. It reports whether the conditions changed.
+func sourceRefusedCondition(st *v1.ProcedureRunStatus, own, sources *triggers.SourceRefusedError, generation int64, now time.Time) bool {
+	refused := own
+	if refused == nil {
+		refused = sources
+	}
+	if refused == nil {
+		return meta.RemoveStatusCondition(&st.Conditions, ConditionSourceRefused)
+	}
+	return setCondition(&st.Conditions, ConditionSourceRefused, metav1.ConditionTrue, refused.Reason, refused.Error(), generation, now)
 }
