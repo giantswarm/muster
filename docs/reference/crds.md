@@ -1560,7 +1560,7 @@ status:                       # written by muster
 | `childNames` | map | Maps each child creation key to the assigned name. `children` lists the names in first-seen order by step |
 | `historySeq` | int64 | The sequence number of the last history row the run committed |
 | `pendingHistory[]` | list | History rows committed with this status and not yet confirmed written to the history database (the outbox) |
-| `conditions[]` | list | `Blocked`: the run cannot proceed and says why (`ProcedureNotFound`, `NoAcceptedRevision`, `RevisionNotFound`, `RevisionInvalid`, `InvalidStatus`; `ToolNotServed` while no server serves a step's tool, retried until one does). `Stalled`: a followed task's `heartbeatAt` is older than its `maxSilence` (`HeartbeatSilent`), or a wait is past its deadline and can't be re-observed (`DeadlinePassed`). `SourceRefused`: an observation tool is not read-only (`NotReadOnly`) or its server is outside `procedures.dryRun.trustedServers` in a dry run (`HintNotTrusted`) |
+| `conditions[]` | list | `Blocked`: the run cannot proceed and says why (`ProcedureNotFound`, `NoAcceptedRevision`, `RevisionNotFound`, `RevisionInvalid`, `InvalidStatus`; `ToolNotServed` while no server serves a step's tool, retried until one does). `Stalled`: a followed task's `heartbeatAt` is older than its `maxSilence` (`HeartbeatSilent`), or a wait is past its deadline and can't be re-observed (`DeadlinePassed`). `SourceRefused`: an observation tool is not read-only (`NotReadOnly`) or its server is outside `procedures.dryRun.trustedServers` in a dry run (`HintNotTrusted`). `SourceNotServed`: a named observation or a task's follow names a tool no server serves now (`ToolNotServed`); it goes once the tool is served |
 
 ### CLI Usage
 

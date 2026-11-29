@@ -26,6 +26,9 @@ const (
 	// ConditionSourceRefused: an observation source's tool is not read-only
 	// or its readOnlyHint is not trusted in a dry run.
 	ConditionSourceRefused = "SourceRefused"
+	// ConditionSourceNotServed: a source the run's state reads, a named
+	// observation or a task's follow, names a tool no server serves now.
+	ConditionSourceNotServed = "SourceNotServed"
 	// ConditionAccepted: the Procedure's currentRevision is accepted.
 	ConditionAccepted = "Accepted"
 	// ConditionDefinitionRefused: the Procedure's generation doesn't compile.
@@ -43,8 +46,8 @@ const (
 	ReasonAccepted          = "Accepted"
 	ReasonInvalid           = "Invalid"
 	ReasonUnmappedState     = "UnmappedState"
-	// ReasonToolNotServed: a step's tool is not served now; the run tries
-	// again and the condition goes once it is.
+	// ReasonToolNotServed: a step's or a source's tool is not served now;
+	// the run tries again and the condition goes once it is.
 	ReasonToolNotServed = "ToolNotServed"
 )
 

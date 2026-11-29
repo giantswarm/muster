@@ -31,7 +31,10 @@ A run moves like this:
   names one as `<namespace>/<name>` is refused (`DefinitionRefused`, naming the step).
 - **A tool not served.** When no server serves a step's tool now, the run holds with the
   condition `Blocked`, reason `ToolNotServed`, naming the tool and the step, and tries again with
-  backoff: its server may come back. The condition goes once the tool is served.
+  backoff: its server may come back. The condition goes once the tool is served. A source the
+  state reads, a named observation or a task's follow, whose tool no server serves sets the
+  condition `SourceNotServed`, reason `ToolNotServed`, naming the tool and the source; the run
+  keeps reading it on its poll schedule, and the condition goes once the tool is served.
 - **Waits.** A `waitUntil` step fixes its deadline when it begins. It can read several named
   observations or poll its own `observe` tool. An optional `id` names the wait. Without one,
   status and history use its definition path, for example `states.ELIGIBLE.steps.0`.

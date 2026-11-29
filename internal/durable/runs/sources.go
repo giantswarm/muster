@@ -63,7 +63,12 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 	taskAnswers := map[string]time.Time{}
 	dryRun := run.Status.Mode == v1.ProcedureModeDryRun
 	var sourceRefused *triggers.SourceRefusedError
+	notServed := ""
 	for _, a := range actions {
+		if notServed == "" && a.Tool != "" && !c.served(run.Namespace, a.Tool) {
+			notServed = fmt.Sprintf("tool %s of source %s is not served in namespace %s; the run reads it again until it is",
+				a.Tool, a.Step, run.Namespace)
+		}
 		var limit time.Time
 		if waitSources[a.Step] {
 			limit = deadline
@@ -125,6 +130,13 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 			m.sourceWake = q.next
 		}
 	}
+	// Only this path sets SourceNotServed, so it always knows whether the
+	// condition still holds.
+	if notServed != "" {
+		setCondition(&current.Status.Conditions, ConditionSourceNotServed, metav1.ConditionTrue, ReasonToolNotServed, notServed, run.Generation, now)
+	} else {
+		meta.RemoveStatusCondition(&current.Status.Conditions, ConditionSourceNotServed)
+	}
 	// One writer per reconcile: an inline wait's observe sets SourceRefused
 	// from its own read and these sources together; otherwise this does.
 	m.sourceRefused = sourceRefused
@@ -161,6 +173,13 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 		return wrote, req, err
 	}
 	return false, RequeueNone, nil
+}
+
+// served reports whether a server of the namespace serves the tool now.
+func (c *Controller) served(ns, ref string) bool {
+	server, name := splitTool(ref)
+	_, ok := c.cfg.Tools.Resolve(ns, server, name)
+	return ok
 }
 
 func readingTime(at time.Time) *metav1.Time {

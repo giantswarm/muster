@@ -139,8 +139,7 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 		// The read checks the tool's readOnlyHint; a tool no server serves
 		// holds the run, as a call's does, and like every reader it tries
 		// again on the shared clock.
-		server, toolName := splitTool(action.Tool)
-		if _, ok := c.cfg.Tools.Resolve(run.Namespace, server, toolName); !ok {
+		if !c.served(run.Namespace, action.Tool) {
 			wrote, req, err := c.unresolved(ctx, run, m, action, "wait")
 			if err == nil && req == RequeueBackoff {
 				m.nextAt, req = now.Add(DefaultPollInterval), RequeueNone
