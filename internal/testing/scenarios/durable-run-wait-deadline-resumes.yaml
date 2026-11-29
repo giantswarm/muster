@@ -6,11 +6,13 @@ tags: ["procedure", "durable-runs", "wait", "deadline", "clock", "learnings", "k
 timeout: "5m"
 pending: "giantswarm/muster#1934: durable runs and waits with deadlines do not exist yet"
 
-# Given: two runs waiting on checks polled every 25 minutes (the source asks
-#        for it), each with a one-hour deadline at 10:00 and atDeadline:
-#        escalate; ESCALATED writes a notice. The pace doesn't divide the
-#        deadline: the polls are at 09:00, 09:25 and 09:50, the next one
-#        due at 10:15, so a read at 10:00 can only be the re-observation.
+# Given: two runs waiting on checks the source asks to poll every 25
+#        minutes, within a pace bound of 30 minutes
+#        (observations.interval.max, 10 minutes by default). Each has a
+#        one-hour deadline at 10:00 and atDeadline: escalate; ESCALATED
+#        writes a notice. The pace doesn't divide the deadline: the polls
+#        are at 09:00, 09:25 and 09:50, the next one due at 10:15, so a
+#        read at 10:00 can only be the re-observation.
 # When:  the clock reaches 09:59, a minute at a time.
 # Then:  both still wait, and no wait is reported past its deadline.
 # When:  stuck's check stays "running"; late's check turns "done" at 09:59,
@@ -28,6 +30,10 @@ pre_configuration:
   intervals: production
   postgres: true
   clock: { start: "2026-11-23T09:00:00Z" }
+  main_config:
+    config:
+      observations:
+        interval: { max: "30m" }
   mcp_servers:
     - name: "fixture"
       config:
