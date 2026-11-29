@@ -78,7 +78,7 @@ func (c *Controller) admissionStep(ctx context.Context, run *api.ProcedureRun, m
 // precondition. Runs may advance only after reading their UID in that ledger.
 func (c *Controller) reconcileQueue(ctx context.Context, key types.NamespacedName) error {
 	defer c.cfg.Track(TrackQueue)()
-	if key.Namespace != c.cfg.Namespace {
+	if !c.reconcilesNamespace(key.Namespace) {
 		return nil
 	}
 	q := &api.Queue{}

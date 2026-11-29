@@ -8,11 +8,19 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/equality"
 
+	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/durable/call"
 	"github.com/giantswarm/muster/v5/internal/durable/engine"
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 	"github.com/giantswarm/muster/v5/pkg/logging"
 )
+
+// isPrincipalError reports an error produced by muster's organization
+// principal boundary (a permanent refusal or Dex unavailability) that a
+// Procedure's own classify rules must not override.
+func isPrincipalError(err error) bool {
+	return err != nil && (call.IsRefusal(err) || errors.Is(err, api.ErrOrganizationPrincipalUnavailable))
+}
 
 // call makes the action's call, or holds it in a dry run, and checkpoints
 // the outcome. A transient failure changes nothing and is retried with the
@@ -20,7 +28,8 @@ import (
 func (c *Controller) call(ctx context.Context, run *musterv1alpha1.ProcedureRun, m *runMemory,
 	rev *engine.Revision, action engine.Action,
 ) (bool, Requeue, error) {
-	exposed, readOnly, ok := c.cfg.Tools.Resolve(splitTool(action.Tool))
+	server, toolName := splitTool(action.Tool)
+	exposed, readOnly, ok := c.cfg.Tools.ResolveInNamespace(run.Namespace, server, toolName)
 	if !ok {
 		return c.unresolved(ctx, run, m, action, "step")
 	}
@@ -30,7 +39,12 @@ func (c *Controller) call(ctx context.Context, run *musterv1alpha1.ProcedureRun,
 	if run.Status.Mode == musterv1alpha1.ProcedureModeDryRun && !readOnly {
 		return c.checkpoint(ctx, run, m, engine.ApplyHeld(rev, engineRun(run), action, c.now()))
 	}
-	caller := call.Caller{Tool: trackedTools{c}, Fence: c.cfg.Fence, Pause: c.callPause}
+	principal, hasPrincipal := c.cfg.Tools.Principal(run.Namespace)
+	if !hasPrincipal && run.Namespace != c.cfg.Namespace {
+		return false, RequeueNone, fmt.Errorf("namespace %s has no organization principal configured", run.Namespace)
+	}
+	tt := &trackedTools{c: c, namespace: run.Namespace, asPrincipal: hasPrincipal}
+	caller := call.Caller{Tool: tt, Fence: c.cfg.Fence, Pause: c.callPause}
 	if action.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, action.Timeout)
@@ -38,6 +52,10 @@ func (c *Controller) call(ctx context.Context, run *musterv1alpha1.ProcedureRun,
 	}
 	message := ""
 	res, err := caller.Call(ctx, call.Request{Tool: exposed, Args: action.Args, Key: action.Key, Classify: func(result call.Result) call.Result {
+		if isPrincipalError(result.Err) {
+			message = messageOf(result)
+			return result
+		}
 		result.Class, message = action.Classify(result.Class, answerOf(result.Answer), messageOf(result))
 		return result
 	}})
@@ -53,9 +71,12 @@ func (c *Controller) call(ctx context.Context, run *musterv1alpha1.ProcedureRun,
 			fmt.Errorf("the call %s of step %s failed %d times: %s", action.Tool, action.Step, res.Tries, message))
 		return false, RequeueBackoff, nil
 	}
+	if tt.principal != "" {
+		principal = tt.principal
+	}
 	out := engine.CallOutcome{
 		Class: res.Class, Answer: answerOf(res.Answer), Message: message,
-		Principal: c.cfg.Tools.Principal(), Args: action.Args,
+		Principal: principal, Args: action.Args,
 	}
 	return c.checkpoint(ctx, run, m, engine.ApplyCall(rev, engineRun(run), action, out, c.now()))
 }

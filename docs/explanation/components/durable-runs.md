@@ -11,8 +11,10 @@ exists today.
 A [`Procedure`](../../reference/crds.md#procedure) is the definition: the states a process moves
 through, the steps each state runs and the transitions between them. A
 [`ProcedureRun`](../../reference/crds.md#procedurerun) is one run of it for one subject. muster
-drives the Procedures and runs of its own namespace, on the replica that leads (see
-[Leadership](#leadership)) when `procedures.enabled` turns it on; the chart leaves it off
+drives the Procedures, Triggers, Queues and runs of its own namespace and of every namespace with
+a configured [organization principal](../../reference/configuration.md#organization-principals-organizationprincipals),
+on the replica that leads (see [Leadership](#leadership)) when `procedures.enabled` turns it on;
+the chart leaves it off
 ([configuration](../../reference/configuration.md#durable-runs)). Who writes them is the chart's
 admission policy: Flux writes Procedures, because a Procedure acts as the organization, and only
 muster writes runs and the status of both. [ADR 012](../decisions/012-durable-runs-are-a-new-kind.md)
@@ -126,6 +128,34 @@ answers. A failed poll makes it `Unobserved` since the last answer, or since its
 attempt if it has never answered. An unanswered named source is unknown in CEL. A named
 wait lists its unmet conditions and their inputs' last answer times in `status.wait.readings`.
 For an inline wait, `status.wait.ref` names the Observation with its live freshness.
+
+## Organization namespaces and identity
+
+Runs in an organization's namespace act as that organization's configured
+[principal](../../reference/configuration.md#organization-principals-organizationprincipals):
+
+- **Effectful calls.** Before every effectful call (`call`, `start`, `ensure`, `ask` delivery,
+  task `cancel` and `onCancel`), muster obtains the namespace's principal context via `ActAs` and
+  calls the tool in that namespace (`<MCPServer>.<tool>` resolves only MCP servers of the run's
+  own namespace). The principal's subject (`client:<clientId>`) is recorded in the history row's
+  `principal` column. No person's token is used, stored or logged even when a person started the
+  run.
+- **Reads.** Trigger sources, Queue gates, a run's named observations and a wait's own `observe`
+  read as the organization's principal, in the run's namespace, through that namespace's
+  [shared observations](#shared-observations). A task's `follow` and an `ask`'s answer
+  (`klaus.decision`) stay as muster.
+- **Transient vs. permanent failures.** A transient Dex failure (`ErrOrganizationPrincipalUnavailable`)
+  retries with backoff on the process's own clock. Any other `ActAs` failure (such as a missing
+  client Secret or a Dex client refusal) and any call refusal enforced for the principal
+  (`outside-toolset` or `needs-person`) are permanent: they are handled by the run's existing
+  refusal path, recorded in `status.refusals` with the reason and in the history with the
+  principal's subject, and not retried until the step's evaluated arguments change. A Procedure's
+  `classify` rules cannot override a principal refusal or Dex unavailability.
+- **Namespaces without a principal.** Runs in muster's own namespace act as muster itself when no
+  organization principal is configured for it (history rows record an empty `principal`). Any
+  other namespace without a configured organization principal is not reconciled: a `ProcedureRun`
+  created there receives a `Blocked` condition (`Reason: NoOrganizationPrincipal`) and makes no
+  calls.
 
 ## Writing a definition
 
@@ -409,11 +439,5 @@ Schedule triggers use the controller clock and need no external source.
 
 ## What is not built yet
 
-- **Organization namespaces and the principal.** muster drives runs and Triggers in its own
-  namespace only, and makes their calls as itself (history rows record no principal). When that
-  namespace has an organization principal, a Trigger's source, a run's named observations and a
-  wait's own `observe` read as it; the follow of a task and the answer to a question read as
-  muster, which started them. Runs in an organization's namespace, with calls made as the
-  organization's principal, come later.
 - **Dry-run continuation.** Continuing a dry run after a held write requires an assumed
   answer.

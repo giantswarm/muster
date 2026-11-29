@@ -203,6 +203,115 @@ tests:
             verbs: ["get", "update", "patch"]
         documentIndex: 0
 
+  - it: grants ProcedureRun creation in each configured organization principal namespace
+    set:
+      muster.namespace: muster
+      muster.oauth.server.organizationPrincipals:
+        - organization: org-a
+          namespace: org-a
+          clientId: org-a-principal
+          toolset: ["server:org-a/notes"]
+        - organization: org-b
+          namespace: org-b
+          clientId: org-b-principal
+          toolset: ["server:org-b/notes"]
+    asserts:
+      - hasDocuments:
+          count: 10
+      - isKind:
+          of: Role
+        documentIndex: 6
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-muster-procedure-runs
+        documentIndex: 6
+      - equal:
+          path: metadata.namespace
+          value: org-a
+        documentIndex: 6
+      - equal:
+          path: rules
+          value:
+            - apiGroups: ["muster.giantswarm.io"]
+              resources: ["procedureruns"]
+              verbs: ["create"]
+        documentIndex: 6
+      - isKind:
+          of: RoleBinding
+        documentIndex: 7
+      - equal:
+          path: metadata.namespace
+          value: org-a
+        documentIndex: 7
+      - equal:
+          path: roleRef
+          value:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: RELEASE-NAME-muster-procedure-runs
+        documentIndex: 7
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: RELEASE-NAME-muster
+              namespace: NAMESPACE
+        documentIndex: 7
+      - isKind:
+          of: Role
+        documentIndex: 8
+      - equal:
+          path: metadata.namespace
+          value: org-b
+        documentIndex: 8
+      - isKind:
+          of: RoleBinding
+        documentIndex: 9
+      - equal:
+          path: metadata.namespace
+          value: org-b
+        documentIndex: 9
+
+  - it: skips muster's own namespace and deduplicates organization namespaces for ProcedureRun Roles
+    set:
+      muster.namespace: muster
+      muster.oauth.server.organizationPrincipals:
+        - organization: self
+          namespace: muster
+          clientId: self-principal
+          toolset: ["preset:none"]
+        - organization: org-a
+          namespace: org-a
+          clientId: org-a-principal
+          toolset: ["preset:none"]
+        - organization: org-a-dup
+          namespace: org-a
+          clientId: org-a-principal-2
+          toolset: ["preset:none"]
+    asserts:
+      - hasDocuments:
+          count: 8
+      - equal:
+          path: metadata.namespace
+          value: org-a
+        documentIndex: 6
+      - equal:
+          path: metadata.namespace
+          value: org-a
+        documentIndex: 7
+
+  - it: creates no organization ProcedureRun Roles while durable runs are disabled
+    set:
+      muster.procedures.enabled: false
+      muster.oauth.server.organizationPrincipals:
+        - organization: org-a
+          namespace: org-a
+          clientId: org-a-principal
+          toolset: ["server:org-a/notes"]
+    asserts:
+      - hasDocuments:
+          count: 4
+
   # ==========================================
   # CRD Discovery Tests
   # ==========================================

@@ -70,6 +70,26 @@ enforced while granting nothing. To manage the grants entirely out of band,
 set `rbac.mcpServerEditor.create: false` / `rbac.workflowEditor.create: false`
 and bind the verbs yourself.
 
+## Durable runs RBAC
+
+When `muster.procedures.enabled` is true (the default) and `rbac.create` is true,
+the chart grants muster's ServiceAccount:
+
+* Through the `ClusterRole`: `get`, `list`, `watch` on `procedures`,
+  `procedureruns`, `triggers` and `queues`; `update` and `patch` on `procedures`
+  and `procedureruns` (for finalizers and child cancellation); and `get`,
+  `update`, `patch` on `procedures/status`, `procedureruns/status`,
+  `triggers/status` and `queues/status`. The `ClusterRole` grants no `create` on
+  `procedureruns`.
+* Through the `<fullname>-leader-election` `Role` and `RoleBinding` in
+  `muster.namespace`: `get`, `create`, `update` on `leases` (`coordination.k8s.io`)
+  and `create` on `procedureruns` for triggered and child runs in muster's own
+  namespace.
+* Through a `<fullname>-procedure-runs` `Role` and `RoleBinding` in each
+  organization namespace configured in `muster.oauth.server.organizationPrincipals`
+  (other than `muster.namespace`): `create` on `procedureruns` for triggered and
+  child runs in that organization's namespace.
+
 ## Rolling on credential rotation
 
 Token encryption and a shared requestState sealing key are enabled by default, even with inbound OAuth

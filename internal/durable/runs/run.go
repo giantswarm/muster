@@ -28,7 +28,7 @@ const maxSteps = 32
 // else it wants to be called again.
 func (c *Controller) ReconcileRun(ctx context.Context, key types.NamespacedName) (Requeue, error) {
 	defer c.cfg.Track(TrackRun)()
-	if key.Namespace != c.cfg.Namespace {
+	if key.Namespace == "" {
 		return RequeueNone, nil
 	}
 	run := &musterv1alpha1.ProcedureRun{}
@@ -48,6 +48,17 @@ func (c *Controller) ReconcileRun(ctx context.Context, key types.NamespacedName)
 		return RequeueBackoff, nil
 	}
 	deleting := !run.DeletionTimestamp.IsZero()
+	if !c.reconcilesNamespace(run.Namespace) {
+		if deleting {
+			return c.finish(ctx, run, m)
+		}
+		if run.Status.Ended {
+			c.stopWake(m)
+			return RequeueNone, nil
+		}
+		return c.block(ctx, run, m, ReasonNoPrincipal,
+			fmt.Sprintf("namespace %s has no organization principal configured; runs outside %s require one", run.Namespace, c.cfg.Namespace))
+	}
 	if deleting && (run.Status.Ended || run.Status.Revision == nil || !controllerutil.ContainsFinalizer(run, Finalizer)) {
 		return c.finish(ctx, run, m)
 	}
@@ -160,7 +171,7 @@ func (c *Controller) follow(ctx context.Context, run *musterv1alpha1.ProcedureRu
 			rev = cur
 		}
 	}
-	if req, ok, err := c.unblock(ctx, run, m, ReasonProcedureNotFound, ReasonNoRevision, ReasonRevisionNotFound, ReasonRevisionInvalid); !ok {
+	if req, ok, err := c.unblock(ctx, run, m, ReasonNoPrincipal, ReasonProcedureNotFound, ReasonNoRevision, ReasonRevisionNotFound, ReasonRevisionInvalid); !ok {
 		return nil, req, err
 	}
 	return rev, RequeueNone, nil

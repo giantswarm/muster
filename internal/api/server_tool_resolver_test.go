@@ -8,8 +8,12 @@ import (
 
 type staticServerTools map[string]ServerTool
 
-func (s staticServerTools) ResolveServerTool(server, tool string) (ServerTool, bool) {
-	t, ok := s[server+"."+tool]
+func (s staticServerTools) ResolveServerTool(namespace, server, tool string) (ServerTool, bool) {
+	key := server + "." + tool
+	if namespace != "" {
+		key = namespace + "/" + key
+	}
+	t, ok := s[key]
 	return t, ok
 }
 
@@ -20,10 +24,19 @@ func TestServerToolResolverRegistration(t *testing.T) {
 	RegisterServerToolResolver(nil)
 	assert.Nil(t, GetServerToolResolver())
 
-	RegisterServerToolResolver(staticServerTools{"fixture.check": {Exposed: "x_fixture_check", ReadOnly: true}})
-	got, ok := GetServerToolResolver().ResolveServerTool("fixture", "check")
+	RegisterServerToolResolver(staticServerTools{
+		"fixture.check":       {Exposed: "x_fixture_check", ReadOnly: true},
+		"org-a/notes.add":     {Exposed: "x_org-a_notes_add", ReadOnly: false},
+		"org-a/signin.action": {Exposed: "x_org-a_signin_action", SessionAuth: true},
+	})
+	got, ok := GetServerToolResolver().ResolveServerTool("", "fixture", "check")
 	assert.True(t, ok)
 	assert.Equal(t, ServerTool{Exposed: "x_fixture_check", ReadOnly: true}, got)
-	_, ok = GetServerToolResolver().ResolveServerTool("fixture", "missing")
+	got, ok = GetServerToolResolver().ResolveServerTool("org-a", "notes", "add")
+	assert.True(t, ok)
+	assert.Equal(t, ServerTool{Exposed: "x_org-a_notes_add", ReadOnly: false}, got)
+	_, ok = GetServerToolResolver().ResolveServerTool("", "fixture", "missing")
+	assert.False(t, ok)
+	_, ok = GetServerToolResolver().ResolveServerTool("org-b", "notes", "add")
 	assert.False(t, ok)
 }

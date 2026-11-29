@@ -274,7 +274,7 @@ func (a *APIAdapter) Register() {
 }
 
 // ResolveServerTool implements api.ServerToolResolver.
-func (a *APIAdapter) ResolveServerTool(server, tool string) (api.ServerTool, bool) {
+func (a *APIAdapter) ResolveServerTool(namespace, server, tool string) (api.ServerTool, bool) {
 	if a.service == nil {
 		return api.ServerTool{}, false
 	}
@@ -286,7 +286,7 @@ func (a *APIAdapter) ResolveServerTool(server, tool string) (api.ServerTool, boo
 	if aggregatorServer == nil {
 		return api.ServerTool{}, false
 	}
-	return aggregatorServer.ResolveServerTool(server, tool)
+	return aggregatorServer.ResolveServerTool(namespace, server, tool)
 }
 
 // AuthorizationServerConflict implements api.AuthorizationServerConflictChecker.

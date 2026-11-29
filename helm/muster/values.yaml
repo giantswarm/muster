@@ -40,7 +40,9 @@ serviceAccount:
 #   - Events (for core_events tool)
 #   - Secrets (for reading credentials: token exchange, OAuth)
 rbac:
-  # Create RBAC resources (ClusterRole, ClusterRoleBinding, and per-namespace Roles for secrets).
+  # Create RBAC resources (ClusterRole, ClusterRoleBinding, per-namespace Roles
+  # for secrets, and per-namespace Roles for durable runs in muster's namespace
+  # and each configured organization principal's namespace).
   create: true
   # additionalSecretNamespaces lists namespaces beyond the release namespace where
   # broker target credential secrets may reside.
@@ -384,9 +386,10 @@ muster:
       min: 1s
       max: 10m
 
-  # Durable runs: Procedures and their ProcedureRuns in muster's namespace,
-  # driven by the one replica that holds the Lease "muster" there. Who may
-  # write them is procedures.admissionPolicy.
+  # Durable runs: Procedures, Triggers, Queues and ProcedureRuns in muster's
+  # namespace and each configured organization principal's namespace, driven by
+  # the one replica that holds the Lease "muster" in muster's namespace. Who
+  # may write them is procedures.admissionPolicy.
   procedures:
     # Drive durable runs and render what they need: their RBAC, the Lease
     # Role and procedures.admissionPolicy. Off by default; muster renders

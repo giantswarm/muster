@@ -69,10 +69,11 @@ type postgresStore interface {
 	Close()
 }
 
-// DurableRuns drives the Procedures and ProcedureRuns of muster's namespace
-// on the replica that holds the Lease. It opens the history first, waiting
-// for a configured database for as long as it takes, then campaigns for the
-// Lease; each term watches the runs through a cache of its own and stops,
+// DurableRuns drives the Procedures, ProcedureRuns, Triggers and Queues of
+// muster's namespace and each configured organization principal's namespace on
+// the replica that holds the Lease. It opens the history first, waiting for a
+// configured database for as long as it takes, then campaigns for the Lease;
+// each term watches those resources through a cache of its own and stops,
 // cache included, before the Lease is released.
 type DurableRuns struct {
 	namespace    string
@@ -125,10 +126,13 @@ func NewDurableRuns(cfg config.MusterConfig, client ctrlclient.Client, namespace
 	d := newDurableRuns(cfg.Procedures.Postgres, client, namespace, elector)
 	d.observations = cfg.Observations
 	d.newCache = func() (ctrlcache.Cache, error) {
+		// Watch across namespaces so the controller covers muster's own
+		// namespace, every configured organization principal's namespace,
+		// and reports Blocked (NoOrganizationPrincipal) on runs created in
+		// namespaces without a principal.
 		return ctrlcache.New(restConfig, ctrlcache.Options{
-			Scheme:            client.Scheme(),
-			Mapper:            client.RESTMapper(),
-			DefaultNamespaces: map[string]ctrlcache.Config{namespace: {}},
+			Scheme: client.Scheme(),
+			Mapper: client.RESTMapper(),
 		})
 	}
 	return d, nil
@@ -258,7 +262,7 @@ func (d *DurableRuns) run(ctx context.Context) {
 		Namespace: d.namespace,
 		History:   store,
 		Revisions: runs.HistoryRevisions{Store: store},
-		Tools:     runs.APITools{},
+		Tools:     runs.APITools{MusterNamespace: d.namespace},
 		Fence:     d.elector.Fence(),
 		// The process clock is what "now" is for runs: when their waits
 		// began, when their deadlines pass, when they poll next. A test

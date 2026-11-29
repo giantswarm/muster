@@ -1,6 +1,9 @@
 // Package runs is the durable-run controller: on the replica that leads, it
-// reconciles Procedure and ProcedureRun objects in muster's own namespace and
-// drives each run through its pinned revision, one external step at a time.
+// reconciles Procedure, ProcedureRun, Trigger and Queue objects in muster's
+// own namespace and in every namespace with a configured organization
+// principal, driving each run through its pinned revision, one external step
+// at a time. Runs in any other namespace without a principal are marked
+// Blocked (NoOrganizationPrincipal) and not reconciled.
 //
 // # Level-triggered
 //

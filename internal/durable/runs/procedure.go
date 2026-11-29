@@ -27,7 +27,7 @@ import (
 // Procedure.
 func (c *Controller) ReconcileProcedure(ctx context.Context, key types.NamespacedName) error {
 	defer c.cfg.Track(TrackProcedure)()
-	if key.Namespace != c.cfg.Namespace {
+	if !c.reconcilesNamespace(key.Namespace) {
 		return nil
 	}
 	proc := &musterv1alpha1.Procedure{}

@@ -139,6 +139,14 @@ func (r *ServerRegistry) ExposedToolName(serverName, toolName string) string {
 	return exposed
 }
 
+// PreviewExposedToolName returns the fully prefixed name a tool of serverName
+// would carry without mutating the registry's reverse mapping.
+func (r *ServerRegistry) PreviewExposedToolName(serverName, toolName string) string {
+	r.nameMu.RLock()
+	defer r.nameMu.RUnlock()
+	return r.buildExposedNameLocked(serverName, toolName)
+}
+
 // ExposedPromptName returns the fully prefixed name for a prompt and records
 // the reverse mapping for later resolution.
 func (r *ServerRegistry) ExposedPromptName(serverName, promptName string) string {

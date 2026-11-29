@@ -32,9 +32,12 @@ func TestCoreProcedureRunTools(t *testing.T) {
 		}
 	}
 	require.True(t, found)
-	resolved, ok := a.ResolveServerTool("muster", "list_runs")
+	resolved, ok := a.ResolveServerTool("", "muster", "list_runs")
 	require.True(t, ok)
 	require.Equal(t, api.ServerTool{Exposed: "core_procedure_run_list", ReadOnly: true}, resolved)
+	inOrganization, ok := a.ResolveServerTool("org-a", "muster", "list_runs")
+	require.True(t, ok, "every namespace's runs read the core list tool")
+	require.Equal(t, resolved, inOrganization)
 	res, err := a.CallToolInternal(t.Context(), resolved.Exposed, map[string]any{"workflow": "sdlc-change"})
 	require.NoError(t, err)
 	require.Equal(t, map[string]any{"tool": api.ProcedureRunList, "workflow": "sdlc-change"}, res.StructuredContent)
@@ -44,7 +47,7 @@ func TestCoreProcedureRunTools(t *testing.T) {
 	}
 	require.Error(t, principalCoreRefusal(p, "core_"+api.ProcedureRunSignal))
 	api.RegisterProcedureRunTools(nil)
-	_, ok = a.ResolveServerTool("muster", "list_runs")
+	_, ok = a.ResolveServerTool("", "muster", "list_runs")
 	require.False(t, ok)
 	_, err = a.CallToolInternal(t.Context(), "core_procedure_run_list", nil)
 	require.ErrorContains(t, err, "unavailable")

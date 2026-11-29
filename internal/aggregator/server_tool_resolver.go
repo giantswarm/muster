@@ -7,16 +7,20 @@ import (
 )
 
 // ResolveServerTool implements api.ServerToolResolver: it finds a tool of a
-// server in muster's own namespace by the server's name and the tool's own
-// name, among the tools muster lists for itself.
+// server in namespace (or muster's own namespace when namespace is empty) by
+// the server's name and the tool's own name, among the tools muster lists for
+// that server.
 //
-// A server of another namespace (registry key "<namespace>/<name>") is not
-// resolved: calls made as muster reach only muster's own servers. Neither is
-// a server that requires a session's sign-in, since muster lists no tools of
-// its own for it. The exposed name is the server's per-server name, which
-// routes to that server even when its family groups the tools under a
-// shared name.
-func (a *AggregatorServer) ResolveServerTool(server, tool string) (api.ServerTool, bool) {
+// A server name carrying a "/" is not resolved: a definition names only
+// servers of its own namespace, never another namespace's. A server that
+// requires per-session authentication lists no shared tools, so ok is false,
+// with SessionAuth set and Exposed carrying its exposed name so an
+// organization principal's call can reach CallToolInternal and receive a
+// permanent needs-person refusal. The exposed name is the server's per-server
+// name, which routes to that server even when its family groups the tools
+// under a shared name. muster.list_runs names the core run list tool in every
+// namespace.
+func (a *AggregatorServer) ResolveServerTool(namespace, server, tool string) (api.ServerTool, bool) {
 	if server == "muster" && tool == "list_runs" {
 		if api.GetProcedureRunTools() == nil {
 			return api.ServerTool{}, false
@@ -26,9 +30,17 @@ func (a *AggregatorServer) ResolveServerTool(server, tool string) (api.ServerToo
 	if server == "" || tool == "" || strings.Contains(server, "/") {
 		return api.ServerTool{}, false
 	}
-	info, ok := a.registry.GetServerInfo(server)
+	musterNS := a.config.MusterNamespace
+	if musterNS == "" {
+		musterNS = "default"
+	}
+	key := api.MCPServerKey(namespace, server, musterNS)
+	info, ok := a.registry.GetServerInfo(key)
 	if !ok {
 		return api.ServerTool{}, false
+	}
+	if info.RequiresSessionAuth() {
+		return api.ServerTool{Exposed: a.registry.PreviewExposedToolName(key, tool), SessionAuth: true}, false
 	}
 	info.mu.RLock()
 	var (
@@ -46,7 +58,7 @@ func (a *AggregatorServer) ResolveServerTool(server, tool string) (api.ServerToo
 	if !found {
 		return api.ServerTool{}, false
 	}
-	return api.ServerTool{Exposed: a.registry.ExposedToolName(server, tool), ReadOnly: readOnly}, true
+	return api.ServerTool{Exposed: a.registry.ExposedToolName(key, tool), ReadOnly: readOnly}, true
 }
 
 var _ api.ServerToolResolver = (*AggregatorServer)(nil)

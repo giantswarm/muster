@@ -20,8 +20,8 @@ func TestAPIAdapterRegistersTheServerToolResolver(t *testing.T) {
 	adapter.Register()
 	assert.Same(t, adapter, api.GetServerToolResolver())
 
-	_, ok := adapter.ResolveServerTool("fixture", "check")
+	_, ok := adapter.ResolveServerTool("", "fixture", "check")
 	assert.False(t, ok, "an aggregator that has not started serves no tool")
-	_, ok = NewAPIAdapter(nil).ResolveServerTool("fixture", "check")
+	_, ok = NewAPIAdapter(nil).ResolveServerTool("", "fixture", "check")
 	assert.False(t, ok)
 }

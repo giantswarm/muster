@@ -8,9 +8,11 @@ Muster needs access to:
   - Secrets (for reading credentials: token exchange, OAuth)
   - Its admission policy on MCPServer Secret references (to read no Secret
     for an MCPServer while it is not in force)
-  - With durable runs (muster.procedures.enabled): Procedures and
-    ProcedureRuns and their status, and the Lease "muster" in muster's
-    namespace that elects the one replica driving them
+  - With durable runs (muster.procedures.enabled): Procedures, ProcedureRuns,
+    Triggers, Queues and their status, the Lease "muster" in muster's
+    namespace that elects the one replica driving them, and ProcedureRun
+    creation in muster's namespace and each configured organization
+    principal's namespace (muster.oauth.server.organizationPrincipals)
 
 Secrets access is intentionally scoped to namespaced Roles, not a ClusterRole,
 to limit blast radius. By default a Role is created in the release namespace.
@@ -41,7 +43,8 @@ rules:
   # Durable runs - muster reads Procedures, Triggers and Queues, drives
   # their ProcedureRuns (a finalizer on each run keeps its history) and
   # keeps each Queue's lease ledger in its status. It creates runs only in
-  # its own namespace, through the Role below.
+  # its own namespace and each configured organization principal's namespace,
+  # through the Roles below.
   - apiGroups: ["muster.giantswarm.io"]
     resources: ["queues"]
     verbs: ["get", "list", "watch"]
@@ -178,6 +181,47 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "muster.serviceAccountName" . }}
     namespace: {{ .Release.Namespace }}
+{{- $musterNamespace := include "muster.namespace" . }}
+{{- $orgNamespaces := list }}
+{{- range .Values.muster.oauth.server.organizationPrincipals }}
+{{- if and .namespace (ne .namespace $musterNamespace) }}
+{{- $orgNamespaces = append $orgNamespaces .namespace }}
+{{- end }}
+{{- end }}
+{{- range ($orgNamespaces | uniq) }}
+
+---
+# A Trigger creates its runs, and a run step creates its children, in the
+# organization's namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "muster.fullname" $ }}-procedure-runs
+  namespace: {{ . }}
+  labels:
+    {{- include "muster.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: ["muster.giantswarm.io"]
+    resources: ["procedureruns"]
+    verbs: ["create"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "muster.fullname" $ }}-procedure-runs
+  namespace: {{ . }}
+  labels:
+    {{- include "muster.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "muster.fullname" $ }}-procedure-runs
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "muster.serviceAccountName" $ }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
 {{- end }}
 
 {{- range .Values.rbac.additionalSecretNamespaces }}

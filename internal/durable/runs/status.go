@@ -36,6 +36,7 @@ const (
 	ReasonRevisionNotFound  = "RevisionNotFound"
 	ReasonRevisionInvalid   = "RevisionInvalid"
 	ReasonInvalidStatus     = "InvalidStatus"
+	ReasonNoPrincipal       = "NoOrganizationPrincipal"
 	ReasonAccepted          = "Accepted"
 	ReasonInvalid           = "Invalid"
 	ReasonUnmappedState     = "UnmappedState"
