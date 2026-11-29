@@ -3,11 +3,8 @@ package testing
 import (
 	"context"
 	"fmt"
-	"sort"
-	"time"
 
 	"github.com/giantswarm/muster/v5/internal/api"
-	"github.com/giantswarm/muster/v5/internal/clock"
 	"github.com/giantswarm/muster/v5/internal/testing/mock"
 )
 
@@ -191,70 +188,5 @@ func (h *TestToolsHandler) handleGetMockServerRejections(_ context.Context, args
 		api.FieldServer:    serverName,
 		"rejected":         rejected,
 		"rejected_expired": expired,
-	}, nil
-}
-
-// handleAdvanceClock moves the instance's clock forward: muster serve's own
-// clock (through the control socket MUSTER_TEST_CLOCK selected), the
-// clock of every mock authorization server of the instance and the clock the
-// mock MCP servers stamp recorded calls with, together, so that TTLs,
-// backoffs, the catalogue age and a recorded call's `at` agree. Timers the
-// clock reaches -- the reconnect backoff, the orchestrator's retry and health
-// ticks, the aggregator's capability poll, the core catalogue's age -- fire
-// at once when they have become due; nothing waits.
-//
-// Args:
-//   - duration: Required. How far to advance (a Go duration, e.g. "31m").
-func (h *TestToolsHandler) handleAdvanceClock(_ context.Context, args map[string]interface{}) (interface{}, error) {
-	duration, ok := args["duration"].(string)
-	if !ok || duration == "" {
-		return nil, fmt.Errorf("duration argument is required (e.g. '31m', '2h')")
-	}
-	d, err := time.ParseDuration(duration)
-	if err != nil {
-		return nil, fmt.Errorf("invalid duration: %w", err)
-	}
-	if d <= 0 {
-		return nil, fmt.Errorf("duration must be positive, got %s", d)
-	}
-	if h.instanceManager == nil || h.currentInstance == nil {
-		return nil, fmt.Errorf("instance manager or current instance not available")
-	}
-	// Every replica's clock, which stay together.
-	total, err := advanceReplicaClocks(h.currentInstance, func(socket string) (time.Duration, error) {
-		total, err := clock.RemoteAdvance(socket, d)
-		if err != nil {
-			return 0, fmt.Errorf("muster serve exposes no controllable clock (a release that ignores %s cannot be advanced): %w", clock.EnvControlSocket, err)
-		}
-		return total, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	h.currentInstance.ClockOffset = total
-	// The mocks record calls on the same clock.
-	h.instanceManager.scenarioClockFor(h.currentInstance.ID).setOffset(total)
-
-	advanced := []string{}
-	for name := range h.currentInstance.MockOAuthServers {
-		oauthServer := h.instanceManager.GetMockOAuthServer(h.currentInstance.ID, name)
-		if oauthServer == nil {
-			continue
-		}
-		if advancer, ok := oauthServer.GetClock().(mock.Advancer); ok {
-			advancer.Advance(d)
-			advanced = append(advanced, name)
-		}
-	}
-	sort.Strings(advanced)
-	if h.debug {
-		h.logger.Debug("🕐 Advanced the clock by %s (offset now %s; OAuth servers: %v)\n", d, total, advanced)
-	}
-	return map[string]interface{}{
-		api.FieldSuccess:         true,
-		api.FieldMessage:         fmt.Sprintf("Advanced the clock by %s (offset now %s)", d, total),
-		"advanced_by":            d.String(),
-		"offset":                 total.String(),
-		"oauth_servers_advanced": advanced,
 	}, nil
 }

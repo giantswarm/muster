@@ -88,7 +88,7 @@ func Until(t time.Time) time.Duration {
 }
 
 // Advance moves the process clock forward by d and returns its total offset.
-// Every timer, ticker and AfterFunc that has become due fires at once. A
+// Each due timer, ticker and AfterFunc fires once at the landing instant. A
 // negative d is refused: the clock only moves forward. So is any d in
 // production, where the process clock is the system time.
 func Advance(d time.Duration) (time.Duration, error) {

@@ -109,9 +109,17 @@ func TestFaultToolsRefuseWithoutAnInstance(t *testing.T) {
 	_, err = h.HandleTestTool(ctx, TestToolAdvanceClock, map[string]interface{}{"duration": "soon"})
 	require.ErrorContains(t, err, "invalid duration")
 	_, err = h.HandleTestTool(ctx, TestToolAdvanceClock, map[string]interface{}{"duration": "-1m"})
-	require.ErrorContains(t, err, "must be positive")
+	require.ErrorContains(t, err, "duration must be a positive duration")
 	_, err = h.HandleTestTool(ctx, TestToolAdvanceClock, map[string]interface{}{"duration": "1m"})
 	require.ErrorContains(t, err, "not available")
+
+	for _, step := range []any{0, 0.0, -1, "-1m", "0", "0s", ""} {
+		_, err = h.HandleTestTool(ctx, TestToolAdvanceClock, map[string]any{"duration": "1m", "step": step})
+		require.ErrorContains(t, err, "step must be a positive duration")
+	}
+
+	_, err = h.HandleTestTool(ctx, TestToolAdvanceClock, map[string]any{"duration": "1m", "step": "bad"})
+	require.ErrorContains(t, err, "invalid step")
 
 	_, err = h.HandleTestTool(ctx, TestToolRedeployMockServer, map[string]interface{}{})
 	require.ErrorContains(t, err, "server argument is required")

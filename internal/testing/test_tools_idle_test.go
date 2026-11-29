@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -24,11 +25,28 @@ type fakeIdleEndpoint struct {
 
 func newFakeIdleEndpoint(t *testing.T, answer func(n int) string) *fakeIdleEndpoint {
 	t.Helper()
+	e := &fakeIdleEndpoint{}
+	e.socket = newTestClockSocket(t, func(line string) string {
+		if line != "idle" {
+			return "error: unexpected command " + line
+		}
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		n := e.asked
+		e.asked++
+		return answer(n)
+	})
+	return e
+}
+
+// newTestClockSocket serves one clock control request per connection.
+func newTestClockSocket(t *testing.T, answer func(string) string) string {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "idle")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	e := &fakeIdleEndpoint{socket: filepath.Join(dir, "clock.sock")}
-	ln, err := net.Listen("unix", e.socket)
+	socket := filepath.Join(dir, "clock.sock")
+	ln, err := net.Listen("unix", socket)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
@@ -37,17 +55,13 @@ func newFakeIdleEndpoint(t *testing.T, answer func(n int) string) *fakeIdleEndpo
 			if err != nil {
 				return
 			}
-			if line, err := bufio.NewReader(conn).ReadString('\n'); err == nil && line == "idle\n" {
-				e.mu.Lock()
-				n := e.asked
-				e.asked++
-				e.mu.Unlock()
-				_, _ = fmt.Fprintln(conn, answer(n))
+			if line, err := bufio.NewReader(conn).ReadString('\n'); err == nil {
+				_, _ = fmt.Fprintln(conn, answer(strings.TrimSpace(line)))
 			}
 			_ = conn.Close()
 		}
 	}()
-	return e
+	return socket
 }
 
 func (e *fakeIdleEndpoint) requests() int {

@@ -2,7 +2,6 @@ package testing
 
 import (
 	"context"
-	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -101,31 +100,14 @@ func TestStepReplicaIsChecked(t *testing.T) {
 	require.ErrorContains(t, err, "out of range: the instance runs 1")
 }
 
-func TestAdvanceReplicaClocksMovesEveryReplicaAndChecksTheyAgree(t *testing.T) {
+func TestReplicaClockSockets(t *testing.T) {
 	inst := replicatedInstance()
-	var asked []string
-	total, err := advanceReplicaClocks(inst, func(socket string) (time.Duration, error) {
-		asked = append(asked, socket)
-		return 2 * time.Minute, nil
-	})
+	sockets, err := replicaClockSockets(inst)
 	require.NoError(t, err)
-	require.Equal(t, 2*time.Minute, total)
-	require.Equal(t, []string{"/s0", "/s1", "/s2"}, asked)
-
-	_, err = advanceReplicaClocks(inst, func(socket string) (time.Duration, error) {
-		if socket == "/s2" {
-			return time.Hour, nil
-		}
-		return time.Minute, nil
-	})
-	require.ErrorContains(t, err, "clocks disagree")
-	require.ErrorContains(t, err, "replica-2 at 1h0m0s")
-
-	_, err = advanceReplicaClocks(inst, func(socket string) (time.Duration, error) { return 0, errors.New("gone") })
-	require.ErrorContains(t, err, "replica-0: gone")
+	require.Equal(t, map[string]string{"replica-0": "/s0", "replica-1": "/s1", "replica-2": "/s2"}, sockets)
 
 	inst.Replicas[1].ClockSocketPath = ""
-	_, err = advanceReplicaClocks(inst, func(string) (time.Duration, error) { return 0, nil })
+	_, err = replicaClockSockets(inst)
 	require.ErrorContains(t, err, "replica-2 of instance inst has no clock control socket")
 }
 

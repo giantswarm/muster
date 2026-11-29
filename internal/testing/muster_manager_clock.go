@@ -49,19 +49,19 @@ func validateIntervalsConfig(config *MusterPreConfiguration) error {
 	}
 }
 
-// scenarioClock is an instance's clock as the harness reads it: the system
-// time plus how far the scenario has advanced muster's clock (the
-// instance's ClockOffset). The mock MCP servers stamp the calls they record
-// with it, so a recorded `at` and the times muster keeps agree. The mocks
-// take its Now as a function, so a clock that stands still between
-// advances can replace it without them changing.
+// scenarioClock timestamps mock MCP calls on the same clock as the instance.
 type scenarioClock struct {
+	start  time.Time
 	offset atomic.Int64
 }
 
-// Now returns the system time plus the offset.
+// Now returns the frozen start or the current system time, plus the offset.
 func (c *scenarioClock) Now() time.Time {
-	return time.Now().Add(time.Duration(c.offset.Load()))
+	base := c.start
+	if base.IsZero() {
+		base = time.Now()
+	}
+	return base.Add(time.Duration(c.offset.Load()))
 }
 
 // setOffset records how far muster's clock has been advanced in total.
@@ -72,7 +72,7 @@ func (c *scenarioClock) setOffset(total time.Duration) {
 // scenarioClockFor returns the scenario clock of an instance, created on
 // first use: before the mocks start, which take its Now. It goes with the
 // instance's mocks (stopMockHTTPServers).
-func (m *musterInstanceManager) scenarioClockFor(instanceID string) *scenarioClock {
+func (m *musterInstanceManager) scenarioClockFor(instanceID string, start time.Time) *scenarioClock {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.scenarioClocks == nil {
@@ -80,7 +80,7 @@ func (m *musterInstanceManager) scenarioClockFor(instanceID string) *scenarioClo
 	}
 	c := m.scenarioClocks[instanceID]
 	if c == nil {
-		c = &scenarioClock{}
+		c = &scenarioClock{start: start}
 		m.scenarioClocks[instanceID] = c
 	}
 	return c

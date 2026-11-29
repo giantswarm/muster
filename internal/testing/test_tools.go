@@ -172,8 +172,10 @@ const (
 	// presented a bearer past its exp: the backend's own count of what a
 	// caller sent it with a dead token.
 	TestToolGetMockServerRejections = "test_get_mock_server_rejections"
-	// TestToolAdvanceClock moves muster serve's clock and every mock
-	// authorization server's clock forward together.
+	// TestToolAdvanceClock moves replica and mock clocks in one jump, firing
+	// each due timer once even across many fast harness ticks. Pass step to
+	// fire timers at each interval and wait for idle after each landing.
+	// Requests exceeding 5000 landings are refused up front.
 	TestToolAdvanceClock = "test_advance_clock"
 	// TestToolWaitIdle waits until muster serve has nothing queued, running
 	// or due on its clock, so a scenario can assert that nothing more

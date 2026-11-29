@@ -741,8 +741,8 @@ while `muster serve` runs untouched:
 
 Elapsed time is the other dimension. Every instance has a **controllable
 clock**: `muster serve` runs with `MUSTER_TEST_CLOCK` naming a Unix socket
-the harness owns, and `test_advance_clock: {duration}` moves the process's
-clock forward by that much -- together with the clock of every mock
+the harness owns, and `test_advance_clock` moves the process's
+clock forward by the requested `duration` together with the clock of every mock
 authorization server of the instance and the clock the mock MCP servers
 stamp the calls they record with (see "Recording fakes"), so token
 lifetimes on the authorization server, muster's own timers and a recorded
@@ -753,8 +753,28 @@ retry and health-probe ticks (`internal/orchestrator`,
 catalogue and the capability poll that re-lists every connected server's
 tools (`internal/aggregator`), and the reconciler's requeues and resync
 (`internal/reconciler`): a timer that has become due fires at once when the
-clock passes it, so nothing waits. Production binaries never see the
+clock reaches its landing instant. Production binaries never see the
 variable and keep the system time.
+
+A plain advance makes one jump. Each due timer fires once at the landing
+instant, even when the jump spans hours of the harness's 2 s reconciler
+resyncs or 1 s retry and health ticks. Use `test_wait_idle` when the next
+assertion depends on the work those timers started.
+
+To fire each interval's timers at its own instant, pass a positive Go
+duration in `step`. For example, `args: { duration: "30m", step: "1m" }`
+gives a one-minute poll 30 opportunities to run and re-arm. The landings
+are measured from the start of the call, with a shorter final step when
+needed. Before waking any replica, the runner moves the scenario and mock
+clocks to the landing. After each explicit step, including the last, it
+waits for idle as `test_wait_idle` does.
+
+The tool returns the number of `landings`, the final `offset` and the
+offset of each replica in `replica_offsets`. A request that would need
+more than 5000 landings is refused before any clock moves. If a replica
+refuses an advance, the runner still attempts every other replica and
+reports their offsets. When replica offsets differ, the mock clocks stay
+at the published landing because a callback may already have used it.
 
 By default an instance runs on `intervals: short`: the harness shortens
 those timers to seconds through environment knobs (a 1 s initial backoff
@@ -801,9 +821,9 @@ serve`'s clock reads the start plus what the scenario advanced it by, and does
 not follow the system time. Its timers, tickers and requeues fire only through
 `test_advance_clock`, so every time muster stores on that clock is an exact
 string a scenario can assert, and nothing on it happens between two steps
-unless a step moves the clock. Every restart keeps the start; the mock
-authorization servers of the instance stand at the same start and move with
-`test_advance_clock`.
+unless a step moves the clock. Every restart keeps the start. Mock MCP calls and mock
+authorization tokens use the same frozen instants, including calls made
+while an advance is in progress.
 
 ```yaml
 pre_configuration:
@@ -820,7 +840,7 @@ steps:
 ```
 
 What stays on the system time does so on a frozen clock too: request
-timeouts, the filesystem detector's debounce, the mock MCP servers. The
+timeouts, the filesystem detector's debounce and mock HTTP request delays. The
 authorization servers' tokens carry the frozen instants, while `muster
 serve` checks the expiry of tokens it validates through its OAuth library on
 the system time: with an authorization server, choose a start within a token
@@ -872,7 +892,7 @@ A recorded call carries:
 | `meta` | The call's whole `params._meta` |
 | `replica` | The calling process’s `MUSTER_REPLICA_ID` for a replicated instance on Linux, determined from its TCP socket. Empty when unavailable. |
 | `principal` | For a mock with `oauth.principal_audience`, the verified Dex client ID (`azp`). For other mocks, the `sub` of the bearer the request carried, unverified: a JWT's `sub` claim, or the subject the mock authorization server issued an opaque token to; `""` when the request was anonymous |
-| `at` | When the server received it, RFC 3339 in UTC, on the scenario clock: the system time plus what `test_advance_clock` added, so it moves with muster's clock |
+| `at` | When the server received it, RFC 3339 in UTC, on the scenario clock: the frozen start (or the system time when no start is set) plus the current offset |
 | `answered` | `ok`, or the fault that answered the call (`transient`, `refusal`, `bug`, `hang`); a `hang` stays `hang` when clearing the fault later let the call through |
 
 The record spans the fake's whole life in the scenario: `test_stop_mock_server`

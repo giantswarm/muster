@@ -50,13 +50,9 @@ func (h *TestToolsHandler) handleWaitIdle(ctx context.Context, args map[string]i
 	if h.instanceManager == nil || h.currentInstance == nil {
 		return nil, fmt.Errorf("instance manager or current instance not available")
 	}
-	views := replicaViews(h.currentInstance)
-	sockets := make(map[string]string, len(views))
-	for i, name := range replicaNames(views) {
-		if views[i].ClockSocketPath == "" {
-			return nil, fmt.Errorf("%s of instance %s has no clock control socket", name, h.currentInstance.ID)
-		}
-		sockets[name] = views[i].ClockSocketPath
+	sockets, err := replicaClockSockets(h.currentInstance)
+	if err != nil {
+		return nil, err
 	}
 	waited, err := waitIdle(ctx, sockets, timeout, idleConfirmInterval)
 	if err != nil {

@@ -3,7 +3,6 @@ package testing
 import (
 	"context"
 	"fmt"
-	"time"
 )
 
 // replicaArg reads an optional replica argument: the index of a replica of
@@ -108,26 +107,15 @@ func replicaNames(views []*MusterInstance) []string {
 	return names
 }
 
-// advanceReplicaClocks moves the clock of every replica of instance forward
-// through advance (the control socket's advance verb) and returns the total
-// offset, which every replica must agree on: they started on the same frozen
-// instant and offset.
-func advanceReplicaClocks(instance *MusterInstance, advance func(socket string) (time.Duration, error)) (time.Duration, error) {
+// replicaClockSockets names every clock the scenario advances and waits on.
+func replicaClockSockets(instance *MusterInstance) (map[string]string, error) {
 	views := replicaViews(instance)
-	names := replicaNames(views)
-	var total time.Duration
-	for i, view := range views {
-		if view.ClockSocketPath == "" {
-			return 0, fmt.Errorf("%s of instance %s has no clock control socket", names[i], instance.ID)
+	sockets := make(map[string]string, len(views))
+	for i, name := range replicaNames(views) {
+		if views[i].ClockSocketPath == "" {
+			return nil, fmt.Errorf("%s of instance %s has no clock control socket", name, instance.ID)
 		}
-		t, err := advance(view.ClockSocketPath)
-		if err != nil {
-			return 0, fmt.Errorf("%s: %w", names[i], err)
-		}
-		if i > 0 && t != total {
-			return 0, fmt.Errorf("the replicas' clocks disagree after the advance: %s at %s, %s at %s", names[0], total, names[i], t)
-		}
-		total = t
+		sockets[name] = views[i].ClockSocketPath
 	}
-	return total, nil
+	return sockets, nil
 }
