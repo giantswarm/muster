@@ -139,7 +139,7 @@ $(K8SENV_BIN_DIR)/kine:
 .PHONY: test-envtest
 test-envtest: kine ## Run the Kubernetes- and Postgres-backed tests: the envtest RBAC integration tests, the Kubernetes-mode scenarios on k8senv and the Postgres scenarios (fetches kube-apiserver via setup-envtest, and kine).
 	@echo "Running the durable history store contract on Postgres..."
-	go test ./internal/durable/history/ -run '^TestPostgresStore$$' -count=1 -v
+	go test ./internal/durable/history/ -run '^TestPostgres(Store|WithSeparateRuntimeRole)$$' -count=1 -v
 	@echo "Running envtest-backed tests..."
 	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST))" \
 		go test -tags envtest ./internal/mcpserver/ ./internal/reconciler/ ./internal/workflow/ ./internal/durable/runs/ -run Envtest -count=1 -v
