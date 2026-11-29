@@ -36,6 +36,9 @@ const (
 	ReasonAccepted          = "Accepted"
 	ReasonInvalid           = "Invalid"
 	ReasonUnmappedState     = "UnmappedState"
+	// ReasonToolNotServed: a step's tool is not served now; the run tries
+	// again and the condition goes once it is.
+	ReasonToolNotServed = "ToolNotServed"
 )
 
 // The reasons of muster_procedure_reconcile_errors_total.

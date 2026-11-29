@@ -66,6 +66,22 @@ func TestCompileRefusesWhatCannotRun(t *testing.T) {
 	}
 }
 
+func TestCompileRefusesAServerNamedWithANamespace(t *testing.T) {
+	for where, src := range map[string]string{
+		`states.A.steps[0].call: step m names the server "org/fixture"`:    "start: A\nstates:\n  A: { steps: [ {id: m, call: org/fixture.mark} ] }",
+		`states.A.steps[0].observe: step w names the server "org/fixture"`: "start: A\nescalate: A\nstates:\n  A: { steps: [ {id: w, waitUntil: 'true', observe: org/fixture.check, deadline: 1h, atDeadline: escalate} ] }",
+	} {
+		t.Run(where, func(t *testing.T) {
+			var spec musterv1alpha1.ProcedureSpec
+			require.NoError(t, yaml.Unmarshal([]byte(src), &spec))
+			_, err := Compile("p", "u", 1, spec)
+			require.ErrorIs(t, err, ErrRefused)
+			assert.ErrorContains(t, err, where)
+			assert.ErrorContains(t, err, "a run calls the servers of its own namespace")
+		})
+	}
+}
+
 func TestCheckMigrationRefusesAMappingThatMissesAnOccupiedState(t *testing.T) {
 	open := []OpenRun{{Name: "renamed-r1", Generation: 1, State: "WAITING"}, {Name: "other", Generation: 2, State: "CHECKING"}}
 

@@ -24,7 +24,12 @@ A run moves like this:
   (`status.revision`, `status.mode`) and enters the `start` state.
 - **Steps.** Entering a state starts a new attempt of it and runs its steps in order. A call step
   calls `<MCPServer>.<tool>` once per attempt, as a [keyed call](#keyed-calls). Its answer is
-  kept in `status.results` by the step's id, where later expressions read it.
+  kept in `status.results` by the step's id, where later expressions read it. A run calls the
+  servers of its own namespace, so the server is named without a namespace: a Procedure that
+  names one as `<namespace>/<name>` is refused (`DefinitionRefused`, naming the step).
+- **A tool not served.** When no server serves a step's tool now, the run holds with the
+  condition `Blocked`, reason `ToolNotServed`, naming the tool and the step, and tries again with
+  backoff: its server may come back. The condition goes once the tool is served.
 - **Waits.** A `waitUntil` step begins a wait. Its deadline is fixed when it begins
   (`status.wait.since` plus the step's `deadline`). muster polls the step's `observe` tool when
   the wait begins and then as often as the answer's `_meta.nextPollMs` asks, a minute without
@@ -52,8 +57,8 @@ A run moves like this:
   starts the new state afresh. A mapping that leaves out a state an open run is in is refused as
   a whole (`MigrationRefused`, naming each run and state): no run moves, and none is stranded.
 - **Observation tools.** Before each poll, muster checks that the tool lists
-  `readOnlyHint: true`. If the tool is unavailable or lacks that hint, the run waits and
-  retries the lookup with backoff. This applies in both live and dry runs.
+  `readOnlyHint: true`. If the tool is unavailable (`ToolNotServed`, above) or lacks that hint,
+  the run waits and retries the lookup with backoff. This applies in both live and dry runs.
 - **Dry runs.** A run of a `dryRun` revision makes the calls to read-only tools (those whose
   `readOnlyHint` is true) and holds every other call: it is recorded as a `held` row with its
   arguments, not made. For now a dry run stops at its first held write and ends with outcome

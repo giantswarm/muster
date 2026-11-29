@@ -136,8 +136,8 @@ func compileState(env *expr.Env, spec musterv1alpha1.ProcedureSpec, sn string,
 			return nil, refuse(where, "a step is either a call or a waitUntil")
 		}
 		for field, ref := range map[string]string{"call": d.Call, "observe": d.Observe} {
-			if ref != "" && !validToolRef(ref) {
-				return nil, refuse(where+"."+field, "%q is not <MCPServer>.<tool>", ref)
+			if problem := toolRefProblem(st.name, ref); ref != "" && problem != "" {
+				return nil, refuse(where+"."+field, "%s", problem)
 			}
 		}
 		var args any = map[string]any{}
@@ -203,9 +203,19 @@ func compileWait(env *expr.Env, spec musterv1alpha1.ProcedureSpec, d musterv1alp
 	return nil
 }
 
-func validToolRef(ref string) bool {
+// toolRefProblem says what keeps ref, a tool of the step, from naming
+// <MCPServer>.<tool>; "" when nothing does. A run calls the servers of its
+// own namespace, so a server named with a namespace could never resolve.
+func toolRefProblem(step, ref string) string {
 	server, tool, ok := strings.Cut(ref, ".")
-	return ok && server != "" && tool != ""
+	switch {
+	case !ok || server == "" || tool == "":
+		return fmt.Sprintf("%q is not <MCPServer>.<tool>", ref)
+	case strings.Contains(server, "/"):
+		return fmt.Sprintf("step %s names the server %q with a namespace; a run calls the servers of its own namespace, named without one",
+			step, server)
+	}
+	return ""
 }
 
 func sortedStates(spec musterv1alpha1.ProcedureSpec) []string {

@@ -1351,7 +1351,7 @@ A step is either a call or a wait (`call` or `waitUntil`, never both).
 | Field | Type | Description |
 |-------|------|-------------|
 | `id` | string | Names the step; later expressions read its answer by it. Letters, digits and `_`, not starting with a digit. Required for a wait |
-| `call` | string | The tool the step calls, as `<MCPServer>.<tool>`. Made once per attempt of the state, with an [idempotency key](../explanation/components/durable-runs.md#keyed-calls) |
+| `call` | string | The tool the step calls, as `<MCPServer>.<tool>`, a server of the run's own namespace named without a namespace. Made once per attempt of the state, with an [idempotency key](../explanation/components/durable-runs.md#keyed-calls) |
 | `args` | object | The arguments of the call or observation. A string `"${ <expression> }"` is replaced by the expression's value; `${ … }` inside a longer string by its text; `$${` writes a literal `${` |
 | `waitUntil` | string | A CEL condition the step waits for; it reads the observation by the step's `id` |
 | `observe` | string | The read-only tool a wait polls, as `<MCPServer>.<tool>`: when the wait begins, then as often as its answer's `_meta.nextPollMs` asks (a minute without it) |
@@ -1477,7 +1477,7 @@ status:                       # written by muster
 | `endedAt` | timestamp | When it ended |
 | `historySeq` | int64 | The sequence number of the last history row the run committed |
 | `pendingHistory[]` | list | History rows committed with this status and not yet confirmed written to the history database (the outbox) |
-| `conditions[]` | list | `Blocked`: the run cannot proceed and says why (`ProcedureNotFound`, `NoAcceptedRevision`, `RevisionNotFound`, `RevisionInvalid`, `InvalidStatus`) |
+| `conditions[]` | list | `Blocked`: the run cannot proceed and says why (`ProcedureNotFound`, `NoAcceptedRevision`, `RevisionNotFound`, `RevisionInvalid`, `InvalidStatus`; `ToolNotServed` while no server serves a step's tool, retried until one does) |
 
 ### CLI Usage
 

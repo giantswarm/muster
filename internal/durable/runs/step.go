@@ -20,8 +20,10 @@ func (c *Controller) call(ctx context.Context, run *musterv1alpha1.ProcedureRun,
 ) (bool, Requeue, error) {
 	exposed, readOnly, ok := c.cfg.Tools.Resolve(splitTool(action.Tool))
 	if !ok {
-		c.failed(kindRun, keyOf(run), errUnresolved, fmt.Errorf("tool %s of step %s is not served", action.Tool, action.Step))
-		return false, RequeueBackoff, nil
+		return c.unresolved(ctx, run, m, action, "step")
+	}
+	if req, ok, err := c.unblock(ctx, run, m, ReasonToolNotServed); !ok {
+		return false, req, err
 	}
 	if run.Status.Mode == musterv1alpha1.ProcedureModeDryRun && !readOnly {
 		return c.checkpoint(ctx, run, m, engine.ApplyHeld(rev, engineRun(run), action, c.now()))
@@ -47,6 +49,22 @@ func (c *Controller) call(ctx context.Context, run *musterv1alpha1.ProcedureRun,
 	return c.checkpoint(ctx, run, m, engine.ApplyCall(rev, engineRun(run), action, out, c.now()))
 }
 
+// unresolved holds a run whose step names a tool no server of its
+// namespace serves now. The run says so in its Blocked condition, with
+// reason ToolNotServed, and tries again after a backoff: the server may
+// come (back), and the condition goes once the tool resolves.
+func (c *Controller) unresolved(ctx context.Context, run *musterv1alpha1.ProcedureRun, m *runMemory,
+	action engine.Action, kind string,
+) (bool, Requeue, error) {
+	msg := fmt.Sprintf("tool %s of %s %s is not served; the run tries again until it is", action.Tool, kind, action.Step)
+	c.failed(kindRun, keyOf(run), errUnresolved, errors.New(msg))
+	req, err := c.block(ctx, run, m, ReasonToolNotServed, msg)
+	if err != nil || req == RequeueNow {
+		return false, req, err
+	}
+	return false, RequeueBackoff, nil
+}
+
 // pollID names one wait of a run: its state, the attempt of that state and
 // the step.
 func pollID(a engine.Action) string {
@@ -70,8 +88,10 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 	}
 	exposed, readOnly, ok := c.cfg.Tools.Resolve(splitTool(action.Tool))
 	if !ok {
-		c.failed(kindRun, key, errUnresolved, fmt.Errorf("tool %s of wait %s is not served", action.Tool, action.Step))
-		return false, RequeueBackoff, nil
+		return c.unresolved(ctx, run, m, action, "wait")
+	}
+	if req, ok, err := c.unblock(ctx, run, m, ReasonToolNotServed); !ok {
+		return false, req, err
 	}
 	if !readOnly {
 		c.failed(kindRun, key, errPoll, fmt.Errorf("observation tool %s of wait %s requires readOnlyHint", action.Tool, action.Step))

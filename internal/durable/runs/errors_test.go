@@ -219,3 +219,35 @@ func TestWorkersRequeueAsReconcilesAsk(t *testing.T) {
 	q.ShutDown()
 	assert.False(t, h.c.processNext(h.ctx, q))
 }
+
+func TestAToolNotServedBlocksTheRunUntilItIs(t *testing.T) {
+	for _, tc := range []struct{ spec, tool, says string }{
+		{specA, "fixture.mark", "tool fixture.mark of step #1 is not served"},
+		{specC, "fixture.check", "tool fixture.check of wait check is not served"},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			h := newHarness(t)
+			h.applyProcedure("a", 1, tc.spec)
+			h.tools.mu.Lock()
+			readOnly := h.tools.readOnly[tc.tool]
+			delete(h.tools.readOnly, tc.tool)
+			h.tools.mu.Unlock()
+			h.createRun("missing", "a", "fixture/1")
+
+			assert.Equal(t, RequeueBackoff, h.reconcile("missing"), "its server may come back: the run tries again")
+			blocked := condition(h.get("missing").Status.Conditions, ConditionBlocked)
+			require.NotNil(t, blocked, "the run's status says why it doesn't move")
+			assert.Equal(t, ReasonToolNotServed, blocked.Reason)
+			assert.Contains(t, blocked.Message, tc.says)
+			assert.Zero(t, h.tools.total())
+			assert.Equal(t, RequeueBackoff, h.reconcile("missing"), "still not served: no refusal, another try")
+
+			h.tools.mu.Lock()
+			h.tools.readOnly[tc.tool] = readOnly
+			h.tools.mu.Unlock()
+			h.reconcile("missing")
+			assert.Nil(t, condition(h.get("missing").Status.Conditions, ConditionBlocked), "served again: the condition goes")
+			assert.Equal(t, 1, h.tools.count(tc.tool))
+		})
+	}
+}
