@@ -31,10 +31,11 @@ A run moves like this:
   names one as `<namespace>/<name>` is refused (`DefinitionRefused`, naming the step).
 - **A tool not served.** When no server serves a step's tool now, the run holds with the
   condition `Blocked`, reason `ToolNotServed`, naming the tool and the step, and tries again with
-  backoff: its server may come back. The condition goes once the tool is served. A source the
-  state reads, a named observation or a task's follow, whose tool no server serves sets the
-  condition `SourceNotServed`, reason `ToolNotServed`, naming the tool and the source; the run
-  keeps reading it on its poll schedule, and the condition goes once the tool is served.
+  backoff: its server may come back. The condition goes once the tool is served, or once the run
+  has moved past that step or ended. A source the state reads, a named observation or a task's
+  follow, whose tool no server serves sets the condition `SourceNotServed`, reason
+  `ToolNotServed`, naming the tool and the source; the run keeps reading it on its poll schedule,
+  and the condition goes once the tool is served or the run has ended.
 - **Waits.** A `waitUntil` step fixes its deadline when it begins. It can read several named
   observations or poll its own `observe` tool. An optional `id` names the wait. Without one,
   status and history use its definition path, for example `states.ELIGIBLE.steps.0`.
@@ -181,7 +182,11 @@ Runs in an organization's namespace act as that organization's configured
   namespaces, they see the servers of muster's own namespace only, so a follow or an answer
   tool served from the organization's namespace is refused as not visible. The run records that
   refusal in `status.refusals` with its reason, as it does a call's, and does not read it again
-  until its arguments change; it neither polls on nor takes the question's default.
+  until its arguments change; it neither polls on nor takes the question's default. A wait that
+  depends on a refused follow is unobserved, and `Stalled` (`DeadlinePassed`) past its deadline.
+  A task's handle and a question's decision don't change, so the read stays refused while the
+  run is in that state: serve the tool where muster's own namespace sees it, then cancel the run
+  and start it again.
 - **Transient vs. permanent failures.** A transient Dex failure (`ErrOrganizationPrincipalUnavailable`)
   retries with backoff on the process's own clock. Any other `ActAs` failure (such as a missing
   client Secret or a Dex client refusal), any call refusal enforced for the principal
@@ -197,7 +202,10 @@ Runs in an organization's namespace act as that organization's configured
   muster installations on one API server leave each other's runs alone. A run in such a namespace
   gets no status from this muster; if one ever reaches it untouched (no finalizer, empty status),
   it is marked `Blocked` (`Reason: NoOrganizationPrincipal`), and a run that any writer has
-  started is never written.
+  started is never written. So before an organization principal is removed from the
+  configuration, cancel its namespace's open runs and let them end: afterwards muster no longer
+  drives that namespace, and a run still holding muster's finalizer there is deleted only once
+  the finalizer is removed by hand.
 
 ## Writing a definition
 
