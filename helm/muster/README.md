@@ -227,13 +227,17 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | networkPolicy.postgres.podLabels | object | `{"cnpg.io/cluster":"muster-history"}` | Labels of the database pods. The default selects a CloudNativePG cluster. |
 | networkPolicy.principalDex | object | `{"enabled":true,"namespace":"dex","podLabels":{"app.kubernetes.io/name":"dex"},"port":5554}` | Direct Dex token endpoint for client_credentials when muster uses Dex as its OAuth provider. Set enabled to false when the issuer is reached through an ingress gateway. |
 | networkPolicy.principalAudienceServers | list | `[]` | In-cluster MCP servers muster calls with spec.auth.principalAudience. Give each backend its own namespace, pod labels and TCP target port. |
+| networkPolicy.mcpServerPorts | list | `[8080,8443]` | TCP ports muster may reach on every in-cluster peer. Organizations register MCPServers at runtime, so the chart can't name their pods; these ports cover the backends behind them. An empty list removes the rule. |
 | networkPolicy.cilium.allowClusterIngress | bool | `false` |  |
+| networkPolicy.cilium.ingressAuthenticationMode | string | `""` | Cilium mutual authentication required of muster's in-cluster callers: empty or "required". When set, kubelet probes from the host and the remote nodes still reach the aggregator port without it. |
 | networkPolicy.cilium.ingressGateway.endpointSelector."k8s:io.kubernetes.pod.namespace" | string | `"envoy-gateway-system"` |  |
-| networkPolicy.cilium.ingressGateway.endpointSelector."app.kubernetes.io/name" | string | `"envoy"` |  |
+| networkPolicy.cilium.ingressGateway.endpointSelector."app.kubernetes.io/component" | string | `"proxy"` |  |
 | networkPolicy.cilium.ingressGateway.ports[0] | int | `10080` |  |
 | networkPolicy.cilium.ingressGateway.ports[1] | int | `10443` |  |
 | networkPolicy.cilium.additionalEgress | list | `[]` |  |
 | networkPolicy.kubernetes.apiServerCIDR | string | `"0.0.0.0/0"` | Set this to the API server address range before using default-deny egress. The compatibility default allows all IPv4 destinations on every port. |
+| networkPolicy.kubernetes.apiServerPorts | list | `[]` | TCP ports of apiServerCIDR, usually 443 and 6443. Empty allows every port. On Cilium an ipBlock doesn't select the cluster's nodes, so it never reaches an API server on the control-plane nodes: use the cilium flavor there. |
+| networkPolicy.kubernetes.ingressGateway | object | `{"namespace":"envoy-gateway-system","podLabels":{"app.kubernetes.io/component":"proxy"},"ports":[10080,10443]}` | The in-cluster ingress gateway that fronts Dex, OIDC and HTTP MCP servers, reached on its target ports after the load balancer's address is translated. Set to null to remove the rule. |
 | networkPolicy.kubernetes.clusterCIDR | string | `""` |  |
 | networkPolicy.kubernetes.worldExcludedCIDRs[0] | string | `"10.0.0.0/8"` |  |
 | networkPolicy.kubernetes.worldExcludedCIDRs[1] | string | `"172.16.0.0/12"` |  |

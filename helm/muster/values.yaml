@@ -1305,12 +1305,22 @@ networkPolicy:
   # -- In-cluster MCP servers muster calls with spec.auth.principalAudience.
   # Give each backend its own namespace, pod labels and TCP target port.
   principalAudienceServers: []
+  # -- TCP ports muster may reach on every in-cluster peer. Organizations register
+  # MCPServers at runtime, so the chart can't name their pods; these ports cover
+  # the backends behind them. An empty list removes the rule.
+  mcpServerPorts:  # @schema item: integer
+    - 8080
+    - 8443
   cilium:
     # Allow egress to the `cluster` entity on 80/443 — for Dex / OIDC / MCP
     # servers reached via a ClusterIP whose backend listens directly on 80/443.
     # Does NOT cover an ingress gateway (different target ports) — see
     # `ingressGateway` below.
     allowClusterIngress: false
+    # -- Cilium mutual authentication required of muster's in-cluster callers:
+    # empty or "required". When set, kubelet probes from the host and the remote
+    # nodes still reach the aggregator port without it.
+    ingressAuthenticationMode: ""  # @schema enum: ["", required]
     # Egress to the in-cluster ingress gateway that fronts Dex/OIDC and HTTP
     # MCP servers. Needed when the gateway LoadBalancer VIP is a Cilium-managed
     # service IP (LB-IPAM / L2, typical on-prem): kube-proxy-replacement DNATs
@@ -1320,9 +1330,9 @@ networkPolicy:
     # Defaults target the standard Giant Swarm envoy-gateway proxies; set to
     # null to disable, or override the selector for a different ingress.
     ingressGateway:
-      endpointSelector:
+      endpointSelector:  # @schema additionalProperties: {type: string} ; minProperties: 1
         k8s:io.kubernetes.pod.namespace: envoy-gateway-system
-        app.kubernetes.io/name: envoy
+        app.kubernetes.io/component: proxy
       ports:
         - 10080
         - 10443
@@ -1344,6 +1354,20 @@ networkPolicy:
     # -- Set this to the API server address range before using default-deny egress.
     # The compatibility default allows all IPv4 destinations on every port.
     apiServerCIDR: 0.0.0.0/0
+    # -- TCP ports of apiServerCIDR, usually 443 and 6443. Empty allows every port.
+    # On Cilium an ipBlock doesn't select the cluster's nodes, so it never reaches an
+    # API server on the control-plane nodes: use the cilium flavor there.
+    apiServerPorts: []  # @schema item: integer
+    # -- The in-cluster ingress gateway that fronts Dex, OIDC and HTTP MCP servers,
+    # reached on its target ports after the load balancer's address is translated.
+    # Set to null to remove the rule.
+    ingressGateway:
+      namespace: envoy-gateway-system  # @schema minLength: 1
+      podLabels:  # @schema additionalProperties: {type: string} ; minProperties: 1
+        app.kubernetes.io/component: proxy
+      ports:
+        - 10080
+        - 10443
     # Empty disables the cluster CIDR egress rule. Set to your cluster's
     # pod/service CIDR to allow in-cluster ingress access on 80/443
     # (kubernetes-flavor equivalent of cilium's allowClusterIngress).

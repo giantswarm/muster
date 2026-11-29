@@ -999,21 +999,32 @@
                         "allowClusterIngress": {
                             "type": "boolean"
                         },
+                        "ingressAuthenticationMode": {
+                            "type": "string",
+                            "description": "Cilium mutual authentication required of muster's in-cluster callers: empty or \"required\". When set, kubelet probes from the host and the remote nodes still reach the aggregator port without it.",
+                            "enum": [
+                                "",
+                                "required"
+                            ]
+                        },
                         "ingressGateway": {
                             "type": "object",
                             "additionalProperties": false,
                             "properties": {
                                 "endpointSelector": {
                                     "type": "object",
-                                    "additionalProperties": false,
                                     "properties": {
-                                        "app.kubernetes.io/name": {
+                                        "app.kubernetes.io/component": {
                                             "type": "string"
                                         },
                                         "k8s:io.kubernetes.pod.namespace": {
                                             "type": "string"
                                         }
-                                    }
+                                    },
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "minProperties": 1
                                 },
                                 "ports": {
                                     "type": "array",
@@ -1047,8 +1058,44 @@
                             "type": "string",
                             "description": "Set this to the API server address range before using default-deny egress. The compatibility default allows all IPv4 destinations on every port."
                         },
+                        "apiServerPorts": {
+                            "type": "array",
+                            "description": "TCP ports of apiServerCIDR, usually 443 and 6443. Empty allows every port. On Cilium an ipBlock doesn't select the cluster's nodes, so it never reaches an API server on the control-plane nodes: use the cilium flavor there.",
+                            "items": {
+                                "type": "integer"
+                            }
+                        },
                         "clusterCIDR": {
                             "type": "string"
+                        },
+                        "ingressGateway": {
+                            "type": "object",
+                            "description": "The in-cluster ingress gateway that fronts Dex, OIDC and HTTP MCP servers, reached on its target ports after the load balancer's address is translated. Set to null to remove the rule.",
+                            "additionalProperties": false,
+                            "properties": {
+                                "namespace": {
+                                    "type": "string",
+                                    "minLength": 1
+                                },
+                                "podLabels": {
+                                    "type": "object",
+                                    "properties": {
+                                        "app.kubernetes.io/component": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "minProperties": 1
+                                },
+                                "ports": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "integer"
+                                    }
+                                }
+                            }
                         },
                         "worldExcludedCIDRs": {
                             "type": "array",
@@ -1061,6 +1108,13 @@
                 "labels": {
                     "type": "object",
                     "additionalProperties": false
+                },
+                "mcpServerPorts": {
+                    "type": "array",
+                    "description": "TCP ports muster may reach on every in-cluster peer. Organizations register MCPServers at runtime, so the chart can't name their pods; these ports cover the backends behind them. An empty list removes the rule.",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "postgres": {
                     "type": "object",

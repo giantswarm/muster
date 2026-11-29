@@ -22,6 +22,10 @@ spec:
     # Allow traffic from cluster to muster service port
     - fromEntities:
         - cluster
+      {{- with .Values.networkPolicy.cilium.ingressAuthenticationMode }}
+      authentication:
+        mode: {{ . | quote }}
+      {{- end }}
       toPorts:
         - ports:
             - port: "{{ .Values.muster.aggregator.port }}"
@@ -36,6 +40,16 @@ spec:
             - port: "{{ .Values.muster.observability.metrics.prometheus.port }}"
               protocol: TCP
             {{- end }}
+    {{- if .Values.networkPolicy.cilium.ingressAuthenticationMode }}
+    # Kubelet probes come from the node and can't authenticate.
+    - fromEntities:
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - port: "{{ .Values.muster.aggregator.port }}"
+              protocol: TCP
+    {{- end }}
 
   egress:
     # Allow DNS resolution
@@ -111,6 +125,19 @@ spec:
               protocol: TCP
             - port: "443"
               protocol: TCP
+
+    {{- with .Values.networkPolicy.mcpServerPorts }}
+    # MCP servers in the cluster. Organizations register MCPServers at runtime,
+    # so the chart can't select their pods: every in-cluster peer on these ports.
+    - toEntities:
+        - cluster
+      toPorts:
+        - ports:
+            {{- range . }}
+            - port: "{{ . }}"
+              protocol: TCP
+            {{- end }}
+    {{- end }}
 
     # Egress to the agentgateway data-plane for the upstream-proxy path.
     # No-op when agentgateway isn't deployed in the release namespace.

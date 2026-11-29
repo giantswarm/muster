@@ -10,7 +10,7 @@ tests:
     template: templates/ciliumnetworkpolicy.yaml
     values: [values/durable-egress.yaml]
     asserts:
-      - lengthEqual: {path: spec.egress, count: 9}
+      - lengthEqual: {path: spec.egress, count: 10}
       - contains:
           path: spec.egress
           content:
@@ -45,7 +45,7 @@ tests:
     set:
       networkPolicy.flavor: kubernetes
     asserts:
-      - lengthEqual: {path: spec.egress, count: 8}
+      - lengthEqual: {path: spec.egress, count: 10}
       - contains:
           path: spec.egress
           content:
@@ -137,14 +137,14 @@ tests:
   - it: adds no Cilium rules for in-memory runs, an empty server list and OAuth off
     template: templates/ciliumnetworkpolicy.yaml
     asserts: &ciliumBaseline
-      - lengthEqual: {path: spec.egress, count: 5}
+      - lengthEqual: {path: spec.egress, count: 6}
 
   - it: adds no Kubernetes rules for in-memory runs, an empty server list and OAuth off
     template: templates/networkpolicy.yaml
     set:
       networkPolicy.flavor: kubernetes
     asserts: &kubernetesBaseline
-      - lengthEqual: {path: spec.egress, count: 4}
+      - lengthEqual: {path: spec.egress, count: 6}
 
   - it: adds no Cilium database rule for disabled procedures even with a DSN
     template: templates/ciliumnetworkpolicy.yaml

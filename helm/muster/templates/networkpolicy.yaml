@@ -55,10 +55,18 @@ spec:
         - port: 1053
           protocol: TCP
 
-    # Kubernetes API
+    # Kubernetes API. On Cilium an ipBlock doesn't select the cluster's nodes:
+    # use the cilium flavor there.
     - to:
         - ipBlock:
             cidr: {{ .Values.networkPolicy.kubernetes.apiServerCIDR | quote }}
+      {{- with .Values.networkPolicy.kubernetes.apiServerPorts }}
+      ports:
+        {{- range . }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+      {{- end }}
 
     {{- with .Values.networkPolicy.kubernetes.clusterCIDR }}
     # In-cluster ingress (Dex / OIDC / MCPServers exposed via LoadBalancer / ClusterIP).
@@ -82,6 +90,35 @@ spec:
           protocol: TCP
         - port: 443
           protocol: TCP
+
+    {{- with .Values.networkPolicy.kubernetes.ingressGateway }}
+    # The in-cluster ingress gateway's pods on their target ports: the load
+    # balancer's address is translated to them before egress policy applies.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .podLabels | nindent 14 }}
+      ports:
+        {{- range .ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+
+    {{- with .Values.networkPolicy.mcpServerPorts }}
+    # MCP servers in the cluster. Organizations register MCPServers at runtime,
+    # so the chart can't select their pods: every in-cluster pod on these ports.
+    - to:
+        - namespaceSelector: {}
+      ports:
+        {{- range . }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
 
     # Egress to the agentgateway data-plane for the upstream-proxy path.
     # No-op when agentgateway isn't deployed in the release namespace.

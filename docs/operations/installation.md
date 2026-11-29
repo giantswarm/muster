@@ -116,8 +116,23 @@ in the release namespace, reconciled by muster, and the CRDs ship with the chart
 
 The chart installs a CiliumNetworkPolicy by default. On clusters without the Cilium CRD,
 set `networkPolicy.flavor: kubernetes`. For default-deny egress, also set
-`networkPolicy.kubernetes.apiServerCIDR` to the cluster's API server address range.
+`networkPolicy.kubernetes.apiServerCIDR` to the cluster's API server address range and
+`networkPolicy.kubernetes.apiServerPorts` to its ports, usually `[443, 6443]`.
 Its compatibility default of `0.0.0.0/0` permits all IPv4 egress on every port.
+On Cilium, a Kubernetes `ipBlock` doesn't select the cluster's nodes, so it never reaches
+an API server on the control-plane nodes: use the cilium flavor there.
+
+Organizations register MCPServers at runtime, so the chart can't name the pods behind them.
+`networkPolicy.mcpServerPorts` (default `[8080, 8443]`) lets muster reach every in-cluster
+peer on those ports; set it to `[]` and list each backend instead (see
+`networkPolicy.principalAudienceServers` and the `additionalEgress` values) for a closed
+list. Both flavors reach the ingress gateway's proxies (envoy-gateway's
+`app.kubernetes.io/component: proxy` pods by default) on their target ports, because the
+load balancer's address is translated before egress policy applies.
+
+On Cilium with mutual authentication, set `networkPolicy.cilium.ingressAuthenticationMode:
+required`: in-cluster callers must then authenticate, while kubelet probes from the host
+and the remote nodes still reach the aggregator port.
 
 ```bash
 helm repo add giantswarm https://giantswarm.github.io/giantswarm-catalog/
