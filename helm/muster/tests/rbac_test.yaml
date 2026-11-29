@@ -231,6 +231,7 @@ tests:
 
   - it: binds muster's ServiceAccount in no organization namespace, its ClusterRole grants the writes there
     set:
+      muster.procedures.enabled: true
       muster.namespace: muster
       muster.oauth.server.organizationPrincipals:
         - organization: org-a
