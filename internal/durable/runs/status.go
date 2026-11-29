@@ -3,6 +3,7 @@ package runs
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -98,6 +99,17 @@ func (c *Controller) failed(kind itemKind, key types.NamespacedName, reason stri
 func (c *Controller) checkpoint(ctx context.Context, run *musterv1alpha1.ProcedureRun, m *runMemory,
 	st musterv1alpha1.ProcedureRunStatus,
 ) (bool, Requeue, error) {
+	if st.Ended {
+		// What a run waited for no longer holds it once it has ended.
+		if cond := meta.FindStatusCondition(st.Conditions, ConditionBlocked); cond != nil && cond.Reason == ReasonToolNotServed {
+			st.Conditions = slices.Clone(st.Conditions)
+			meta.RemoveStatusCondition(&st.Conditions, ConditionBlocked)
+		}
+		if meta.FindStatusCondition(st.Conditions, ConditionSourceNotServed) != nil {
+			st.Conditions = slices.Clone(st.Conditions)
+			meta.RemoveStatusCondition(&st.Conditions, ConditionSourceNotServed)
+		}
+	}
 	if equality.Semantic.DeepEqual(run.Status, st) {
 		return false, RequeueNone, nil
 	}
