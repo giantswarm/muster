@@ -157,6 +157,13 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 		c.wakeAt(key, m, m.sourceWake)
 	}
 	if err != nil {
+		if !action.Shared() && call.IsRefusal(err) {
+			// The answer to the run's own question is refused, for example
+			// as not visible to muster: a refusal the run records, as a
+			// call's, not a poll it tries again.
+			c.failed(kindRun, key, errRefused, fmt.Errorf("the poll %s of wait %s was refused: %w", action.Tool, action.Step, err))
+			return c.checkpoint(ctx, run, m, engine.RefuseRead(rev, engineRun(run), action, err.Error(), now))
+		}
 		if !action.Shared() && ctx.Err() == nil {
 			c.failed(kindRun, key, errPoll, fmt.Errorf("the poll %s of wait %s failed: %w", action.Tool, action.Step, err))
 		}

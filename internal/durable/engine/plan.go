@@ -253,7 +253,11 @@ func (r *runner) stepAction(s *step, values map[string]any, background bool) (Ac
 			return Action{}, r.decide(s, local)
 		}
 		if s.def.Ask != "" && st.Wait != nil && st.Wait.Ref != "" {
-			return Action{Kind: Observe, State: st.State, Step: s.name, Attempt: st.Attempts[st.State], Tool: "klaus.decision", Args: map[string]any{"decision": st.Wait.Ref}, Deadline: st.Wait.Deadline.Time, operation: s, values: local}, nil
+			a := Action{Kind: Observe, State: st.State, Step: s.name, Attempt: st.Attempts[st.State], Tool: "klaus.decision", Args: map[string]any{"decision": st.Wait.Ref}, Deadline: st.Wait.Deadline.Time, operation: s, values: local}
+			if readRefused(st, a) {
+				return Action{}, nil
+			}
+			return a, nil
 		}
 		args, err := s.args.Render(local)
 		if err != nil {

@@ -57,6 +57,7 @@ const (
 	errUnresolved = "unresolved"
 	errTransient  = "transient"
 	errPoll       = "poll"
+	errRefused    = "refused"
 	errBlocked    = "blocked"
 )
 

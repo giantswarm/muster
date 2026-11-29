@@ -148,7 +148,9 @@ Runs in an organization's namespace act as that organization's configured
   [shared observations](#shared-observations). A task's `follow` and an `ask`'s answer
   (`klaus.decision`) stay as muster calling as itself: when muster serves MCPServers of several
   namespaces, they see the servers of muster's own namespace only, so a follow or an answer
-  tool served from the organization's namespace is refused as not visible.
+  tool served from the organization's namespace is refused as not visible. The run records that
+  refusal in `status.refusals` with its reason, as it does a call's, and does not read it again
+  until its arguments change; it neither polls on nor takes the question's default.
 - **Transient vs. permanent failures.** A transient Dex failure (`ErrOrganizationPrincipalUnavailable`)
   retries with backoff on the process's own clock. Any other `ActAs` failure (such as a missing
   client Secret or a Dex client refusal), any call refusal enforced for the principal
@@ -424,7 +426,7 @@ answered from its [history](#history). The elector's metrics are under [Leadersh
 | `muster_procedure_run_state_age_seconds{namespace,procedure,state,mode}` | How long the oldest open run in that state has been in it, on muster's clock. |
 | `muster_procedure_state_duration_seconds{procedure,state,mode}` | Histogram of the time runs spent in a state, recorded as they leave it; buckets from a second to a week. |
 | `muster_procedure_bugs_total{procedure}` | New bug conditions committed by this controller. |
-| `muster_procedure_reconcile_errors_total{kind,reason}` | Errors reconciling a `run` or a `procedure`: `get`, `list`, `history` (an append failed), `status` and `conflict` (a status write), `finalizer`, `revision`, `unresolved` (a tool muster cannot resolve), `transient` (a call to retry), `poll`, `blocked`. |
+| `muster_procedure_reconcile_errors_total{kind,reason}` | Errors reconciling a `run` or a `procedure`: `get`, `list`, `history` (an append failed), `status` and `conflict` (a status write), `finalizer`, `revision`, `unresolved` (a tool muster cannot resolve), `transient` (a call to retry), `poll`, `refused` (a follow or an answer refused), `blocked`. |
 | `muster_procedure_waits_past_deadline{namespace,procedure}` | Open waits whose deadline has passed. Every Procedure muster knows reports, 0 included, so "nothing is late" is told apart from "nothing reports". |
 | `muster_procedure_stalls{namespace,procedure}` | Open runs with a true `Stalled` condition: a followed task's heartbeat is older than its `maxSilence`, or a wait is past its deadline and can't be re-observed. Every Procedure muster knows reports, 0 included. |
 | `muster_queue_admission_evaluations_total{namespace,queue}` | Admission evaluations. |
