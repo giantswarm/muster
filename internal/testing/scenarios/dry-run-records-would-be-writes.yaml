@@ -4,7 +4,7 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "dry-run", "held-writes", "history", "annotations", "postgres", "metrics", "kubernetes", "issue-1941"]
 timeout: "5m"
-pending: "giantswarm/muster#1941: dry runs and held writes do not exist yet"
+pending: "giantswarm/muster#1941: dry runs and held writes do not exist yet. This scenario also needs durable history (#1934), ordered steps (#1935), observations (#1936) and decide (#1937)."
 
 # Open question this scenario settles: what outcome does a dry run have
 # when it reaches an end transition?

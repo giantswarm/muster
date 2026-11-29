@@ -4,7 +4,7 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "dry-run", "held-writes", "annotations", "trust", "configuration", "postgres", "kubernetes", "issue-1941"]
 timeout: "5m"
-pending: "giantswarm/muster#1941: dry runs, held writes and trusted servers do not exist yet"
+pending: "giantswarm/muster#1941: dry runs, held writes and trusted servers do not exist yet. This scenario also needs durable history (#1934) and ordered steps (#1935)."
 
 # Open question this scenario settles: whose readOnlyHint does a dry run
 # believe?

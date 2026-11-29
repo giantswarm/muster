@@ -4,7 +4,7 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "dry-run", "going-live", "mode", "revision", "trigger", "kubernetes", "clock", "issue-1941"]
 timeout: "5m"
-pending: "giantswarm/muster#1941: dry runs and going live do not exist yet (the scenario also needs triggers, #1938, and the run list tool, #1940)"
+pending: "giantswarm/muster#1941: dry runs and going live do not exist yet. This scenario also needs pinned revisions (#1934), transitions (#1935), observations (#1936), triggers (#1938) and the run list (#1940)."
 
 # Open question this scenario settles: does a subject whose dry run ends
 # after its definition went live start once more?
@@ -141,7 +141,13 @@ steps:
     expected:
       success: true
       wait_for_state: "60s"
-      json_path: { count: 1, runs.0.mode: "dryRun", runs.0.revision.generation: 1, runs.0.ended: true, runs.0.outcome: "dryRun" }
+      json_path:
+        count: 1
+        runs.0.mode: "dryRun"
+        runs.0.revision.generation: 1
+        runs.0.heldWrites: 1
+        runs.0.ended: true
+        runs.0.outcome: "dryRun"
 
   - id: "item-2-ended-dry"
     tool: "core_procedure_run_list"
@@ -149,7 +155,13 @@ steps:
     expected:
       success: true
       wait_for_state: "60s"
-      json_path: { count: 1, runs.0.mode: "dryRun", runs.0.ended: true, runs.0.outcome: "dryRun" }
+      json_path:
+        count: 1
+        runs.0.mode: "dryRun"
+        runs.0.revision.generation: 1
+        runs.0.heldWrites: 1
+        runs.0.ended: true
+        runs.0.outcome: "dryRun"
 
   - id: "item-3-waits-dry"
     tool: "core_procedure_run_list"
@@ -210,7 +222,13 @@ steps:
     expected:
       success: true
       wait_for_state: "60s"
-      json_path: { count: 2, runs.1.mode: "live", runs.1.revision.generation: 2, runs.1.ended: true, runs.1.outcome: "started" }
+      json_path:
+        count: 2
+        runs.1.name: "ship-github-com-example-roadmap-issues-1-2"
+        runs.1.mode: "live"
+        runs.1.revision.generation: 2
+        runs.1.ended: true
+        runs.1.outcome: "started"
 
   - id: "item-2-starts-once-more-live"
     tool: "core_procedure_run_list"
@@ -218,7 +236,13 @@ steps:
     expected:
       success: true
       wait_for_state: "60s"
-      json_path: { count: 2, runs.1.mode: "live", runs.1.revision.generation: 2, runs.1.outcome: "started" }
+      json_path:
+        count: 2
+        runs.1.name: "ship-github-com-example-roadmap-issues-2-2"
+        runs.1.mode: "live"
+        runs.1.revision.generation: 2
+        runs.1.ended: true
+        runs.1.outcome: "started"
 
   - id: "item-3-open-run-stays-dry"
     description: "Pinned to revision 1 and its mode; no second run while it is open"
@@ -258,7 +282,12 @@ steps:
     expected:
       success: true
       wait_for_state: "60s"
-      json_path: { runs.0.mode: "dryRun", runs.0.revision.generation: 1, runs.0.ended: true, runs.0.outcome: "dryRun" }
+      json_path:
+        runs.0.mode: "dryRun"
+        runs.0.revision.generation: 1
+        runs.0.heldWrites: 1
+        runs.0.ended: true
+        runs.0.outcome: "dryRun"
 
   - id: "next-poll-after-item-3"
     tool: "test_advance_clock"
@@ -271,11 +300,17 @@ steps:
     expected:
       success: true
       wait_for_state: "60s"
-      json_path: { count: 2, runs.1.mode: "live", runs.1.revision.generation: 2, runs.1.outcome: "started" }
+      json_path:
+        count: 2
+        runs.1.name: "ship-github-com-example-roadmap-issues-3-2"
+        runs.1.mode: "live"
+        runs.1.revision.generation: 2
+        runs.1.ended: true
+        runs.1.outcome: "started"
 
   - id: "ten-more-polls"
     tool: "test_advance_clock"
-    args: { duration: "10m" }
+    args: { duration: "10m", step: "1m" }
     expected: { success: true }
 
   - id: "settled-live"

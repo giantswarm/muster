@@ -4,7 +4,7 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "dry-run", "held-writes", "annotations", "validation", "revision", "postgres", "kubernetes", "issue-1941"]
 timeout: "5m"
-pending: "giantswarm/muster#1941: dry runs and held writes do not exist yet"
+pending: "giantswarm/muster#1941: dry runs and held writes do not exist yet. This scenario also needs pinned revisions and history (#1934) and definition validation (#1935)."
 
 # Open question this scenario settles: which hints does a held row record
 # for a tool that declares none?
@@ -12,6 +12,10 @@ pending: "giantswarm/muster#1941: dry runs and held writes do not exist yet"
 # and idempotent false, so a reader judges the write by the worst the tool
 # may do. The alternative, null, reads as harmless to anyone who looks for
 # destructive_hint = true.
+#
+# The CRD keeps the proposed readOnly field so muster can explain the
+# refusal on generation 2. The alternative is to reject the field in the
+# CRD schema when the revision is submitted.
 #
 # Given: beekeeper's context_bundle declares no annotations. A procedure
 #        that leaves its mode out builds a context bundle for its item.

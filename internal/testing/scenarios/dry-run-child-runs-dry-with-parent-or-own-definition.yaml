@@ -4,7 +4,7 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "dry-run", "child-runs", "held-writes", "mode", "kubernetes", "issue-1941"]
 timeout: "5m"
-pending: "giantswarm/muster#1941: dry runs and the modes of child runs do not exist yet"
+pending: "giantswarm/muster#1941: dry runs and the modes of child runs do not exist yet. This scenario also needs durable runs (#1934), transitions and forEach (#1935), waits (#1936) and child runs and start/follow (#1937)."
 
 # Open question this scenario settles: what does a live parent do with a
 # child that ended dryRun?

@@ -1,19 +1,17 @@
 name: "dry-run-source-tool-must-be-read"
-description: "A source whose tool isn't read-only is refused before its first poll, in a dry run and in a live run alike, and in a dry run so is a source whose read-only hint comes from a server outside the trusted list, while a live run polls that one: each refused source is accepted at apply, then marked with a condition naming the tool and why, and its tool is never called (#1941)"
+description: "Triggers for dry and live procedures refuse the write pro.pop_inbox before the first poll. A dry run waiting on an untrusted read keeps its deadline and never polls its board. A live run polls its own board on that same server (#1941)"
 category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "dry-run", "sources", "trigger", "observation", "annotations", "trust", "kubernetes", "clock", "issue-1941"]
 timeout: "5m"
-pending: "giantswarm/muster#1941: dry runs and the read-only check of sources do not exist yet (the scenario also needs triggers, #1938)"
+pending: "giantswarm/muster#1941: dry runs and the read-only check of sources do not exist yet. This scenario also needs durable runs (#1934), transitions (#1935), observations and wait deadlines (#1936), and triggers (#1938)."
 
 # Open question this scenario settles: what happens to a run whose
 # observation is refused?
 # The answer encoded here: it stays in its wait, marked with a
-# SourceRefused condition, and its deadline stands. The refusal is a fault
-# of the catalogue or the definition; once the server's hint is fixed or
-# the server trusted, the wait can observe without a new run. The
-# alternative, escalating at once, asks a person about a fault the run
-# can't show them how to fix.
+# SourceRefused condition, and keeps its deadline. The alternative,
+# escalating at once, asks a person about a fault in the catalogue or
+# the definition.
 #
 # Second question settled: does the trusted list apply to live runs too?
 # Encoded: no. The list decides what a dry run may call for real, because a
@@ -25,21 +23,21 @@ pending: "giantswarm/muster#1941: dry runs and the read-only check of sources do
 # Given: the trusted servers are pro, devctl, beekeeper and klaus. pro's
 #        pop_inbox answers new items and marks them read: a write.
 #        vendor-notes' list_notes says it is read-only, but vendor-notes
-#        isn't trusted. Triggers inbox-dry and inbox-live poll pop_inbox
-#        and start notes-dry (mode left out) and notes-live (mode live).
-#        notes-dry waits until vendor-notes lists a note on board "dry",
-#        notes-live on board "live".
+#        isn't trusted. Triggers inbox-dry and inbox-live name pop_inbox
+#        as their source for notes-dry (mode left out) and notes-live
+#        (mode live). Each waits for vendor-notes to list a note on its
+#        own board, "dry" or "live".
 # When:  the Triggers are applied, and one run of each procedure starts.
 # Then:  everything is accepted at apply: muster doesn't know the
 #        catalogue then. Before their first poll, both Triggers are marked
-#        SourceRefused, NotReadOnly, naming pro.pop_inbox. The dry run is
-#        marked SourceRefused, HintNotTrusted, naming
-#        vendor-notes.list_notes, and waits. The live run observes board
-#        "live" for real.
-# When:  ten minutes pass.
-# Then:  pop_inbox was never called, list_notes never for board "dry",
-#        the Triggers started no run, and the dry run holds no write: a
-#        refused source isn't a held write.
+#        SourceRefused at 09:00 because pro.pop_inbox's readOnlyHint is
+#        false. The dry run waits with SourceRefused, reason HintNotTrusted,
+#        naming vendor-notes.list_notes. Its deadline is 09:00 tomorrow.
+#        The live run's Observation answered at 09:00 today.
+# When:  ten one-minute poll intervals pass.
+# Then:  only board "live" was polled, once on entry and ten more times.
+#        pop_inbox was never called, and the Triggers started no run.
+#        The dry run still waits with its original deadline and no held writes.
 #
 # A source is polled for as long as it is subscribed, every minute or so.
 # One whose tool writes would write on every poll, in a dry run too,
@@ -188,9 +186,9 @@ steps:
       success: true
       wait_for_state: "60s"
       json_path:
-        "status.conditions.type=SourceRefused.status": "True"
-        "status.conditions.type=SourceRefused.reason": "NotReadOnly"
-      contains: ["pro.pop_inbox", "readOnlyHint"]
+        status.condition.type: "SourceRefused"
+        status.condition.since: "2026-11-23T09:00:00Z"
+        status.condition.reason: "pro.pop_inbox: readOnlyHint is false"
 
   - id: "inbox-live-refused"
     tool: "test_get_cr"
@@ -199,9 +197,9 @@ steps:
       success: true
       wait_for_state: "60s"
       json_path:
-        "status.conditions.type=SourceRefused.status": "True"
-        "status.conditions.type=SourceRefused.reason": "NotReadOnly"
-      contains: ["pro.pop_inbox", "readOnlyHint"]
+        status.condition.type: "SourceRefused"
+        status.condition.since: "2026-11-23T09:00:00Z"
+        status.condition.reason: "pro.pop_inbox: readOnlyHint is false"
 
   - id: "start-notes-dry"
     tool: "test_apply"
@@ -233,11 +231,12 @@ steps:
         status.mode: "dryRun"
         status.state: "WAITING"
         status.wait.on: "notes"
+        status.wait.deadline: "2026-11-24T09:00:00Z"
         "status.conditions.type=SourceRefused.status": "True"
         "status.conditions.type=SourceRefused.reason": "HintNotTrusted"
       contains: ["vendor-notes.list_notes", "trustedServers"]
 
-  - id: "live-run-observes-the-untrusted-read"
+  - id: "live_run_waits"
     description: "The trusted list governs dry runs only; a live run polls a source whose own hint says read-only"
     tool: "test_get_cr"
     args: { kind: "ProcedureRun", name: "notes-live-1" }
@@ -248,12 +247,21 @@ steps:
         status.mode: "live"
         status.state: "WAITING"
         status.wait.on: "notes"
-        status.wait.observedAt: "2026-11-23T09:00:00Z"
       not_contains: ["SourceRefused"]
+
+  - id: "live-observation-answered-on-entry"
+    tool: "test_get_cr"
+    args: { kind: "Observation", name: "{{ .live_run_waits.status.wait.ref }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.condition.type: "Observing"
+        status.lastAnswerAt: "2026-11-23T09:00:00Z"
 
   - id: "ten-minutes-pass"
     tool: "test_advance_clock"
-    args: { duration: "10m" }
+    args: { duration: "10m", step: "1m" }
     expected: { success: true }
 
   - id: "settled"
@@ -280,7 +288,10 @@ steps:
     args: { server: "vendor-notes", tool: "list_notes", arguments: { board: "live" } }
     expected:
       success: true
-      json_path: { calls.0.arguments.board: "live" }
+      json_path:
+        count: 11
+        calls.0.arguments.board: "live"
+        calls.10.at: "2026-11-23T09:10:00Z"
 
   - id: "triggers-started-no-run"
     tool: "test_list_crs"
@@ -296,4 +307,7 @@ steps:
       success: true
       json_path:
         status.state: "WAITING"
+        status.wait.on: "notes"
+        status.wait.deadline: "2026-11-24T09:00:00Z"
+        "status.conditions.type=SourceRefused.status": "True"
         status.heldWrites: 0

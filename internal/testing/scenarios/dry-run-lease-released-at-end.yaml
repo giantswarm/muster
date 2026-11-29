@@ -1,10 +1,10 @@
 name: "dry-run-lease-released-at-end"
-description: "A dry run admitted by a Queue holds a real lease while it runs, so a limit of one holds a second dry run of the same owner with the limit's numbers, and gives the lease back when it ends dryRun, so the second run is admitted then; the task neither would offer is never offered (#1941)"
+description: "A dry run admitted by a Queue holds a real lease while it runs, so a limit of one holds a second dry run of the same owner with the limit's numbers, and gives the lease back when it ends dryRun, so the second run is admitted at 09:06. No task is offered (#1941)"
 category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "dry-run", "queue", "admission", "leases", "limits", "hold", "kubernetes", "clock", "issue-1941"]
 timeout: "5m"
-pending: "giantswarm/muster#1941: dry runs do not exist yet (the scenario also needs queues and leases, #1939)"
+pending: "giantswarm/muster#1941: dry runs do not exist yet. This scenario also needs durable runs (#1934), transitions (#1935), observations (#1936), start/follow (#1937) and queue leases (#1939)."
 
 # Given: a Queue whose only limit is "items per person", keyed by the
 #        owner, at most 1. A procedure that leaves its mode out admits

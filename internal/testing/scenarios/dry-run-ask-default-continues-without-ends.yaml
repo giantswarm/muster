@@ -4,7 +4,7 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "dry-run", "held-writes", "ask", "default", "decisions", "postgres", "kubernetes", "clock", "issue-1941"]
 timeout: "5m"
-pending: "giantswarm/muster#1941: dry runs and held writes do not exist yet"
+pending: "giantswarm/muster#1941: dry runs and held writes do not exist yet. This scenario also needs durable history (#1934), transitions (#1935) and ask (#1937)."
 
 # Given: minutes asks bob whether to file the weekly meeting's action
 #        items, a reversible choice: default file-all, deadline 1h. Then it
@@ -81,9 +81,8 @@ steps:
                   ask: "bob"
                   question: "File the 3 action items of the weekly meeting in Backlog?"
                   options: ["file-all", "file-none"]
-                  default: "file-all"
                   deadline: "1h"
-                  atDeadline: "default"
+                  atDeadline: { default: "'file-all'" }
               transitions:
                 - when: "confirm.answer == 'file-none'"
                   end: "discarded"

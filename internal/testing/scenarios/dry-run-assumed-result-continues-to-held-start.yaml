@@ -4,7 +4,7 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "dry-run", "held-writes", "assumed-result", "start", "follow", "unknown", "postgres", "kubernetes", "issue-1941"]
 timeout: "5m"
-pending: "giantswarm/muster#1941: dry runs, held writes and assumed results do not exist yet"
+pending: "giantswarm/muster#1941: dry runs, held writes and assumed results do not exist yet. This scenario also needs durable history (#1934), ordered transitions (#1935), waits (#1936) and start/follow (#1937)."
 
 # Open question this scenario settles: when the first transition reads an
 # unknown result and a later one reads nothing, does the later one fire?
