@@ -109,34 +109,55 @@ type ProcedureState struct {
 	Transitions []ProcedureTransition `json:"transitions,omitempty"`
 }
 
+// waitUntil, deadline and atDeadline take a string or an object, so they have
+// no schema type, and an API server's CEL rules can't read a field without
+// one. Admission therefore checks only that the typed operations are not
+// combined; muster's compiler refuses a step without exactly one operation,
+// and a waitUntil step without an id, deadline and atDeadline, as
+// DefinitionRefused.
+
 // ProcedureStep describes one operation and the expressions that select its inputs.
 //
-// +kubebuilder:validation:ExactlyOneOf=call;waitUntil;ask;decide;start;run
-// +kubebuilder:validation:XValidation:rule="!has(self.waitUntil) || (has(self.id) && has(self.deadline) && has(self.atDeadline))",message="a waitUntil step needs an id, deadline and atDeadline"
+// +kubebuilder:validation:AtMostOneOf=call;ask;decide;start;run
 type ProcedureStep struct {
-	If         string                        `json:"if,omitempty"`
-	ForEach    string                        `json:"forEach,omitempty"`
-	As         string                        `json:"as,omitempty"`
-	Classify   map[string]ProcedureClassRule `json:"classify,omitempty"`
-	Key        string                        `json:"key,omitempty"`
-	Timeout    string                        `json:"timeout,omitempty"`
-	Ask        string                        `json:"ask,omitempty"`
-	Question   string                        `json:"question,omitempty"`
-	Options    []string                      `json:"options,omitempty"`
-	Default    string                        `json:"default,omitempty"`
-	EscalateTo string                        `json:"escalateTo,omitempty"`
-	Decide     string                        `json:"decide,omitempty"`
-	Type       string                        `json:"type,omitempty"`
-	Mode       string                        `json:"mode,omitempty"`
-	Rule       string                        `json:"rule,omitempty"`
+	If       string                        `json:"if,omitempty"`
+	ForEach  string                        `json:"forEach,omitempty"`
+	As       string                        `json:"as,omitempty"`
+	Classify map[string]ProcedureClassRule `json:"classify,omitempty"`
+	Key      string                        `json:"key,omitempty"`
+	Timeout  string                        `json:"timeout,omitempty"`
+
+	// Ask addresses Question with Options to a person or team.
+	Ask      string   `json:"ask,omitempty"`
+	Question string   `json:"question,omitempty"`
+	Options  []string `json:"options,omitempty"`
+	Default  string   `json:"default,omitempty"`
+	// Reversible: false forbids a Default on an irreversible choice.
+	Reversible *bool  `json:"reversible,omitempty"`
+	EscalateTo string `json:"escalateTo,omitempty"`
+
+	// Decide names a decision point whose Rule selects the answer.
+	Decide string `json:"decide,omitempty"`
+	// Type is choice, yesno or score.
+	Type string `json:"type,omitempty"`
+	// Mode is rule, or shadow to also record the Shadow expression's answer.
+	Mode   string `json:"mode,omitempty"`
+	Rule   string `json:"rule,omitempty"`
+	Shadow string `json:"shadow,omitempty"`
 	// +kubebuilder:validation:XPreserveUnknownFields
-	Inputs     *apiextensionsv1.JSON `json:"inputs,omitempty"`
-	Start      string                `json:"start,omitempty"`
-	Follow     string                `json:"follow,omitempty"`
-	Cancel     string                `json:"cancel,omitempty"`
-	MaxSilence string                `json:"maxSilence,omitempty"`
-	Run        string                `json:"run,omitempty"`
-	Subject    string                `json:"subject,omitempty"`
+	Inputs *apiextensionsv1.JSON `json:"inputs,omitempty"`
+
+	// Start returns a handle that Follow reads and Cancel releases.
+	Start  string `json:"start,omitempty"`
+	Follow string `json:"follow,omitempty"`
+	Cancel string `json:"cancel,omitempty"`
+	// MaxSilence bounds the age of the heartbeatAt Follow reports.
+	MaxSilence string `json:"maxSilence,omitempty"`
+
+	// Run starts a child Procedure with Subject for each distinct element.
+	Run     string `json:"run,omitempty"`
+	Subject string `json:"subject,omitempty"`
+
 	// ID names the step; later expressions read its answer by it.
 	// +kubebuilder:validation:Pattern=`^[a-zA-Z_][a-zA-Z0-9_]*$`
 	ID string `json:"id,omitempty"`
@@ -151,9 +172,13 @@ type ProcedureStep struct {
 	// +kubebuilder:validation:XPreserveUnknownFields
 	Args *apiextensionsv1.JSON `json:"args,omitempty"`
 
-	// WaitUntil is a CEL condition the step waits for. It reads the
-	// observation by the step's id.
-	WaitUntil string `json:"waitUntil,omitempty"`
+	// WaitUntil is a CEL condition the step waits for, or a map of named
+	// conditions that must all hold.
+	// +kubebuilder:validation:XPreserveUnknownFields
+	WaitUntil *apiextensionsv1.JSON `json:"waitUntil,omitempty"`
+
+	// Party names the person or team a wait waits for.
+	Party string `json:"party,omitempty"`
 
 	// Observe is the read-only tool a waitUntil step polls, as
 	// <MCPServer>.<tool>. It is polled when the wait begins and then as
@@ -162,14 +187,17 @@ type ProcedureStep struct {
 	Observe string `json:"observe,omitempty"`
 
 	// Deadline is how long the wait may last, from when it began: a
-	// duration such as 30m, 1h or 1d.
-	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ms|s|m|h|d))+$`
-	Deadline string `json:"deadline,omitempty"`
+	// duration such as 30m, 1h or 1d, or for a wait an estimate from
+	// earlier runs: {quantile, times, atLeast}.
+	// +kubebuilder:validation:XPreserveUnknownFields
+	Deadline *apiextensionsv1.JSON `json:"deadline,omitempty"`
 
 	// AtDeadline is what the run does when the deadline passes and one more
-	// observation still doesn't satisfy the condition: escalate (move to
-	// the escalate state) or the name of a state to move to.
-	AtDeadline string `json:"atDeadline,omitempty"`
+	// observation still doesn't satisfy the condition: pass, re-observe,
+	// escalate, a state's name, {to: <state>}, {end: <outcome>} or
+	// {default: <CEL>}. An ask takes default or escalate.
+	// +kubebuilder:validation:XPreserveUnknownFields
+	AtDeadline *apiextensionsv1.JSON `json:"atDeadline,omitempty"`
 }
 
 // ProcedureTransition moves a run on once a state's steps are done.

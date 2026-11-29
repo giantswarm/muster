@@ -46,6 +46,7 @@ func TestCompileRefusesWhatCannotRun(t *testing.T) {
 		`"subject" is a reserved name`:            "start: A\nstates:\n  A: { steps: [ {id: subject, call: s.t} ] }",
 		`is not <MCPServer>.<tool>`:               "start: A\nstates:\n  A: { steps: [ {call: notool} ] }",
 		"requires exactly one operation":          "start: A\nstates:\n  A: { steps: [ {id: x} ] }",
+		"a step requires exactly one operation":   "start: A\nstates:\n  A: { steps: [ {id: x, call: s.t, waitUntil: 'true', deadline: 1h, atDeadline: A} ] }",
 		"needs an id, deadline":                   "start: A\nstates:\n  A: { steps: [ {id: x, waitUntil: 'true'} ] }",
 		"escalate needs the procedure's escalate": "start: A\nstates:\n  A: { steps: [ {id: x, waitUntil: 'true', observe: s.t, deadline: 1h, atDeadline: escalate} ] }",
 		"is neither escalate nor a state":         "start: A\nstates:\n  A: { steps: [ {id: x, waitUntil: 'true', observe: s.t, deadline: 1h, atDeadline: NOPE} ] }",

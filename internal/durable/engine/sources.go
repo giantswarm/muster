@@ -63,11 +63,21 @@ func Sources(rev *Revision, run Run) ([]Action, error) {
 	if run.Status.Leaving != nil {
 		return actions, nil
 	}
+	r := runner{rev: rev, run: run}
 	for _, id := range slices.Sorted(maps.Keys(run.Status.Tasks)) {
 		task := run.Status.Tasks[id]
-		actions = append(actions, Action{Step: id, Tool: task.Follow, Args: map[string]any{"handle": task.Handle}, task: id})
+		actions = append(actions, Action{Step: id, Tool: task.Follow, Args: map[string]any{"handle": task.Handle}, task: id, operation: r.stepByID(task.ResultID)})
 	}
 	return actions, nil
+}
+
+// PollCap bounds how long a follow may wait for its next poll: a task's
+// maxSilence, so a silent heartbeat is seen in time. Zero for no bound.
+func (a Action) PollCap() time.Duration {
+	if a.task == "" || a.operation == nil {
+		return 0
+	}
+	return a.operation.silence
 }
 
 // SourceReading folds a changed reading into the checkpoint.
@@ -134,5 +144,9 @@ func SourceReading(rev *Revision, run Run, a Action, answer map[string]any, now 
 		st.Observations = encodeJSON(observed)
 	}
 	r.record(v1.ProcedureRunHistoryEntry{Kind: string(history.KindObserved), State: st.State, Tool: a.Tool, Step: a.Step, Arguments: encodeJSON(answer)})
+	if st.Wait != nil {
+		at := r.at()
+		st.Wait.ObservedAt = &at
+	}
 	return *st
 }

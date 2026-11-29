@@ -38,8 +38,13 @@ const (
 	// Settle: the status is between steps (after a migration or a crash
 	// before the next step was reached); Settle moves it on.
 	Settle
+	// Child: create the run step's child named ChildName.
 	Child
+	// CancelChildren: ask each live child to cancel.
 	CancelChildren
+	// SampleDeadline: fix a wait's deadline from earlier runs' durations,
+	// the SampleQuantile of them, with SampledDeadline.
+	SampleDeadline
 )
 
 // Action is the one external thing a run needs next.

@@ -185,6 +185,7 @@ these instruments. None carries a label per run; one run's story is its history 
 | `muster.procedure_bugs` | `Int64Counter` | `procedure` | `muster_procedure_bugs_total` |
 | `muster.procedure_reconcile_errors`             | `Int64Counter`             | `kind`, `reason`                          | `muster_procedure_reconcile_errors_total`            |
 | `muster.procedure_waits_past_deadline`          | `Int64ObservableGauge`     | `namespace`, `procedure`                  | `muster_procedure_waits_past_deadline`               |
+| `muster.procedure_stalls`                       | `Int64ObservableGauge`     | `namespace`, `procedure`                  | `muster_procedure_stalls`                            |
 | `muster.procedure_controller_leader`            | `Int64ObservableGauge`     | `lease`                                   | `muster_procedure_controller_leader`                 |
 | `muster.procedure_controller_leader_decisions`  | `Int64Counter`             | `lease`, `decision`                       | `muster_procedure_controller_leader_decisions_total` |
 
@@ -193,7 +194,8 @@ the oldest of them has been in its state, on muster's clock, and
 `muster_procedure_state_duration_seconds` records the time a run spent in a state as it leaves
 it (buckets from a second to a week). `muster_procedure_waits_past_deadline` reports every
 Procedure muster knows, 0 included, so an alert on it can tell "nothing is late" from "nothing
-reports". Only the replica that leads reports runs; every replica reports
+reports"; so does `muster_procedure_stalls`, the open runs whose followed task went silent or
+whose wait is past its deadline without a fresh observation. Only the replica that leads reports runs; every replica reports
 `muster_procedure_controller_leader` (1 while it leads and its fence is open), so "no replica
 leads" is visible. `kind` is `run` or `procedure`; `decision` is `acquired`, `lost`, `released`
 or `fenced`.

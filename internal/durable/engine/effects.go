@@ -170,24 +170,59 @@ func (r *runner) decide(s *step, values map[string]any) error {
 	if err != nil {
 		return err
 	}
-	choice, ok := answer.(string)
-	if !ok || !slices.Contains(s.def.Options, choice) {
-		return fmt.Errorf("%s.rule returned %v outside its options", s.name, answer)
+	if !validAnswer(s.def, answer) {
+		return fmt.Errorf("%s.rule returned %v, not a %s answer among its options", s.name, answer, s.def.Type)
 	}
-	seen := map[string]any{}
-	for _, name := range s.rule.Reads() {
-		if name != "inputs" {
-			seen[name] = values[name]
+	data := map[string]any{
+		"point": s.def.Decide, "type": s.def.Type, "mode": s.def.Mode, "options": toAnySlice(s.def.Options), "rule": s.def.Rule,
+		"inputs": inputs, "seen": seen(s.rule, values), "revision": r.rev.Generation,
+	}
+	if s.shadow != nil {
+		// The shadow answer is evidence beside the rule's, never the answer.
+		shadow := map[string]any{"expression": s.def.Shadow, "seen": seen(s.shadow, values)}
+		if other, err := s.shadow.Render(scope); err != nil {
+			shadow["error"] = err.Error()
+		} else {
+			shadow["answer"] = other
 		}
+		data["shadow"] = shadow
 	}
-	data := map[string]any{"point": s.def.Decide, "type": s.def.Type, "mode": s.def.Mode, "rule": s.def.Rule, "inputs": inputs, "seen": seen, "revision": r.rev.Generation}
 	record := encodeJSON(data)
 	if record == nil || len(record.Raw) > history.MaxArgumentsBytes {
 		return fmt.Errorf("%s: decision inputs exceed the history record limit or cannot be stored", s.name)
 	}
-	r.record(v1.ProcedureRunHistoryEntry{Kind: string(history.KindDecided), State: r.run.Status.State, Step: s.name, Outcome: choice, Arguments: record})
-	r.finishElement(s, map[string]any{"answer": choice})
+	r.record(v1.ProcedureRunHistoryEntry{Kind: string(history.KindDecided), State: r.run.Status.State, Step: s.name, Outcome: fmt.Sprint(answer), Arguments: record})
+	r.finishElement(s, map[string]any{"answer": answer})
 	return nil
+}
+
+// seen is the values of the names, other than inputs, an expression reads.
+func seen(t interface{ Reads() []string }, values map[string]any) map[string]any {
+	out := map[string]any{}
+	for _, name := range t.Reads() {
+		if name != "inputs" {
+			out[name] = values[name]
+		}
+	}
+	return out
+}
+
+// validAnswer says whether a rule's answer fits the decision's type.
+func validAnswer(d v1.ProcedureStep, answer any) bool {
+	switch d.Type {
+	case decisionYesNo:
+		_, ok := answer.(bool)
+		return ok
+	case decisionScore:
+		switch answer.(type) {
+		case int64, uint64, float64:
+			return true
+		}
+		return false
+	default:
+		choice, ok := answer.(string)
+		return ok && slices.Contains(d.Options, choice)
+	}
 }
 
 func (r *runner) answer(s *step, reading map[string]any) {
@@ -216,6 +251,14 @@ func (r *runner) answer(s *step, reading map[string]any) {
 		return
 	}
 	r.record(v1.ProcedureRunHistoryEntry{Kind: string(history.KindAnswered), State: st.State, Step: s.name, Outcome: outcome, Arguments: encodeJSON(result)})
+	if outcome == "default" {
+		// A default takes effect at the deadline; the re-read that found the
+		// decision still open, perhaps later after a restart, is its evidence.
+		row := &st.PendingHistory[len(st.PendingHistory)-1]
+		evidence := maps.Clone(result)
+		evidence["observedAt"] = r.now.UTC().Format(time.RFC3339)
+		row.At, row.Arguments = w.Deadline, encodeJSON(evidence)
+	}
 	st.Wait = nil
 	r.finishElement(s, result)
 }

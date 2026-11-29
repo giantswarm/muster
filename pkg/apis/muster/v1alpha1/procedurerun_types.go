@@ -36,8 +36,17 @@ type ProcedureRunRevision struct {
 
 // ProcedureRunWait is the wait a run is in.
 type ProcedureRunWait struct {
-	Ref   string `json:"ref,omitempty"`
+	// Ref is the decision an ask waits on.
+	Ref string `json:"ref,omitempty"`
+	// Party is the person or team the run waits for.
 	Party string `json:"party,omitempty"`
+	// Unmet names the conditions of a named waitUntil that don't hold.
+	Unmet []string `json:"unmet,omitempty"`
+	// UnobservedSince is when a poll this wait depends on first failed; a
+	// successful poll clears it.
+	UnobservedSince *metav1.Time `json:"unobservedSince,omitempty"`
+	// Sampled is true once a deadline estimated from earlier runs is fixed.
+	Sampled bool `json:"sampled,omitempty"`
 	// On is the id of the waitUntil step.
 	On string `json:"on"`
 	// Since is when the wait began, on muster's clock.
@@ -103,6 +112,17 @@ type ProcedureTask struct {
 	Cancel   string `json:"cancel,omitempty"`
 }
 
+// ProcedurePendingCall freezes a start or ask request before its first
+// delivery, so a retry replays its key and arguments to recover the handle.
+type ProcedurePendingCall struct {
+	// Slot is the step, or the step's element, the call belongs to.
+	Slot string `json:"slot"`
+	Tool string `json:"tool"`
+	Key  string `json:"key"`
+	// +kubebuilder:validation:XPreserveUnknownFields
+	Args *apiextensionsv1.JSON `json:"args,omitempty"`
+}
+
 // ProcedureExit checkpoints a transition while the controller releases its handles.
 type ProcedureExit struct {
 	To      string `json:"to,omitempty"`
@@ -120,9 +140,11 @@ type ProcedureIteration struct {
 
 // ProcedureRunStatus is where a run is. muster writes it; nobody else does.
 type ProcedureRunStatus struct {
-	Iteration    *ProcedureIteration `json:"iteration,omitempty"`
-	Leaving      *ProcedureExit      `json:"leaving,omitempty"`
-	CancelReason string              `json:"cancelReason,omitempty"`
+	Iteration *ProcedureIteration `json:"iteration,omitempty"`
+	// PendingCall is a start or ask request frozen before delivery.
+	PendingCall  *ProcedurePendingCall `json:"pendingCall,omitempty"`
+	Leaving      *ProcedureExit        `json:"leaving,omitempty"`
+	CancelReason string                `json:"cancelReason,omitempty"`
 	// Exhausted names the budget to reset when the escalation is resolved.
 	Exhausted string                     `json:"exhausted,omitempty"`
 	Refusals  []ProcedureRefusal         `json:"refusals,omitempty"`
@@ -174,7 +196,9 @@ type ProcedureRunStatus struct {
 	// confirmed written to the history.
 	PendingHistory []ProcedureRunHistoryEntry `json:"pendingHistory,omitempty"`
 
-	// Conditions: Blocked (the run can't proceed and says why).
+	// Conditions: Blocked (the run can't proceed and says why), Bug (a
+	// classified bug parks the run) and Stalled (a silent heartbeat, or a
+	// wait past its deadline that can't be re-observed).
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`

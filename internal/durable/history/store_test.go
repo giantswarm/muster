@@ -34,6 +34,21 @@ func summary(entries []Entry) []string {
 func testStore(t *testing.T, s Store) {
 	ctx := context.Background()
 
+	t.Run("wait quantiles use successful waits from earlier runs of this procedure", func(t *testing.T) {
+		for i, ms := range []int64{100, 200, 300} {
+			e := entry(fmt.Sprintf("sample-%d", i), 1, KindWaitPassed, "WAIT")
+			e.Step = "check"
+			e.Arguments = json.RawMessage(fmt.Sprintf(`{"procedureUID":"uid-p","durationMs":%d}`, ms))
+			require.NoError(t, s.Append(ctx, e))
+		}
+		d, err := s.WaitDuration(ctx, "org-a", "uid-p", "WAIT", "check", "sample-2", 0.9)
+		require.NoError(t, err)
+		assert.Equal(t, 200*time.Millisecond, d)
+		d, err = s.WaitDuration(ctx, "org-b", "uid-p", "WAIT", "check", "", 0.9)
+		require.NoError(t, err)
+		assert.Zero(t, d)
+	})
+
 	t.Run("entries read back in order with every field", func(t *testing.T) {
 		call := entry("run-seq", 2, KindCalled, "STARTING")
 		call.Step, call.Attempt, call.Tool = "task", 1, "fixture.start"

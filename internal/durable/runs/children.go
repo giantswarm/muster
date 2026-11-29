@@ -18,8 +18,31 @@ import (
 	v1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
 
-const parentLabel = "muster.giantswarm.io/parent"
-const cancelAnnotation = "muster.giantswarm.io/cancel"
+const (
+	// parentLabel names a child run's parent, hashed when it is too long.
+	parentLabel = "muster.giantswarm.io/parent"
+	// CancelAnnotation on a run asks muster to cancel it, with the value as
+	// the reason: its tasks, then its children, then its onCancel calls.
+	CancelAnnotation = "muster.giantswarm.io/cancel-reason"
+	// deletedReason is the reason a deleted run is cancelled with.
+	deletedReason = "run deleted"
+)
+
+// cancelReason is why the run is to be cancelled: its deletion, or the
+// reason its CancelAnnotation gives; empty for neither.
+func cancelReason(run *v1.ProcedureRun) string {
+	if !run.DeletionTimestamp.IsZero() {
+		return deletedReason
+	}
+	return run.Annotations[CancelAnnotation]
+}
+
+// ownsWork says whether a run must cancel something before it goes: a
+// task, a frozen start, a child or the Procedure's onCancel calls.
+func ownsWork(run *v1.ProcedureRun, rev *engine.Revision) bool {
+	st := run.Status
+	return len(st.Tasks) > 0 || st.PendingCall != nil || len(st.Children) > 0 || st.Leaving != nil || len(rev.Spec.OnCancel) > 0
+}
 
 func (c *Controller) child(ctx context.Context, parent *v1.ProcedureRun, m *runMemory, rev *engine.Revision, a engine.Action) (bool, Requeue, error) {
 	raw, err := json.Marshal(a.Args["input"])
@@ -79,14 +102,14 @@ func (c *Controller) syncChildren(ctx context.Context, parent *v1.ProcedureRun, 
 				return false, RequeueNone, fmt.Errorf("child %s belongs to another parent", name)
 			}
 			if cancel {
-				if child.Status.Ended || child.Annotations[cancelAnnotation] != "" {
+				if child.Status.Ended || child.Annotations[CancelAnnotation] != "" {
 					continue
 				}
 				base := child.DeepCopy()
 				if child.Annotations == nil {
 					child.Annotations = map[string]string{}
 				}
-				child.Annotations[cancelAnnotation] = parent.Status.CancelReason
+				child.Annotations[CancelAnnotation] = parent.Status.CancelReason
 				if err := c.cfg.Fence.Check(); err != nil {
 					return false, RequeueNone, nil
 				}

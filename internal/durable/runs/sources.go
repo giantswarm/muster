@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/equality"
+
 	"github.com/giantswarm/muster/v5/internal/durable/engine"
 	v1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
@@ -31,7 +33,7 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 		m.sources = map[string]sourceSchedule{}
 	}
 	m.sourceWake = time.Time{}
-	healthy := true
+	healthy, polled := true, false
 	var deadline time.Time
 	if run.Status.Wait != nil {
 		deadline = run.Status.Wait.Deadline.Time
@@ -49,7 +51,12 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 					return false, RequeueNone, nil
 				}
 				res, err := trackedTools{c}.CallTool(ctx, name, a.Args)
-				schedule.next = now.Add(pollInterval(res))
+				polled = true
+				interval := pollInterval(res)
+				if limit := a.PollCap(); limit > 0 {
+					interval = min(interval, limit)
+				}
+				schedule.next = now.Add(interval)
 				if err == nil && res != nil && !res.IsError {
 					schedule.healthy = true
 					current.Status = engine.SourceReading(rev, current, a, answerOf(res), now)
@@ -68,10 +75,14 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 	if deadline.After(c.now()) && (m.sourceWake.IsZero() || deadline.Before(m.sourceWake)) {
 		m.sourceWake = deadline
 	}
+	if polled {
+		// Only a fresh answer reports a silent heartbeat or an unobserved wait.
+		current.Status = engine.Observed(rev, current, healthy, c.now())
+	}
 	if healthy {
 		current.Status = engine.SharedDeadline(rev, current, c.now())
 	}
-	if current.Status.HistorySeq != run.Status.HistorySeq {
+	if !equality.Semantic.DeepEqual(current.Status, run.Status) {
 		wrote, req, err := c.checkpoint(ctx, run, m, current.Status)
 		if !wrote {
 			m.sources = nil
@@ -79,4 +90,15 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 		return wrote, req, err
 	}
 	return false, RequeueNone, nil
+}
+
+// sample fixes the deadline of a wait estimated from the durations of the
+// same wait in earlier runs of the Procedure.
+func (c *Controller) sample(ctx context.Context, run *v1.ProcedureRun, m *runMemory, rev *engine.Revision, a engine.Action) (bool, Requeue, error) {
+	d, err := c.cfg.History.WaitDuration(ctx, run.Namespace, rev.ProcedureUID, a.State, a.Step, string(run.UID), a.SampleQuantile())
+	if err != nil {
+		c.failed(kindRun, keyOf(run), errHistory, fmt.Errorf("the earlier durations of wait %s can't be read: %w", a.Step, err))
+		return false, RequeueBackoff, nil
+	}
+	return c.checkpoint(ctx, run, m, engine.SampledDeadline(rev, engineRun(run), a, d, c.now()))
 }

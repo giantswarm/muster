@@ -58,7 +58,7 @@ func SharedDeadline(rev *Revision, run Run, now time.Time) v1.ProcedureRunStatus
 		return st
 	}
 	s := state.steps[st.Step]
-	if s.until == nil || s.observe != "" {
+	if !s.isWait() || s.observe != "" || s.sample != nil && !st.Wait.Sampled {
 		return st
 	}
 	r := runner{rev: rev, run: copyRun(run), now: now}
@@ -67,6 +67,12 @@ func SharedDeadline(rev *Revision, run Run, now time.Time) v1.ProcedureRunStatus
 	if a.Kind != None || r.run.Status.Wait == nil || r.run.Status.HistorySeq != st.HistorySeq {
 		return r.run.Status
 	}
-	r.deadlinePassed(s, st.Wait.Deadline.Time)
+	values := activation(rev, r.run)
+	if s.each != nil {
+		if items, _, err := r.items(s, values, true); err == nil && len(items) == 1 {
+			values[s.def.As] = items[0]
+		}
+	}
+	r.deadlinePassed(s, st.Wait.Deadline.Time, values)
 	return r.run.Status
 }

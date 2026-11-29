@@ -33,6 +33,9 @@ const (
 	KindMigrated Kind = "migrated"
 	// KindEnded records that the run ended, with its outcome.
 	KindEnded Kind = "ended"
+	// KindWaitPassed records how long a wait whose deadline is estimated
+	// from earlier runs took to hold: the estimates of later runs read it.
+	KindWaitPassed Kind = "waitPassed"
 )
 
 // Entry is one event of a run.
@@ -112,6 +115,10 @@ func (e Entry) Validate() error {
 
 // Store appends to and reads runs' histories.
 type Store interface {
+	// WaitDuration returns the nearest-rank quantile of the durations of the
+	// waits that passed in the namespace's other runs of the Procedure, in
+	// the state and step; zero when there are none.
+	WaitDuration(ctx context.Context, namespace, procedureUID, state, step, excludeRun string, quantile float64) (time.Duration, error)
 	// Append records entries, all or none. An entry whose run already has
 	// an entry with its sequence number is skipped: it was appended before,
 	// by the attempt that crashed after appending and before learning so.

@@ -46,7 +46,8 @@ func (c *Controller) ReconcileRun(ctx context.Context, key types.NamespacedName)
 		// event follows.
 		return RequeueBackoff, nil
 	}
-	if !run.DeletionTimestamp.IsZero() {
+	deleting := !run.DeletionTimestamp.IsZero()
+	if deleting && (run.Status.Ended || run.Status.Revision == nil || !controllerutil.ContainsFinalizer(run, Finalizer)) {
 		return c.finish(ctx, run, m)
 	}
 	if !controllerutil.ContainsFinalizer(run, Finalizer) {
@@ -66,6 +67,11 @@ func (c *Controller) ReconcileRun(ctx context.Context, key types.NamespacedName)
 	if rev == nil {
 		return req, err
 	}
+	if deleting && !ownsWork(run, rev) {
+		return c.finish(ctx, run, m)
+	}
+	// A deleted run that owns work is cancelled first: the finalizer holds
+	// it until its tasks, children and onCancel calls are done.
 	return c.advance(ctx, run, m, rev)
 }
 
@@ -240,9 +246,12 @@ func (c *Controller) advance(ctx context.Context, run *musterv1alpha1.ProcedureR
 	for range maxSteps {
 		if run.Status.Ended {
 			c.stopWake(m)
+			if !run.DeletionTimestamp.IsZero() {
+				return c.finish(ctx, run, m)
+			}
 			return RequeueNone, nil
 		}
-		if reason := run.Annotations[cancelAnnotation]; reason != "" && run.Status.CancelReason == "" {
+		if reason := cancelReason(run); reason != "" && run.Status.CancelReason == "" {
 			wrote, req, err := c.checkpoint(ctx, run, m, engine.Cancel(rev, engineRun(run), reason, c.now()))
 			if !wrote {
 				return req, err
@@ -294,6 +303,8 @@ func (c *Controller) advance(ctx context.Context, run *musterv1alpha1.ProcedureR
 			wrote, req, err = c.child(ctx, run, m, rev, action)
 		case engine.CancelChildren:
 			wrote, req, err = c.syncChildren(ctx, run, m, rev, true)
+		case engine.SampleDeadline:
+			wrote, req, err = c.sample(ctx, run, m, rev, action)
 		case engine.Call:
 			wrote, req, err = c.call(ctx, run, m, rev, action)
 		case engine.Observe:

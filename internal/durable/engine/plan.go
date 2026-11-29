@@ -145,7 +145,9 @@ func (r *runner) move(target string) {
 func (r *runner) beginExit(to, outcome, reason string) {
 	st := &r.run.Status
 	st.CancelReason = reason
-	if len(st.Tasks) > 0 || reason != "" && (len(r.rev.onCancel) > 0 || len(st.Children) > 0) {
+	// A frozen start may have begun a task whose handle the run has yet to
+	// learn: replay it before leaving, so the task can be cancelled.
+	if len(st.Tasks) > 0 || st.PendingCall != nil || reason != "" && (len(r.rev.onCancel) > 0 || len(st.Children) > 0) {
 		st.Leaving = &v1.ProcedureExit{To: to, Outcome: outcome}
 		r.record(v1.ProcedureRunHistoryEntry{Kind: "leaving", State: st.State, Outcome: outcome})
 		return
@@ -159,6 +161,9 @@ func (r *runner) beginExit(to, outcome, reason string) {
 
 func (r *runner) leave(values map[string]any) (Action, error) {
 	st := &r.run.Status
+	if a, ok := r.replayOnExit(values); ok {
+		return a, nil
+	}
 	for _, id := range slices.Sorted(maps.Keys(st.Tasks)) {
 		task := st.Tasks[id]
 		if task.Cancel != "" {
@@ -288,7 +293,8 @@ func (r *runner) stepAction(s *step, values map[string]any, background bool) (Ac
 		}
 		a.element = i
 		a.background = background
-		a = r.unlessRefused(a)
+		a = r.unlessRefused(r.replay(a))
+		r.freeze(a)
 		if a.Kind == None && st.Leaving != nil {
 			return Action{}, expr.ErrUnknown
 		}
@@ -317,6 +323,15 @@ func (r *runner) wait(s *step, values map[string]any) (Action, error) {
 	st := &r.run.Status
 	if st.Wait == nil {
 		st.Wait = &v1.ProcedureRunWait{On: s.name, Since: r.at(), Deadline: metav1.NewTime(r.at().Add(s.deadline)), AtDeadline: s.atDeadline}
+		if s.observe == "" && r.observedAny() {
+			// The wait begins on the readings the run holds now.
+			at := st.Wait.Since
+			st.Wait.ObservedAt = &at
+		}
+	}
+	if s.sample != nil && !st.Wait.Sampled {
+		// Fix the deadline from earlier runs before the first poll.
+		return Action{Kind: SampleDeadline, State: st.State, Step: s.name, Attempt: st.Attempts[st.State], operation: s}, nil
 	}
 	if s.observe != "" {
 		args, err := s.args.Render(values)
@@ -325,11 +340,12 @@ func (r *runner) wait(s *step, values map[string]any) (Action, error) {
 		}
 		return Action{Kind: Observe, State: st.State, Step: s.name, Attempt: st.Attempts[st.State], Tool: s.observe, Args: args.(map[string]any), Deadline: st.Wait.Deadline.Time, operation: s, values: values}, nil
 	}
-	holds, err := s.until.Holds(values)
+	holds, err := r.waitHolds(s, values)
 	if err != nil {
 		return Action{}, err
 	}
 	if holds {
+		r.waitPassed(s)
 		r.finishElement(s, true)
 		st.Wait = nil
 		r.record(v1.ProcedureRunHistoryEntry{Kind: string(history.KindObserved), State: st.State, Step: s.name, Outcome: "met"})

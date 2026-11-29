@@ -185,6 +185,51 @@ revoke `UPDATE`, `DELETE` and `TRUNCATE` from the owner and `PUBLIC`. An owner r
 power to change grants and drop triggers. In either configuration muster refuses a schema
 version newer than its build supports.
 
+## Long steps
+
+Before the first delivery of a `start` or an `ask`, the run freezes the call in
+`status.pendingCall`: its tool, arguments and key. A retry replays that same call, and so does
+a cancellation that comes before the handle is saved, so the provider sees one key and muster
+learns the handle it has to cancel. The run saves the returned `handle` before advancing. The
+`follow` tool receives that handle and refreshes the step result while the state is active,
+at least every `maxSilence`. An answer with `ended: true` releases the handle. On any earlier
+exit, muster calls `cancel` with the saved handle and a stable cleanup key; a refused `cancel`
+is held like any other refused call. The tools must honour idempotency keys across retries,
+including a retry after the provider succeeded and muster lost its response.
+
+A reported `heartbeatAt` older than `maxSilence` sets `Stalled` with reason `HeartbeatSilent`.
+When the source fails, `wait.unobservedSince` records the first failure. A failed re-read five
+minutes past a deadline sets `Stalled` with reason `DeadlinePassed`. A successful read clears
+the visibility failure and lets the run evaluate its deadline action. The gauge
+`muster_procedure_stalls` counts open stalled runs by Procedure and namespace.
+
+An `ask` creates a decision through `klaus.create_decision` and polls the read-only
+`klaus.decision` tool. Its wait shows the party and decision reference. At the deadline a
+fresh open reading applies a declared default, or re-addresses the question to `escalateTo`.
+Without a default the decision remains open. Set `reversible: false` to reject a default on
+an irreversible choice. A shared `key` identifies one decision per namespace and recipient.
+Each run checkpoints an `answered` history entry when it consumes an answer or a default. A
+default's entry is stamped at the deadline, with the reading it relied on as evidence.
+
+A `decide` step records the rule text, revision, evaluated inputs, and the values of the names
+its expression reads. Its `type` (`choice`, `yesno` or `score`) checks the answer. The rule
+selects the result. In `shadow` mode the `shadow` expression's answer, or its error, is
+recorded next to the rule's as evidence only. Either can read an earlier tool result.
+
+A `run` step retains its children in first-seen order and exposes their names, states,
+outcomes and visited states in the step result. Each new `forEach` element gets a stable
+child name. A normal end lets children finish. A `cancel` transition or the run annotation
+`muster.giantswarm.io/cancel-reason`, whose value is the reason, cancels owned tasks,
+requests cancellation of each live child, then runs the definition's `onCancel` calls in
+order. `status.leaving` remains visible until muster has checkpointed these effects. A
+deleted run that owns such work is cancelled with the reason `run deleted` before its
+finalizer is removed.
+
+A historical wait deadline uses successful durations from other runs of the same Procedure
+UID, namespace, state and step. The first wait uses `atLeast`. Later waits take the larger
+of that floor and `times` the nearest-rank `quantile`. Each run fixes the resulting deadline
+before polling.
+
 ## Leadership
 
 One muster replica drives durable runs at a time: the one that holds the Lease `muster` in
@@ -254,6 +299,7 @@ answered from its [history](#history). The elector's metrics are under [Leadersh
 | `muster_procedure_bugs_total{procedure}` | New bug conditions committed by this controller. |
 | `muster_procedure_reconcile_errors_total{kind,reason}` | Errors reconciling a `run` or a `procedure`: `get`, `list`, `history` (an append failed), `status` and `conflict` (a status write), `finalizer`, `revision`, `unresolved` (a tool muster cannot resolve), `transient` (a call to retry), `poll`, `blocked`. |
 | `muster_procedure_waits_past_deadline{namespace,procedure}` | Open waits whose deadline has passed. Every Procedure muster knows reports, 0 included, so "nothing is late" is told apart from "nothing reports". |
+| `muster_procedure_stalls{namespace,procedure}` | Open runs with a true `Stalled` condition: a followed task's heartbeat is older than its `maxSilence`, or a wait is past its deadline and can't be re-observed. Every Procedure muster knows reports, 0 included. |
 
 ## What is not built yet
 
@@ -264,6 +310,5 @@ answered from its [history](#history). The elector's metrics are under [Leadersh
 - **Queues.** Runs do not wait for a slot: every run that is created starts.
 - **Shared observations.** Every run polls its own observations, even when several runs watch
   the same thing.
-- **Long-step supervision and dry-run continuation.** Heartbeat alarms and historical
-  deadline estimates belong to long-step supervision. Dry-run continuation after a held
-  write requires an assumed answer.
+- **Dry-run continuation.** Continuing a dry run after a held write requires an assumed
+  answer.

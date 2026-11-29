@@ -101,8 +101,10 @@ spec:
                 description: Children lists the run names in creation order, by step.
                 type: object
               conditions:
-                description: 'Conditions: Blocked (the run can''t proceed and says
-                  why).'
+                description: |-
+                  Conditions: Blocked (the run can't proceed and says why), Bug (a
+                  classified bug parks the run) and Stalled (a silent heartbeat, or a
+                  wait past its deadline that can't be re-observed).
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -247,6 +249,24 @@ spec:
                 x-kubernetes-preserve-unknown-fields: true
               outcome:
                 type: string
+              pendingCall:
+                description: PendingCall is a start or ask request frozen before delivery.
+                properties:
+                  args:
+                    x-kubernetes-preserve-unknown-fields: true
+                  key:
+                    type: string
+                  slot:
+                    description: Slot is the step, or the step's element, the call
+                      belongs to.
+                    type: string
+                  tool:
+                    type: string
+                required:
+                - key
+                - slot
+                - tool
+                type: object
               pendingHistory:
                 description: |-
                   PendingHistory holds the rows committed with this status and not yet
@@ -396,11 +416,29 @@ spec:
                     description: On is the id of the waitUntil step.
                     type: string
                   party:
+                    description: Party is the person or team the run waits for.
                     type: string
                   ref:
+                    description: Ref is the decision an ask waits on.
                     type: string
+                  sampled:
+                    description: Sampled is true once a deadline estimated from earlier
+                      runs is fixed.
+                    type: boolean
                   since:
                     description: Since is when the wait began, on muster's clock.
+                    format: date-time
+                    type: string
+                  unmet:
+                    description: Unmet names the conditions of a named waitUntil that
+                      don't hold.
+                    items:
+                      type: string
+                    type: array
+                  unobservedSince:
+                    description: |-
+                      UnobservedSince is when a poll this wait depends on first failed; a
+                      successful poll clears it.
                     format: date-time
                     type: string
                 required:
