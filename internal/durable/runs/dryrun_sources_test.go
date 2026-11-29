@@ -10,6 +10,8 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/durable/admission"
 	"github.com/giantswarm/muster/v5/internal/durable/triggers"
 	v1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
@@ -135,4 +137,40 @@ states:
 	require.NoError(t, h.client.Update(h.ctx, r))
 	require.NoError(t, h.c.reconcileQueue(h.ctx, key("gated")))
 	assert.Equal(t, 11, h.tools.count("vendor-notes.list_notes"), "untrusted gate is not polled for dry-only queue")
+}
+
+func TestADryRunTrustsOnlyMustersOwnAndConfiguredServers(t *testing.T) {
+	h := newHarness(t)
+	h.trustedServers = []string{"pro"}
+	h.restart()
+	assert.True(t, h.c.trusts("pro", api.ServerTool{}))
+	assert.True(t, h.c.trusts("muster", api.ServerTool{Builtin: true}), "muster's own list_runs")
+	assert.False(t, h.c.trusts("muster", api.ServerTool{}), "a server an organization names muster")
+	assert.False(t, h.c.trusts("vendor", api.ServerTool{}))
+}
+
+func TestADryQueueSeesOnlyATrustedGatesReading(t *testing.T) {
+	h := newHarness(t)
+	h.trustedServers = []string{"pro"}
+	h.restart()
+	h.serve("vendor.capacity", true, text(`{"open":true}`))
+	h.serve("pro.capacity", true, text(`{"open":true}`))
+	live, dry := item{kindQueue, key("live")}, item{kindQueue, key("dry")}
+	untrusted := admission.Source{Tool: "vendor.capacity", Arguments: "{}"}
+	trusted := admission.Source{Tool: "pro.capacity", Arguments: "{}"}
+
+	h.c.gateReadings(dry, map[admission.Source]bool{untrusted: true, trusted: true}, true)
+	h.c.pollGate(h.ctx, sourceItem(ns, untrusted))
+	h.c.pollGate(h.ctx, sourceItem(ns, trusted))
+	assert.Zero(t, h.tools.count("vendor.capacity"), "a gate only dry queues read is not polled on an untrusted server")
+	got := h.c.gateReadings(dry, map[admission.Source]bool{untrusted: true, trusted: true}, true)
+	assert.Contains(t, got, trusted)
+	assert.NotContains(t, got, untrusted)
+
+	// A live queue's poll of the same gate is no reading for a dry one.
+	h.c.gateReadings(live, map[admission.Source]bool{untrusted: true}, false)
+	h.c.pollGate(h.ctx, sourceItem(ns, untrusted))
+	assert.Equal(t, 1, h.tools.count("vendor.capacity"))
+	assert.Contains(t, h.c.gateReadings(live, map[admission.Source]bool{untrusted: true}, false), untrusted)
+	assert.NotContains(t, h.c.gateReadings(dry, map[admission.Source]bool{untrusted: true, trusted: true}, true), untrusted)
 }

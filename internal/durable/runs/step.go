@@ -25,19 +25,6 @@ func isPrincipalError(err error) bool {
 	return err != nil && (call.IsRefusal(err) || errors.Is(err, api.ErrOrganizationPrincipalUnavailable))
 }
 
-func holdReason(listed, readOnly, trusted bool) string {
-	switch {
-	case !listed:
-		return engine.HeldNotListed
-	case !readOnly:
-		return engine.HeldNotReadOnly
-	case !trusted:
-		return engine.HeldHintNotTrusted
-	default:
-		return engine.HeldNotReadOnly
-	}
-}
-
 // call makes the action's call, or holds it in a dry run, and checkpoints
 // the outcome. A transient failure changes nothing and is retried with the
 // same key after a backoff.
@@ -57,7 +44,7 @@ func (c *Controller) call(ctx context.Context, run *musterv1alpha1.ProcedureRun,
 	if dryRun {
 		// A dry run holds what it cannot prove is a read, an unlisted tool
 		// included, rather than waiting for a server to serve it.
-		trusted := c.isTrustedServer(server)
+		trusted := c.trusts(server, info)
 		if !listed || !info.ReadOnly || !trusted || action.IsAsk() || action.IsStart() {
 			held := engine.HeldCall{
 				Server:      server,

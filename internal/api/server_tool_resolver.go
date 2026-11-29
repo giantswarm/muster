@@ -17,6 +17,9 @@ type ServerTool struct {
 	// so an organization principal's call can reach CallToolInternal and
 	// receive the permanent needs-person refusal.
 	SessionAuth bool
+	// Builtin is true for a tool muster serves itself (muster.list_runs),
+	// whose annotations muster declares and so trusts in a dry run.
+	Builtin bool
 	// DestructiveHint is the tool's destructiveHint annotation; nil defaults
 	// to true per the MCP specification.
 	DestructiveHint *bool

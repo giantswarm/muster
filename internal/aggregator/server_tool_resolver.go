@@ -25,7 +25,7 @@ func (a *AggregatorServer) ResolveServerTool(namespace, server, tool string) (ap
 		if api.GetProcedureRunTools() == nil {
 			return api.ServerTool{}, false
 		}
-		return api.ServerTool{Exposed: "core_" + api.ProcedureRunList, ReadOnly: true}, true
+		return api.ServerTool{Exposed: "core_" + api.ProcedureRunList, ReadOnly: true, Builtin: true}, true
 	}
 	if server == "" || tool == "" || strings.Contains(server, "/") {
 		return api.ServerTool{}, false

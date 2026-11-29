@@ -61,15 +61,16 @@ A run moves like this:
   (`ToolNotServed`, above) and tries again on the shared poll schedule. A tool with
   `readOnlyHint: false` (or without the hint) is refused in both live and dry runs
   (`SourceRefused`, reason `NotReadOnly`), and never called. In a dry run, a tool declaring
-  `readOnlyHint: true` on a server outside `procedures.dryRun.trustedServers` (other than muster's
-  built-in `muster` server) is also refused (`SourceRefused`, reason `HintNotTrusted`) while its
-  wait deadline is held.
+  `readOnlyHint: true` on a server outside `procedures.dryRun.trustedServers` is also refused
+  (`SourceRefused`, reason `HintNotTrusted`) while its wait deadline is held. muster's own
+  `muster.list_runs` is always trusted; an MCPServer that happens to be named `muster` is not.
 - **Dry runs.** A run starts in `dryRun` mode when its Procedure's revision has `mode: dryRun`
   (the default), or when its parent run is dry (`spec.dryRun: true`). Switching a Procedure from
   `dryRun` to `live` affects only runs started afterwards; Triggers start one live run for each
   subject whose last run ended `dryRun` without waiting for a version change. In a dry run:
-  - Reads on trusted servers (`procedures.dryRun.trustedServers` and `muster`), observations,
-    `decide` rules, and queue admissions run for real.
+  - Reads of read-only tools on trusted servers (`procedures.dryRun.trustedServers`, by server
+    name in the run's namespace) and of `muster.list_runs`, observations, `decide` rules, and
+    queue admissions run for real.
   - Every other `call`, `start`, `ensure` and `ask` is recorded as a `held` history row with its
     server, catalogue status, MCP hints (`destructive_hint`, `idempotent_hint`), evaluated
     arguments, idempotency key, observation versions, and outcome (`not-read-only`,

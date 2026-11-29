@@ -14,36 +14,6 @@ import (
 	"github.com/giantswarm/muster/v5/internal/durable/triggers"
 )
 
-// checkSource refuses a source tool of namespace ns that is served but not
-// annotated read-only, and, when requireTrusted is set (a dry run's source),
-// one whose server is not trusted to declare readOnlyHint. An unserved tool
-// passes: its read fails as unavailable.
-func (c *Controller) checkSource(ns, ref string, requireTrusted bool) error {
-	if ref == "" {
-		return nil
-	}
-	server, tool := splitTool(ref)
-	info, listed := c.cfg.Tools.Resolve(ns, server, tool)
-	if !listed {
-		return nil
-	}
-	if !info.ReadOnly {
-		return &triggers.SourceRefusedError{
-			Reason:  triggers.ReasonNotReadOnly,
-			Tool:    ref,
-			Message: fmt.Sprintf("%s: readOnlyHint is false", ref),
-		}
-	}
-	if requireTrusted && !c.isTrustedServer(server) {
-		return &triggers.SourceRefusedError{
-			Reason:  triggers.ReasonHintNotTrusted,
-			Tool:    ref,
-			Message: fmt.Sprintf("%s: server %s is not in procedures.dryRun.trustedServers", ref, server),
-		}
-	}
-	return nil
-}
-
 // Observe reads a shared source as the namespace's organization principal.
 // A failed ActAs still keys the reading by the configured principal, so the
 // failure shows on the same Observation its successful reads use.
@@ -121,11 +91,7 @@ func (c *Controller) readTool(ctx context.Context, ns, ref string, args map[stri
 		return r, fmt.Errorf("%s: source tool is unavailable", ref)
 	}
 	if !tool.ReadOnly {
-		return r, &triggers.SourceRefusedError{
-			Reason:  triggers.ReasonNotReadOnly,
-			Tool:    ref,
-			Message: fmt.Sprintf("%s: readOnlyHint is false", ref),
-		}
+		return r, notReadOnly(ref)
 	}
 	res, err := (&trackedTools{c: c}).CallTool(ctx, tool.Exposed, args)
 	r.At, r.Interval = c.now(), pollInterval(res)

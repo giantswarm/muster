@@ -33,6 +33,9 @@ type gateSource struct {
 	readers map[item]bool
 	dryOnly map[item]bool
 	reading admission.Reading
+	// trusted is whether a dry run believes the readOnlyHint of the tool
+	// that gave reading; a dry reader sees only a trusted reading.
+	trusted bool
 }
 
 func (c *Controller) removeGateReader(key item) {
@@ -90,7 +93,7 @@ func (c *Controller) gateReadings(key item, want map[admission.Source]bool, dryO
 		}
 		s.readers[key] = true
 		s.dryOnly[key] = dryOnly
-		if !s.reading.At.IsZero() && (!dryOnly || c.isTrustedServer(splitServer(src.Tool))) {
+		if !s.reading.At.IsZero() && (!dryOnly || s.trusted) {
 			out[src] = s.reading
 		}
 	}
@@ -110,11 +113,6 @@ func (c *Controller) gateReadings(key item, want map[admission.Source]bool, dryO
 		}
 	}
 	return out
-}
-
-func splitServer(ref string) string {
-	server, _ := splitTool(ref)
-	return server
 }
 
 func (c *Controller) pollGate(ctx context.Context, it item) {
@@ -149,6 +147,7 @@ func (c *Controller) pollGate(ctx context.Context, it item) {
 		// A shared answer is as old as its read, not as this poll.
 		reading = admission.Reading{At: r.At, Result: r.Result}
 	}
+	trusted := c.trustsRef(it.key.Namespace, tool)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.sources[src] != s || len(s.readers) == 0 || ctx.Err() != nil {
@@ -157,7 +156,7 @@ func (c *Controller) pollGate(ctx context.Context, it item) {
 	}
 	if !reading.At.IsZero() {
 		// Every reader is a Queue; a fresh reading re-evaluates its holds.
-		s.reading = reading
+		s.reading, s.trusted = reading, trusted
 		for reader := range s.readers {
 			c.enqueue(reader)
 		}

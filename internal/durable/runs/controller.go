@@ -212,13 +212,7 @@ func New(cfg Config) (*Controller, error) {
 	if cfg.MinPollInterval < time.Second || cfg.MaxPollInterval < cfg.MinPollInterval {
 		return nil, errors.New("observations.interval requires 1s <= min <= max")
 	}
-	trusted := make(map[string]bool, len(cfg.DryRunTrustedServers))
-	for _, s := range cfg.DryRunTrustedServers {
-		if s != "" {
-			trusted[s] = true
-		}
-	}
-	c := &Controller{cfg: cfg, trustedServers: trusted, revs: newRevisionCache(), runs: map[types.NamespacedName]*runMemory{}}
+	c := &Controller{cfg: cfg, trustedServers: trustedSet(cfg.DryRunTrustedServers), revs: newRevisionCache(), runs: map[types.NamespacedName]*runMemory{}}
 	m, err := newMetrics(cfg.Meter, cfg.Clock)
 	if err != nil {
 		return nil, err
@@ -236,10 +230,6 @@ func New(cfg Config) (*Controller, error) {
 	c.triggerTimers = map[types.NamespacedName]clock.Timer{}
 	c.queue.Store(&queueHolder{q: newQueue()})
 	return c, nil
-}
-
-func (c *Controller) isTrustedServer(server string) bool {
-	return server == "muster" || c.trustedServers[server]
 }
 
 func newQueue() queue {
