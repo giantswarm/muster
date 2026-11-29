@@ -2103,7 +2103,7 @@ func (a *AggregatorServer) CallToolInternal(ctx context.Context, toolName string
 			}
 		}
 		if view := api.CallerVisibility(ctx); sessionErr == nil && !view.Sees(sessionServerName) {
-			return nil, unseenError(view, "tool not found: "+toolName)
+			return nil, hiddenServerError(view, "tool not found: "+toolName)
 		}
 		if sessionErr == nil {
 			logging.DebugWithAttrs("Aggregator", "Tool found in capability cache",
@@ -2245,7 +2245,7 @@ func (a *AggregatorServer) familyToolUnavailableError(ctx context.Context, toolN
 // branching that previously lived inline in CallToolInternal.
 func (a *AggregatorServer) dispatchResolvedTool(ctx context.Context, toolName, serverName, originalName string, args map[string]any, sessionID, sub string) (res *mcp.CallToolResult, err error) {
 	if view := api.CallerVisibility(ctx); !view.Sees(serverName) {
-		return nil, unseenError(view, "tool not found: "+toolName)
+		return nil, hiddenServerError(view, "tool not found: "+toolName)
 	}
 	start := time.Now()
 	defer func() { a.finishDispatch(ctx, serverName, toolName, start, res, err) }()

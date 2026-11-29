@@ -92,10 +92,18 @@ func (s stubResolver) ResolveServerTool(server, tool string) (api.ServerTool, bo
 type stubAggregator struct {
 	api.AggregatorHandler
 	called string
+	// asMuster is whether the last call was marked as muster calling as itself.
+	asMuster bool
+	// err, when set, is the error every call returns.
+	err error
 }
 
-func (s *stubAggregator) CallToolInternal(_ context.Context, name string, _ map[string]any) (*mcp.CallToolResult, error) {
+func (s *stubAggregator) CallToolInternal(ctx context.Context, name string, _ map[string]any) (*mcp.CallToolResult, error) {
 	s.called = name
+	s.asMuster = api.IsMusterCaller(ctx)
+	if s.err != nil {
+		return nil, s.err
+	}
 	return mcp.NewToolResultText("ok"), nil
 }
 
@@ -126,7 +134,20 @@ func TestAPITools(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, res.IsError)
 	assert.Equal(t, "x_fixture_check", agg.called)
+	assert.True(t, agg.asMuster, "muster calls as itself")
 	assert.Empty(t, tools.Principal())
+
+	// A tool whose server muster may not see is refused, not retried.
+	agg.err = api.NotVisible(errors.New("tool not found: x_fixture_check"))
+	res, err = tools.CallTool(t.Context(), exposed, nil)
+	require.NoError(t, err)
+	assert.True(t, res.IsError)
+	assert.Equal(t, call.Refusal, call.Classify(res, err))
+	assert.Contains(t, textOf(res), "tool not found: x_fixture_check")
+	// Any other failure keeps its error and its class.
+	agg.err = errors.New("connection refused")
+	_, err = tools.CallTool(t.Context(), exposed, nil)
+	assert.Equal(t, call.Transient, call.Classify(nil, err))
 }
 
 func TestHistoryRevisionsKeepTheSpec(t *testing.T) {

@@ -16,6 +16,7 @@ import (
 
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 
+	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/callerwrite"
 	"github.com/giantswarm/muster/v5/internal/server"
 )
@@ -97,5 +98,24 @@ func TestVisibility_CachesOnlyCompleteAnswers(t *testing.T) {
 	}
 	if lists.lists.Load() != before {
 		t.Error("a token without the audience is sent to the API server")
+	}
+}
+
+// muster calling as itself (the durable-run controller) carries no ID token:
+// it sees the servers of its own namespace and no other, without asking the
+// API server, and a person's tokenless session still sees nothing.
+func TestVisibility_MusterItselfSeesItsOwnNamespace(t *testing.T) {
+	v := NewVisibility(nil, nil, "", "muster")
+	api.RegisterMCPServerVisibility(v)
+	t.Cleanup(func() { api.RegisterMCPServerVisibility(nil) })
+
+	view := api.CallerVisibility(api.WithMusterCaller(context.Background()))
+	for key, want := range map[string]bool{"github": true, "muster/github": true, "org-a/github": false} {
+		if got := view.Sees(key); got != want {
+			t.Errorf("muster: Sees(%q) = %t, want %t", key, got, want)
+		}
+	}
+	if person := api.CallerVisibility(context.Background()); person.Sees("github") {
+		t.Error("a session without an ID token sees muster's servers")
 	}
 }

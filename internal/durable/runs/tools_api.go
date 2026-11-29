@@ -31,13 +31,19 @@ func (APITools) Resolve(server, tool string) (string, bool, bool) {
 	return t.Exposed, t.ReadOnly, true
 }
 
-// CallTool implements Tools.
+// CallTool implements Tools. muster calls as itself (api.WithMusterCaller),
+// so it sees the servers of its own namespace. A tool whose server it may
+// not see answers as a refusal naming why: retrying can't change that.
 func (APITools) CallTool(ctx context.Context, exposed string, args map[string]any) (*mcp.CallToolResult, error) {
 	agg := api.GetAggregator()
 	if agg == nil {
 		return nil, errNoAggregator
 	}
-	return agg.CallToolInternal(ctx, exposed, args)
+	res, err := agg.CallToolInternal(api.WithMusterCaller(ctx), exposed, args)
+	if errors.Is(err, api.ErrNotVisible) {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	return res, err
 }
 
 // Principal implements Tools: calls are made as muster itself.

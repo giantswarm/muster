@@ -158,6 +158,11 @@ repeat after a crash between the call and the checkpoint that records its answer
 honours the key does the effect once. A run that loops back into a state starts a new attempt
 and makes a new call with a new key.
 
+muster makes a run's calls as itself. When it serves MCPServers of several namespaces
+(`mcpServerNamespaceSelector`), a call as muster sees the servers of muster's own namespace and
+no other; it carries no person's token, so it never asks the API server what a person may see.
+A tool on a server of another namespace answers as a refusal that names why.
+
 Delivery is at least once. muster records each answer in the run's status before it makes the
 next call, so a call whose answer was recorded is never made again; only the call in flight
 when muster stopped can be repeated, with its key. Before each request muster checks the
@@ -166,7 +171,7 @@ leader's fence (see [Leadership](#leadership)) and makes none once it is closed.
 | Outcome | When | What muster does |
 |---|---|---|
 | `ok` | The tool answered. | The run continues with the answer. |
-| `refusal` | The tool answered with `isError`. | No retry. |
+| `refusal` | The tool answered with `isError`, or its server is one muster may not see. | No retry. |
 | `transient` | The tool could not be reached, answered HTTP 429 or 5xx, or timed out. | Up to five requests in all, 100 ms apart and doubling, on the process's own clock; then the run tries again later. |
 | `bug` | A JSON-RPC error: a request the tool can't parse, an unknown tool or argument. | No retry. |
 
