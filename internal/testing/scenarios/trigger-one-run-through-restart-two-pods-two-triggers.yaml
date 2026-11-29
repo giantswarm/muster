@@ -1,0 +1,320 @@
+name: "trigger-one-run-through-restart-two-pods-two-triggers"
+description: "A run's derived name is the lock on its subject: a leader killed after creating a run and before checkpointing its Trigger, a second Trigger naming the same procedure and source, and a rolling upgrade with two replicas all leave one run per subject, with the same names and UIDs (#1938)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "triggers", "identity", "deduplication", "crash", "leader-election", "replicas", "upgrade", "rollout", "kubernetes", "clock", "issue-1938"]
+timeout: "5m"
+pending: "giantswarm/muster#1938: triggers and runs named from their procedure and subject do not exist yet"
+
+# Open question this scenario settles: a crash between creating a run and
+# checkpointing the trigger's seen keys must not start a second run, so
+# which of the two is the record? This scenario encodes: the run is. Its
+# name, derived from procedure, subject and ordinal, is created with a
+# conditional create, and the trigger's status is only a cache of what it
+# has seen. The alternative, writing the trigger's checkpoint first and
+# creating the run after it, loses the run when the crash falls between
+# the two; here it fails at once, because the run must appear while the
+# checkpoint can't be written.
+#
+# Given: two replicas on a build stamped with a lower version; a procedure
+#        that waits for its issue on the roadmap board; Trigger items on
+#        that board's Up Next issues. Issues 1 and 2 have their runs.
+# When:  the API server refuses every write to items' status (an admission
+#        policy, matched by a label put on the Trigger), issue 3 enters Up
+#        Next and the next poll sees it.
+# Then:  item-giantswarm-roadmap-3-1 exists, and items' status doesn't know
+#        issue 3: the state a crash between the two writes leaves.
+# When:  the leader is killed (SIGKILL), the other replica takes over, the
+#        refusal is lifted, and the next poll sees issue 3 again as new.
+# Then:  still one run for issue 3, the same UID; items' status now has it.
+# When:  a second Trigger with the same source and procedure is applied.
+# Then:  it sees all three issues as new to it and starts nothing.
+# When:  issue 4 enters Up Next, and muster serve is rolled to the build
+#        under test one replica at a time, both Triggers seeing issue 4.
+# Then:  one run for issue 4; four runs in all, the first three with the
+#        names and UIDs they had.
+#
+# The admission policy only holds the checkpoint at the moment that
+# matters; a real crash leaves the same state behind, by chance instead of
+# on purpose. It is a ValidatingAdmissionPolicy on the triggers/status
+# subresource, applied with test_apply. Names and status fields are as in
+# trigger-one-run-per-subject.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  replicas: 2
+  upgrade_from: self
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "pro"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "list_issues"
+            description: "Lists a board's issues; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { board: { type: "string" } }
+            responses:
+              - response:
+                  issues:
+                    - { issue: "giantswarm/roadmap#1", status: "Up Next", updatedAt: "2026-11-20T10:00:00Z" }
+                    - { issue: "giantswarm/roadmap#2", status: "Up Next", updatedAt: "2026-11-20T11:00:00Z" }
+                meta: { nextPollMs: 60000 }
+
+steps:
+  - id: "a-policy-that-refuses-checkpoints"
+    description: "Refuses status writes of Triggers labelled checkpoint=refused; none is yet"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "admissionregistration.k8s.io/v1"
+        kind: "ValidatingAdmissionPolicy"
+        metadata: { name: "refuse-trigger-checkpoints" }
+        spec:
+          failurePolicy: "Fail"
+          matchConstraints:
+            resourceRules:
+              - { apiGroups: ["muster.giantswarm.io"], apiVersions: ["v1alpha1"], operations: ["UPDATE"], resources: ["triggers/status"] }
+          validations:
+            - { expression: "false", message: "checkpoint refused by the scenario" }
+    expected: { success: true }
+
+  - id: "bound-to-labelled-triggers"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "admissionregistration.k8s.io/v1"
+        kind: "ValidatingAdmissionPolicyBinding"
+        metadata: { name: "refuse-trigger-checkpoints" }
+        spec:
+          policyName: "refuse-trigger-checkpoints"
+          validationActions: ["Deny"]
+          matchResources: { objectSelector: { matchLabels: { checkpoint: "refused" } } }
+    expected: { success: true }
+
+  - id: "the-policy-is-loaded"
+    tool: "test_get_cr"
+    args: { kind: "ValidatingAdmissionPolicy", name: "refuse-trigger-checkpoints" }
+    expected: { success: true, wait_for_state: "60s", json_path: { status.observedGeneration: 1 } }
+
+  - id: "apply-procedure"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "item" }
+        spec:
+          mode: "live"
+          start: "WAITING"
+          escalate: "ESCALATED"
+          states:
+            WAITING:
+              steps:
+                - { id: "board", waitUntil: "board.issues.exists(i, i.issue == subject && i.status == 'Done')", observe: "pro.list_issues", args: { board: "roadmap" }, deadline: "1d", atDeadline: "escalate" }
+              transitions: [{ end: "done" }]
+            ESCALATED:
+              transitions: [{ end: "escalated" }]
+    expected: { success: true }
+
+  - id: "apply-trigger-items"
+    tool: "test_apply"
+    args:
+      manifest: &items
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Trigger"
+        metadata: { name: "items" }
+        spec:
+          source:
+            tool: "pro.list_issues"
+            args: { board: "roadmap" }
+            items: "result.issues.filter(i, i.status == 'Up Next')"
+            key: "item.issue"
+            version: "item.updatedAt"
+          interval: { min: "1m", max: "10m" }
+          subject: "item.issue"
+          emit: ["new"]
+          procedure: "item"
+    expected: { success: true }
+
+  - id: "run_1"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-giantswarm-roadmap-1-1" }
+    expected: { success: true, wait_for_state: "60s", json_path: { spec.subject: "giantswarm/roadmap#1", status.state: "WAITING" } }
+
+  - id: "run_2"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-giantswarm-roadmap-2-1" }
+    expected: { success: true, wait_for_state: "60s", json_path: { spec.subject: "giantswarm/roadmap#2", status.state: "WAITING" } }
+
+  - id: "settled-at-0900"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "items-checkpoints-refused-from-now"
+    tool: "test_apply"
+    args:
+      manifest:
+        <<: *items
+        metadata: { name: "items", labels: { checkpoint: "refused" } }
+    expected: { success: true }
+
+  - id: "issue-3-enters-up-next"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "pro"
+      tool: "list_issues"
+      responses:
+        - response:
+            issues:
+              - { issue: "giantswarm/roadmap#1", status: "Up Next", updatedAt: "2026-11-20T10:00:00Z" }
+              - { issue: "giantswarm/roadmap#2", status: "Up Next", updatedAt: "2026-11-20T11:00:00Z" }
+              - { issue: "giantswarm/roadmap#3", status: "Up Next", updatedAt: "2026-11-23T09:00:30Z" }
+          meta: { nextPollMs: 60000 }
+    expected: { success: true }
+
+  - id: "to-0901"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "run_3"
+    description: "The run is created although the Trigger can't record it"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-giantswarm-roadmap-3-1" }
+    expected: { success: true, wait_for_state: "60s", json_path: { spec.subject: "giantswarm/roadmap#3" } }
+
+  - id: "items-does-not-know-issue-3"
+    tool: "test_get_cr"
+    args: { kind: "Trigger", name: "items" }
+    expected:
+      success: true
+      json_path: { "status.seen.giantswarm/roadmap#2": "2026-11-20T11:00:00Z" }
+      not_contains: ["giantswarm/roadmap#3"]
+
+  - id: "kill-the-leader-in-that-window"
+    description: "SIGKILL the replica holding the Lease; answers once the other holds it"
+    tool: "test_lose_leader"
+    args: {}
+    expected: { success: true }
+
+  - id: "checkpoints-allowed-again"
+    tool: "test_delete_cr"
+    args: { kind: "ValidatingAdmissionPolicyBinding", name: "refuse-trigger-checkpoints" }
+    expected: { success: true }
+
+  - id: "to-0902"
+    description: "The new leader's poll sees issue 3 as new to items' status"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "items-records-issue-3-from-the-run"
+    tool: "test_get_cr"
+    args: { kind: "Trigger", name: "items" }
+    expected: { success: true, wait_for_state: "60s", json_path: { "status.seen.giantswarm/roadmap#3": "2026-11-23T09:00:30Z" } }
+
+  - id: "settled-after-the-crash"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "still-one-run-for-issue-3"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected:
+      success: true
+      json_path: { count: 3, items.2.metadata.name: "item-giantswarm-roadmap-3-1", items.2.metadata.uid: "{{ .run_3.metadata.uid }}" }
+
+  - id: "apply-trigger-items-again"
+    description: "Another Trigger, same source, same procedure: its status knows nothing yet"
+    tool: "test_apply"
+    args:
+      manifest:
+        <<: *items
+        metadata: { name: "items-again" }
+    expected: { success: true }
+
+  - id: "items-again-has-seen-all-three"
+    tool: "test_get_cr"
+    args: { kind: "Trigger", name: "items-again" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.condition.type: "Observing"
+        "status.seen.giantswarm/roadmap#1": "2026-11-20T10:00:00Z"
+        "status.seen.giantswarm/roadmap#2": "2026-11-20T11:00:00Z"
+        "status.seen.giantswarm/roadmap#3": "2026-11-23T09:00:30Z"
+
+  - id: "settled-after-the-second-trigger"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "the-second-trigger-started-nothing"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected: { success: true, json_path: { count: 3 } }
+
+  - id: "issue-4-enters-up-next"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "pro"
+      tool: "list_issues"
+      responses:
+        - response:
+            issues:
+              - { issue: "giantswarm/roadmap#1", status: "Up Next", updatedAt: "2026-11-20T10:00:00Z" }
+              - { issue: "giantswarm/roadmap#2", status: "Up Next", updatedAt: "2026-11-20T11:00:00Z" }
+              - { issue: "giantswarm/roadmap#3", status: "Up Next", updatedAt: "2026-11-23T09:00:30Z" }
+              - { issue: "giantswarm/roadmap#4", status: "Up Next", updatedAt: "2026-11-23T09:02:30Z" }
+          meta: { nextPollMs: 60000 }
+    expected: { success: true }
+
+  - id: "roll-to-the-build-under-test"
+    description: "One replica at a time, the new one ready before the old one stops; the Lease moves"
+    tool: "test_upgrade_instance"
+    args: {}
+    expected: { success: true }
+
+  - id: "to-0903"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "run-for-issue-4"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-giantswarm-roadmap-4-1" }
+    expected: { success: true, wait_for_state: "60s", json_path: { spec.subject: "giantswarm/roadmap#4" } }
+
+  - id: "two-more-polls"
+    tool: "test_advance_clock"
+    args: { duration: "2m", step: "1m" }
+    expected: { success: true }
+
+  - id: "settled-after-the-rollout"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "one-run-per-subject-same-names-same-uids"
+    description: "Listed by name: issues 1, 2, 3 and 4"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected:
+      success: true
+      json_path:
+        count: 4
+        items.0.metadata.name: "item-giantswarm-roadmap-1-1"
+        items.0.metadata.uid: "{{ .run_1.metadata.uid }}"
+        items.1.metadata.name: "item-giantswarm-roadmap-2-1"
+        items.1.metadata.uid: "{{ .run_2.metadata.uid }}"
+        items.2.metadata.name: "item-giantswarm-roadmap-3-1"
+        items.2.metadata.uid: "{{ .run_3.metadata.uid }}"
+        items.3.metadata.name: "item-giantswarm-roadmap-4-1"

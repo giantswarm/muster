@@ -1,0 +1,341 @@
+name: "observation-unobserved-is-not-stalled"
+description: "When a source starts failing, its Observation becomes Unobserved since the last good answer, with the error as its reason, and every run waiting on it shows unobservedSince; further failures keep that time and write nothing to the runs; an hour and a half of it raises no stall; the first good answer restores Observing (#1936)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "observations", "freshness", "unobserved", "alerts", "learnings", "kubernetes", "clock", "issue-1936"]
+timeout: "5m"
+pending: "giantswarm/muster#1936: observation freshness and the Unobserved condition do not exist yet"
+
+# Given: two runs waiting on the same board, read through pro.list_issues,
+#        which asks to be polled every minute; good answers at 09:00 and
+#        09:01.
+# When:  the source starts failing ("board unavailable") and the 09:02 poll
+#        fails.
+# Then:  the Observation's condition is Unobserved since 09:01, the time of
+#        its last good answer, not of the failure; its reason quotes the
+#        error. Both runs still wait and show unobservedSince 09:01.
+# When:  the 09:03 poll fails too.
+# Then:  the condition still says since 09:01, and neither run was written
+#        to: the condition didn't change, so there is nothing to tell them.
+# When:  the source keeps failing until 10:30, an hour and a half without
+#        an answer.
+# Then:  no run is stalled, none escalated, no wait is past its deadline;
+#        one observation counts as unobserved.
+# When:  the source answers again at 10:31.
+# Then:  the condition is Observing since 10:31, and the runs no longer show
+#        unobservedSince.
+#
+# The previous coordinator's PR watcher went blind for 30 to 60 minutes
+# several times a day, and nothing said so; its "no progress" alarms then
+# fired because nothing had been observed, not because work had stalled.
+# Here blindness is a condition with a start time, shown on every waiter,
+# and it is never read as a stall.
+#
+# While the source fails, muster keeps polling at the pace the source last
+# asked for (here one minute), so it sees the recovery at the next interval
+# instead of after a backoff. Freshness lives on the Observation; a run is
+# written only when its observation's value or condition changes.
+# Observation field names (status.condition, status.lastAnswerAt,
+# status.lastAttemptAt) and the stall metric's name are this scenario's
+# proposal; the slice may rename them.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "pro"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "list_issues"
+            description: "Lists a board's issues; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { board: { type: "string" } }
+            responses:
+              - response:
+                  issues:
+                    - { issue: "giantswarm/roadmap#1", status: "In Progress", updatedAt: "2026-11-20T10:00:00Z" }
+                    - { issue: "giantswarm/roadmap#2", status: "In Progress", updatedAt: "2026-11-20T11:00:00Z" }
+                meta: { nextPollMs: 60000 }
+
+steps:
+  - id: "apply-procedure"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "item" }
+        spec:
+          mode: "live"
+          start: "WAITING"
+          escalate: "ESCALATED"
+          states:
+            WAITING:
+              steps:
+                - id: "board"
+                  waitUntil: "board.issues.exists(i, i.issue == subject && i.status == 'Done')"
+                  observe: "pro.list_issues"
+                  args: { board: "roadmap" }
+                  deadline: "1d"
+                  atDeadline: "escalate"
+              transitions:
+                - end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "start-item-1"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "item-1" }
+        spec: { procedure: "item", subject: "giantswarm/roadmap#1" }
+    expected:
+      success: true
+
+  - id: "start-item-2"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "item-2" }
+        spec: { procedure: "item", subject: "giantswarm/roadmap#2" }
+    expected:
+      success: true
+
+  - id: "item_1"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "WAITING", status.wait.on: "board" }
+
+  - id: "a-good-answer-at-0901"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected:
+      success: true
+
+  - id: "settled-at-0901"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "source-starts-failing"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "pro"
+      tool: "list_issues"
+      responses:
+        - error: "board unavailable"
+    expected:
+      success: true
+
+  - id: "the-0902-poll-fails"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected:
+      success: true
+
+  - id: "unobserved-since-the-last-good-answer"
+    tool: "test_get_cr"
+    args: { kind: "Observation", name: "{{ .item_1.status.wait.ref }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.condition.type: "Unobserved"
+        status.condition.since: "2026-11-23T09:01:00Z"
+        status.condition.reason: "pro.list_issues: board unavailable"
+        status.lastAnswerAt: "2026-11-23T09:01:00Z"
+        status.lastAttemptAt: "2026-11-23T09:02:00Z"
+
+  - id: "settled-after-the-first-failure"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "item_1_unobserved"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-1" }
+    expected:
+      success: true
+      json_path: { status.state: "WAITING", status.wait.unobservedSince: "2026-11-23T09:01:00Z" }
+
+  - id: "item_2_unobserved"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-2" }
+    expected:
+      success: true
+      json_path: { status.state: "WAITING", status.wait.unobservedSince: "2026-11-23T09:01:00Z" }
+
+  - id: "the-0903-poll-fails-too"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected:
+      success: true
+
+  - id: "settled-after-the-second-failure"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "a-second-failure-keeps-since"
+    tool: "test_get_cr"
+    args: { kind: "Observation", name: "{{ .item_1.status.wait.ref }}" }
+    expected:
+      success: true
+      json_path:
+        status.condition.type: "Unobserved"
+        status.condition.since: "2026-11-23T09:01:00Z"
+        status.lastAttemptAt: "2026-11-23T09:03:00Z"
+
+  - id: "a-second-failure-writes-nothing-to-the-run"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-1" }
+    expected:
+      success: true
+      json_path:
+        metadata.resourceVersion: "{{ .item_1_unobserved.metadata.resourceVersion }}"
+        status.wait.unobservedSince: "2026-11-23T09:01:00Z"
+
+  - id: "nor-to-the-other-run"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-2" }
+    expected:
+      success: true
+      json_path:
+        metadata.resourceVersion: "{{ .item_2_unobserved.metadata.resourceVersion }}"
+        status.wait.unobservedSince: "2026-11-23T09:01:00Z"
+
+  - id: "blind-until-1030"
+    description: "89 minutes since the last good answer, well past an hour, polled every minute"
+    tool: "test_advance_clock"
+    args: { duration: "87m", step: "1m" }
+    expected:
+      success: true
+
+  - id: "settled-at-1030"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "still-unobserved-at-1030"
+    description: "Polled at its last pace through the failure, without a backoff"
+    tool: "test_get_cr"
+    args: { kind: "Observation", name: "{{ .item_1.status.wait.ref }}" }
+    expected:
+      success: true
+      json_path:
+        status.condition.type: "Unobserved"
+        status.condition.since: "2026-11-23T09:01:00Z"
+        status.lastAnswerAt: "2026-11-23T09:01:00Z"
+        status.lastAttemptAt: "2026-11-23T10:30:00Z"
+
+  - id: "item-1-blind-and-still-waiting"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-1" }
+    expected:
+      success: true
+      json_path: { status.state: "WAITING", status.wait.unobservedSince: "2026-11-23T09:01:00Z" }
+      not_contains: ["Stalled", "escalation"]
+
+  - id: "item-2-blind-and-still-waiting"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-2" }
+    expected:
+      success: true
+      json_path: { status.state: "WAITING", status.wait.unobservedSince: "2026-11-23T09:01:00Z" }
+      not_contains: ["Stalled", "escalation"]
+
+  - id: "no-run-stalled"
+    tool: "test_scrape_metrics"
+    args: { filter: "muster_procedure_runs_stalled" }
+    expected:
+      success: true
+      contains: ["} 0"]
+
+  - id: "no-wait-past-its-deadline"
+    tool: "test_scrape_metrics"
+    args: { filter: "muster_procedure_waits_past_deadline" }
+    expected:
+      success: true
+      contains: ["} 0"]
+
+  - id: "one-observation-unobserved"
+    tool: "test_scrape_metrics"
+    args: { filter: "muster_observation_unobserved" }
+    expected:
+      success: true
+      contains: ["} 1"]
+
+  - id: "source-recovers"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "pro"
+      tool: "list_issues"
+      responses:
+        - response:
+            issues:
+              - { issue: "giantswarm/roadmap#1", status: "In Progress", updatedAt: "2026-11-20T10:00:00Z" }
+              - { issue: "giantswarm/roadmap#2", status: "In Progress", updatedAt: "2026-11-20T11:00:00Z" }
+          meta: { nextPollMs: 60000 }
+    expected:
+      success: true
+
+  - id: "the-1031-poll-answers"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected:
+      success: true
+
+  - id: "observing-again"
+    tool: "test_get_cr"
+    args: { kind: "Observation", name: "{{ .item_1.status.wait.ref }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.condition.type: "Observing"
+        status.condition.since: "2026-11-23T10:31:00Z"
+        status.lastAnswerAt: "2026-11-23T10:31:00Z"
+
+  - id: "item-1-observed-again"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "WAITING" }
+      not_contains: ["unobservedSince"]
+
+  - id: "item-2-observed-again"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-2" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "WAITING" }
+      not_contains: ["unobservedSince"]
+
+  - id: "nothing-unobserved"
+    tool: "test_scrape_metrics"
+    args: { filter: "muster_observation_unobserved" }
+    expected:
+      success: true
+      contains: ["} 0"]

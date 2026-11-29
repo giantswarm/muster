@@ -1,0 +1,343 @@
+name: "trigger-unobserved-and-gap"
+description: "A Trigger whose list source fails is Unobserved since its last good answer, with the error as reason, and no run is started or ended because of it, during the failure or after it; a log source answering truncated sets the Trigger's condition to Gap and tells a person once (#1938)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "triggers", "freshness", "unobserved", "gap", "log-source", "notify", "kubernetes", "clock", "issue-1938"]
+timeout: "5m"
+pending: "giantswarm/muster#1938: trigger conditions Unobserved and Gap, and the notice of a gap, do not exist yet"
+
+# Given: Trigger items on the roadmap board's Up Next issues, with one run
+#        waiting for issue 1; Trigger invoices on a mailbox, a log source
+#        read from a cursor, whose answers say `truncated` when messages
+#        were dropped. Both sources ask to be polled every minute.
+# When:  the board starts failing ("board unavailable") at 09:02 and keeps
+#        failing until 09:07.
+# Then:  items is Unobserved since 09:01, its last good answer, with the
+#        error as reason; it still holds the issue and version it saw, the
+#        run still waits, and no run starts.
+# When:  the board answers again at 09:08, the same set as before.
+# Then:  items is Observing again, and still nothing starts: an answer that
+#        failed is not an empty set, so the next good one holds nothing new.
+# When:  the mailbox answers truncated after cursor c-1 (09:09), and again
+#        after c-5 (09:10), then whole after c-6 (09:11).
+# Then:  invoices is Gap since 09:09 and Observing again from 09:11. The
+#        messages it did get start their runs. The person who owns the
+#        mailbox is told once, naming the cursor after which messages may
+#        be missing, not once per truncated answer.
+#
+# A failing source told nobody before: the previous coordinator's PR
+# watcher went blind for 30 to 60 minutes several times a day, silently. A
+# log source that drops entries is worse, because the next answer looks
+# fine. Here both are a condition with a time, and a lost stretch of a log
+# reaches a person.
+#
+# The Trigger's onGap steps (and the `gap.cursor` they read) are this
+# scenario's proposal: the design says a person is told, not through what.
+# Status names follow trigger-one-run-per-subject.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "pro"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "list_issues"
+            description: "Lists a board's issues; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: { board: { type: "string" } } }
+            responses:
+              - response: { issues: [{ issue: "giantswarm/roadmap#1", status: "Up Next", updatedAt: "2026-11-20T10:00:00Z" }] }
+                meta: { nextPollMs: 60000 }
+    - name: "mail"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "list_messages"
+            description: "Lists a mailbox's messages after a cursor; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: { mailbox: { type: "string" }, since: { type: "string" } } }
+            responses:
+              - condition: { since: "c-1" }
+                response: { messages: [], cursor: "c-1", truncated: false }
+                meta: { nextPollMs: 60000 }
+              - response: { messages: [{ id: "m-1" }], cursor: "c-1", truncated: false }
+                meta: { nextPollMs: 60000 }
+    - name: "klaus"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "post"
+            description: "Posts a message to a person"
+            input_schema: { type: "object", properties: { to: { type: "string" }, text: { type: "string" } } }
+            responses:
+              - response: { posted: true }
+
+steps:
+  - id: "apply-item"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "item" }
+        spec:
+          mode: "live"
+          start: "WAITING"
+          escalate: "ESCALATED"
+          states:
+            WAITING:
+              steps:
+                - { id: "board", waitUntil: "board.issues.exists(i, i.issue == subject && i.status == 'Done')", observe: "pro.list_issues", args: { board: "roadmap" }, deadline: "1d", atDeadline: "escalate" }
+              transitions: [{ end: "done" }]
+            ESCALATED:
+              transitions: [{ end: "escalated" }]
+    expected: { success: true }
+
+  - id: "apply-invoice"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "invoice" }
+        spec:
+          mode: "live"
+          start: "NOTED"
+          escalate: "ESCALATED"
+          states:
+            NOTED: { transitions: [{ end: "noted" }] }
+            ESCALATED: { transitions: [{ end: "escalated" }] }
+    expected: { success: true }
+
+  - id: "apply-trigger-items"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Trigger"
+        metadata: { name: "items" }
+        spec:
+          source:
+            tool: "pro.list_issues"
+            args: { board: "roadmap" }
+            items: "result.issues.filter(i, i.status == 'Up Next')"
+            key: "item.issue"
+            version: "item.updatedAt"
+          interval: { min: "1m", max: "10m" }
+          subject: "item.issue"
+          emit: ["new"]
+          procedure: "item"
+    expected: { success: true }
+
+  - id: "apply-trigger-invoices"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Trigger"
+        metadata: { name: "invoices" }
+        spec:
+          source:
+            tool: "mail.list_messages"
+            args: { mailbox: "invoices", since: "${ cursor }" }
+            items: "result.messages"
+            key: "item.id"
+            version: "item.id"
+            cursor: "result.cursor"
+            gap: "result.truncated"
+          interval: { min: "1m", max: "10m" }
+          subject: "item.id"
+          emit: ["new"]
+          procedure: "invoice"
+          onGap:
+            - call: "klaus.post"
+              args: { to: "bookkeeping", text: "Messages may be missing from the invoices mailbox after cursor ${ gap.cursor }" }
+    expected: { success: true }
+
+  - id: "run_1"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-giantswarm-roadmap-1-1" }
+    expected: { success: true, wait_for_state: "60s", json_path: { status.state: "WAITING" } }
+
+  - id: "m-1-noted"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "invoice-m-1-1" }
+    expected: { success: true, wait_for_state: "60s", json_path: { status.outcome: "noted" } }
+
+  - id: "a-good-answer-at-0901"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "settled-at-0901"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "board-starts-failing"
+    tool: "test_set_mock_tool_responses"
+    args: { server: "pro", tool: "list_issues", responses: [{ error: "board unavailable" }] }
+    expected: { success: true }
+
+  - id: "to-0902"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "items-unobserved-since-its-last-answer"
+    tool: "test_get_cr"
+    args: { kind: "Trigger", name: "items" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.condition.type: "Unobserved"
+        status.condition.since: "2026-11-23T09:01:00Z"
+        status.condition.reason: "pro.list_issues: board unavailable"
+        status.lastAnswerAt: "2026-11-23T09:01:00Z"
+
+  - id: "still-failing-at-0907"
+    tool: "test_advance_clock"
+    args: { duration: "5m", step: "1m" }
+    expected: { success: true }
+
+  - id: "settled-at-0907"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "items-keeps-its-since-and-what-it-saw"
+    description: "Six failed polls emptied nothing: issue 1 is still seen, at its version"
+    tool: "test_get_cr"
+    args: { kind: "Trigger", name: "items" }
+    expected:
+      success: true
+      json_path:
+        status.condition.type: "Unobserved"
+        status.condition.since: "2026-11-23T09:01:00Z"
+        "status.seen.giantswarm/roadmap#1": "2026-11-20T10:00:00Z"
+
+  - id: "the-run-still-waits"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-giantswarm-roadmap-1-1" }
+    expected:
+      success: true
+      json_path: { metadata.uid: "{{ .run_1.metadata.uid }}", status.state: "WAITING" }
+
+  - id: "board-answers-again"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "pro"
+      tool: "list_issues"
+      responses:
+        - response: { issues: [{ issue: "giantswarm/roadmap#1", status: "Up Next", updatedAt: "2026-11-20T10:00:00Z" }] }
+          meta: { nextPollMs: 60000 }
+    expected: { success: true }
+
+  - id: "to-0908"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "items-observing-again"
+    tool: "test_get_cr"
+    args: { kind: "Trigger", name: "items" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.condition.type: "Observing", status.condition.since: "2026-11-23T09:08:00Z" }
+
+  - id: "settled-at-0908"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "no-item-run-started-or-ended"
+    description: "One run for issue 1, still the same one and still waiting; m-1's run is the only other"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected:
+      success: true
+      json_path:
+        count: 2
+        items.1.metadata.uid: "{{ .run_1.metadata.uid }}"
+        items.1.status.state: "WAITING"
+
+  - id: "mailbox-drops-messages"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "mail"
+      tool: "list_messages"
+      responses:
+        - condition: { since: "c-1" }
+          response: { messages: [{ id: "m-5" }], cursor: "c-5", truncated: true }
+          meta: { nextPollMs: 60000 }
+        - condition: { since: "c-5" }
+          response: { messages: [{ id: "m-6" }], cursor: "c-6", truncated: true }
+          meta: { nextPollMs: 60000 }
+        - condition: { since: "c-6" }
+          response: { messages: [], cursor: "c-6", truncated: false }
+          meta: { nextPollMs: 60000 }
+    expected: { success: true }
+
+  - id: "to-0909"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "invoices-has-a-gap"
+    tool: "test_get_cr"
+    args: { kind: "Trigger", name: "invoices" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.condition.type: "Gap", status.condition.since: "2026-11-23T09:09:00Z", status.cursor: "c-5" }
+
+  - id: "m-5-still-starts"
+    description: "What the truncated answer did return is real; only what it dropped is lost"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "invoice-m-5-1" }
+    expected: { success: true, wait_for_state: "60s", json_path: { status.outcome: "noted" } }
+
+  - id: "truncated-again-at-0910"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "m-6-starts"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "invoice-m-6-1" }
+    expected: { success: true, wait_for_state: "60s", json_path: { status.outcome: "noted" } }
+
+  - id: "whole-again-at-0911"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "invoices-observing-again"
+    tool: "test_get_cr"
+    args: { kind: "Trigger", name: "invoices" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.condition.type: "Observing", status.condition.since: "2026-11-23T09:11:00Z", status.cursor: "c-6" }
+
+  - id: "settled-at-0911"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "a-person-told-once"
+    tool: "test_get_mock_calls"
+    args: { server: "klaus", tool: "post" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+        calls.0.at: "2026-11-23T09:09:00Z"
+        calls.0.arguments.to: "bookkeeping"
+        calls.0.arguments.text: "Messages may be missing from the invoices mailbox after cursor c-1"
