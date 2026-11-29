@@ -209,8 +209,8 @@ func TestProceduresAdmissionPolicyEnvtest(t *testing.T) {
 		require.NoError(t, flux.Update(ctx, starts))
 		refused(t, stranger.Create(ctx, queue("other")))
 		refused(t, muster.Create(ctx, queue("other")))
-		require.NoError(t, statusPatch(muster, starts, `{"held":0}`))
-		refused(t, statusPatch(flux, starts, `{"held":1}`))
+		require.NoError(t, statusPatch(muster, starts, `{"ledgerVersion":0,"leased":0,"held":0}`))
+		refused(t, statusPatch(flux, starts, `{"ledgerVersion":1,"leased":0,"held":1}`))
 		require.NoError(t, as(policyTestCollector).Delete(ctx, starts))
 	})
 	t.Run("run writers and muster write runs", func(t *testing.T) {
