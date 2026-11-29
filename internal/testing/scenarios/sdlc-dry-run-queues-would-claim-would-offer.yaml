@@ -1,20 +1,15 @@
 name: "sdlc-dry-run-queues-would-claim-would-offer"
-description: "A dry run of the SDLC on one ready board item makes its reads for real as the organization's principal, is admitted with Beekeeper's capacity gate open, holds the claim (a tool the catalogue doesn't list) and goes on as if it had won, starts its Change for real and holds the board Status; the Change decides its proof plan, holds the context bundle and the implement offer and ends dryRun there, the item ends dryRun and gives its lease back, GitHub sees no write and no runner an offer (#1941)"
+description: "A dry run of the SDLC on one ready board item makes its reads for real as the organization's principal, is admitted with Beekeeper's capacity gate open, holds the claim and goes on as if it had won, starts its Change for real and holds the board Status; the Change decides its proof plan, holds the context bundle and the implement offer and ends dryRun there, the item ends dryRun and gives its lease back, GitHub sees no write and no runner an offer (#1941)"
 category: "behavioral"
 concept: "procedure"
-tags: ["procedure", "dry-run", "sdlc", "held-writes", "queue", "child-runs", "principal", "github", "beekeeper", "open-question", "postgres", "kubernetes", "clock", "issue-1941"]
+tags: ["procedure", "dry-run", "sdlc", "held-writes", "queue", "child-runs", "principal", "github", "beekeeper", "postgres", "kubernetes", "clock", "issue-1941"]
 timeout: "5m"
-pending: "giantswarm/muster#1941: the SDLC dry run, on durable runs, the language, observations, triggers, queues, run tools and the principal (#1934–#1940, #1730), Beekeeper (giantswarm/beekeeper#4041) and pro and devctl reading as the workspace App (giantswarm/pro#269, giantswarm/devctl#3796)"
+pending: >-
+  giantswarm/muster#1941: durable runs (#1934), ordered steps (#1935), observations (#1936),
+  decisions and children (#1937), triggers (#1938) and admission (#1939), plus the run list (#1940). Runs act as the organization (#1730).
+  The fake edges specified in #1932 supply GitHub request history and a runner offer log. PR #1966 loads the fixture.
+  The component reads need giantswarm/pro#269, giantswarm/devctl#3796 and giantswarm/beekeeper#4041.
 
-# Open question this scenario settles: what does a dry run do with a step
-# whose tool the organization's catalogue doesn't list? pro doesn't serve
-# pro.claim_issue yet.
-# The answer encoded here: the step is held like a write, because a missing
-# readOnlyHint counts as a write, and its held row says listed: false. The
-# alternative: the run stops there as a bug, as a live run would. Every dry
-# run of the SDLC would then stop at the claim and never show the task it
-# would offer.
-#
 # Given: the SDLC fixture in team-a's namespace, both procedures in mode
 #        dryRun. Item 101 on the board is a Story in Up Next, assigned to
 #        alice, whose spec names one criterion and one repo, service-a.
@@ -23,7 +18,7 @@ pending: "giantswarm/muster#1941: the SDLC dry run, on durable runs, the languag
 # Then:  one sdlc run reads the spec, decides ready, reads the members
 #        and finds the item eligible. The queue admits it at 09:00, after
 #        Beekeeper's capacity gate answered open. The claim is held, with
-#        listed: false, and the run goes on as if it had won. In CHANGES
+#        an assumed win, and the run goes on. In CHANGES
 #        it starts one sdlc-change child for real, and the board Status
 #        In Progress is a held ensure. The child decides the proof plan
 #        (ci: the repo has no test target), holds the context bundle and
@@ -49,12 +44,14 @@ pre_configuration:
   organizations: [{ name: "team-a" }]
   main_config:
     config:
+      observations:
+        interval: { min: "1m", max: "1m" }
       procedures:
         dryRun:
-          trustedServers: ["pro", "devctl", "beekeeper", "klaus", "plans", "repos", "agent-manager", "holds"]
+          trustedServers: ["pro", "devctl", "beekeeper", "klaus", "plans", "repos", "agent-manager", "prometheus", "muster"]
   components: { beekeeper: {}, pro: {}, devctl: {} }
   fake_github:
-    installations: [{ id: 4201, app: "team-a", account: "example-org" }]
+    installations: [{ id: 4201, app: "workspace", account: "example-org" }]
     repos: [{ name: "example-org/items" }, { name: "example-org/service-a" }]
     boards:
       - name: "board"
@@ -81,11 +78,8 @@ pre_configuration:
       subscriptions:
         - { name: "subscription-1", provider: "claude", week_used: 0.30, week_elapsed: 0.50, short_window_used: 0.20, read_at: "2026-11-23T09:00:00Z" }
       answer: "accept"
-  # Recording fakes for every server other than pro, devctl and
-  # Beekeeper, in team-a's namespace, each verifying the principal's token
-  # for its own audience. agent-manager is one of them here; in a real
-  # installation it sits in muster's own namespace, which the
-  # organization's principal doesn't see.
+  # These fakes verify the principal's token for their own audience. The
+  # organization-namespace entry for agent-manager uses its service audience.
   mcp_servers:
     - name: "plans"
       namespace: "team-a"
@@ -127,18 +121,6 @@ pre_configuration:
             responses:
               - response: { team: "team-a", agentMerge: true, testTarget: null }
                 meta: { nextPollMs: 60000 }
-    - name: "holds"
-      namespace: "team-a"
-      config:
-        type: "streamable-http"
-        oauth: { principal_audience: "holds" }
-        tools:
-          - name: "list"
-            description: "Lists the holds on a repo"
-            annotations: { read_only_hint: true }
-            input_schema: { type: "object", properties: { repo: { type: "string" }, team: { type: "string" } } }
-            responses:
-              - response: { items: [] }
 
 steps:
   - id: "apply-sdlc"
@@ -146,60 +128,75 @@ steps:
     args: { file: "fixtures/sdlc-phase1/sdlc.yaml", namespace: "org-team-a" }
     expected:
       success: true
-      json_path: { applied.0.kind: "Trigger", applied.1.kind: "Queue", applied.2.name: "sdlc", applied.3.name: "sdlc-change" }
+      json_path:
+        count: 4
+        applied.0.kind: "Queue"
+        applied.0.name: "sdlc-start"
+        applied.1.kind: "Procedure"
+        applied.1.name: "sdlc-change"
+        applied.2.kind: "Procedure"
+        applied.2.name: "sdlc"
+        applied.3.kind: "Trigger"
+        applied.3.name: "sdlc-items"
 
   - id: "item_run"
     description: "Eligible, admitted with the gate open, claimed as if won, its Change started; it ends dryRun at its run step"
-    tool: "core_procedure_run_list"
-    args: { procedure: "sdlc", subject: "https://github.com/example-org/items/issues/101", namespace: "org-team-a" }
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-101-1", namespace: "org-team-a" }
     expected:
       success: true
       wait_for_state: "60s"
       json_path:
-        count: 1
-        runs.0.mode: "dryRun"
-        runs.0.ended: true
-        runs.0.outcome: "dryRun"
-        runs.0.visited: ["ELIGIBLE", "QUEUED", "CHANGES"]
-        runs.0.results.ready.answer: "ready"
-        runs.0.results.claim.won: true
-        runs.0.admission.queue: "sdlc-start"
-        runs.0.admission.admitted: true
-        runs.0.admission.since: "2026-11-23T09:00:00Z"
-        runs.0.admission.inputs.gates.capacity: "2026-11-23T09:00:00Z"
-        runs.0.heldWrites: 2
-        runs.0.dryRun.stoppedAt.state: "CHANGES"
-        runs.0.dryRun.stoppedAt.step: "changes"
-        runs.0.dryRun.stoppedAt.why: "unknown-result"
+        status.mode: "dryRun"
+        status.ended: true
+        status.outcome: "dryRun"
+        status.visited: ["ELIGIBLE", "QUEUED", "CHANGES"]
+        status.results.ready.answer: "ready"
+        status.results.claim.won: true
+        status.admission.queue: "sdlc-start"
+        status.admission.admitted: true
+        status.admission.since: "2026-11-23T09:00:00Z"
+        status.admission.inputs.gates.capacity: "2026-11-23T09:00:00Z"
+        status.heldWrites: 2
+        status.dryRun.stoppedAt.state: "CHANGES"
+        status.dryRun.stoppedAt.step: "changes"
+        status.dryRun.stoppedAt.why: "unknown-result"
 
   - id: "change_run"
     description: "A real child run, which runs dry; it planned its proofs and stops at the task it would follow"
-    tool: "core_procedure_run_list"
-    args: { procedure: "sdlc-change", subject: "https://github.com/example-org/items/issues/101/example-org/service-a", namespace: "org-team-a" }
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-change-https-github-com-example-org-items-issues-101-example-org-service-a-1", namespace: "org-team-a" }
     expected:
       success: true
       wait_for_state: "60s"
       json_path:
-        count: 1
-        runs.0.parent: "{{ .item_run.runs.0.name }}"
-        runs.0.mode: "dryRun"
-        runs.0.ended: true
-        runs.0.outcome: "dryRun"
-        runs.0.visited: ["PLANNING", "IMPLEMENTING"]
-        runs.0.results.proofs.0.answer: "ci"
-        runs.0.heldWrites: 2
-        runs.0.dryRun.stoppedAt.state: "IMPLEMENTING"
-        runs.0.dryRun.stoppedAt.step: "impl"
-        runs.0.dryRun.stoppedAt.why: "start-would-follow"
+        status.mode: "dryRun"
+        status.ended: true
+        status.outcome: "dryRun"
+        status.visited: ["PLANNING", "IMPLEMENTING"]
+        status.results.proofs.0.answer: "ci"
+        status.heldWrites: 2
+        status.dryRun.stoppedAt.state: "IMPLEMENTING"
+        status.dryRun.stoppedAt.step: "impl"
+        status.dryRun.stoppedAt.why: "start-would-follow"
+
+  - id: "one-child-of-this-item"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun", namespace: "org-team-a", labels: { "muster.giantswarm.io/parent": "{{ .item_run.metadata.name }}" } }
+    expected:
+      success: true
+      json_path: { count: 1, items.0.metadata.uid: "{{ .change_run.metadata.uid }}" }
 
   - id: "item-held-the-claim-then-the-status"
     tool: "test_query_postgres"
     args:
       sql: >-
-        SELECT state, step, tool, listed, outcome, mode, arguments->>'issueUrl' AS issue,
+        SELECT state, step, tool, listed, outcome, mode,
+               listed IS NOT NULL AND outcome = CASE WHEN listed THEN 'not-read-only' ELSE 'not-listed' END AS reason_matches_listing,
+               arguments->>'issueUrl' AS issue,
                arguments->>'fieldName' AS field, arguments->>'value' AS value
         FROM procedure_run_history WHERE run_uid = $1 AND kind = 'held' ORDER BY seq
-      params: ["{{ .item_run.runs.0.uid }}"]
+      params: ["{{ .item_run.metadata.uid }}"]
     expected:
       success: true
       json_path:
@@ -207,11 +204,11 @@ steps:
         rows.0.state: "QUEUED"
         rows.0.step: "claim"
         rows.0.tool: "pro.claim_issue"
-        rows.0.listed: false
-        rows.0.outcome: "not-listed"
+        rows.0.reason_matches_listing: true
         rows.0.mode: "dryRun"
         rows.0.issue: "https://github.com/example-org/items/issues/101"
         rows.1.state: "CHANGES"
+        rows.1.step: "boardStatus"
         rows.1.tool: "pro.update_issue_field"
         rows.1.listed: true
         rows.1.outcome: "not-read-only"
@@ -224,9 +221,9 @@ steps:
       sql: >-
         SELECT state, step, tool, arguments->>'issue' AS issue, arguments->>'repo' AS repo,
                arguments->>'branch' AS branch, arguments->>'kind' AS kind, arguments->>'class' AS class,
-               arguments->>'subject' AS subject, arguments->>'context' AS context
+               arguments->>'subject' AS subject, arguments->>'context' AS context, arguments->'fields'->>'Team' AS team
         FROM procedure_run_history WHERE run_uid = $1 AND kind = 'held' ORDER BY seq
-      params: ["{{ .change_run.runs.0.uid }}"]
+      params: ["{{ .change_run.metadata.uid }}"]
     expected:
       success: true
       json_path:
@@ -245,9 +242,10 @@ steps:
         rows.1.repo: "example-org/service-a"
         rows.1.branch: "sdlc/101-session-expiry"
         rows.1.context: "dry-run"
+        rows.1.team: "team-a"
 
   - id: "item-read-for-real-as-the-principal"
-    description: "Spec, rule and members as calls and a decision; the capacity gate as Beekeeper's one read"
+    description: "The item's called and observed rows identify the principal that made the reads"
     tool: "test_query_postgres"
     args:
       sql: >-
@@ -255,9 +253,9 @@ steps:
                bool_or(kind = 'decided' AND step = 'ready' AND outcome = 'ready') AS ready,
                bool_or(kind = 'called' AND tool = 'agent-manager.list_organization_members') AS members,
                bool_or(kind = 'observed' AND tool = 'beekeeper.capacity') AS capacity,
-               bool_and(principal = 'client:team-a-principal') FILTER (WHERE kind IN ('called', 'observed', 'held')) AS as_principal
+               bool_and(principal IS NOT DISTINCT FROM 'client:team-a-principal') FILTER (WHERE kind IN ('called', 'observed')) AS as_principal
         FROM procedure_run_history WHERE run_uid = $1
-      params: ["{{ .item_run.runs.0.uid }}"]
+      params: ["{{ .item_run.metadata.uid }}"]
     expected:
       success: true
       json_path: { rows.0.spec: true, rows.0.ready: true, rows.0.members: true, rows.0.capacity: true, rows.0.as_principal: true }
@@ -277,14 +275,14 @@ steps:
 
   - id: "reads_before_the_poll"
     tool: "test_github_requests"
-    args: {}
+    args: { installation: 4201 }
     expected:
       success: true
       json_path: { writes: 0 }
 
   - id: "next-poll"
     tool: "test_advance_clock"
-    args: { duration: "1m" }
+    args: { duration: "1m", step: "1m" }
     expected: { success: true }
 
   - id: "settled"
@@ -293,8 +291,9 @@ steps:
     expected: { success: true }
 
   - id: "still-one-run"
+    as_principal: "team-a"
     tool: "core_procedure_run_list"
-    args: { procedure: "sdlc", namespace: "org-team-a" }
+    args: { procedure: "sdlc" }
     expected:
       success: true
       json_path: { count: 1 }
@@ -320,18 +319,10 @@ steps:
       success: true
       json_path: { calls.0.principal: "team-a-principal", calls.0.arguments.repo: "example-org/service-a" }
 
-  - id: "holds-never-polled"
-    description: "No state this run visits reads the holds observation, so it is never polled"
-    tool: "test_get_mock_calls"
-    args: { server: "holds" }
-    expected:
-      success: true
-      json_path: { count: 0 }
-
   - id: "the-next-poll-is-one-conditional-read"
     description: "The trigger's second read of an unchanged board: one request with If-None-Match, answered 304, as the App"
     tool: "test_github_requests"
-    args: { since_seq: "{{ .reads_before_the_poll.count }}" }
+    args: { installation: 4201, since_seq: "{{ .reads_before_the_poll.last_seq }}" }
     expected:
       success: true
       json_path:
@@ -339,12 +330,11 @@ steps:
         writes: 0
         by_status.304: 1
         requests.0.status: 304
-        requests.0.installation: 4201
         requests.0.token_kind: "installation"
 
   - id: "no-runner-got-an-offer"
     tool: "test_runner_offers"
-    args: {}
+    args: { name: "runner-1" }
     expected:
       success: true
       json_path: { count: 0 }

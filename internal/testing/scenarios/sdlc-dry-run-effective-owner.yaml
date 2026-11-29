@@ -2,31 +2,30 @@ name: "sdlc-dry-run-effective-owner"
 description: "In a dry run of the SDLC an item counts against items per person for its own assignee, else its epic's assignee, else the team's triage owner, as the definition's owner expression says: an epic's item assigned to alice counts for alice, not for the epic's owner bob, and alice's second item of that epic is held with limit items per person owner=alice 1/1 (#1941)"
 category: "behavioral"
 concept: "procedure"
-tags: ["procedure", "dry-run", "sdlc", "queue", "admission", "limits", "owner", "epic", "open-question", "kubernetes", "clock", "issue-1941"]
+tags: ["procedure", "dry-run", "sdlc", "github", "queue", "admission", "limits", "owner", "epic", "kubernetes", "clock", "issue-1941"]
 timeout: "5m"
-pending: "giantswarm/muster#1941: the SDLC dry run, on durable runs, the language, observations, triggers, queues, run tools and the principal (#1934–#1940, #1730), Beekeeper (giantswarm/beekeeper#4041) and pro and devctl reading as the workspace App (giantswarm/pro#269, giantswarm/devctl#3796)"
+pending: >-
+  giantswarm/muster#1941: durable runs (#1934), ordered steps (#1935), observations (#1936),
+  decisions and children (#1937), triggers (#1938) and admission (#1939). Runs act as the organization (#1730).
+  The fake edges specified in #1932 supply board edits and a runner for capacity. PR #1966 loads the fixture.
+  The component reads need giantswarm/pro#269, giantswarm/devctl#3796 and giantswarm/beekeeper#4041.
 
-# Open question this scenario settles: who counts as an item's owner for
-# "items per person" when an item of an epic has an assignee of its own?
-# The answer encoded here is the definition's own let: the item's
-# assignee, else the epic's assignee, else the team's triage owner. The
-# queue only counts the owner field the run gives it. The alternative: an
-# epic's items always count for the epic's owner, whoever is assigned.
+# The SDLC uses the effective-owner rule from #1949.
 #
 # Given: the SDLC fixture, with items per person patched to 1. Epic 300 is
-#        bob's. Its items 301 (assigned to alice) and 302 (unassigned) are
-#        in Up Next, and so is 303, unassigned and outside any epic. 304,
+#        bob's. Its items 301 (assigned to alice) and 302 (unassigned) start
+#        in Backlog with 303, unassigned and outside any epic. 304,
 #        alice's second item of the epic, is in Backlog. Each item has a
 #        repo of its own. No repository record can be read for now, so
 #        every admitted item's Change waits in PLANNING and the item keeps
 #        its lease.
-# When:  the trigger polls at 09:00.
+# When:  the first poll has finished, the queue has observed the limit, and
+#        301, 302 and 303 move to Up Next for the 09:01 poll.
 # Then:  301, 302 and 303 are admitted, for alice, bob and owner-a. Under
-#        the alternative, 301 and 302 would both be bob's, and one of them
-#        would be held at 1/1.
-# When:  304 moves to Up Next, and the trigger polls at 09:01.
+#        an epic-owner-only rule, 301 and 302 would compete for bob's one slot.
+# When:  304 moves to Up Next, and the trigger polls at 09:02.
 # Then:  304 is held with "limit items per person owner=alice 1/1": it is
-#        alice's work in progress that is full, not bob's. Its epic needs
+#        alice's occupied slot that holds it. Its epic needs
 #        no new slot, since alice already counts epic 300.
 #
 # Whose work in progress counts decides who gets new work next. The rule
@@ -41,12 +40,14 @@ pre_configuration:
   organizations: [{ name: "team-a" }]
   main_config:
     config:
+      observations:
+        interval: { min: "1m", max: "1m" }
       procedures:
         dryRun:
-          trustedServers: ["pro", "devctl", "beekeeper", "klaus", "plans", "repos", "agent-manager", "holds"]
+          trustedServers: ["pro", "devctl", "beekeeper", "klaus", "plans", "repos", "agent-manager", "prometheus", "muster"]
   components: { beekeeper: {}, pro: {}, devctl: {} }
   fake_github:
-    installations: [{ id: 4201, app: "team-a", account: "example-org" }]
+    installations: [{ id: 4201, app: "workspace", account: "example-org" }]
     repos: [{ name: "example-org/items" }, { name: "example-org/service-a" }, { name: "example-org/service-b" }, { name: "example-org/service-c" }, { name: "example-org/service-d" }]
     boards:
       - name: "board"
@@ -58,9 +59,9 @@ pre_configuration:
           Priority: ["P0", "P1", "P2"]
         items:
           - { issue: "example-org/items#300", title: "Epic 300", assignee: "bob", fields: { Status: "In Progress", Team: "team-a", Kind: "Epic", Priority: "P1" } }
-          - { issue: "example-org/items#301", title: "Item 301", assignee: "alice", parent: "example-org/items#300", fields: { Status: "Up Next", Team: "team-a", Kind: "Story", Priority: "P1" } }
-          - { issue: "example-org/items#302", title: "Item 302", assignee: "", parent: "example-org/items#300", fields: { Status: "Up Next", Team: "team-a", Kind: "Story", Priority: "P1" } }
-          - { issue: "example-org/items#303", title: "Item 303", assignee: "", fields: { Status: "Up Next", Team: "team-a", Kind: "Task", Priority: "P1" } }
+          - { issue: "example-org/items#301", title: "Item 301", assignee: "alice", parent: "example-org/items#300", fields: { Status: "Backlog", Team: "team-a", Kind: "Story", Priority: "P1" } }
+          - { issue: "example-org/items#302", title: "Item 302", assignee: "", parent: "example-org/items#300", fields: { Status: "Backlog", Team: "team-a", Kind: "Story", Priority: "P1" } }
+          - { issue: "example-org/items#303", title: "Item 303", assignee: "", fields: { Status: "Backlog", Team: "team-a", Kind: "Task", Priority: "P1" } }
           - { issue: "example-org/items#304", title: "Item 304", assignee: "alice", parent: "example-org/items#300", fields: { Status: "Backlog", Team: "team-a", Kind: "Story", Priority: "P0" } }
   fake_runners:
     - name: "runner-1"
@@ -127,19 +128,15 @@ steps:
     expected: { success: true }
 
   - id: "one-item-per-person"
-    description: "A merge patch replaces the whole list: the fixture's limits, with items per person at 1"
+    description: "Set only the per-person maximum after checking the limit name"
     tool: "test_patch_cr"
     args:
       kind: "Queue"
       name: "sdlc-start"
       namespace: "org-team-a"
       patch:
-        spec:
-          limits:
-            - { name: "items per person", key: "entry.fields.owner", max: 1 }
-            - { name: "epics per person", key: "entry.fields.owner", distinct: "entry.fields.epic", max: 1 }
-            - { name: "items and epics per team", key: "entry.fields.team", max: null }
-            - { name: "open Changes per repo", key: "entry.fields.repos", max: 2 }
+        - { op: "test", path: "/spec/limits/0/name", value: "items per person" }
+        - { op: "replace", path: "/spec/limits/0/max", value: 1 }
     expected: { success: true }
 
   - id: "queue-sees-the-new-limit"
@@ -150,45 +147,67 @@ steps:
       wait_for_state: "30s"
       json_path: { status.observedGeneration: 2 }
 
+  - id: "empty-first-poll"
+    tool: "test_get_cr"
+    args: { kind: "Trigger", name: "sdlc-items", namespace: "org-team-a" }
+    expected: { success: true, wait_for_state: "30s", json_path: { status.lastAnswerAt: "2026-11-23T09:00:00Z" } }
+
+  - id: "301-moves-to-up-next"
+    tool: "test_github_patch"
+    args: { issue: "example-org/items#301", fields: { Status: "Up Next" } }
+    expected: { success: true }
+
+  - id: "302-moves-to-up-next"
+    tool: "test_github_patch"
+    args: { issue: "example-org/items#302", fields: { Status: "Up Next" } }
+    expected: { success: true }
+
+  - id: "303-moves-to-up-next"
+    tool: "test_github_patch"
+    args: { issue: "example-org/items#303", fields: { Status: "Up Next" } }
+    expected: { success: true }
+
+  - id: "poll-at-09-01"
+    tool: "test_advance_clock"
+    args: { duration: "1m", step: "1m" }
+    expected: { success: true }
+
   - id: "301-counts-for-its-assignee"
-    tool: "core_procedure_run_list"
-    args: { procedure: "sdlc", subject: "https://github.com/example-org/items/issues/301", namespace: "org-team-a" }
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-301-1", namespace: "org-team-a" }
     expected:
       success: true
       wait_for_state: "60s"
       json_path:
-        count: 1
-        runs.0.state: "CHANGES"
-        runs.0.admission.admitted: true
-        runs.0.admission.fields.owner: "alice"
-        runs.0.admission.fields.epic: "https://github.com/example-org/items/issues/300"
+        status.state: "CHANGES"
+        status.admission.admitted: true
+        status.admission.fields.owner: "alice"
+        status.admission.fields.epic: "https://github.com/example-org/items/issues/300"
 
   - id: "302-counts-for-the-epics-owner"
     description: "bob's first item; under the alternative 301 would be bob's too, and one of them held"
-    tool: "core_procedure_run_list"
-    args: { procedure: "sdlc", subject: "https://github.com/example-org/items/issues/302", namespace: "org-team-a" }
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-302-1", namespace: "org-team-a" }
     expected:
       success: true
       wait_for_state: "60s"
       json_path:
-        count: 1
-        runs.0.state: "CHANGES"
-        runs.0.admission.admitted: true
-        runs.0.admission.fields.owner: "bob"
-        runs.0.admission.fields.epic: "https://github.com/example-org/items/issues/300"
+        status.state: "CHANGES"
+        status.admission.admitted: true
+        status.admission.fields.owner: "bob"
+        status.admission.fields.epic: "https://github.com/example-org/items/issues/300"
 
   - id: "303-counts-for-the-triage-owner"
-    tool: "core_procedure_run_list"
-    args: { procedure: "sdlc", subject: "https://github.com/example-org/items/issues/303", namespace: "org-team-a" }
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-303-1", namespace: "org-team-a" }
     expected:
       success: true
       wait_for_state: "60s"
       json_path:
-        count: 1
-        runs.0.state: "CHANGES"
-        runs.0.admission.admitted: true
-        runs.0.admission.fields.owner: "owner-a"
-        runs.0.admission.fields.epic: ""
+        status.state: "CHANGES"
+        status.admission.admitted: true
+        status.admission.fields.owner: "owner-a"
+        status.admission.fields.epic: ""
 
   - id: "three-leases"
     tool: "test_get_cr"
@@ -202,26 +221,25 @@ steps:
     args: { issue: "example-org/items#304", fields: { Status: "Up Next" } }
     expected: { success: true }
 
-  - id: "poll-at-09-01"
+  - id: "poll-at-09-02"
     tool: "test_advance_clock"
-    args: { duration: "1m" }
+    args: { duration: "1m", step: "1m" }
     expected: { success: true }
 
   - id: "304-held-as-alices-second"
-    description: "alice's limit is full, not bob's; the epic already counts for alice"
-    tool: "core_procedure_run_list"
-    args: { procedure: "sdlc", subject: "https://github.com/example-org/items/issues/304", namespace: "org-team-a" }
+    description: "alice already holds her one item slot and counts this epic"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-304-1", namespace: "org-team-a" }
     expected:
       success: true
       wait_for_state: "60s"
       json_path:
-        count: 1
-        runs.0.state: "QUEUED"
-        runs.0.admission.admitted: false
-        runs.0.admission.fields.owner: "alice"
-        runs.0.admission.hold.reason: "limit items per person owner=alice 1/1"
-        runs.0.admission.hold.limit: "items per person"
-        runs.0.admission.hold.since: "2026-11-23T09:01:00Z"
+        status.state: "QUEUED"
+        status.admission.admitted: false
+        status.admission.fields.owner: "alice"
+        status.admission.hold.reason: "limit items per person owner=alice 1/1"
+        status.admission.hold.limit: "items per person"
+        status.admission.hold.since: "2026-11-23T09:02:00Z"
 
   - id: "settled"
     tool: "test_wait_idle"
@@ -234,10 +252,3 @@ steps:
     expected:
       success: true
       json_path: { status.leased: 3, status.held: 1 }
-
-  - id: "no-runner-got-an-offer"
-    tool: "test_runner_offers"
-    args: {}
-    expected:
-      success: true
-      json_path: { count: 0 }

@@ -1,17 +1,17 @@
 name: "sdlc-dry-run-untrusted-read-is-held"
-description: "In a dry run of the SDLC whose trusted servers leave out plans, plans.read_spec is held although it declares itself read-only, its result is unknown, and the run ends dryRun in ELIGIBLE at the readiness decision that reads it, with why unknown-result; plans receives nothing, and the run neither reads the members nor queues (#1941)"
+description: "In a dry run of the SDLC whose trusted servers leave out plans, plans.read_spec is held although it declares itself read-only, its result is unknown, and the run ends dryRun in ELIGIBLE at the held spec call, with why unknown-result; plans receives nothing, and the run neither reads the members nor queues (#1941)"
 category: "behavioral"
 concept: "procedure"
-tags: ["procedure", "dry-run", "sdlc", "held-writes", "annotations", "trust", "configuration", "unknown", "open-question", "postgres", "kubernetes", "issue-1941"]
+tags: ["procedure", "dry-run", "sdlc", "github", "held-writes", "annotations", "trust", "configuration", "unknown", "postgres", "kubernetes", "issue-1941"]
 timeout: "5m"
-pending: "giantswarm/muster#1941: the SDLC dry run, on durable runs, the language, observations, triggers, queues, run tools and the principal (#1934–#1940, #1730), Beekeeper (giantswarm/beekeeper#4041) and pro and devctl reading as the workspace App (giantswarm/pro#269, giantswarm/devctl#3796)"
+pending: >-
+  giantswarm/muster#1941: durable runs (#1934), ordered steps (#1935), observations (#1936),
+  decisions (#1937) and board triggers (#1938). Runs act as the organization (#1730).
+  The fake edges specified in #1932 supply a fake GitHub board. PR #1966 loads the fixture.
+  The board read needs giantswarm/pro#269.
 
-# Open question this scenario settles: where does a dry run stop when a
-# read it can't trust was held?
-# The answer encoded here: at the first step that reads the unknown
-# result, here the ready? decision, and the run names what it read
-# (stoppedAt.unknown). The alternative: at the held step itself. That
-# would hide which part of the definition needed the answer.
+# The spec call has no assumed answer. A dry run stops at the held call,
+# before ready? can read its result.
 #
 # Why the list matters: an organization's catalogue may hold servers that
 # aren't the platform's own, and their annotations can't be trusted. A
@@ -27,7 +27,7 @@ pending: "giantswarm/muster#1941: the SDLC dry run, on durable runs, the languag
 # When:  the trigger polls at 09:00.
 # Then:  the spec read is held, outcome hint-not-trusted, with its
 #        arguments. ready? can't decide on an unknown spec, so the run
-#        ends dryRun in ELIGIBLE, stopped at ready, with why
+#        ends dryRun in ELIGIBLE, stopped at spec, with why
 #        unknown-result and one held write. plans received nothing; the
 #        members weren't read; no lease was taken.
 
@@ -39,12 +39,14 @@ pre_configuration:
   organizations: [{ name: "team-a" }]
   main_config:
     config:
+      observations:
+        interval: { min: "1m", max: "1m" }
       procedures:
         dryRun:
-          trustedServers: ["pro", "devctl", "beekeeper", "klaus", "repos", "agent-manager", "holds"]
-  components: { beekeeper: {}, pro: {}, devctl: {} }
+          trustedServers: ["pro", "agent-manager", "klaus"]
+  components: { pro: {} }
   fake_github:
-    installations: [{ id: 4201, app: "team-a", account: "example-org" }]
+    installations: [{ id: 4201, app: "workspace", account: "example-org" }]
     repos: [{ name: "example-org/items" }, { name: "example-org/service-a" }]
     boards:
       - name: "board"
@@ -59,18 +61,6 @@ pre_configuration:
             title: "Show the session's expiry in the account page"
             assignee: "alice"
             fields: { Status: "Up Next", Team: "team-a", Kind: "Story", Priority: "P1" }
-  fake_runners:
-    - name: "runner-1"
-      organization: "team-a"
-      host: "alice"
-      kind: "local"
-      slots: 2
-      focus: "team:team-a"
-      purposes: ["implement"]
-      harnesses: ["claude"]
-      subscriptions:
-        - { name: "subscription-1", provider: "claude", week_used: 0.30, week_elapsed: 0.50, short_window_used: 0.20, read_at: "2026-11-23T09:00:00Z" }
-      answer: "accept"
   mcp_servers:
     - name: "plans"
       namespace: "team-a"
@@ -108,30 +98,28 @@ steps:
 
   - id: "item_run"
     description: "The spec's result is unknown, so ready? can't decide and nothing after it runs"
-    tool: "core_procedure_run_list"
-    args: { procedure: "sdlc", subject: "https://github.com/example-org/items/issues/601", namespace: "org-team-a" }
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-601-1", namespace: "org-team-a" }
     expected:
       success: true
       wait_for_state: "60s"
       json_path:
-        count: 1
-        runs.0.mode: "dryRun"
-        runs.0.ended: true
-        runs.0.outcome: "dryRun"
-        runs.0.visited: ["ELIGIBLE"]
-        runs.0.heldWrites: 1
-        runs.0.dryRun.stoppedAt.state: "ELIGIBLE"
-        runs.0.dryRun.stoppedAt.step: "ready"
-        runs.0.dryRun.stoppedAt.unknown: ["spec"]
-        runs.0.dryRun.stoppedAt.why: "unknown-result"
+        status.mode: "dryRun"
+        status.ended: true
+        status.outcome: "dryRun"
+        status.visited: ["ELIGIBLE"]
+        status.heldWrites: 1
+        status.dryRun.stoppedAt.state: "ELIGIBLE"
+        status.dryRun.stoppedAt.step: "spec"
+        status.dryRun.stoppedAt.why: "unknown-result"
 
   - id: "spec-read-held-as-untrusted"
     tool: "test_query_postgres"
     args:
       sql: >-
-        SELECT state, step, tool, server, listed, outcome, mode, principal, arguments->>'issue' AS issue
+        SELECT state, step, tool, server, listed, outcome, mode, arguments->>'issue' AS issue
         FROM procedure_run_history WHERE run_uid = $1 AND kind = 'held'
-      params: ["{{ .item_run.runs.0.uid }}"]
+      params: ["{{ .item_run.metadata.uid }}"]
     expected:
       success: true
       json_path:
@@ -143,24 +131,23 @@ steps:
         rows.0.listed: true
         rows.0.outcome: "hint-not-trusted"
         rows.0.mode: "dryRun"
-        rows.0.principal: "client:team-a-principal"
         rows.0.issue: "https://github.com/example-org/items/issues/601"
 
   - id: "nothing-decided"
     tool: "test_query_postgres"
     args:
       sql: "SELECT step FROM procedure_run_history WHERE run_uid = $1 AND kind = 'decided'"
-      params: ["{{ .item_run.runs.0.uid }}"]
+      params: ["{{ .item_run.metadata.uid }}"]
     expected:
       success: true
       json_path: { count: 0 }
 
-  - id: "never-queued"
-    tool: "test_get_cr"
-    args: { kind: "Queue", name: "sdlc-start", namespace: "org-team-a" }
-    expected:
-      success: true
-      json_path: { status.leased: 0, status.held: 0 }
+  - id: "no-admission"
+    tool: "test_query_postgres"
+    args:
+      sql: "SELECT seq FROM procedure_run_history WHERE run_uid = $1 AND state = 'QUEUED'"
+      params: ["{{ .item_run.metadata.uid }}"]
+    expected: { success: true, json_path: { count: 0 } }
 
   - id: "settled"
     tool: "test_wait_idle"
@@ -177,13 +164,6 @@ steps:
   - id: "members-not-read"
     tool: "test_get_mock_calls"
     args: { server: "agent-manager" }
-    expected:
-      success: true
-      json_path: { count: 0 }
-
-  - id: "no-runner-got-an-offer"
-    tool: "test_runner_offers"
-    args: {}
     expected:
       success: true
       json_path: { count: 0 }

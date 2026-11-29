@@ -2,9 +2,13 @@ name: "sdlc-dry-run-withdrawn-when-moved-back"
 description: "In a dry run of the SDLC an item held in QUEUED that a person moves back to Backlog is ended by the procedure's always with outcome withdrawn, not dryRun, since it held no write; it never took a lease, and when the next lease comes back the next held item is admitted in its place (#1941)"
 category: "behavioral"
 concept: "procedure"
-tags: ["procedure", "dry-run", "sdlc", "always", "withdrawn", "queue", "hold", "open-question", "postgres", "kubernetes", "clock", "issue-1941"]
+tags: ["procedure", "dry-run", "sdlc", "github", "always", "withdrawn", "queue", "hold", "open-question", "postgres", "kubernetes", "clock", "issue-1941"]
 timeout: "5m"
-pending: "giantswarm/muster#1941: the SDLC dry run, on durable runs, the language, observations, triggers, queues, run tools and the principal (#1934–#1940, #1730), Beekeeper (giantswarm/beekeeper#4041) and pro and devctl reading as the workspace App (giantswarm/pro#269, giantswarm/devctl#3796)"
+pending: >-
+  giantswarm/muster#1941: durable runs (#1934), ordered steps (#1935), observations (#1936),
+  decisions and children (#1937), triggers (#1938) and admission (#1939), plus the run list (#1940). Runs act as the organization (#1730).
+  The fake edges specified in #1932 supply board edits and a runner for capacity. PR #1966 loads the fixture.
+  The component reads need giantswarm/pro#269, giantswarm/devctl#3796 and giantswarm/beekeeper#4041.
 
 # Open question this scenario settles: which outcome does a dry run have
 # when it ends without having held a write?
@@ -16,11 +20,11 @@ pending: "giantswarm/muster#1941: the SDLC dry run, on durable runs, the languag
 # run's results then can't tell items people took back from items the
 # process stopped short on.
 #
-# Given: the SDLC fixture, with items per person patched to 1. Items 501
-#        (P1), 502 (P0) and 503 (P2) are owner-a's, each with a repo of its
-#        own. service-a's repository record can't be read for now, so
+# Given: the SDLC fixture. Items 501 (P1), 502 (P0) and 503 (P2) are
+#        owner-a's, each with a repo of its own. service-a's repository record can't be read for now, so
 #        501's Change waits in PLANNING and 501 keeps its lease.
-# When:  501 is admitted at 09:00; 502 and 503 move to Up Next at 09:01.
+# When:  501 is admitted at 09:00. The queue observes the per-person limit
+#        reduced to 1 before 502 and 503 move to Up Next for the 09:01 poll.
 # Then:  both wait in QUEUED with "limit items per person owner=owner-a
 #        1/1"; 502 is first in line by its priority.
 # When:  a person moves 502 back to Backlog, and its issue is read at
@@ -28,7 +32,7 @@ pending: "giantswarm/muster#1941: the SDLC dry run, on durable runs, the languag
 # Then:  the always of ELIGIBLE, REFINING and QUEUED ends 502 with outcome
 #        withdrawn: no lease, no held write, no second run. The queue
 #        counts one lease and one hold.
-# When:  service-a's record can be read again at 09:03: 501 ends dryRun
+# When:  the 09:03 repo poll reads service-a again. Item 501 ends dryRun
 #        and gives its lease back.
 # Then:  503 is admitted at 09:03, not 502.
 #
@@ -44,12 +48,14 @@ pre_configuration:
   organizations: [{ name: "team-a" }]
   main_config:
     config:
+      observations:
+        interval: { min: "1m", max: "1m" }
       procedures:
         dryRun:
-          trustedServers: ["pro", "devctl", "beekeeper", "klaus", "plans", "repos", "agent-manager", "holds"]
+          trustedServers: ["pro", "devctl", "beekeeper", "klaus", "plans", "repos", "agent-manager", "prometheus", "muster"]
   components: { beekeeper: {}, pro: {}, devctl: {} }
   fake_github:
-    installations: [{ id: 4201, app: "team-a", account: "example-org" }]
+    installations: [{ id: 4201, app: "workspace", account: "example-org" }]
     repos: [{ name: "example-org/items" }, { name: "example-org/service-a" }, { name: "example-org/service-b" }, { name: "example-org/service-c" }]
     boards:
       - name: "board"
@@ -128,20 +134,24 @@ steps:
     args: { file: "fixtures/sdlc-phase1/sdlc.yaml", namespace: "org-team-a" }
     expected: { success: true }
 
+  - id: "501-admitted"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-501-1", namespace: "org-team-a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "CHANGES", status.ended: false, status.admission.admitted: true, status.admission.since: "2026-11-23T09:00:00Z" }
+
   - id: "one-item-per-person"
-    description: "A merge patch replaces the whole list: the fixture's limits, with items per person at 1"
+    description: "Set only the per-person maximum after checking the limit name"
     tool: "test_patch_cr"
     args:
       kind: "Queue"
       name: "sdlc-start"
       namespace: "org-team-a"
       patch:
-        spec:
-          limits:
-            - { name: "items per person", key: "entry.fields.owner", max: 1 }
-            - { name: "epics per person", key: "entry.fields.owner", distinct: "entry.fields.epic", max: 1 }
-            - { name: "items and epics per team", key: "entry.fields.team", max: null }
-            - { name: "open Changes per repo", key: "entry.fields.repos", max: 2 }
+        - { op: "test", path: "/spec/limits/0/name", value: "items per person" }
+        - { op: "replace", path: "/spec/limits/0/max", value: 1 }
     expected: { success: true }
 
   - id: "queue-sees-the-new-limit"
@@ -151,14 +161,6 @@ steps:
       success: true
       wait_for_state: "30s"
       json_path: { status.observedGeneration: 2 }
-
-  - id: "501-admitted"
-    tool: "core_procedure_run_list"
-    args: { procedure: "sdlc", subject: "https://github.com/example-org/items/issues/501", namespace: "org-team-a" }
-    expected:
-      success: true
-      wait_for_state: "60s"
-      json_path: { count: 1, runs.0.state: "CHANGES", runs.0.ended: false, runs.0.admission.admitted: true, runs.0.admission.since: "2026-11-23T09:00:00Z" }
 
   - id: "502-moves-to-up-next"
     tool: "test_github_patch"
@@ -170,42 +172,46 @@ steps:
     args: { issue: "example-org/items#503", fields: { Status: "Up Next" } }
     expected: { success: true }
 
+  - id: "idle-before-first-advance"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
   - id: "poll-at-09-01"
     tool: "test_advance_clock"
-    args: { duration: "1m" }
+    args: { duration: "1m", step: "1m" }
     expected: { success: true }
 
   - id: "502-held"
-    tool: "core_procedure_run_list"
-    args: { procedure: "sdlc", subject: "https://github.com/example-org/items/issues/502", namespace: "org-team-a" }
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-502-1", namespace: "org-team-a" }
     expected:
       success: true
       wait_for_state: "60s"
       json_path:
-        count: 1
-        runs.0.state: "QUEUED"
-        runs.0.admission.admitted: false
-        runs.0.admission.hold.reason: "limit items per person owner=owner-a 1/1"
-        runs.0.admission.hold.since: "2026-11-23T09:01:00Z"
+        status.state: "QUEUED"
+        status.admission.admitted: false
+        status.admission.hold.reason: "limit items per person owner=owner-a 1/1"
+        status.admission.hold.since: "2026-11-23T09:01:00Z"
 
   - id: "503-held"
-    tool: "core_procedure_run_list"
-    args: { procedure: "sdlc", subject: "https://github.com/example-org/items/issues/503", namespace: "org-team-a" }
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-503-1", namespace: "org-team-a" }
     expected:
       success: true
       wait_for_state: "60s"
       json_path:
-        count: 1
-        runs.0.state: "QUEUED"
-        runs.0.admission.admitted: false
-        runs.0.admission.hold.reason: "limit items per person owner=owner-a 1/1"
+        status.state: "QUEUED"
+        status.admission.admitted: false
+        status.admission.hold.reason: "limit items per person owner=owner-a 1/1"
 
   - id: "one-lease-two-holds"
     tool: "test_get_cr"
     args: { kind: "Queue", name: "sdlc-start", namespace: "org-team-a" }
     expected:
       success: true
-      json_path: { status.leased: 1, status.held: 2 }
+      wait_for_state: "30s"
+      json_path: { status.leased: 1, status.held: 2, status.waiting.0: "sdlc-https-github-com-example-org-items-issues-502-1" }
 
   - id: "a-person-moves-502-back"
     tool: "test_github_patch"
@@ -214,24 +220,23 @@ steps:
 
   - id: "issue-read-at-09-02"
     tool: "test_advance_clock"
-    args: { duration: "1m" }
+    args: { duration: "1m", step: "1m" }
     expected: { success: true }
 
   - id: "withdrawn_run"
     description: "Its own end, not dryRun: it held nothing and assumed nothing"
-    tool: "core_procedure_run_list"
-    args: { procedure: "sdlc", subject: "https://github.com/example-org/items/issues/502", namespace: "org-team-a" }
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-502-1", namespace: "org-team-a" }
     expected:
       success: true
       wait_for_state: "60s"
       json_path:
-        count: 1
-        runs.0.mode: "dryRun"
-        runs.0.ended: true
-        runs.0.outcome: "withdrawn"
-        runs.0.visited: ["ELIGIBLE", "QUEUED"]
-        runs.0.heldWrites: 0
-        runs.0.admission.admitted: false
+        status.mode: "dryRun"
+        status.ended: true
+        status.outcome: "withdrawn"
+        status.visited: ["ELIGIBLE", "QUEUED"]
+        status.heldWrites: 0
+        status.admission.admitted: false
 
   - id: "withdrawn-run-held-nothing"
     tool: "test_query_postgres"
@@ -241,7 +246,7 @@ steps:
                string_agg(outcome, ',') FILTER (WHERE kind = 'ended') AS ended,
                string_agg(state, ',') FILTER (WHERE kind = 'ended') AS ended_in
         FROM procedure_run_history WHERE run_uid = $1
-      params: ["{{ .withdrawn_run.runs.0.uid }}"]
+      params: ["{{ .withdrawn_run.metadata.uid }}"]
     expected:
       success: true
       json_path: { rows.0.held: 0, rows.0.ended: "withdrawn", rows.0.ended_in: "QUEUED" }
@@ -266,24 +271,24 @@ steps:
 
   - id: "next-poll-at-09-03"
     tool: "test_advance_clock"
-    args: { duration: "1m" }
+    args: { duration: "1m", step: "1m" }
     expected: { success: true }
 
   - id: "501-ends-dry"
-    tool: "core_procedure_run_list"
-    args: { procedure: "sdlc", subject: "https://github.com/example-org/items/issues/501", namespace: "org-team-a" }
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-501-1", namespace: "org-team-a" }
     expected:
       success: true
       wait_for_state: "60s"
-      json_path: { runs.0.ended: true, runs.0.outcome: "dryRun" }
+      json_path: { status.ended: true, status.outcome: "dryRun" }
 
   - id: "503-admitted-in-502s-place"
-    tool: "core_procedure_run_list"
-    args: { procedure: "sdlc", subject: "https://github.com/example-org/items/issues/503", namespace: "org-team-a" }
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-503-1", namespace: "org-team-a" }
     expected:
       success: true
       wait_for_state: "60s"
-      json_path: { runs.0.admission.admitted: true, runs.0.admission.since: "2026-11-23T09:03:00Z", runs.0.ended: true, runs.0.outcome: "dryRun" }
+      json_path: { status.admission.admitted: true, status.admission.since: "2026-11-23T09:03:00Z", status.ended: true, status.outcome: "dryRun" }
 
   - id: "settled"
     tool: "test_wait_idle"
@@ -298,8 +303,9 @@ steps:
       json_path: { status.leased: 0, status.held: 0 }
 
   - id: "502-not-started-again"
+    as_principal: "team-a"
     tool: "core_procedure_run_list"
-    args: { procedure: "sdlc", subject: "https://github.com/example-org/items/issues/502", namespace: "org-team-a" }
+    args: { procedure: "sdlc", subject: "https://github.com/example-org/items/issues/502" }
     expected:
       success: true
       json_path: { count: 1, runs.0.outcome: "withdrawn" }
