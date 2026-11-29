@@ -62,7 +62,12 @@ func TestTriggerHandoverWithPostgresEnvtest(t *testing.T) {
 	principal := registerPrincipals(t)
 	principal.p.Namespace = "default"
 	principal.p.MusterNamespace = "default"
-	config := Config{Client: kube, Namespace: "default", History: store, Revisions: HistoryRevisions{Store: store}, Tools: tools, Fence: &fence{}, Clock: clk}
+	// The Procedure leaves its mode out, so it runs dry, and a dry run's
+	// Trigger reads only a server whose readOnlyHint muster trusts.
+	config := Config{
+		Client: kube, Namespace: "default", History: store, Revisions: HistoryRevisions{Store: store}, Tools: tools, Fence: &fence{}, Clock: clk,
+		DryRunTrustedServers: []string{"fixture"},
+	}
 	c, err := New(config)
 	require.NoError(t, err)
 	proc := &v1.Procedure{ObjectMeta: metav1.ObjectMeta{Name: "item", Namespace: "default"}, Spec: v1.ProcedureSpec{
