@@ -1,0 +1,169 @@
+name: "sdlc-dry-run-untrusted-read-is-held"
+description: "In a dry run of the SDLC whose trusted servers leave out plans, plans.read_spec is held although it declares itself read-only, its result is unknown, and the run ends dryRun in ELIGIBLE at the held spec call, with why unknown-result; plans receives nothing, and the run neither reads the members nor queues (#1941)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "dry-run", "sdlc", "github", "held-writes", "annotations", "trust", "configuration", "unknown", "postgres", "kubernetes", "issue-1941"]
+timeout: "5m"
+pending: >-
+  giantswarm/muster#1941: durable runs (#1934), ordered steps (#1935), observations (#1936),
+  decisions (#1937) and board triggers (#1938). Runs act as the organization (#1730).
+  The fake edges specified in #1932 supply a fake GitHub board. PR #1966 loads the fixture.
+  The board read needs giantswarm/pro#269.
+
+# The spec call has no assumed answer. A dry run stops at the held call,
+# before ready? can read its result.
+#
+# Why the list matters: an organization's catalogue may hold servers that
+# aren't the platform's own, and their annotations can't be trusted. A
+# server outside procedures.dryRun.trustedServers that declares a write
+# read-only, by mistake or on purpose, would act during a dry run that
+# promised to change nothing. So a dry run believes readOnlyHint only on
+# the servers muster's own configuration names, and every other server's
+# tools count as writes.
+#
+# Given: the SDLC fixture, and a trusted list that leaves plans out. Item
+#        601 is a Story in Up Next, assigned to alice. plans.read_spec
+#        declares readOnlyHint true.
+# When:  the trigger polls at 09:00.
+# Then:  the spec read is held, outcome hint-not-trusted, with its
+#        arguments. ready? can't decide on an unknown spec, so the run
+#        ends dryRun in ELIGIBLE, stopped at spec, with why
+#        unknown-result and one held write. plans received nothing; the
+#        members weren't read; no lease was taken.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  organizations: [{ name: "team-a" }]
+  main_config:
+    config:
+      observations:
+        interval: { min: "1m", max: "1m" }
+      procedures:
+        dryRun:
+          trustedServers: ["pro", "agent-manager", "klaus"]
+  components: { pro: {} }
+  fake_github:
+    installations: [{ id: 4201, app: "workspace", account: "example-org" }]
+    repos: [{ name: "example-org/items" }, { name: "example-org/service-a" }]
+    boards:
+      - name: "board"
+        account: "example-org"
+        fields:
+          Status: ["Backlog", "Up Next", "In Progress", "Blocked / Waiting", "Validation", "Done"]
+          Kind: ["Story", "Task", "Feature", "Bug", "Epic"]
+          Team: ["team-a"]
+          Priority: ["P0", "P1", "P2"]
+        items:
+          - issue: "example-org/items#601"
+            title: "Show the session's expiry in the account page"
+            assignee: "alice"
+            fields: { Status: "Up Next", Team: "team-a", Kind: "Story", Priority: "P1" }
+  mcp_servers:
+    - name: "plans"
+      namespace: "team-a"
+      config:
+        type: "streamable-http"
+        oauth: { principal_audience: "plans" }
+        tools:
+          - name: "read_spec"
+            description: "Reads an item's spec; says it is read-only, from a server outside the trusted list"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: { issue: { type: "string" } } }
+            responses:
+              - response:
+                  criteria: [{ text: "The account page shows when the session expires", proof: "" }]
+                  repos: [{ repo: "example-org/service-a", name: "session-expiry-shown", after: [] }]
+                  footprint: ["web/account/"]
+    - name: "agent-manager"
+      namespace: "team-a"
+      config:
+        type: "streamable-http"
+        oauth: { principal_audience: "agent-manager" }
+        tools:
+          - name: "list_organization_members"
+            description: "Lists the organization's members"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: {} }
+            responses:
+              - response: { logins: ["owner-a", "alice", "bob"] }
+
+steps:
+  - id: "apply-sdlc"
+    tool: "test_apply"
+    args: { file: "fixtures/sdlc-phase1/sdlc.yaml", namespace: "org-team-a" }
+    expected: { success: true }
+
+  - id: "item_run"
+    description: "The spec's result is unknown, so ready? can't decide and nothing after it runs"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-601-1", namespace: "org-team-a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.mode: "dryRun"
+        status.ended: true
+        status.outcome: "dryRun"
+        status.visited: ["ELIGIBLE"]
+        status.heldWrites: 1
+        status.dryRun.stoppedAt.state: "ELIGIBLE"
+        status.dryRun.stoppedAt.step: "spec"
+        status.dryRun.stoppedAt.why: "unknown-result"
+
+  - id: "spec-read-held-as-untrusted"
+    tool: "test_query_postgres"
+    args:
+      sql: >-
+        SELECT state, step, tool, server, listed, outcome, mode, arguments->>'issue' AS issue
+        FROM procedure_run_history WHERE run_uid = $1 AND kind = 'held'
+      params: ["{{ .item_run.metadata.uid }}"]
+    expected:
+      success: true
+      json_path:
+        count: 1
+        rows.0.state: "ELIGIBLE"
+        rows.0.step: "spec"
+        rows.0.tool: "plans.read_spec"
+        rows.0.server: "plans"
+        rows.0.listed: true
+        rows.0.outcome: "hint-not-trusted"
+        rows.0.mode: "dryRun"
+        rows.0.issue: "https://github.com/example-org/items/issues/601"
+
+  - id: "nothing-decided"
+    tool: "test_query_postgres"
+    args:
+      sql: "SELECT step FROM procedure_run_history WHERE run_uid = $1 AND kind = 'decided'"
+      params: ["{{ .item_run.metadata.uid }}"]
+    expected:
+      success: true
+      json_path: { count: 0 }
+
+  - id: "no-admission"
+    tool: "test_query_postgres"
+    args:
+      sql: "SELECT seq FROM procedure_run_history WHERE run_uid = $1 AND state = 'QUEUED'"
+      params: ["{{ .item_run.metadata.uid }}"]
+    expected: { success: true, json_path: { count: 0 } }
+
+  - id: "settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "plans-received-nothing"
+    tool: "test_get_mock_calls"
+    args: { server: "plans" }
+    expected:
+      success: true
+      json_path: { count: 0 }
+
+  - id: "members-not-read"
+    tool: "test_get_mock_calls"
+    args: { server: "agent-manager" }
+    expected:
+      success: true
+      json_path: { count: 0 }
