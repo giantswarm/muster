@@ -10,6 +10,11 @@ import (
 //
 // +kubebuilder:validation:XValidation:rule="self == oldSelf",message="a run's spec cannot change"
 type ProcedureRunSpec struct {
+	// DryRun forces a child of a dry run to hold writes too.
+	DryRun bool `json:"dryRun,omitempty"`
+	// Args are the immutable inputs, available in CEL as input.
+	// +kubebuilder:validation:XPreserveUnknownFields
+	Args *apiextensionsv1.JSON `json:"args,omitempty"`
 	// Procedure is the name of the Procedure in the run's namespace.
 	// +kubebuilder:validation:MinLength=1
 	Procedure string `json:"procedure"`
@@ -31,6 +36,8 @@ type ProcedureRunRevision struct {
 
 // ProcedureRunWait is the wait a run is in.
 type ProcedureRunWait struct {
+	Ref   string `json:"ref,omitempty"`
+	Party string `json:"party,omitempty"`
 	// On is the id of the waitUntil step.
 	On string `json:"on"`
 	// Since is when the wait began, on muster's clock.
@@ -71,8 +78,64 @@ type ProcedureRunHistoryEntry struct {
 	Arguments *apiextensionsv1.JSON `json:"arguments,omitempty"`
 }
 
+// ProcedureRefusal holds a call until its evaluated arguments change.
+type ProcedureRefusal struct {
+	Step   string      `json:"step"`
+	Slot   string      `json:"slot"`
+	Digest string      `json:"digest"`
+	Reason string      `json:"reason"`
+	Since  metav1.Time `json:"since"`
+}
+
+// ProcedureEffect checkpoints the last call for one ensure or loop element.
+type ProcedureEffect struct {
+	Digest  string `json:"digest"`
+	Version int64  `json:"version"`
+}
+
+// ProcedureTask is a handle followed until the run leaves its state.
+type ProcedureTask struct {
+	ResultID string `json:"resultID,omitempty"`
+	Element  *int   `json:"element,omitempty"`
+	Observed bool   `json:"observed,omitempty"`
+	Handle   string `json:"handle"`
+	Follow   string `json:"follow"`
+	Cancel   string `json:"cancel,omitempty"`
+}
+
+// ProcedureExit checkpoints a transition while the controller releases its handles.
+type ProcedureExit struct {
+	To      string `json:"to,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
+}
+
+// ProcedureIteration holds the ordered input and completed answers of a forEach step.
+type ProcedureIteration struct {
+	Index int `json:"index"`
+	// +kubebuilder:validation:XPreserveUnknownFields
+	Items *apiextensionsv1.JSON `json:"items"`
+	// +kubebuilder:validation:XPreserveUnknownFields
+	Answers *apiextensionsv1.JSON `json:"answers,omitempty"`
+}
+
 // ProcedureRunStatus is where a run is. muster writes it; nobody else does.
 type ProcedureRunStatus struct {
+	Iteration    *ProcedureIteration `json:"iteration,omitempty"`
+	Leaving      *ProcedureExit      `json:"leaving,omitempty"`
+	CancelReason string              `json:"cancelReason,omitempty"`
+	// Exhausted names the budget to reset when the escalation is resolved.
+	Exhausted string                     `json:"exhausted,omitempty"`
+	Refusals  []ProcedureRefusal         `json:"refusals,omitempty"`
+	Effects   map[string]ProcedureEffect `json:"effects,omitempty"`
+	Tasks     map[string]ProcedureTask   `json:"tasks,omitempty"`
+	// Children lists the run names in creation order, by step.
+	Children map[string][]string `json:"children,omitempty"`
+	// SourceKeys identifies the evaluated read associated with each stored answer.
+	SourceKeys map[string]string `json:"sourceKeys,omitempty"`
+	// Observations holds the last successful reading of each named source.
+	// +kubebuilder:validation:XPreserveUnknownFields
+	Observations *apiextensionsv1.JSON `json:"observations,omitempty"`
+
 	// Revision is the revision of the Procedure the run is pinned to.
 	Revision *ProcedureRunRevision `json:"revision,omitempty"`
 	// Mode is the revision's mode the run started with.

@@ -193,7 +193,7 @@ func TestAConditionThatHoldsAtTheDeadlineEndsNormally(t *testing.T) {
 	assert.Equal(t, []string{"WAITING"}, run.Status.Visited)
 }
 
-func TestRefusalsEscalateAndTransientFailuresChangeNothing(t *testing.T) {
+func TestRefusalsHoldAndTransientFailuresChangeNothing(t *testing.T) {
 	rev := compile(t, 1, specA)
 	run := Run{UID: "uid-1", Subject: "fixture/1"}
 	run.Status = Start(rev, run, t0)
@@ -203,9 +203,11 @@ func TestRefusalsEscalateAndTransientFailuresChangeNothing(t *testing.T) {
 	assert.Equal(t, run.Status, same)
 
 	refused := ApplyCall(rev, run, mark, CallOutcome{Class: call.Refusal, Message: "not allowed"}, t0)
-	assert.Equal(t, "ESCALATED", refused.State)
-	assert.Contains(t, refused.Escalation.Reason, "not allowed")
-	assert.Equal(t, "escalated", refused.Outcome)
+	assert.Equal(t, "STARTING", refused.State)
+	require.Len(t, refused.Refusals, 1)
+	assert.Equal(t, "not allowed", refused.Refusals[0].Reason)
+	run.Status = refused
+	assert.Equal(t, None, next(t, rev, run).Kind)
 	assert.Equal(t, "refusal", refused.PendingHistory[1].Outcome)
 }
 

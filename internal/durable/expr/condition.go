@@ -2,6 +2,7 @@ package expr
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/google/cel-go/common/types"
 )
@@ -29,9 +30,8 @@ func (e *Env) Condition(src string) (*Condition, error) {
 // Holds evaluates the condition. Variables activation has no value for are
 // null.
 //
-// An evaluation error, such as a field read on null or a key the value
-// doesn't have, means the condition is unknown: Holds returns false and the
-// error, and the caller treats it as not holding.
+// ErrUnknown identifies a condition dependent on an unanswered source.
+// An invalid field lookup or type mismatch returns its evaluation error.
 func (c *Condition) Holds(activation map[string]any) (bool, error) {
 	out, err := c.p.eval(activation)
 	if err != nil {
@@ -43,6 +43,9 @@ func (c *Condition) Holds(activation map[string]any) (bool, error) {
 	}
 	return bool(b), nil
 }
+
+// Reads lists the free variables in the checked condition.
+func (c *Condition) Reads() []string { return slices.Clone(c.p.reads) }
 
 // String returns the condition's source.
 func (c *Condition) String() string { return c.src }

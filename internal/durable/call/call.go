@@ -67,6 +67,8 @@ type Tool interface {
 
 // Request is one keyed call.
 type Request struct {
+	// Classify may refine a transport outcome before a retry is chosen.
+	Classify func(Result) Result
 	// Tool is the tool as the definition names it.
 	Tool string
 	// Args are the evaluated arguments.
@@ -152,6 +154,9 @@ func (c *Caller) Call(ctx context.Context, req Request) (Result, error) {
 			return res, nil
 		}
 		res = c.try(ctx, req)
+		if req.Classify != nil {
+			res = req.Classify(res)
+		}
 		res.Tries = n
 		if res.Class != Transient {
 			return res, nil

@@ -45,15 +45,15 @@ func TestCompileRefusesWhatCannotRun(t *testing.T) {
 		"is also the id of":                       "start: A\nstates:\n  A: { steps: [ {id: x, call: s.t}, {id: x, call: s.u} ] }",
 		`"subject" is a reserved name`:            "start: A\nstates:\n  A: { steps: [ {id: subject, call: s.t} ] }",
 		`is not <MCPServer>.<tool>`:               "start: A\nstates:\n  A: { steps: [ {call: notool} ] }",
-		"either a call or a waitUntil":            "start: A\nstates:\n  A: { steps: [ {id: x} ] }",
-		"needs an id, observe, deadline":          "start: A\nstates:\n  A: { steps: [ {id: x, waitUntil: 'true'} ] }",
+		"requires exactly one operation":          "start: A\nstates:\n  A: { steps: [ {id: x} ] }",
+		"needs an id, deadline":                   "start: A\nstates:\n  A: { steps: [ {id: x, waitUntil: 'true'} ] }",
 		"escalate needs the procedure's escalate": "start: A\nstates:\n  A: { steps: [ {id: x, waitUntil: 'true', observe: s.t, deadline: 1h, atDeadline: escalate} ] }",
 		"is neither escalate nor a state":         "start: A\nstates:\n  A: { steps: [ {id: x, waitUntil: 'true', observe: s.t, deadline: 1h, atDeadline: NOPE} ] }",
-		"steps[0].deadline":                       "start: A\nstates:\n  A: { steps: [ {id: x, waitUntil: 'true', observe: s.t, deadline: soon, atDeadline: A} ] }",
-		"steps[0].waitUntil":                      "start: A\nstates:\n  A: { steps: [ {id: x, waitUntil: 'nope(', observe: s.t, deadline: 1h, atDeadline: A} ] }",
-		"transitions[0].to":                       "start: A\nstates:\n  A: { transitions: [ {to: NOPE} ] }",
-		"either to or end":                        "start: A\nstates:\n  A: { transitions: [ {to: A, end: x} ] }",
-		"transitions[0].when":                     "start: A\nstates:\n  A: { transitions: [ {when: 'unknown_var', end: x} ] }",
+		"steps.0.deadline":                        "start: A\nstates:\n  A: { steps: [ {id: x, waitUntil: 'true', observe: s.t, deadline: soon, atDeadline: A} ] }",
+		"steps.0.waitUntil":                       "start: A\nstates:\n  A: { steps: [ {id: x, waitUntil: 'nope(', observe: s.t, deadline: 1h, atDeadline: A} ] }",
+		"transitions.0.to":                        "start: A\nstates:\n  A: { transitions: [ {to: NOPE} ] }",
+		"one of to, end or cancel":                "start: A\nstates:\n  A: { transitions: [ {to: A, end: x} ] }",
+		"transitions.0.when":                      "start: A\nstates:\n  A: { transitions: [ {when: 'unknown_var', end: x} ] }",
 		"migrate[0].states.OLD":                   "start: A\nstates: { A: {} }\nmigrate: [ {fromGeneration: 1, states: {OLD: NOPE}} ]",
 	} {
 		t.Run(want, func(t *testing.T) {
@@ -68,8 +68,9 @@ func TestCompileRefusesWhatCannotRun(t *testing.T) {
 
 func TestCompileRefusesAServerNamedWithANamespace(t *testing.T) {
 	for where, src := range map[string]string{
-		`states.A.steps[0].call: step m names the server "org/fixture"`:    "start: A\nstates:\n  A: { steps: [ {id: m, call: org/fixture.mark} ] }",
-		`states.A.steps[0].observe: step w names the server "org/fixture"`: "start: A\nescalate: A\nstates:\n  A: { steps: [ {id: w, waitUntil: 'true', observe: org/fixture.check, deadline: 1h, atDeadline: escalate} ] }",
+		`states.A.steps.0: step m names the server "org/fixture"`:        "start: A\nstates:\n  A: { steps: [ {id: m, call: org/fixture.mark} ] }",
+		`states.A.steps.0: step w names the server "org/fixture"`:        "start: A\nescalate: A\nstates:\n  A: { steps: [ {id: w, waitUntil: 'true', observe: org/fixture.check, deadline: 1h, atDeadline: escalate} ] }",
+		`observe.ci.tool: observation ci names the server "org/fixture"`: "start: A\nobserve: { ci: {tool: org/fixture.check} }\nstates: { A: {} }",
 	} {
 		t.Run(where, func(t *testing.T) {
 			var spec musterv1alpha1.ProcedureSpec

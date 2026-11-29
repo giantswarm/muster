@@ -42,7 +42,7 @@ A run moves like this:
   `status.escalation`; the name of a state moves it there.
 - **Transitions.** Once the steps are done, the first transition whose `when` holds fires: to
   another state, a new attempt with new call keys, or to the end of the run with an outcome. When
-  no transition holds, or a tool refuses a call, the run escalates. A run that must escalate
+  every transition is false, the run escalates. A run that must escalate
   without an `escalate` state, or from it, ends with outcome `blocked`.
 - **Pinning.** A run follows the revision it started on until it ends, whatever the Procedure
   says now. muster compiles each new generation of a Procedure; an accepted one is stored as a
@@ -74,6 +74,67 @@ A run moves like this:
 Every reconcile reads the run again and decides from its status alone, so a restart, a new leader
 or an upgraded build that reads the same status does the same thing next. "Now", for a run's
 waits and deadlines, is muster's clock; retries after errors run on the process's own clock.
+
+## Writing a definition
+
+The following two states call tools in a loop. Entering `FIXING` a third time would exceed
+its budget, so the run enters `ESCALATED` and records which state exhausted its attempts.
+A retry returns to `VERIFYING` and restores the two-attempt budget. Each visit gets fresh
+call keys. A transport retry within a visit keeps the original key.
+
+```yaml
+start: VERIFYING
+escalate: ESCALATED
+states:
+  VERIFYING:
+    steps:
+      - {id: verdict, call: checks.verify, args: {subject: "${ subject }"}}
+    transitions:
+      - {when: verdict.green, end: done}
+      - {to: FIXING}
+  FIXING:
+    attempts: 2
+    steps:
+      - {call: checks.repair, args: {subject: "${ subject }"}}
+    transitions:
+      - {to: VERIFYING}
+  ESCALATED:
+    steps:
+      - id: owner
+        ask: maintainer
+        question: Retry verification?
+        options: [retry, stop]
+        deadline: 1d
+        atDeadline: escalate
+        escalateTo: team-maintainers
+    transitions:
+      - {when: "owner.answer == 'retry'", to: previous}
+      - {cancel: stopped by maintainer}
+```
+
+Named `observe` sources and `let` bindings are available throughout the definition.
+Before its first successful read, a source is unknown in CEL. For example,
+`pr.closed || ticket.closed` can become true from either answer. Reading an absent
+field of a successful answer sets a `Bug` condition with the expression and the error.
+A refused revision identifies the definition path and the CEL column.
+
+An `always` transition can interrupt a wait. Limit it to particular states with `in`
+or `notIn`. An `ensure` call keeps a remote value current. The run checkpoints a digest
+of its evaluated arguments after a successful call. Repeated polls and controller restarts
+only produce another write when the arguments change. With `forEach` and `as`, each
+element gets its own checkpoint. An object’s `id` identifies it across edits.
+
+A `start` step keeps the returned handle and polls its read-only `follow` tool. On
+leaving the state it calls the configured `cancel` tool for each outstanding handle.
+A `cancel` transition also executes the Procedure’s `onCancel` calls and requests
+cancellation of its children. An ordinary end lets children finish.
+
+A rule-mode `decide` step records its answer, rule, evaluated inputs and other free
+variables in a `decided` history row. An `ask` creates a decision with
+`klaus.create_decision` and polls `klaus.decision`. At the deadline it polls again
+before applying a declared default or addressing the question to `escalateTo`.
+A shared `key` lets the decision service deduplicate identical questions across runs
+of the same Procedure. Each run records its answer in its own history.
 
 ## History
 
@@ -176,9 +237,9 @@ leader's fence (see [Leadership](#leadership)) and makes none once it is closed.
 | Outcome | When | What muster does |
 |---|---|---|
 | `ok` | The tool answered. | The run continues with the answer. |
-| `refusal` | The tool answered with `isError`, or its server is one muster may not see. | No retry. |
+| `refusal` | The tool answered with `isError`, a refusal rule matched, or its server is one muster may not see. | Records the reason and holds the step until its evaluated arguments change. |
 | `transient` | The tool could not be reached, answered HTTP 429 or 5xx, or timed out. | Up to five requests in all, 100 ms apart and doubling, on the process's own clock; then the run tries again later. |
-| `bug` | A JSON-RPC error: a request the tool can't parse, an unknown tool or argument. | No retry. |
+| `bug` | A protocol error or a bug rule matched. | Sets the run’s `Bug` condition and increments `muster_procedure_bugs_total`. |
 
 ## Metrics
 
@@ -190,6 +251,7 @@ answered from its [history](#history). The elector's metrics are under [Leadersh
 | `muster_procedure_runs{namespace,procedure,state,mode}` | Open runs in each state. |
 | `muster_procedure_run_state_age_seconds{namespace,procedure,state,mode}` | How long the oldest open run in that state has been in it, on muster's clock. |
 | `muster_procedure_state_duration_seconds{procedure,state,mode}` | Histogram of the time runs spent in a state, recorded as they leave it; buckets from a second to a week. |
+| `muster_procedure_bugs_total{procedure}` | New bug conditions committed by this controller. |
 | `muster_procedure_reconcile_errors_total{kind,reason}` | Errors reconciling a `run` or a `procedure`: `get`, `list`, `history` (an append failed), `status` and `conflict` (a status write), `finalizer`, `revision`, `unresolved` (a tool muster cannot resolve), `transient` (a call to retry), `poll`, `blocked`. |
 | `muster_procedure_waits_past_deadline{namespace,procedure}` | Open waits whose deadline has passed. Every Procedure muster knows reports, 0 included, so "nothing is late" is told apart from "nothing reports". |
 
@@ -198,10 +260,10 @@ answered from its [history](#history). The elector's metrics are under [Leadersh
 - **Organization namespaces and the principal.** muster drives runs in its own namespace only,
   and makes their calls as itself (history rows record no principal). Runs in an organization's
   namespace, with calls made as the organization's principal, come later.
-- **Triggers.** Nothing starts a run but creating its `ProcedureRun`; muster starts none itself.
+- **Triggers.** A caller or a parent run creates each `ProcedureRun`. Automatic triggers are a separate feature.
 - **Queues.** Runs do not wait for a slot: every run that is created starts.
 - **Shared observations.** Every run polls its own observations, even when several runs watch
   the same thing.
-- **The rest of the language.** Steps are a call or a `waitUntil`. Asking a person (the
-  `answered` history kind is reserved for it), cancelling a run, and a dry run that continues past
-  a held write are still to come.
+- **Long-step supervision and dry-run continuation.** Heartbeat alarms and historical
+  deadline estimates belong to long-step supervision. Dry-run continuation after a held
+  write requires an assumed answer.

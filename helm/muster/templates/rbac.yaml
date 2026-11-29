@@ -39,8 +39,7 @@ rules:
   {{- if .Values.muster.procedures.enabled }}
 
   # Durable runs - muster reads Procedures and drives their ProcedureRuns
-  # (a finalizer on each run keeps its history). It creates and deletes
-  # neither: Flux writes Procedures, and muster starts no run of its own yet.
+  # (a finalizer on each run keeps its history).
   - apiGroups: ["muster.giantswarm.io"]
     resources: ["procedures", "procedureruns"]
     verbs: ["get", "list", "watch", "update", "patch"]
@@ -138,6 +137,10 @@ metadata:
   labels:
     {{- include "muster.labels" . | nindent 4 }}
 rules:
+  # A run step creates children in the controller's namespace.
+  - apiGroups: ["muster.giantswarm.io"]
+    resources: ["procedureruns"]
+    verbs: ["create"]
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
     verbs: ["get", "create", "update"]

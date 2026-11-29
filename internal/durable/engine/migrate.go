@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -48,7 +49,7 @@ func CheckMigration(rev *Revision, open []OpenRun) error {
 // as a new attempt.
 func Migrate(old, rev *Revision, run Run, now time.Time) (musterv1alpha1.ProcedureRunStatus, bool) {
 	st := run.Status
-	if st.Ended || st.Revision == nil || st.Revision.Generation == rev.Generation {
+	if st.Ended || st.Leaving != nil || st.Revision == nil || st.Revision.Generation == rev.Generation {
 		return st, false
 	}
 	mapping, ok := rev.Migration(st.Revision.Generation)
@@ -82,12 +83,19 @@ func Migrate(old, rev *Revision, run Run, now time.Time) (musterv1alpha1.Procedu
 		if from != to {
 			s.Attempts[to] = s.Attempts[from]
 		}
+		if !samePrefix(old.states[from], rev.states[to], s.Step+1) {
+			s.Iteration = nil
+			s.Refusals = nil
+		}
 		if !keepsWait {
 			s.Wait = nil
 		}
 	} else {
 		s.Attempts[to]++
 		s.Step, s.Wait = 0, nil
+		s.Iteration = nil
+		s.Refusals = nil
+		s.Effects = nil
 		results := decodeResults(s.Results)
 		for _, step := range rev.states[to].steps {
 			delete(results, step.id)
@@ -105,17 +113,9 @@ func samePrefix(a, b *state, n int) bool {
 	}
 	for i := range n {
 		x, y := a.steps[i], b.steps[i]
-		if x.id != y.id || x.call != y.call || x.observe != y.observe || x.rawArgs != y.rawArgs ||
-			x.deadline != y.deadline || x.atDeadline != y.atDeadline || conditionText(x) != conditionText(y) {
+		if !reflect.DeepEqual(x.def, y.def) {
 			return false
 		}
 	}
 	return true
-}
-
-func conditionText(s *step) string {
-	if s.until == nil {
-		return ""
-	}
-	return s.until.String()
 }

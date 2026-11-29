@@ -56,14 +56,161 @@ spec:
               call, a Procedure's run is a resource of its own that outlives the process
               driving it, waits for days and resumes after restarts.
             properties:
+              always:
+                items:
+                  description: ProcedureTransition moves a run on once a state's steps
+                    are done.
+                  properties:
+                    cancel:
+                      type: string
+                    end:
+                      description: End ends the run with this outcome.
+                      type: string
+                    in:
+                      items:
+                        type: string
+                      type: array
+                    notIn:
+                      items:
+                        type: string
+                      type: array
+                    to:
+                      description: To is the state to move to.
+                      type: string
+                    when:
+                      description: When is a CEL condition; empty always holds.
+                      type: string
+                  type: object
+                  x-kubernetes-validations:
+                  - message: exactly one of the fields in [to end cancel] must be
+                      set
+                    rule: '[has(self.to),has(self.end),has(self.cancel)].filter(x,x==true).size()
+                      == 1'
+                maxItems: 256
+                type: array
               description:
                 description: Description says what the procedure is for.
                 type: string
+              ensure:
+                items:
+                  description: ProcedureStep describes one operation and the expressions
+                    that select its inputs.
+                  properties:
+                    args:
+                      description: |-
+                        Args are the arguments of the call or observation. A string value
+                        "${ <expression> }" is replaced by the expression's value; ${ … }
+                        inside a longer string is replaced by its text.
+                      x-kubernetes-preserve-unknown-fields: true
+                    as:
+                      type: string
+                    ask:
+                      type: string
+                    atDeadline:
+                      description: |-
+                        AtDeadline is what the run does when the deadline passes and one more
+                        observation still doesn't satisfy the condition: escalate (move to
+                        the escalate state) or the name of a state to move to.
+                      type: string
+                    call:
+                      description: Call is the tool the step calls, as <MCPServer>.<tool>.
+                      pattern: ^[^.]+\..+$
+                      type: string
+                    cancel:
+                      type: string
+                    classify:
+                      additionalProperties:
+                        description: ProcedureClassRule classifies a tool response
+                          using result and error.
+                        properties:
+                          reason:
+                            type: string
+                          when:
+                            type: string
+                        required:
+                        - when
+                        type: object
+                      type: object
+                    deadline:
+                      description: |-
+                        Deadline is how long the wait may last, from when it began: a
+                        duration such as 30m, 1h or 1d.
+                      pattern: ^([0-9]+(\.[0-9]+)?(ms|s|m|h|d))+$
+                      type: string
+                    decide:
+                      type: string
+                    default:
+                      type: string
+                    escalateTo:
+                      type: string
+                    follow:
+                      type: string
+                    forEach:
+                      type: string
+                    id:
+                      description: ID names the step; later expressions read its answer
+                        by it.
+                      pattern: ^[a-zA-Z_][a-zA-Z0-9_]*$
+                      type: string
+                    if:
+                      type: string
+                    inputs:
+                      x-kubernetes-preserve-unknown-fields: true
+                    key:
+                      type: string
+                    maxSilence:
+                      type: string
+                    mode:
+                      type: string
+                    observe:
+                      description: |-
+                        Observe is the read-only tool a waitUntil step polls, as
+                        <MCPServer>.<tool>. It is polled when the wait begins and then as
+                        often as its answer's _meta.nextPollMs asks.
+                      pattern: ^[^.]+\..+$
+                      type: string
+                    options:
+                      items:
+                        type: string
+                      type: array
+                    question:
+                      type: string
+                    rule:
+                      type: string
+                    run:
+                      type: string
+                    start:
+                      type: string
+                    subject:
+                      type: string
+                    timeout:
+                      type: string
+                    type:
+                      type: string
+                    waitUntil:
+                      description: |-
+                        WaitUntil is a CEL condition the step waits for. It reads the
+                        observation by the step's id.
+                      type: string
+                  type: object
+                  x-kubernetes-validations:
+                  - message: a waitUntil step needs an id, deadline and atDeadline
+                    rule: '!has(self.waitUntil) || (has(self.id) && has(self.deadline)
+                      && has(self.atDeadline))'
+                  - message: exactly one of the fields in [call waitUntil ask decide
+                      start run] must be set
+                    rule: '[has(self.call),has(self.waitUntil),has(self.ask),has(self.decide),has(self.start),has(self.run)].filter(x,x==true).size()
+                      == 1'
+                maxItems: 256
+                type: array
               escalate:
                 description: |-
                   Escalate is the state a run moves to when a wait's deadline passes
                   with atDeadline: escalate.
                 type: string
+              let:
+                description: Let binds names to constants or CEL templates.
+                x-kubernetes-preserve-unknown-fields: true
               migrate:
                 description: |-
                   Migrate moves the open runs of older revisions onto this one. Without
@@ -100,6 +247,132 @@ spec:
                 - live
                 - dryRun
                 type: string
+              observe:
+                additionalProperties:
+                  description: ProcedureSource is a namespaced tool and its parameter
+                    templates.
+                  properties:
+                    args:
+                      x-kubernetes-preserve-unknown-fields: true
+                    tool:
+                      type: string
+                  required:
+                  - tool
+                  type: object
+                description: Observe names read-only sources available in every state.
+                type: object
+              onCancel:
+                items:
+                  description: ProcedureStep describes one operation and the expressions
+                    that select its inputs.
+                  properties:
+                    args:
+                      description: |-
+                        Args are the arguments of the call or observation. A string value
+                        "${ <expression> }" is replaced by the expression's value; ${ … }
+                        inside a longer string is replaced by its text.
+                      x-kubernetes-preserve-unknown-fields: true
+                    as:
+                      type: string
+                    ask:
+                      type: string
+                    atDeadline:
+                      description: |-
+                        AtDeadline is what the run does when the deadline passes and one more
+                        observation still doesn't satisfy the condition: escalate (move to
+                        the escalate state) or the name of a state to move to.
+                      type: string
+                    call:
+                      description: Call is the tool the step calls, as <MCPServer>.<tool>.
+                      pattern: ^[^.]+\..+$
+                      type: string
+                    cancel:
+                      type: string
+                    classify:
+                      additionalProperties:
+                        description: ProcedureClassRule classifies a tool response
+                          using result and error.
+                        properties:
+                          reason:
+                            type: string
+                          when:
+                            type: string
+                        required:
+                        - when
+                        type: object
+                      type: object
+                    deadline:
+                      description: |-
+                        Deadline is how long the wait may last, from when it began: a
+                        duration such as 30m, 1h or 1d.
+                      pattern: ^([0-9]+(\.[0-9]+)?(ms|s|m|h|d))+$
+                      type: string
+                    decide:
+                      type: string
+                    default:
+                      type: string
+                    escalateTo:
+                      type: string
+                    follow:
+                      type: string
+                    forEach:
+                      type: string
+                    id:
+                      description: ID names the step; later expressions read its answer
+                        by it.
+                      pattern: ^[a-zA-Z_][a-zA-Z0-9_]*$
+                      type: string
+                    if:
+                      type: string
+                    inputs:
+                      x-kubernetes-preserve-unknown-fields: true
+                    key:
+                      type: string
+                    maxSilence:
+                      type: string
+                    mode:
+                      type: string
+                    observe:
+                      description: |-
+                        Observe is the read-only tool a waitUntil step polls, as
+                        <MCPServer>.<tool>. It is polled when the wait begins and then as
+                        often as its answer's _meta.nextPollMs asks.
+                      pattern: ^[^.]+\..+$
+                      type: string
+                    options:
+                      items:
+                        type: string
+                      type: array
+                    question:
+                      type: string
+                    rule:
+                      type: string
+                    run:
+                      type: string
+                    start:
+                      type: string
+                    subject:
+                      type: string
+                    timeout:
+                      type: string
+                    type:
+                      type: string
+                    waitUntil:
+                      description: |-
+                        WaitUntil is a CEL condition the step waits for. It reads the
+                        observation by the step's id.
+                      type: string
+                  type: object
+                  x-kubernetes-validations:
+                  - message: a waitUntil step needs an id, deadline and atDeadline
+                    rule: '!has(self.waitUntil) || (has(self.id) && has(self.deadline)
+                      && has(self.atDeadline))'
+                  - message: exactly one of the fields in [call waitUntil ask decide
+                      start run] must be set
+                    rule: '[has(self.call),has(self.waitUntil),has(self.ask),has(self.decide),has(self.start),has(self.run)].filter(x,x==true).size()
+                      == 1'
+                maxItems: 256
+                type: array
               start:
                 description: Start is the state a run starts in.
                 minLength: 1
@@ -108,12 +381,45 @@ spec:
                 additionalProperties:
                   description: ProcedureState is one state of a Procedure.
                   properties:
-                    steps:
-                      description: Steps run in order when a run enters the state.
+                    always:
                       items:
-                        description: |-
-                          ProcedureStep is a call to a tool, or a wait for a condition on an
-                          observation.
+                        description: ProcedureTransition moves a run on once a state's
+                          steps are done.
+                        properties:
+                          cancel:
+                            type: string
+                          end:
+                            description: End ends the run with this outcome.
+                            type: string
+                          in:
+                            items:
+                              type: string
+                            type: array
+                          notIn:
+                            items:
+                              type: string
+                            type: array
+                          to:
+                            description: To is the state to move to.
+                            type: string
+                          when:
+                            description: When is a CEL condition; empty always holds.
+                            type: string
+                        type: object
+                        x-kubernetes-validations:
+                        - message: exactly one of the fields in [to end cancel] must
+                            be set
+                          rule: '[has(self.to),has(self.end),has(self.cancel)].filter(x,x==true).size()
+                            == 1'
+                      maxItems: 256
+                      type: array
+                    attempts:
+                      description: Attempts is a positive limit or {max, onExhausted}.
+                      x-kubernetes-preserve-unknown-fields: true
+                    ensure:
+                      items:
+                        description: ProcedureStep describes one operation and the
+                          expressions that select its inputs.
                         properties:
                           args:
                             description: |-
@@ -121,6 +427,10 @@ spec:
                               "${ <expression> }" is replaced by the expression's value; ${ … }
                               inside a longer string is replaced by its text.
                             x-kubernetes-preserve-unknown-fields: true
+                          as:
+                            type: string
+                          ask:
+                            type: string
                           atDeadline:
                             description: |-
                               AtDeadline is what the run does when the deadline passes and one more
@@ -131,16 +441,51 @@ spec:
                             description: Call is the tool the step calls, as <MCPServer>.<tool>.
                             pattern: ^[^.]+\..+$
                             type: string
+                          cancel:
+                            type: string
+                          classify:
+                            additionalProperties:
+                              description: ProcedureClassRule classifies a tool response
+                                using result and error.
+                              properties:
+                                reason:
+                                  type: string
+                                when:
+                                  type: string
+                              required:
+                              - when
+                              type: object
+                            type: object
                           deadline:
                             description: |-
                               Deadline is how long the wait may last, from when it began: a
                               duration such as 30m, 1h or 1d.
                             pattern: ^([0-9]+(\.[0-9]+)?(ms|s|m|h|d))+$
                             type: string
+                          decide:
+                            type: string
+                          default:
+                            type: string
+                          escalateTo:
+                            type: string
+                          follow:
+                            type: string
+                          forEach:
+                            type: string
                           id:
                             description: ID names the step; later expressions read
                               its answer by it.
                             pattern: ^[a-zA-Z_][a-zA-Z0-9_]*$
+                            type: string
+                          if:
+                            type: string
+                          inputs:
+                            x-kubernetes-preserve-unknown-fields: true
+                          key:
+                            type: string
+                          maxSilence:
+                            type: string
+                          mode:
                             type: string
                           observe:
                             description: |-
@@ -149,6 +494,24 @@ spec:
                               often as its answer's _meta.nextPollMs asks.
                             pattern: ^[^.]+\..+$
                             type: string
+                          options:
+                            items:
+                              type: string
+                            type: array
+                          question:
+                            type: string
+                          rule:
+                            type: string
+                          run:
+                            type: string
+                          start:
+                            type: string
+                          subject:
+                            type: string
+                          timeout:
+                            type: string
+                          type:
+                            type: string
                           waitUntil:
                             description: |-
                               WaitUntil is a CEL condition the step waits for. It reads the
@@ -156,12 +519,127 @@ spec:
                             type: string
                         type: object
                         x-kubernetes-validations:
-                        - message: a step is either a call or a waitUntil
-                          rule: has(self.call) != has(self.waitUntil)
-                        - message: a waitUntil step needs an id, observe, deadline
-                            and atDeadline
-                          rule: '!has(self.waitUntil) || (has(self.id) && has(self.observe)
-                            && has(self.deadline) && has(self.atDeadline))'
+                        - message: a waitUntil step needs an id, deadline and atDeadline
+                          rule: '!has(self.waitUntil) || (has(self.id) && has(self.deadline)
+                            && has(self.atDeadline))'
+                        - message: exactly one of the fields in [call waitUntil ask
+                            decide start run] must be set
+                          rule: '[has(self.call),has(self.waitUntil),has(self.ask),has(self.decide),has(self.start),has(self.run)].filter(x,x==true).size()
+                            == 1'
+                      maxItems: 256
+                      type: array
+                    steps:
+                      description: Steps run in order when a run enters the state.
+                      items:
+                        description: ProcedureStep describes one operation and the
+                          expressions that select its inputs.
+                        properties:
+                          args:
+                            description: |-
+                              Args are the arguments of the call or observation. A string value
+                              "${ <expression> }" is replaced by the expression's value; ${ … }
+                              inside a longer string is replaced by its text.
+                            x-kubernetes-preserve-unknown-fields: true
+                          as:
+                            type: string
+                          ask:
+                            type: string
+                          atDeadline:
+                            description: |-
+                              AtDeadline is what the run does when the deadline passes and one more
+                              observation still doesn't satisfy the condition: escalate (move to
+                              the escalate state) or the name of a state to move to.
+                            type: string
+                          call:
+                            description: Call is the tool the step calls, as <MCPServer>.<tool>.
+                            pattern: ^[^.]+\..+$
+                            type: string
+                          cancel:
+                            type: string
+                          classify:
+                            additionalProperties:
+                              description: ProcedureClassRule classifies a tool response
+                                using result and error.
+                              properties:
+                                reason:
+                                  type: string
+                                when:
+                                  type: string
+                              required:
+                              - when
+                              type: object
+                            type: object
+                          deadline:
+                            description: |-
+                              Deadline is how long the wait may last, from when it began: a
+                              duration such as 30m, 1h or 1d.
+                            pattern: ^([0-9]+(\.[0-9]+)?(ms|s|m|h|d))+$
+                            type: string
+                          decide:
+                            type: string
+                          default:
+                            type: string
+                          escalateTo:
+                            type: string
+                          follow:
+                            type: string
+                          forEach:
+                            type: string
+                          id:
+                            description: ID names the step; later expressions read
+                              its answer by it.
+                            pattern: ^[a-zA-Z_][a-zA-Z0-9_]*$
+                            type: string
+                          if:
+                            type: string
+                          inputs:
+                            x-kubernetes-preserve-unknown-fields: true
+                          key:
+                            type: string
+                          maxSilence:
+                            type: string
+                          mode:
+                            type: string
+                          observe:
+                            description: |-
+                              Observe is the read-only tool a waitUntil step polls, as
+                              <MCPServer>.<tool>. It is polled when the wait begins and then as
+                              often as its answer's _meta.nextPollMs asks.
+                            pattern: ^[^.]+\..+$
+                            type: string
+                          options:
+                            items:
+                              type: string
+                            type: array
+                          question:
+                            type: string
+                          rule:
+                            type: string
+                          run:
+                            type: string
+                          start:
+                            type: string
+                          subject:
+                            type: string
+                          timeout:
+                            type: string
+                          type:
+                            type: string
+                          waitUntil:
+                            description: |-
+                              WaitUntil is a CEL condition the step waits for. It reads the
+                              observation by the step's id.
+                            type: string
+                        type: object
+                        x-kubernetes-validations:
+                        - message: a waitUntil step needs an id, deadline and atDeadline
+                          rule: '!has(self.waitUntil) || (has(self.id) && has(self.deadline)
+                            && has(self.atDeadline))'
+                        - message: exactly one of the fields in [call waitUntil ask
+                            decide start run] must be set
+                          rule: '[has(self.call),has(self.waitUntil),has(self.ask),has(self.decide),has(self.start),has(self.run)].filter(x,x==true).size()
+                            == 1'
+                      maxItems: 256
                       type: array
                     transitions:
                       description: |-
@@ -172,9 +650,19 @@ spec:
                         description: ProcedureTransition moves a run on once a state's
                           steps are done.
                         properties:
+                          cancel:
+                            type: string
                           end:
                             description: End ends the run with this outcome.
                             type: string
+                          in:
+                            items:
+                              type: string
+                            type: array
+                          notIn:
+                            items:
+                              type: string
+                            type: array
                           to:
                             description: To is the state to move to.
                             type: string
@@ -183,11 +671,15 @@ spec:
                             type: string
                         type: object
                         x-kubernetes-validations:
-                        - message: a transition has either to or end
-                          rule: has(self.to) != has(self.end)
+                        - message: exactly one of the fields in [to end cancel] must
+                            be set
+                          rule: '[has(self.to),has(self.end),has(self.cancel)].filter(x,x==true).size()
+                            == 1'
+                      maxItems: 256
                       type: array
                   type: object
                 description: States are the procedure's states by name.
+                maxProperties: 256
                 minProperties: 1
                 type: object
             required:

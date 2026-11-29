@@ -93,7 +93,7 @@ func (c *Controller) judge(ctx context.Context, proc *musterv1alpha1.Procedure, 
 	now, gen := c.now(), proc.Generation
 	rev, err := engine.Compile(proc.Name, string(proc.UID), gen, proc.Spec)
 	if err != nil {
-		setCondition(&st.Conditions, ConditionDefinitionRefused, metav1.ConditionTrue, ReasonInvalid, err.Error(), gen, now)
+		setCondition(&st.Conditions, ConditionDefinitionRefused, metav1.ConditionTrue, engine.DefinitionReason(err), err.Error(), gen, now)
 		meta.RemoveStatusCondition(&st.Conditions, ConditionMigrationRefused)
 		return false, nil
 	}

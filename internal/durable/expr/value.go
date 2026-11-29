@@ -16,6 +16,9 @@ import (
 // Timestamps and durations become their CEL text, an optional its value or
 // nil.
 func toGo(v ref.Val) (any, error) {
+	if types.IsUnknown(v) {
+		return nil, ErrUnknown
+	}
 	switch v := v.(type) {
 	case types.Null:
 		return nil, nil

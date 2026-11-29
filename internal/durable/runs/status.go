@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -57,7 +60,10 @@ const (
 )
 
 func engineRun(run *musterv1alpha1.ProcedureRun) engine.Run {
-	return engine.Run{UID: string(run.UID), Subject: run.Spec.Subject, Status: run.Status}
+	return engine.Run{
+		DryRun: run.Spec.DryRun, Namespace: run.Namespace, Input: run.Spec.Args,
+		UID: string(run.UID), Subject: run.Spec.Subject, Status: run.Status,
+	}
 }
 
 func keyOf(obj metav1.Object) types.NamespacedName {
@@ -96,6 +102,9 @@ func (c *Controller) checkpoint(ctx context.Context, run *musterv1alpha1.Procedu
 		}
 		c.metrics.reconcileError(kindRun.String(), errStatus)
 		return false, RequeueNone, fmt.Errorf("failed to write the status of run %s: %w", keyOf(run), err)
+	}
+	if !meta.IsStatusConditionTrue(run.Status.Conditions, "Bug") && meta.IsStatusConditionTrue(next.Status.Conditions, "Bug") {
+		c.metrics.bugs.Add(ctx, 1, metric.WithAttributes(attribute.String("procedure", run.Spec.Procedure)))
 	}
 	c.metrics.left(run, &next.Status)
 	*run = *next

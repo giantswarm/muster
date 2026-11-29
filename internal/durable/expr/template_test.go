@@ -242,7 +242,12 @@ func TestFormatText(t *testing.T) {
 }
 
 func TestToGoWithoutJSONForm(t *testing.T) {
-	_, err := toGo(types.NewUnknown(1, nil))
+	_, err := toGo(types.NewErr("unrepresentable"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "has no JSON form")
+}
+
+func TestToGoUnknown(t *testing.T) {
+	_, err := toGo(types.NewUnknown(1, nil))
+	require.ErrorIs(t, err, ErrUnknown)
 }

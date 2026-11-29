@@ -116,8 +116,8 @@ func TestARefusedDefinitionBlocksNewRunsUntilOneIsAccepted(t *testing.T) {
 	refused := condition(p.Status.Conditions, ConditionDefinitionRefused)
 	require.NotNil(t, refused)
 	assert.Equal(t, metav1.ConditionTrue, refused.Status)
-	assert.Equal(t, ReasonInvalid, refused.Reason)
-	assert.Contains(t, refused.Message, "states.A.transitions[0].when")
+	assert.Equal(t, "UndeclaredReference", refused.Reason)
+	assert.Contains(t, refused.Message, "states.A.transitions.0.when")
 	assert.Equal(t, int64(1), refused.ObservedGeneration)
 	assert.Nil(t, condition(p.Status.Conditions, ConditionAccepted))
 

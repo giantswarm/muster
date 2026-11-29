@@ -2,13 +2,14 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
 	"github.com/giantswarm/muster/v5/internal/durable/call"
+	"github.com/giantswarm/muster/v5/internal/durable/expr"
 	"github.com/giantswarm/muster/v5/internal/durable/history"
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
@@ -37,10 +38,8 @@ type CallOutcome struct {
 }
 
 // ApplyCall folds the outcome of action, a Call, into the run. An answered
-// call is recorded and the run moves on; a refusal or a bug is recorded and
-// escalates the run (or blocks it without an escalate state); a transient
-// failure changes nothing, so the controller tries again later with the
-// same key.
+// call advances the step. A refusal holds its arguments and a bug parks the
+// run. Transient failures leave the checkpoint available for another try.
 func ApplyCall(rev *Revision, run Run, action Action, out CallOutcome, now time.Time) musterv1alpha1.ProcedureRunStatus {
 	r := &runner{rev: rev, run: copyRun(run), now: now}
 	if out.Class == call.Transient {
@@ -53,14 +52,15 @@ func ApplyCall(rev *Revision, run Run, action Action, out CallOutcome, now time.
 		Arguments: encodeJSON(out.Args),
 	}
 	r.record(row)
-	if out.Class != call.OK {
-		r.escalate(fmt.Sprintf("the call %s of step %s was refused (%s): %s", action.Tool, action.Step, out.Class, out.Message))
+	switch out.Class {
+	case call.Bug:
+		r.bug("CallBug", fmt.Sprintf("%s: %s", action.Tool, out.Message))
+	case call.Refusal:
+		r.refuse(action, out.Message)
+	default:
+		r.succeeded(action, out.Answer)
 		r.settle()
-		return *st
 	}
-	r.keepResult(action.Step, out.Answer)
-	st.Step++
-	r.settle()
 	return *st
 }
 
@@ -85,6 +85,11 @@ func ApplyObservation(rev *Revision, run Run, action Action, answer map[string]a
 	r := &runner{rev: rev, run: copyRun(run), now: now}
 	st := &r.run.Status
 	s := rev.states[st.State].steps[st.Step]
+	if s.def.Ask != "" {
+		r.answer(s, answer)
+		r.settle()
+		return r.run.Status, !reflect.DeepEqual(run.Status, r.run.Status)
+	}
 	results := decodeResults(st.Results)
 	if prev, seen := results[s.id]; !seen || !reflect.DeepEqual(normalise(prev), normalise(answer)) {
 		r.record(musterv1alpha1.ProcedureRunHistoryEntry{
@@ -95,11 +100,19 @@ func ApplyObservation(rev *Revision, run Run, action Action, answer map[string]a
 		at := r.at()
 		st.Wait.ObservedAt = &at
 	}
-	holds, _ := s.until.Holds(activation(rev, r.run))
+	values := activation(rev, r.run)
+	if s.each != nil {
+		values[s.def.As] = action.values[s.def.As]
+	}
+	holds, err := s.until.Holds(values)
+	if err != nil && !errors.Is(err, expr.ErrUnknown) {
+		r.bug("ExpressionError", err.Error())
+		return *st, true
+	}
 	switch {
 	case holds:
 		st.Wait = nil
-		st.Step++
+		r.finishElement(s, answer)
 		r.settle()
 	case !now.Before(action.Deadline):
 		r.deadlinePassed(s, action.Deadline)
@@ -117,8 +130,13 @@ func (r *runner) deadlinePassed(s *step, deadline time.Time) {
 		r.escalate(reason)
 		return
 	}
+	if s.atDeadline == "pass" {
+		r.run.Status.Wait = nil
+		r.finishElement(s, nil)
+		return
+	}
 	r.run.Status.Escalation = &musterv1alpha1.ProcedureRunEscalation{From: r.run.Status.State, Reason: reason}
-	r.enter(s.atDeadline)
+	r.beginExit(s.atDeadline, "", "")
 }
 
 // escalate moves the run to its escalate state, or blocks it there is none
@@ -131,7 +149,7 @@ func (r *runner) escalate(reason string) {
 		return
 	}
 	st.Escalation = &musterv1alpha1.ProcedureRunEscalation{From: st.State, Reason: reason}
-	r.enter(esc)
+	r.beginExit(esc, "", "")
 }
 
 // block stops the run where it is until a new revision moves it: it ends
@@ -155,6 +173,13 @@ func (r *runner) enter(name string) {
 		st.Attempts = map[string]int{}
 	}
 	st.Attempts[name]++
+	for slot := range st.Effects {
+		if !strings.HasPrefix(slot, "ensure.") {
+			delete(st.Effects, slot)
+		}
+	}
+	st.Iteration = nil
+	st.Refusals = nil
 	st.Step = 0
 	st.Wait = nil
 	at := r.at()
@@ -179,53 +204,22 @@ func (r *runner) end(outcome string) {
 // settle moves the run on until it needs something from outside: a call,
 // an observation, or nothing because it ended.
 func (r *runner) settle() {
-	st := &r.run.Status
-	for range maxSettleSteps {
-		if st.Ended {
-			return
-		}
-		s := r.rev.states[st.State]
-		if st.Step < len(s.steps) {
-			if step := s.steps[st.Step]; step.isWait() && st.Wait == nil {
-				st.Wait = &musterv1alpha1.ProcedureRunWait{
-					On: step.name, Since: r.at(), Deadline: metav1.NewTime(r.at().Add(step.deadline)), AtDeadline: step.atDeadline,
-				}
-			}
-			return
-		}
-		r.transition(s)
+	// Named source arguments can depend on the new state or a step result.
+	// Refresh them at the controller boundary before taking another decision.
+	if len(r.rev.sources) == 0 {
+		r.plan()
 	}
-	r.block(fmt.Sprintf("more than %d transitions without a step between them", maxSettleSteps))
-}
-
-// transition fires the first transition of s whose condition holds.
-func (r *runner) transition(s *state) {
-	a := activation(r.rev, r.run)
-	for _, t := range s.transitions {
-		if t.when != nil {
-			if holds, _ := t.when.Holds(a); !holds {
-				continue
-			}
-		}
-		if t.end != "" {
-			r.end(t.end)
-			return
-		}
-		r.enter(t.to)
-		return
-	}
-	r.escalate(fmt.Sprintf("no transition of state %s holds", s.name))
 }
 
 // keepResult keeps a step's answer by its id, small: a larger answer is
 // replaced by a note that it was too large.
-func (r *runner) keepResult(id string, answer map[string]any) {
+func (r *runner) keepResult(id string, answer any) {
 	if id == "" {
 		return
 	}
 	st := &r.run.Status
 	results := decodeResults(st.Results)
-	var v any = answer
+	v := answer
 	if raw, err := json.Marshal(answer); err != nil || len(raw) > maxResultBytes {
 		v = map[string]any{"tooLarge": true}
 	}

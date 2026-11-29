@@ -242,6 +242,35 @@ func (c *Controller) advance(ctx context.Context, run *musterv1alpha1.ProcedureR
 			c.stopWake(m)
 			return RequeueNone, nil
 		}
+		if reason := run.Annotations[cancelAnnotation]; reason != "" && run.Status.CancelReason == "" {
+			wrote, req, err := c.checkpoint(ctx, run, m, engine.Cancel(rev, engineRun(run), reason, c.now()))
+			if !wrote {
+				return req, err
+			}
+			continue
+		}
+		if meta.IsStatusConditionTrue(run.Status.Conditions, "Bug") {
+			c.stopWake(m)
+			return RequeueNone, nil
+		}
+		{
+			wrote, req, err := c.refreshSources(ctx, run, m, rev)
+			if req != RequeueNone || err != nil {
+				return req, err
+			}
+			if wrote {
+				continue
+			}
+			if run.Status.Leaving == nil && len(run.Status.Children) > 0 {
+				wrote, req, err = c.syncChildren(ctx, run, m, rev, false)
+				if req != RequeueNone || err != nil {
+					return req, err
+				}
+				if wrote {
+					continue
+				}
+			}
+		}
 		action, err := engine.Next(rev, engineRun(run))
 		if err != nil {
 			return c.block(ctx, run, m, ReasonInvalidStatus, err.Error())
@@ -255,9 +284,16 @@ func (c *Controller) advance(ctx context.Context, run *musterv1alpha1.ProcedureR
 		)
 		switch action.Kind {
 		case engine.None:
+			if !m.sourceWake.IsZero() {
+				c.wakeAt(keyOf(run), m, m.sourceWake)
+			}
 			return RequeueNone, nil
 		case engine.Settle:
 			wrote, req, err = c.checkpoint(ctx, run, m, engine.SettleRun(rev, engineRun(run), c.now()))
+		case engine.Child:
+			wrote, req, err = c.child(ctx, run, m, rev, action)
+		case engine.CancelChildren:
+			wrote, req, err = c.syncChildren(ctx, run, m, rev, true)
 		case engine.Call:
 			wrote, req, err = c.call(ctx, run, m, rev, action)
 		case engine.Observe:

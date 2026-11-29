@@ -117,8 +117,11 @@ type runMemory struct {
 	timer clock.Timer
 	// pollID names the wait the poll schedule is for; nextAt is when it
 	// polls next.
-	pollID string
-	nextAt time.Time
+	pollID     string
+	nextAt     time.Time
+	lastPoll   time.Time
+	sources    map[string]sourceSchedule
+	sourceWake time.Time
 }
 
 // Controller reconciles Procedures and ProcedureRuns.
@@ -235,6 +238,9 @@ func (c *Controller) forgetAll() {
 // replacing the run's earlier wake.
 func (c *Controller) wakeAt(key types.NamespacedName, m *runMemory, at time.Time) {
 	c.stopWake(m)
+	if !m.sourceWake.IsZero() && m.sourceWake.Before(at) {
+		at = m.sourceWake
+	}
 	it := item{kind: kindRun, key: key}
 	d := at.Sub(c.now())
 	if d <= 0 {

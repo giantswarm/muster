@@ -39,6 +39,17 @@ const (
 // +kubebuilder:validation:XValidation:rule="self.start in self.states",message="start must name a state"
 // +kubebuilder:validation:XValidation:rule="!has(self.escalate) || self.escalate in self.states",message="escalate must name a state"
 type ProcedureSpec struct {
+	// Observe names read-only sources available in every state.
+	Observe map[string]ProcedureSource `json:"observe,omitempty"`
+	// Let binds names to constants or CEL templates.
+	// +kubebuilder:validation:XPreserveUnknownFields
+	Let *apiextensionsv1.JSON `json:"let,omitempty"`
+	// +kubebuilder:validation:MaxItems=256
+	Always []ProcedureTransition `json:"always,omitempty"`
+	// +kubebuilder:validation:MaxItems=256
+	Ensure []ProcedureStep `json:"ensure,omitempty"`
+	// +kubebuilder:validation:MaxItems=256
+	OnCancel []ProcedureStep `json:"onCancel,omitempty"`
 	// Description says what the procedure is for.
 	Description string `json:"description,omitempty"`
 
@@ -57,6 +68,7 @@ type ProcedureSpec struct {
 
 	// States are the procedure's states by name.
 	// +kubebuilder:validation:MinProperties=1
+	// +kubebuilder:validation:MaxProperties=256
 	States map[string]ProcedureState `json:"states"`
 
 	// Migrate moves the open runs of older revisions onto this one. Without
@@ -64,23 +76,67 @@ type ProcedureSpec struct {
 	Migrate []ProcedureMigration `json:"migrate,omitempty"`
 }
 
+// ProcedureSource is a namespaced tool and its parameter templates.
+type ProcedureSource struct {
+	Tool string `json:"tool"`
+	// +kubebuilder:validation:XPreserveUnknownFields
+	Args *apiextensionsv1.JSON `json:"args,omitempty"`
+}
+
+// ProcedureClassRule classifies a tool response using result and error.
+type ProcedureClassRule struct {
+	When   string `json:"when"`
+	Reason string `json:"reason,omitempty"`
+}
+
 // ProcedureState is one state of a Procedure.
 type ProcedureState struct {
+	// Attempts is a positive limit or {max, onExhausted}.
+	// +kubebuilder:validation:XPreserveUnknownFields
+	Attempts *apiextensionsv1.JSON `json:"attempts,omitempty"`
+	// +kubebuilder:validation:MaxItems=256
+	Always []ProcedureTransition `json:"always,omitempty"`
+	// +kubebuilder:validation:MaxItems=256
+	Ensure []ProcedureStep `json:"ensure,omitempty"`
 	// Steps run in order when a run enters the state.
+	// +kubebuilder:validation:MaxItems=256
 	Steps []ProcedureStep `json:"steps,omitempty"`
 
 	// Transitions are checked in order once the steps are done; the first
 	// whose when holds fires. A state without transitions that holds no
 	// end moves to the escalate state.
+	// +kubebuilder:validation:MaxItems=256
 	Transitions []ProcedureTransition `json:"transitions,omitempty"`
 }
 
-// ProcedureStep is a call to a tool, or a wait for a condition on an
-// observation.
+// ProcedureStep describes one operation and the expressions that select its inputs.
 //
-// +kubebuilder:validation:XValidation:rule="has(self.call) != has(self.waitUntil)",message="a step is either a call or a waitUntil"
-// +kubebuilder:validation:XValidation:rule="!has(self.waitUntil) || (has(self.id) && has(self.observe) && has(self.deadline) && has(self.atDeadline))",message="a waitUntil step needs an id, observe, deadline and atDeadline"
+// +kubebuilder:validation:ExactlyOneOf=call;waitUntil;ask;decide;start;run
+// +kubebuilder:validation:XValidation:rule="!has(self.waitUntil) || (has(self.id) && has(self.deadline) && has(self.atDeadline))",message="a waitUntil step needs an id, deadline and atDeadline"
 type ProcedureStep struct {
+	If         string                        `json:"if,omitempty"`
+	ForEach    string                        `json:"forEach,omitempty"`
+	As         string                        `json:"as,omitempty"`
+	Classify   map[string]ProcedureClassRule `json:"classify,omitempty"`
+	Key        string                        `json:"key,omitempty"`
+	Timeout    string                        `json:"timeout,omitempty"`
+	Ask        string                        `json:"ask,omitempty"`
+	Question   string                        `json:"question,omitempty"`
+	Options    []string                      `json:"options,omitempty"`
+	Default    string                        `json:"default,omitempty"`
+	EscalateTo string                        `json:"escalateTo,omitempty"`
+	Decide     string                        `json:"decide,omitempty"`
+	Type       string                        `json:"type,omitempty"`
+	Mode       string                        `json:"mode,omitempty"`
+	Rule       string                        `json:"rule,omitempty"`
+	// +kubebuilder:validation:XPreserveUnknownFields
+	Inputs     *apiextensionsv1.JSON `json:"inputs,omitempty"`
+	Start      string                `json:"start,omitempty"`
+	Follow     string                `json:"follow,omitempty"`
+	Cancel     string                `json:"cancel,omitempty"`
+	MaxSilence string                `json:"maxSilence,omitempty"`
+	Run        string                `json:"run,omitempty"`
+	Subject    string                `json:"subject,omitempty"`
 	// ID names the step; later expressions read its answer by it.
 	// +kubebuilder:validation:Pattern=`^[a-zA-Z_][a-zA-Z0-9_]*$`
 	ID string `json:"id,omitempty"`
@@ -118,8 +174,11 @@ type ProcedureStep struct {
 
 // ProcedureTransition moves a run on once a state's steps are done.
 //
-// +kubebuilder:validation:XValidation:rule="has(self.to) != has(self.end)",message="a transition has either to or end"
+// +kubebuilder:validation:ExactlyOneOf=to;end;cancel
 type ProcedureTransition struct {
+	In     []string `json:"in,omitempty"`
+	NotIn  []string `json:"notIn,omitempty"`
+	Cancel string   `json:"cancel,omitempty"`
 	// When is a CEL condition; empty always holds.
 	When string `json:"when,omitempty"`
 	// To is the state to move to.
