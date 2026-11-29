@@ -445,12 +445,14 @@ func (am *AggregatorManager) RegisterServerPendingAuth(registration PendingAuthR
 	// The auth config the registry held for the server until now: a changed
 	// or removed authorization-server description is released below, before
 	// the new one is applied.
+	var previousURL string
 	var previousAuth *api.MCPServerAuth
 	var previousDescription *api.MCPServerAuthAuthorizationServer
 	var previousHeaders map[string]string
 	var previousHeadersFrom []api.MCPServerHeaderFrom
 	previouslyRegistered := false
 	if previous, ok := am.aggregatorServer.GetRegistry().GetServerInfo(registration.Name); ok {
+		previousURL = previous.URL
 		previousAuth = previous.AuthConfig
 		previousDescription = serverDescription(previous)
 		previousHeaders = previous.Headers
@@ -490,6 +492,8 @@ func (am *AggregatorManager) RegisterServerPendingAuth(registration PendingAuthR
 	// an unchanged configuration (a restart, a retry) leave the sessions be.
 	if invalidated, changed := sessionAuthInvalidated(previousAuth, registration.AuthConfig); invalidated {
 		am.aggregatorServer.resetSessionAuth(context.Background(), registration.Name, changed)
+	} else if previouslyRegistered && registration.AuthConfig.ServesOrganizationPrincipal() && previousURL != registration.URL {
+		am.aggregatorServer.resetSessionAuth(context.Background(), registration.Name, "url")
 	} else if previouslyRegistered && (!maps.Equal(previousHeaders, registration.Headers) || !slices.Equal(previousHeadersFrom, registration.HeadersFrom)) {
 		// The connections live sessions hold were opened with the previous
 		// spec.headers, and a server that reads them at the handshake (a

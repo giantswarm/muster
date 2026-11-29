@@ -32,6 +32,8 @@ func sessionAuthInvalidated(previous, current *api.MCPServerAuth) (bool, string)
 	}
 	prev, cur := authOrEmpty(previous), authOrEmpty(current)
 	switch {
+	case prev.PrincipalAudience != cur.PrincipalAudience:
+		return true, "principalAudience"
 	case prev.ForwardToken != cur.ForwardToken:
 		return true, "forwardToken"
 	case prev.ForwardIdentity != cur.ForwardIdentity:

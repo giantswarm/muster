@@ -54,6 +54,14 @@ func (fakePrincipals) ActAs(ctx context.Context, _ string) (context.Context, err
 	return ctx, errors.New("not in this test")
 }
 
+func (fakePrincipals) TokenFor(context.Context, string, string, string) (string, error) {
+	return "", errors.New("not in this test")
+}
+
+func (fakePrincipals) AudienceRefusal(string, string) error {
+	return errors.New("not in this test")
+}
+
 func principalServer(t *testing.T) *OAuthHTTPServer {
 	t.Helper()
 	s := &OAuthHTTPServer{config: config.OAuthServerConfig{

@@ -679,6 +679,13 @@ type OAuthServerConfig struct {
 	// OrganizationPrincipalConfig.
 	OrganizationPrincipals []OrganizationPrincipalConfig `yaml:"organizationPrincipals,omitempty"`
 
+	// PrincipalAudiences bound where muster sends an organization
+	// principal's token for a tool server (spec.auth.principalAudience):
+	// each audience only to the MCP server URLs listed for it. An MCPServer
+	// whose audience or URL is not listed is refused, and muster obtains no
+	// token for it. See PrincipalAudienceConfig.
+	PrincipalAudiences []PrincipalAudienceConfig `yaml:"principalAudiences,omitempty"`
+
 	// ExtraCAFile mirrors the process-level --extra-ca-file flag. mcp-oauth's
 	// permissive JWKS / token-exchange clients (used for private-IP trusted
 	// issuers and forwarded-ID-token validation) no longer read a CA installed

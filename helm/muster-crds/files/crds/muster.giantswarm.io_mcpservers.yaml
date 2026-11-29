@@ -292,6 +292,37 @@ spec:
                     - session
                     - subject
                     type: string
+                  principalAudience:
+                    description: |-
+                      PrincipalAudience is this server's client ID at muster's Dex. Set, the
+                      server serves the organization principal of its namespace
+                      (muster's aggregator.oauth.server.organizationPrincipals) and no one
+                      else: muster reaches it only for calls made as that principal, on the
+                      principal's own connection, and refuses every other caller, a person
+                      included, without connecting.
+
+                      On every request muster sends `Authorization: Bearer <ID token>`, the
+                      principal's token from muster's Dex for this audience (client
+                      credentials with the scope audience:server:client_id:<principalAudience>),
+                      renewed before it expires. Its iss is muster's Dex, its aud
+                      [<principalAudience>, <principal's client ID>], its azp the principal's
+                      client ID and its sub Dex's encoding of that client; it names no
+                      organization, so the server maps azp to the organization in its own
+                      configuration. Dex issues it only when this client lists the
+                      principal's client in its trustedPeers.
+
+                      muster sends it only to a URL the platform lists for this audience in
+                      its own configuration (aggregator.oauth.server.principalAudiences);
+                      any other server is Failed (reason PrincipalAudienceNotAllowed) and
+                      muster obtains no token for it.
+
+                      Allowed in an organization's namespace. Only with type
+                      "streamable-http" and auth type "none", and with none of the person's
+                      identity: forwardToken, forwardIdentity, tokenExchange,
+                      authorizationServer, providerApps, requiredAudiences.
+                    maxLength: 256
+                    pattern: ^[a-zA-Z0-9_-]+$
+                    type: string
                   providerApps:
                     description: |-
                       ProviderApps names the provider Apps (muster's aggregator.providerApps)
@@ -507,6 +538,15 @@ spec:
                   rule: '!has(self.grantScope) || !has(self.authorizationServer) ||
                     !has(self.authorizationServer.grantScope) || self.grantScope ==
                     self.authorizationServer.grantScope'
+                - message: principalAudience reaches the server as the organization
+                    principal only, so it takes type none and no forwardToken, forwardIdentity,
+                    tokenExchange, authorizationServer, providerApps or requiredAudiences
+                  rule: '!has(self.principalAudience) || ((!has(self.type) || self.type
+                    == ''none'') && !(has(self.forwardToken) && self.forwardToken)
+                    && !(has(self.forwardIdentity) && self.forwardIdentity) && !has(self.tokenExchange)
+                    && !has(self.authorizationServer) && (!has(self.providerApps)
+                    || size(self.providerApps) == 0) && (!has(self.requiredAudiences)
+                    || size(self.requiredAudiences) == 0))'
               autoStart:
                 default: false
                 description: |-
@@ -1003,6 +1043,9 @@ spec:
         - message: auth.sigv4 is only allowed when type is streamable-http
           rule: '!has(self.spec.auth) || !has(self.spec.auth.sigv4) || self.spec.type
             == ''streamable-http'''
+        - message: auth.principalAudience is only allowed when type is streamable-http
+          rule: '!has(self.spec.auth) || !has(self.spec.auth.principalAudience) ||
+            self.spec.type == ''streamable-http'''
     served: true
     storage: true
     subresources:

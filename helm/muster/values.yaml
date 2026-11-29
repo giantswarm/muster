@@ -1007,6 +1007,27 @@ muster:
       #       name: bumblebee-principal
       organizationPrincipals: []
 
+      # Where muster may send an organization principal's token for a tool
+      # server (an MCPServer's spec.auth.principalAudience): each audience
+      # only to the MCP server URLs listed for it. Whoever writes MCPServers
+      # in an organization's namespace chooses the audience and the URL, so
+      # without this list they could have muster obtain the principal's token
+      # for any audience Dex trusts the principal for and send it to a URL of
+      # their own. An MCPServer whose audience or URL is not listed is Failed
+      # (reason PrincipalAudienceNotAllowed) and gets no token. URLs are
+      # absolute https (http for localhost only), without query or fragment,
+      # compared with scheme and host lower-case, the default port dropped
+      # and a trailing slash trimmed. An audience is neither dex.clientId nor
+      # a principal's clientId. Needs organizationPrincipals.
+      # Example:
+      #   - audience: pro
+      #     urls: ["https://pro.example.com/mcp"]
+      #   - audience: devctl
+      #     urls: ["https://devctl.example.com/mcp"]
+      #   - audience: beekeeper
+      #     urls: ["https://beekeeper.example.com/mcp"]
+      principalAudiences: []
+
       # Brokered RFC 8693 token exchange: muster as a shared token broker.
       # An external confidential client POSTs a token-exchange request with an
       # `audience` parameter to /oauth/token and receives a token issued by the

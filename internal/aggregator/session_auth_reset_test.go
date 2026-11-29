@@ -31,6 +31,8 @@ func TestSessionAuthInvalidated(t *testing.T) {
 		changed     string
 	}{
 		{"first registration invalidates nothing", nil, pin("https://as.example.com", "subject", nil), false, ""},
+		{"principal audience changed", &api.MCPServerAuth{PrincipalAudience: "pro"}, &api.MCPServerAuth{PrincipalAudience: "tools"}, true, "principalAudience"},
+		{"principal audience removed", &api.MCPServerAuth{PrincipalAudience: "pro"}, nil, true, "principalAudience"},
 		{"unchanged forwardToken", forward, &api.MCPServerAuth{Type: "oauth", ForwardToken: true}, false, ""},
 		{"unchanged pin", pin("https://as.example.com", "subject", nil), pin("https://as.example.com", "subject", nil), false, ""},
 		{"pin with a trailing slash is the same pin", pin("https://as.example.com/", "", nil), pin("https://as.example.com", "", nil), false, ""},
@@ -153,6 +155,18 @@ func (f *resetFixture) reregisterWithHeaders(t *testing.T, auth *api.MCPServerAu
 		AuthConfig:         auth,
 		Headers:            headers,
 	}))
+}
+
+func TestPrincipalEndpointChangeClosesPooledConnections(t *testing.T) {
+	auth := &api.MCPServerAuth{PrincipalAudience: "pro"}
+	f := newResetFixture(t, auth)
+	require.NoError(t, f.am.RegisterServerPendingAuth(PendingAuthRegistration{
+		ServerRegistration: ServerRegistration{Name: "svc", ToolPrefix: "svc"},
+		URL:                "https://pro.example.com/mcp",
+		AuthConfig:         auth,
+	}))
+	_, _, pooled := f.state(t, "session-a", "svc")
+	require.False(t, pooled)
 }
 
 // A change of spec.headers is a change of the connection live sessions hold:
