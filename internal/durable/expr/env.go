@@ -154,6 +154,9 @@ var _ interpreter.Activation = activation{}
 
 func (a activation) ResolveName(name string) (any, bool) {
 	if v, ok := a.values[name]; ok && v != nil {
+		if signals, ok := v.(Signals); ok {
+			return signals.celValue(), true
+		}
 		return v, true
 	}
 	if _, ok := a.vars[name]; ok {

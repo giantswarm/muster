@@ -28,6 +28,9 @@ const (
 	KindDecided Kind = "decided"
 	// KindAnswered records a person's answer to a question the run asked.
 	KindAnswered Kind = "answered"
+	// KindSignalled records a signal delivered to the run: its name and
+	// value.
+	KindSignalled Kind = "signalled"
 	// KindMigrated records that a new revision of the definition moved the
 	// run from a state that revision dropped to the state it maps it to.
 	KindMigrated Kind = "migrated"

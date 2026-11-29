@@ -17,9 +17,11 @@ import (
 
 // Run is what the engine reads of a ProcedureRun.
 type Run struct {
-	DryRun    bool
-	Namespace string
-	Input     *apiextensionsv1.JSON
+	// CancelRequest is the reason already present on a run before its first checkpoint.
+	CancelRequest string
+	DryRun        bool
+	Namespace     string
+	Input         *apiextensionsv1.JSON
 	// Queue and Fields are a triggered run's admission request: it waits
 	// in Queue before its first step.
 	Queue   string
@@ -97,8 +99,11 @@ type Action struct {
 // state.
 func Start(rev *Revision, run Run, now time.Time) musterv1alpha1.ProcedureRunStatus {
 	st := musterv1alpha1.ProcedureRunStatus{
-		Revision: &musterv1alpha1.ProcedureRunRevision{Generation: rev.Generation, ProcedureUID: rev.ProcedureUID},
-		Mode:     rev.Spec.Mode,
+		Signals:        run.Status.Signals,
+		HistorySeq:     run.Status.HistorySeq,
+		PendingHistory: run.Status.PendingHistory,
+		Revision:       &musterv1alpha1.ProcedureRunRevision{Generation: rev.Generation, ProcedureUID: rev.ProcedureUID},
+		Mode:           rev.Spec.Mode,
 	}
 	if st.Mode == "" || run.DryRun {
 		st.Mode = musterv1alpha1.ProcedureModeDryRun
@@ -106,6 +111,9 @@ func Start(rev *Revision, run Run, now time.Time) musterv1alpha1.ProcedureRunSta
 	run.Status = st
 	r := &runner{rev: rev, run: run, now: now}
 	r.enter(rev.Spec.Start)
+	if run.CancelRequest != "" {
+		return Cancel(rev, r.run, run.CancelRequest, now)
+	}
 	r.settle()
 	return r.run.Status
 }
@@ -154,7 +162,7 @@ func activation(rev *Revision, run Run) map[string]any {
 	if st.Escalation != nil {
 		runVars["escalation"] = map[string]any{"from": st.Escalation.From, "reason": st.Escalation.Reason}
 	}
-	a := map[string]any{varSubject: run.Subject, varRun: runVars, "input": decodeResults(run.Input)}
+	a := map[string]any{varSubject: run.Subject, varRun: runVars, varSignals: expr.Signals(decodeResults(st.Signals)), "input": decodeResults(run.Input)}
 	results := decodeResults(st.Results)
 	for _, id := range rev.stepIDs {
 		if v, ok := results[id]; ok {

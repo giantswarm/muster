@@ -18,6 +18,7 @@ const AtDeadlineEscalate = "escalate"
 // Reserved variable names expressions read besides the step ids.
 const (
 	varSubject = "subject"
+	varSignals = "signals"
 	varRun     = "run"
 )
 
@@ -141,7 +142,7 @@ func Compile(name, uid string, generation int64, spec musterv1alpha1.ProcedureSp
 	if err != nil {
 		return nil, refuse("let", "%v", err)
 	}
-	vars := append(expr.Vars{varSubject, varRun, "input"}, r.stepIDs...)
+	vars := append(expr.Vars{varSubject, varRun, varSignals, "input"}, r.stepIDs...)
 	vars = append(vars, slices.Sorted(maps.Keys(lets))...)
 	vars = append(vars, slices.Sorted(maps.Keys(spec.Observe))...)
 	env, err := expr.NewEnv(vars)

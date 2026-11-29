@@ -9,7 +9,8 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
-	api "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
+	"github.com/giantswarm/muster/v5/internal/api"
+	v1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
 
 func TestCancelAfterProviderStartedBeforeHandleCheckpoint(t *testing.T) {
@@ -20,7 +21,7 @@ func TestCancelAfterProviderStartedBeforeHandleCheckpoint(t *testing.T) {
 	h.serve("beekeeper.cancel_task", false, text(`{"cancelled":true}`))
 	h.createRun("work-1", "work", "fixture/issue")
 	h.intercept(interceptor.Funcs{SubResourceUpdate: func(ctx context.Context, c ctrlclient.Client, sub string, obj ctrlclient.Object, opts ...ctrlclient.SubResourceUpdateOption) error {
-		if run, ok := obj.(*api.ProcedureRun); ok && len(run.Status.Tasks) > 0 {
+		if run, ok := obj.(*v1.ProcedureRun); ok && len(run.Status.Tasks) > 0 {
 			return errAway
 		}
 		return c.SubResource(sub).Update(ctx, obj, opts...)
@@ -29,8 +30,12 @@ func TestCancelAfterProviderStartedBeforeHandleCheckpoint(t *testing.T) {
 	require.ErrorIs(t, err, errAway)
 	run := h.get("work-1")
 	require.NotNil(t, run.Status.PendingCall)
-	run.Annotations = map[string]string{CancelAnnotation: "withdrawn"}
-	require.NoError(t, h.client.Update(h.ctx, run))
+	tools := runToolProvider(h, true)
+	view, err := tools.ExecuteTool(h.ctx, api.ProcedureRunGet, map[string]any{"run": run.Name})
+	require.NoError(t, err)
+	require.Equal(t, run.Status.PendingCall, view.StructuredContent.(runView).PendingCall)
+	_, err = tools.ExecuteTool(h.ctx, api.ProcedureRunCancel, map[string]any{"run": run.Name, "reason": "withdrawn"})
+	require.NoError(t, err)
 	h.restart()
 	h.reconcile("work-1")
 	starts := h.tools.requests("beekeeper.offer_task")

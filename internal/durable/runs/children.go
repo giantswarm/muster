@@ -15,6 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/giantswarm/muster/v5/internal/durable/engine"
+	"github.com/giantswarm/muster/v5/internal/durable/triggers"
 	v1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
 
@@ -69,6 +70,7 @@ func (c *Controller) child(ctx context.Context, parent *v1.ProcedureRun, m *runM
 			DryRun:    parent.Status.Mode == v1.ProcedureModeDryRun,
 		},
 	}
+	triggers.MarkStarted(child, c.now())
 	if err := c.cfg.Fence.Check(); err != nil {
 		return false, RequeueNone, nil
 	}

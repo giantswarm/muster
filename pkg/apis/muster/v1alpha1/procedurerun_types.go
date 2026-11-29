@@ -162,6 +162,10 @@ type ProcedureIteration struct {
 
 // ProcedureRunStatus is where a run is. muster writes it; nobody else does.
 type ProcedureRunStatus struct {
+	// Signals holds the latest JSON value per signal name.
+	// +kubebuilder:validation:Type=object
+	// +kubebuilder:validation:XPreserveUnknownFields
+	Signals *apiextensionsv1.JSON `json:"signals,omitempty"`
 	// Admission is the run's queue request and its last observed decision.
 	Admission *RunAdmission       `json:"admission,omitempty"`
 	Iteration *ProcedureIteration `json:"iteration,omitempty"`

@@ -21,35 +21,40 @@ import (
 // the principal goes through CallToolInternal, whether the principal named the
 // tool through call_tool or a workflow step, or a run of muster's, called it.
 
-// principalCoreReads are the core tools an organization principal may call
-// when its toolset names them: muster's reads. Every other core tool signs a
-// person in or out or changes muster's own configuration (its servers,
-// workflows, services or settings), which needs a person. A core tool added
-// later is refused to the principal until it is listed here.
-var principalCoreReads = map[string]bool{
-	"core_config_get":              true,
-	"core_config_get_aggregator":   true,
-	"core_events":                  true,
-	"core_mcpserver_get":           true,
-	"core_mcpserver_list":          true,
-	"core_mcpserver_validate":      true,
-	"core_service_list":            true,
-	"core_service_status":          true,
-	"core_workflow_available":      true,
-	"core_workflow_execution_get":  true,
-	"core_workflow_execution_list": true,
-	"core_workflow_get":            true,
-	"core_workflow_list":           true,
-	"core_workflow_validate":       true,
+// principalCoreTools are the core tools an organization principal may call
+// within its toolset: muster reads and operations on the organization's runs.
+// Newly registered core tools require an explicit decision here.
+var principalCoreTools = map[string]bool{
+	"core_config_get":                true,
+	"core_config_get_aggregator":     true,
+	"core_" + api.ProcedureRunStart:  true,
+	"core_" + api.ProcedureRunCancel: true,
+	"core_" + api.ProcedureRunGet:    true,
+	"core_" + api.ProcedureRunList:   true,
+	"core_events":                    true,
+	"core_mcpserver_get":             true,
+	"core_mcpserver_list":            true,
+	"core_mcpserver_validate":        true,
+	"core_service_list":              true,
+	"core_service_status":            true,
+	"core_workflow_available":        true,
+	"core_workflow_execution_get":    true,
+	"core_workflow_execution_list":   true,
+	"core_workflow_get":              true,
+	"core_workflow_list":             true,
+	"core_workflow_validate":         true,
 }
 
 // principalCoreRefusal returns why the principal may not call the core tool,
-// nil for a core read and for anything that is no core tool.
+// nil for an allowed core tool or a downstream tool.
 func principalCoreRefusal(p api.OrganizationPrincipal, toolName string) error {
-	if !strings.HasPrefix(toolName, "core_") || principalCoreReads[toolName] {
+	if !strings.HasPrefix(toolName, "core_") || principalCoreTools[toolName] {
 		return nil
 	}
 	what := "changes muster's own configuration"
+	if toolName == "core_"+api.ProcedureRunSignal {
+		what = "delivers a signal on behalf of the caller"
+	}
 	if strings.HasPrefix(toolName, "core_auth_") {
 		what = "signs a person in or out"
 	}

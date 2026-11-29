@@ -74,6 +74,33 @@ Every reconcile reads the run again and decides from its status alone, so a rest
 or an upgraded build that reads the same status does the same thing next. "Now", for a run's
 waits and deadlines, is muster's clock; retries after errors run on the process's own clock.
 
+## Operating a run
+
+Start a run by Procedure and subject. A retry returns the open run in that namespace and
+preserves the first caller's inputs. A start after it ends uses the next ordinal. Manual
+starts and Triggers share the same conditional Kubernetes create, including the collision
+check for subjects whose names normalize alike. Every run muster creates, a child run
+included, carries `muster.giantswarm.io/started-at`: its start on muster's clock, to the
+nanosecond. A list orders runs oldest first by their creation second, then by that start,
+then by ordinal, so runs started within one second, and a subject's successors, keep their
+order.
+
+A signal writes its latest value to `status.signals` and a `signalled` history entry to the
+same checkpoint. The run watch wakes the leader, including when another replica accepted
+the signal. A wait can read `signals.approval == 'go'`. An undelivered signal is unknown
+in CEL. Use `has(signals.approval)` to test for delivery, including delivery of a JSON null.
+Names use 1–63 ASCII letters, digits and underscores and start with a letter or underscore.
+Values are limited to 4,096 encoded JSON bytes each and 64 KiB across the stored map.
+A run with 64 pending history entries pauses signal delivery until its history flushes.
+Ended runs refuse new signals.
+
+Cancel sets `muster.giantswarm.io/cancel-reason`. The leader cancels owned tasks, requests
+cancellation of live children, then runs `onCancel` and records the outcome. A get or list
+explains the wait or hold from the run's checkpoint. An inline observation's answer is
+bound to its step ID, so a wait with `id: review` and `observe: fixture.pr` reads
+`review.approved`. See the [run tool reference](../../reference/mcp-tools.md#procedure-run-tools)
+for arguments, results and namespace permissions.
+
 ## Shared observations
 
 The leader keeps one namespaced `Observation` for a server, tool and evaluated arguments.
@@ -215,7 +242,7 @@ history in memory, which is enough for a local trial and lost on restart.
 | `seq` | The row's position in its run's history, from 1, without gaps. |
 | `at` | When the event happened, on muster's clock. |
 | `namespace`, `run_name`, `procedure`, `revision`, `mode` | The run, its definition, the revision of the definition it is pinned to, and whether it runs live or dry. |
-| `kind` | `entered`, `called`, `held`, `observed`, `decided`, `answered`, `migrated` or `ended`. |
+| `kind` | `entered`, `called`, `held`, `observed`, `decided`, `answered`, `signalled`, `migrated` or `ended`. |
 | `state`, `step`, `attempt` | Where in the definition the event happened; `NULL` when it belongs to none. |
 | `tool`, `idempotency_key`, `principal` | For a call: the tool, the key that makes a retry of it a no-op, the subject it was made as. |
 | `outcome` | The result in one word: `ok`, `refusal`, `transient`, `held`, the end a run reached. |

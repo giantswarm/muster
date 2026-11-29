@@ -448,6 +448,10 @@ spec:
                 required:
                 - generation
                 type: object
+              signals:
+                description: Signals holds the latest JSON value per signal name.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
               sourceKeys:
                 additionalProperties:
                   type: string
