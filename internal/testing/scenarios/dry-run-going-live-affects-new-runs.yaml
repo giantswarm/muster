@@ -1,0 +1,335 @@
+name: "dry-run-going-live-affects-new-runs"
+description: "Changing a Procedure to mode live applies to runs started afterwards: a run still open finishes dry on its pinned revision, each subject whose last run ended in a dry run starts once more, live, without a new version of its item, its writes now reach the board, and a subject whose last run was live doesn't start again (#1941)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "dry-run", "going-live", "mode", "revision", "trigger", "kubernetes", "clock", "issue-1941"]
+timeout: "5m"
+pending: "giantswarm/muster#1941: dry runs and going live do not exist yet. This scenario also needs pinned revisions (#1934), transitions (#1935), observations (#1936), triggers (#1938) and the run list (#1940)."
+
+# Open question this scenario settles: does a subject whose dry run ends
+# after its definition went live start once more?
+# The answer encoded here: yes. Its last run ended in a dry run, as for
+# the subjects whose runs had ended before the change, so it starts once
+# more, live. The alternative, restarting only the subjects whose dry run
+# had ended when the definition changed, leaves a subject that was waiting
+# at that moment without a live run until a person edits its item.
+#
+# Given: a Trigger on the roadmap board starts a run of ship per item. ship
+#        leaves its mode out: it waits until its item is ready, then sets
+#        the item's Status. Items 1 and 2 are ready, item 3 is not. No
+#        item's version changes in this scenario.
+# When:  the trigger polls.
+# Then:  three dry runs on revision 1. 1 and 2 hold their Status write and
+#        end dryRun; 3 waits. Nothing is written.
+# When:  ship is changed to mode live (revision 2); the trigger polls.
+# Then:  1 and 2 start once more, live, on revision 2, and their writes
+#        reach pro. 3's open run stays dry on revision 1.
+# When:  item 3 becomes ready.
+# Then:  its open run holds its write and ends dryRun; then 3 starts once
+#        more, live, and its write reaches pro.
+# When:  ten more polls pass.
+# Then:  no subject starts again, as their last runs were live: six runs,
+#        one write per item.
+#
+# Going live is a reviewed change to one definition. If it changed runs
+# under way, one run would mix held and real writes; if it waited for each
+# item to change, the items a dry run already showed would never run live.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  main_config:
+    config:
+      procedures:
+        dryRun:
+          trustedServers: ["pro", "devctl", "beekeeper", "klaus"]
+  mcp_servers:
+    - name: "pro"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "list_issues"
+            description: "Lists a board's items; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: { board: { type: "string" } } }
+            responses:
+              - response:
+                  issues:
+                    - { issue: "github.com/example/roadmap/issues/1", updatedAt: "2026-11-20T10:00:00Z" }
+                    - { issue: "github.com/example/roadmap/issues/2", updatedAt: "2026-11-20T11:00:00Z" }
+                    - { issue: "github.com/example/roadmap/issues/3", updatedAt: "2026-11-20T12:00:00Z" }
+                meta: { nextPollMs: 60000 }
+          - name: "get_issue_details"
+            description: "Reads a board item; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: { issueUrl: { type: "string" } } }
+            responses:
+              - condition: { issueUrl: "github.com/example/roadmap/issues/3" }
+                response: { ready: false }
+                meta: { nextPollMs: 60000 }
+              - response: { ready: true }
+                meta: { nextPollMs: 60000 }
+          - name: "update_issue_field"
+            description: "Sets a field of a board item, replacing its value"
+            annotations: { read_only_hint: false, destructive_hint: true, idempotent_hint: true }
+            input_schema:
+              type: "object"
+              properties: { issueUrl: { type: "string" }, fieldName: { type: "string" }, value: { type: "string" } }
+            responses:
+              - response: { updated: true }
+
+steps:
+  - id: "apply-revision-1"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "ship" }
+        spec:
+          start: "CHECKING"
+          escalate: "ESCALATED"
+          observe:
+            issue: { tool: "pro.get_issue_details", args: { issueUrl: "${ subject }" } }
+          states:
+            CHECKING:
+              steps:
+                - { id: "ready", waitUntil: "issue.ready", deadline: "7d", atDeadline: "escalate" }
+              transitions: [{ to: "STARTING" }]
+            STARTING:
+              steps:
+                - id: "status"
+                  call: "pro.update_issue_field"
+                  args: { issueUrl: "${ subject }", fieldName: "Status", value: "In Progress" }
+              transitions: [{ end: "started" }]
+            ESCALATED: { transitions: [{ end: "escalated" }] }
+    expected: { success: true }
+
+  - id: "apply-trigger"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Trigger"
+        metadata: { name: "roadmap-items" }
+        spec:
+          source:
+            tool: "pro.list_issues"
+            args: { board: "roadmap" }
+            items: "result.issues"
+            key: "item.issue"
+            version: "item.updatedAt"
+          interval: { min: "1m", max: "10m" }
+          subject: "item.issue"
+          emit: ["new"]
+          procedure: "ship"
+    expected: { success: true }
+
+  - id: "three-dry-runs"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { count: 3 }
+
+  - id: "item-1-ended-dry"
+    tool: "core_procedure_run_list"
+    args: { procedure: "ship", subject: "github.com/example/roadmap/issues/1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        count: 1
+        runs.0.mode: "dryRun"
+        runs.0.revision.generation: 1
+        runs.0.heldWrites: 1
+        runs.0.ended: true
+        runs.0.outcome: "dryRun"
+
+  - id: "item-2-ended-dry"
+    tool: "core_procedure_run_list"
+    args: { procedure: "ship", subject: "github.com/example/roadmap/issues/2" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        count: 1
+        runs.0.mode: "dryRun"
+        runs.0.revision.generation: 1
+        runs.0.heldWrites: 1
+        runs.0.ended: true
+        runs.0.outcome: "dryRun"
+
+  - id: "item-3-waits-dry"
+    tool: "core_procedure_run_list"
+    args: { procedure: "ship", subject: "github.com/example/roadmap/issues/3" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { count: 1, runs.0.mode: "dryRun", runs.0.state: "CHECKING", runs.0.ended: false }
+
+  - id: "settled-dry"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "nothing-written-while-dry"
+    tool: "test_get_mock_calls"
+    args: { server: "pro", tool: "update_issue_field" }
+    expected:
+      success: true
+      json_path: { count: 0 }
+
+  - id: "go-live"
+    description: "Revision 2: the same procedure, mode live"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "ship" }
+        spec:
+          mode: "live"
+          start: "CHECKING"
+          escalate: "ESCALATED"
+          observe:
+            issue: { tool: "pro.get_issue_details", args: { issueUrl: "${ subject }" } }
+          states:
+            CHECKING:
+              steps:
+                - { id: "ready", waitUntil: "issue.ready", deadline: "7d", atDeadline: "escalate" }
+              transitions: [{ to: "STARTING" }]
+            STARTING:
+              steps:
+                - id: "status"
+                  call: "pro.update_issue_field"
+                  args: { issueUrl: "${ subject }", fieldName: "Status", value: "In Progress" }
+              transitions: [{ end: "started" }]
+            ESCALATED: { transitions: [{ end: "escalated" }] }
+    expected: { success: true }
+
+  - id: "next-poll-after-going-live"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "item-1-starts-once-more-live"
+    tool: "core_procedure_run_list"
+    args: { procedure: "ship", subject: "github.com/example/roadmap/issues/1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        count: 2
+        runs.1.name: "ship-github-com-example-roadmap-issues-1-2"
+        runs.1.mode: "live"
+        runs.1.revision.generation: 2
+        runs.1.ended: true
+        runs.1.outcome: "started"
+
+  - id: "item-2-starts-once-more-live"
+    tool: "core_procedure_run_list"
+    args: { procedure: "ship", subject: "github.com/example/roadmap/issues/2" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        count: 2
+        runs.1.name: "ship-github-com-example-roadmap-issues-2-2"
+        runs.1.mode: "live"
+        runs.1.revision.generation: 2
+        runs.1.ended: true
+        runs.1.outcome: "started"
+
+  - id: "item-3-open-run-stays-dry"
+    description: "Pinned to revision 1 and its mode; no second run while it is open"
+    tool: "core_procedure_run_list"
+    args: { procedure: "ship", subject: "github.com/example/roadmap/issues/3" }
+    expected:
+      success: true
+      json_path: { count: 1, runs.0.mode: "dryRun", runs.0.revision.generation: 1, runs.0.state: "CHECKING" }
+
+  - id: "live-writes-reach-the-board"
+    tool: "test_get_mock_calls"
+    args: { server: "pro", tool: "update_issue_field" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { count: 2 }
+      contains: ["github.com/example/roadmap/issues/1", "github.com/example/roadmap/issues/2"]
+
+  - id: "item-3-ready"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "pro"
+      tool: "get_issue_details"
+      responses:
+        - response: { ready: true }
+          meta: { nextPollMs: 60000 }
+    expected: { success: true }
+
+  - id: "poll-sees-item-3-ready"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "item-3-open-run-ends-dry"
+    tool: "core_procedure_run_list"
+    args: { procedure: "ship", subject: "github.com/example/roadmap/issues/3" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        runs.0.mode: "dryRun"
+        runs.0.revision.generation: 1
+        runs.0.heldWrites: 1
+        runs.0.ended: true
+        runs.0.outcome: "dryRun"
+
+  - id: "next-poll-after-item-3"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "item-3-starts-once-more-live"
+    tool: "core_procedure_run_list"
+    args: { procedure: "ship", subject: "github.com/example/roadmap/issues/3" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        count: 2
+        runs.1.name: "ship-github-com-example-roadmap-issues-3-2"
+        runs.1.mode: "live"
+        runs.1.revision.generation: 2
+        runs.1.ended: true
+        runs.1.outcome: "started"
+
+  - id: "ten-more-polls"
+    tool: "test_advance_clock"
+    args: { duration: "10m", step: "1m" }
+    expected: { success: true }
+
+  - id: "settled-live"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "no-subject-starts-again"
+    description: "Three dry runs and three live ones: a subject whose last run was live doesn't start again"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected:
+      success: true
+      json_path: { count: 6 }
+
+  - id: "one-write-per-item"
+    tool: "test_get_mock_calls"
+    args: { server: "pro", tool: "update_issue_field" }
+    expected:
+      success: true
+      json_path: { count: 3, max_per_key: 1 }
+      contains: ["github.com/example/roadmap/issues/3"]

@@ -1,0 +1,295 @@
+name: "dry-run-records-would-be-writes"
+description: "A dry run makes its reads for real (a call of a read-only tool, an observation and a decide rule) with the arguments a live run would send, and records each write as a held row in its history, in step order, with its state, step, tool, server, evaluated arguments, idempotency key, the tool's destructive and idempotent hints and the observation versions it read; no write reaches its server, and the run's status shows the mode, the held count and the outcome it would have reached (#1941)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "dry-run", "held-writes", "history", "annotations", "postgres", "metrics", "kubernetes", "issue-1941"]
+timeout: "5m"
+pending: "giantswarm/muster#1941: dry runs and held writes do not exist yet. This scenario also needs durable history (#1934), ordered steps (#1935), observations (#1936) and decide (#1937)."
+
+# Open question this scenario settles: what outcome does a dry run have
+# when it reaches an end transition?
+# The answer encoded here: outcome dryRun, as for every dry run, and the
+# outcome it would have reached in status.dryRun.wouldEnd. The
+# alternative, the end's own outcome (triaged) beside mode dryRun, reads
+# as work done to anything that looks only at the outcome: a live parent,
+# a dashboard, a person skimming a list of runs.
+#
+# Given: a procedure that leaves its mode out, so it runs dry. It observes
+#        its board item, reads the repo's code owners, decides the bug's
+#        severity by rule, then sets the item's Severity field and posts
+#        to the owner. The field write is destructive and idempotent; the
+#        post is neither.
+# When:  a run starts on issue 7.
+# Then:  the observation and the code-owner read reach pro with the item's
+#        URL and its repo, as in a live run, and the rule answers high.
+#        The two writes are two held rows, field before post, each with
+#        its state, step, tool and server, its evaluated arguments, a key
+#        of its own, the hints its tool declares, the version of the item
+#        it read, mode dryRun, and why it was held. Neither reaches its
+#        server. The run ends dryRun with two held writes and would have
+#        ended triaged.
+#
+# A dry run that skipped its reads would show nothing about the real
+# world; one that let a write through would change it. Here what a live
+# run would read is read, and what it would write is written down instead,
+# with what a reviewer needs to judge it.
+#
+# Field names (status.mode, status.heldWrites, status.dryRun, the history's
+# server, destructive_hint, idempotent_hint and observation_versions
+# columns, and a held row's outcome as the reason it was held) are this
+# scenario's proposal; the slice may rename them. What they show may not
+# change.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  main_config:
+    config:
+      procedures:
+        dryRun:
+          trustedServers: ["pro", "devctl", "beekeeper", "klaus"]
+  mcp_servers:
+    - name: "pro"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "get_issue_details"
+            description: "Reads a board item; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { issueUrl: { type: "string" } }
+            responses:
+              - response:
+                  url: "github.com/example/roadmap/issues/7"
+                  title: "Login fails for every user"
+                  repo: "example/service"
+                  labels: ["outage"]
+                meta: { nextPollMs: 60000 }
+          - name: "list_codeowners"
+            description: "Reads a repo's code owners"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { repo: { type: "string" } }
+            responses:
+              - response: { owners: ["alice"] }
+          - name: "update_issue_field"
+            description: "Sets a field of a board item, replacing its value"
+            annotations: { read_only_hint: false, destructive_hint: true, idempotent_hint: true }
+            input_schema:
+              type: "object"
+              properties:
+                issueUrl: { type: "string" }
+                fieldName: { type: "string" }
+                value: { type: "string" }
+            responses:
+              - response: { updated: true }
+    - name: "klaus"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "post"
+            description: "Posts to a subject's thread"
+            annotations: { read_only_hint: false, destructive_hint: false, idempotent_hint: false }
+            input_schema:
+              type: "object"
+              properties: { thread: { type: "string" }, to: { type: "string" }, text: { type: "string" } }
+            responses:
+              - response: { posted: true }
+
+steps:
+  - id: "apply-procedure"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "triage" }
+        spec:
+          start: "TRIAGING"
+          escalate: "ESCALATED"
+          observe:
+            issue:
+              tool: "pro.get_issue_details"
+              args: { issueUrl: "${ subject }" }
+          states:
+            TRIAGING:
+              steps:
+                - id: "owners"
+                  call: "pro.list_codeowners"
+                  args: { repo: "${ issue.repo }" }
+                - id: "severity"
+                  decide: "bug-severity?"
+                  type: "choice"
+                  options: ["critical", "high", "medium", "low"]
+                  mode: "rule"
+                  inputs: { labels: "${ issue.labels }" }
+                  rule: "'outage' in inputs.labels ? 'high' : 'medium'"
+                - id: "field"
+                  call: "pro.update_issue_field"
+                  args: { issueUrl: "${ issue.url }", fieldName: "Severity", value: "${ severity.answer }" }
+                - id: "notice"
+                  call: "klaus.post"
+                  args: { thread: "${ subject }", to: "${ owners.owners[0] }", text: "${ issue.title + ': severity ' + severity.answer }" }
+              transitions:
+                - end: "triaged"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "start_run"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "triage-7" }
+        spec: { procedure: "triage", subject: "github.com/example/roadmap/issues/7" }
+    expected:
+      success: true
+
+  - id: "run-ends-dry"
+    description: "Mode dryRun from the default, two held writes, the reads' results kept, and the end it would have reached"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "triage-7" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.mode: "dryRun"
+        status.ended: true
+        status.outcome: "dryRun"
+        status.heldWrites: 2
+        status.dryRun.wouldEnd: "triaged"
+        status.visited: ["TRIAGING"]
+        status.results.owners.owners: ["alice"]
+        status.results.severity.answer: "high"
+
+  - id: "settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "item-observed-with-its-url"
+    tool: "test_get_mock_calls"
+    args: { server: "pro", tool: "get_issue_details" }
+    expected:
+      success: true
+      json_path:
+        calls.0.arguments.issueUrl: "github.com/example/roadmap/issues/7"
+        calls.0.answered: "ok"
+
+  - id: "code-owners-read-with-the-repo"
+    tool: "test_get_mock_calls"
+    args: { server: "pro", tool: "list_codeowners" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+        calls.0.arguments.repo: "example/service"
+        calls.0.answered: "ok"
+
+  - id: "reads-made-writes-held-in-step-order"
+    description: "The read is a called row and the rule a decided row; the writes are held rows, in step order, each with its own key; every row says dryRun"
+    tool: "test_query_postgres"
+    args:
+      sql: >-
+        SELECT string_agg(kind || ':' || step, ',' ORDER BY seq) FILTER (WHERE kind IN ('called', 'decided', 'held')) AS steps,
+               count(DISTINCT idempotency_key) FILTER (WHERE kind = 'held') AS held_keys,
+               bool_and(mode = 'dryRun') AS all_dry
+        FROM procedure_run_history WHERE run_uid = $1
+      params: ["{{ .start_run.metadata.uid }}"]
+    expected:
+      success: true
+      json_path:
+        rows.0.steps: "called:owners,decided:severity,held:field,held:notice"
+        rows.0.held_keys: 2
+        rows.0.all_dry: true
+
+  - id: "field-write-held-with-what-it-would-send"
+    tool: "test_query_postgres"
+    args:
+      sql: >-
+        SELECT state, tool, server, arguments->>'issueUrl' AS issue_url, arguments->>'fieldName' AS field_name,
+               arguments->>'value' AS value, idempotency_key <> '' AS keyed, destructive_hint, idempotent_hint,
+               observation_versions->'issue' IS NOT NULL AS read_issue, outcome
+        FROM procedure_run_history WHERE run_uid = $1 AND kind = 'held' AND step = 'field'
+      params: ["{{ .start_run.metadata.uid }}"]
+    expected:
+      success: true
+      json_path:
+        count: 1
+        rows.0.state: "TRIAGING"
+        rows.0.tool: "pro.update_issue_field"
+        rows.0.server: "pro"
+        rows.0.issue_url: "github.com/example/roadmap/issues/7"
+        rows.0.field_name: "Severity"
+        rows.0.value: "high"
+        rows.0.keyed: true
+        rows.0.destructive_hint: true
+        rows.0.idempotent_hint: true
+        rows.0.read_issue: true
+        rows.0.outcome: "not-read-only"
+
+  - id: "post-held-with-what-it-would-send"
+    tool: "test_query_postgres"
+    args:
+      sql: >-
+        SELECT state, tool, server, arguments->>'to' AS recipient, arguments->>'text' AS text,
+               idempotency_key <> '' AS keyed, destructive_hint, idempotent_hint,
+               observation_versions->'issue' IS NOT NULL AS read_issue, outcome
+        FROM procedure_run_history WHERE run_uid = $1 AND kind = 'held' AND step = 'notice'
+      params: ["{{ .start_run.metadata.uid }}"]
+    expected:
+      success: true
+      json_path:
+        count: 1
+        rows.0.state: "TRIAGING"
+        rows.0.tool: "klaus.post"
+        rows.0.server: "klaus"
+        rows.0.recipient: "alice"
+        rows.0.text: "Login fails for every user: severity high"
+        rows.0.keyed: true
+        rows.0.destructive_hint: false
+        rows.0.idempotent_hint: false
+        rows.0.read_issue: true
+        rows.0.outcome: "not-read-only"
+
+  - id: "ended-row-says-dry-run"
+    tool: "test_query_postgres"
+    args:
+      sql: "SELECT outcome, mode FROM procedure_run_history WHERE run_uid = $1 AND kind = 'ended'"
+      params: ["{{ .start_run.metadata.uid }}"]
+    expected:
+      success: true
+      json_path:
+        count: 1
+        rows.0.outcome: "dryRun"
+        rows.0.mode: "dryRun"
+
+  - id: "field-never-written"
+    tool: "test_get_mock_calls"
+    args: { server: "pro", tool: "update_issue_field" }
+    expected:
+      success: true
+      json_path: { count: 0 }
+
+  - id: "nothing-posted"
+    tool: "test_get_mock_calls"
+    args: { server: "klaus", tool: "post" }
+    expected:
+      success: true
+      json_path: { count: 0 }
+
+  - id: "held-writes-counted-by-mode"
+    tool: "test_scrape_metrics"
+    args: { filter: "muster_procedure_held_writes_total{" }
+    expected:
+      success: true
+      contains: ["mode=\"dryRun\"", "procedure=\"triage\"", "} 2"]

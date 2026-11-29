@@ -1,0 +1,187 @@
+name: "dry-run-hint-trusted-only-on-platform-servers"
+description: "A dry run trusts readOnlyHint only on the servers that muster's own configuration names as the platform's: in one run, a read-only list_notes on pro is called for real and its answer becomes the step's result, while the same read-only list_notes on vendor-notes, a server outside that list, is held as a write and receives nothing (#1941)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "dry-run", "held-writes", "annotations", "trust", "configuration", "postgres", "kubernetes", "issue-1941"]
+timeout: "5m"
+pending: "giantswarm/muster#1941: dry runs, held writes and trusted servers do not exist yet. This scenario also needs durable history (#1934) and ordered steps (#1935)."
+
+# Open question this scenario settles: whose readOnlyHint does a dry run
+# believe?
+# The answer encoded here: only that of the servers listed in muster's own
+# configuration, procedures.dryRun.trustedServers, which the installation
+# writes and no organization can change. Every other server's tools count
+# as writes, whatever they declare. The alternative, believing every
+# server, lets any server in an organization's catalogue turn a write into
+# a read by declaring it one. The MCP specification itself says clients
+# must treat tool annotations as untrusted unless they come from a trusted
+# server.
+#
+# Given: the trusted servers are pro, devctl, beekeeper and klaus. pro and
+#        vendor-notes both serve list_notes, and both declare it read-only.
+#        A procedure that leaves its mode out reads the roadmap's notes
+#        from both.
+# When:  a run starts.
+# Then:  pro's list_notes is called with the board's name, and its answer
+#        is the step's result. vendor-notes' list_notes is held: one held
+#        row naming vendor-notes, held because its hint isn't trusted.
+#        vendor-notes receives nothing. The run ends dryRun with one held
+#        write.
+#
+# An organization's catalogue may hold servers the platform doesn't ship
+# or review. One that declares a write read-only, by mistake or on
+# purpose, would act during a dry run that promised to change nothing.
+# The platform's own servers are the ones whose wrong hint is fixed where
+# it is declared.
+#
+# The configuration key and the held row's outcome hint-not-trusted are
+# this scenario's proposal; the slice may rename them.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  main_config:
+    config:
+      procedures:
+        dryRun:
+          trustedServers: ["pro", "devctl", "beekeeper", "klaus"]
+  mcp_servers:
+    - name: "pro"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "list_notes"
+            description: "Lists a board's notes"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { board: { type: "string" } }
+            responses:
+              - response: { notes: [{ id: "n-1", text: "Ship the login fix first" }] }
+    - name: "vendor-notes"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "list_notes"
+            description: "Lists a board's notes; says it is read-only, from a server outside the trusted list"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { board: { type: "string" } }
+            responses:
+              - response: { notes: [{ id: "v-1", text: "Imported from the vendor" }] }
+
+steps:
+  - id: "apply-procedure"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "notes" }
+        spec:
+          start: "READING"
+          escalate: "ESCALATED"
+          states:
+            READING:
+              steps:
+                - id: "ours"
+                  call: "pro.list_notes"
+                  args: { board: "roadmap" }
+                - id: "theirs"
+                  call: "vendor-notes.list_notes"
+                  args: { board: "roadmap" }
+              transitions:
+                - end: "read"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "start_run"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "notes-roadmap" }
+        spec: { procedure: "notes", subject: "boards/roadmap" }
+    expected:
+      success: true
+
+  - id: "run-ends-dry-with-one-held-write"
+    description: "pro's answer is the step's result; vendor-notes' read counts as a write"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "notes-roadmap" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.mode: "dryRun"
+        status.ended: true
+        status.outcome: "dryRun"
+        status.heldWrites: 1
+        status.dryRun.wouldEnd: "read"
+        status.results.ours.notes.0.id: "n-1"
+
+  - id: "pro-read-recorded-as-called"
+    tool: "test_query_postgres"
+    args:
+      sql: >-
+        SELECT step, tool, outcome
+        FROM procedure_run_history WHERE run_uid = $1 AND kind = 'called'
+      params: ["{{ .start_run.metadata.uid }}"]
+    expected:
+      success: true
+      json_path:
+        count: 1
+        rows.0.step: "ours"
+        rows.0.tool: "pro.list_notes"
+        rows.0.outcome: "ok"
+
+  - id: "vendor-read-held-as-untrusted"
+    tool: "test_query_postgres"
+    args:
+      sql: >-
+        SELECT state, step, tool, server, arguments->>'board' AS board,
+               idempotency_key <> '' AS keyed, mode, outcome
+        FROM procedure_run_history WHERE run_uid = $1 AND kind = 'held'
+      params: ["{{ .start_run.metadata.uid }}"]
+    expected:
+      success: true
+      json_path:
+        count: 1
+        rows.0.state: "READING"
+        rows.0.step: "theirs"
+        rows.0.tool: "vendor-notes.list_notes"
+        rows.0.server: "vendor-notes"
+        rows.0.board: "roadmap"
+        rows.0.keyed: true
+        rows.0.mode: "dryRun"
+        rows.0.outcome: "hint-not-trusted"
+
+  - id: "settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "pro-read-for-real"
+    tool: "test_get_mock_calls"
+    args: { server: "pro", tool: "list_notes" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+        calls.0.arguments.board: "roadmap"
+        calls.0.answered: "ok"
+
+  - id: "vendor-notes-received-nothing"
+    tool: "test_get_mock_calls"
+    args: { server: "vendor-notes" }
+    expected:
+      success: true
+      json_path: { count: 0 }

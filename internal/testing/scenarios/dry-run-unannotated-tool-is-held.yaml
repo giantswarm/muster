@@ -1,0 +1,232 @@
+name: "dry-run-unannotated-tool-is-held"
+description: "In a dry run, a call of a tool that declares no annotations at all is held, because the MCP specification's default for readOnlyHint is false, and its held row records the specification's defaults for the other hints; a revision that declares the step read-only is refused when it is applied, and a later run on the current revision holds the call too (#1941)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "dry-run", "held-writes", "annotations", "validation", "revision", "postgres", "kubernetes", "issue-1941"]
+timeout: "5m"
+pending: "giantswarm/muster#1941: dry runs and held writes do not exist yet. This scenario also needs pinned revisions and history (#1934) and definition validation (#1935)."
+
+# Open question this scenario settles: which hints does a held row record
+# for a tool that declares none?
+# The answer encoded here: the specification's defaults, destructive true
+# and idempotent false, so a reader judges the write by the worst the tool
+# may do. The alternative, null, reads as harmless to anyone who looks for
+# destructive_hint = true.
+#
+# The CRD keeps the proposed readOnly field so muster can explain the
+# refusal on generation 2. The alternative is to reject the field in the
+# CRD schema when the revision is submitted.
+#
+# Given: beekeeper's context_bundle declares no annotations. A procedure
+#        that leaves its mode out builds a context bundle for its item.
+# When:  a run starts.
+# Then:  the call is held: one held row naming beekeeper.context_bundle and
+#        its arguments, destructive true, idempotent false, held because it
+#        is not read-only. beekeeper receives nothing. The run ends dryRun
+#        with one held write.
+# When:  revision 2 marks the step readOnly: true.
+# Then:  revision 2 is refused. The Procedure's DefinitionRefused condition
+#        names the field and says that readOnlyHint comes from the tool's
+#        server. Revision 1 stays current.
+# When:  a second run starts.
+# Then:  it runs on revision 1 and holds the call too. beekeeper still
+#        received nothing.
+#
+# A missing hint is the common case: many servers declare none. Taking it
+# for a read would let every such write through a dry run. A field on the
+# step that says "this is a read" would repeat what the server declares,
+# and one set wrongly would act. A tool with the wrong hint is fixed in its
+# server, not in a definition.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  main_config:
+    config:
+      procedures:
+        dryRun:
+          trustedServers: ["pro", "devctl", "beekeeper", "klaus"]
+  mcp_servers:
+    - name: "beekeeper"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "context_bundle"
+            description: "Builds and keeps a context bundle for an item; declares no annotations"
+            input_schema:
+              type: "object"
+              properties: { issue: { type: "string" }, repo: { type: "string" } }
+            responses:
+              - response: { bundle: "bundle-1" }
+
+steps:
+  - id: "apply-revision-1"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "bundle" }
+        spec:
+          start: "PREPARING"
+          escalate: "ESCALATED"
+          states:
+            PREPARING:
+              steps:
+                - id: "context"
+                  call: "beekeeper.context_bundle"
+                  args: { issue: "${ subject }", repo: "example/service" }
+              transitions:
+                - end: "prepared"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "revision-1-current"
+    tool: "test_get_cr"
+    args: { kind: "Procedure", name: "bundle" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path: { status.currentRevision: 1 }
+
+  - id: "start_first"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "bundle-7" }
+        spec: { procedure: "bundle", subject: "github.com/example/roadmap/issues/7" }
+    expected:
+      success: true
+
+  - id: "first-run-holds-the-call"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "bundle-7" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.mode: "dryRun"
+        status.ended: true
+        status.outcome: "dryRun"
+        status.heldWrites: 1
+        status.dryRun.wouldEnd: "prepared"
+
+  - id: "held-row-with-the-default-hints"
+    description: "No annotations: not read-only, and destructive and not idempotent, as the specification defaults"
+    tool: "test_query_postgres"
+    args:
+      sql: >-
+        SELECT state, step, tool, server, arguments->>'issue' AS issue, arguments->>'repo' AS repo,
+               idempotency_key <> '' AS keyed, destructive_hint, idempotent_hint, mode, outcome
+        FROM procedure_run_history WHERE run_uid = $1 AND kind = 'held'
+      params: ["{{ .start_first.metadata.uid }}"]
+    expected:
+      success: true
+      json_path:
+        count: 1
+        rows.0.state: "PREPARING"
+        rows.0.step: "context"
+        rows.0.tool: "beekeeper.context_bundle"
+        rows.0.server: "beekeeper"
+        rows.0.issue: "github.com/example/roadmap/issues/7"
+        rows.0.repo: "example/service"
+        rows.0.keyed: true
+        rows.0.destructive_hint: true
+        rows.0.idempotent_hint: false
+        rows.0.mode: "dryRun"
+        rows.0.outcome: "not-read-only"
+
+  - id: "apply-revision-2-declares-a-read"
+    description: "A hypothetical field on the step that would make the call a read"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "bundle" }
+        spec:
+          start: "PREPARING"
+          escalate: "ESCALATED"
+          states:
+            PREPARING:
+              steps:
+                - id: "context"
+                  call: "beekeeper.context_bundle"
+                  args: { issue: "${ subject }", repo: "example/service" }
+                  readOnly: true
+              transitions:
+                - end: "prepared"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "revision-2-refused"
+    tool: "test_get_cr"
+    args: { kind: "Procedure", name: "bundle" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        status.currentRevision: 1
+        "status.conditions.type=DefinitionRefused.status": "True"
+        "status.conditions.type=DefinitionRefused.reason": "ReadOnlyDeclared"
+        "status.conditions.type=DefinitionRefused.observedGeneration": 2
+      contains: ["states.PREPARING.steps.0.readOnly", "readOnlyHint"]
+
+  - id: "start_second"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "bundle-8" }
+        spec: { procedure: "bundle", subject: "github.com/example/roadmap/issues/8" }
+    expected:
+      success: true
+
+  - id: "second-run-on-revision-1-holds-too"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "bundle-8" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.revision.generation: 1
+        status.mode: "dryRun"
+        status.ended: true
+        status.outcome: "dryRun"
+        status.heldWrites: 1
+
+  - id: "second-held-row"
+    tool: "test_query_postgres"
+    args:
+      sql: "SELECT tool, outcome FROM procedure_run_history WHERE run_uid = $1 AND kind = 'held'"
+      params: ["{{ .start_second.metadata.uid }}"]
+    expected:
+      success: true
+      json_path:
+        count: 1
+        rows.0.tool: "beekeeper.context_bundle"
+        rows.0.outcome: "not-read-only"
+
+  - id: "settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "beekeeper-received-nothing"
+    tool: "test_get_mock_calls"
+    args: { server: "beekeeper" }
+    expected:
+      success: true
+      json_path: { count: 0 }

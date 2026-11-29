@@ -1,0 +1,316 @@
+name: "dry-run-child-runs-dry-with-parent-or-own-definition"
+description: "A child runs dry when its parent or its own definition does: a dry parent's run step creates a real ProcedureRun whose definition says live, yet the child runs dry, holds its start and ends dryRun, and the parent ends dryRun at its run step; a live parent's child whose definition says dryRun holds its write and ends dryRun, and the live parent ends dryRun at its run step too, with why unknown-result, instead of acting on an outcome that didn't happen (#1941)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "dry-run", "child-runs", "held-writes", "mode", "kubernetes", "issue-1941"]
+timeout: "5m"
+pending: "giantswarm/muster#1941: dry runs and the modes of child runs do not exist yet. This scenario also needs durable runs (#1934), transitions and forEach (#1935), waits (#1936) and child runs and start/follow (#1937)."
+
+# Open question this scenario settles: what does a live parent do with a
+# child that ended dryRun?
+# The answer encoded here: it ends dryRun too, at its run step, with why
+# unknown-result. A dry child's end says what it would have done, not what
+# it did, so the parent has nothing real to go on. Its writes before that
+# step were real and stay made. A dry parent ends the same way. The
+# alternative, taking the child's wouldEnd for its outcome, lets a live
+# parent close an item whose work only ran dry.
+#
+# Given: change offers an implement task and follows it; it says live.
+#        change-dry opens a PR; it says dryRun. item leaves its mode out
+#        (dry) and runs one change per repo, then closes its board item.
+#        item-live says live: it claims its item, runs one change-dry per
+#        repo, then closes the item.
+# When:  item starts on issue 1 with repo example/service.
+# Then:  muster creates the child ProcedureRun, labelled with its parent:
+#        muster's own write, real in a dry run too. The child runs dry
+#        although its definition says live: its offer is held, and it ends
+#        dryRun at IMPLEMENTING, why start-would-follow. item ends dryRun at
+#        CHANGES, step changes, why unknown-result, holding nothing itself.
+# When:  item-live starts on issue 2 with repo example/service.
+# Then:  its claim reaches pro: it is live. Its child runs dry, as its own
+#        definition says: the PR is held, and it ends dryRun, would have
+#        ended done. item-live ends dryRun at its run step, why
+#        unknown-result, its mode still live. No item was closed, no task
+#        offered and no PR opened.
+#
+# A dry item whose Changes ran live would open real PRs; a live item that
+# read a dry Change's "would have ended done" as done would close its item
+# on work never done.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  main_config:
+    config:
+      procedures:
+        dryRun:
+          trustedServers: ["pro", "devctl", "beekeeper", "klaus"]
+  mcp_servers:
+    - name: "pro"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "claim_issue"
+            description: "Claims a board item; answers whether the claim was won"
+            annotations: { read_only_hint: false, destructive_hint: false, idempotent_hint: true }
+            input_schema: { type: "object", properties: { issueUrl: { type: "string" } } }
+            responses: [{ response: { won: true } }]
+          - name: "close_issue"
+            description: "Closes a board item"
+            annotations: { read_only_hint: false, destructive_hint: true, idempotent_hint: true }
+            input_schema: { type: "object", properties: { issueUrl: { type: "string" } } }
+            responses: [{ response: { closed: true } }]
+    - name: "beekeeper"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "offer_task"
+            description: "Offers an agent task and answers its handle"
+            annotations: { read_only_hint: false, destructive_hint: false, idempotent_hint: true }
+            input_schema: { type: "object", properties: { kind: { type: "string" }, subject: { type: "string" } } }
+            responses: [{ response: { handle: "task-1" } }]
+          - name: "task"
+            description: "Reads an agent task"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: { handle: { type: "string" } } }
+            responses:
+              - response: { handle: "task-1", state: "Running", ended: false }
+                meta: { nextPollMs: 60000 }
+    - name: "devctl"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "pr_open"
+            description: "Opens a draft pull request for a branch"
+            annotations: { read_only_hint: false, destructive_hint: false, idempotent_hint: true }
+            input_schema: { type: "object", properties: { repository: { type: "string" }, branch: { type: "string" } } }
+            responses: [{ response: { number: 41 } }]
+
+steps:
+  - id: "apply-change"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "change" }
+        spec:
+          mode: "live"
+          start: "IMPLEMENTING"
+          escalate: "ESCALATED"
+          states:
+            IMPLEMENTING:
+              steps:
+                - id: "impl"
+                  start: "beekeeper.offer_task"
+                  args: { kind: "implement", subject: "${ subject }" }
+                  follow: "beekeeper.task"
+                  maxSilence: "20m"
+              transitions: [{ when: "impl.outcome == 'succeeded'", end: "done" }]
+            ESCALATED: { transitions: [{ end: "escalated" }] }
+    expected: { success: true }
+
+  - id: "apply-change-dry"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "change-dry" }
+        spec:
+          mode: "dryRun"
+          start: "OPENING"
+          escalate: "ESCALATED"
+          states:
+            OPENING:
+              steps:
+                - id: "pr"
+                  call: "devctl.pr_open"
+                  args: { repository: "${ input.repo }", branch: "${ 'change/' + input.repo }" }
+              transitions: [{ end: "done" }]
+            ESCALATED: { transitions: [{ end: "escalated" }] }
+    expected: { success: true }
+
+  - id: "apply-item"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "item" }
+        spec:
+          start: "CHANGES"
+          escalate: "ESCALATED"
+          states:
+            CHANGES:
+              steps:
+                - id: "changes"
+                  run: "change"
+                  forEach: "input.repos"
+                  as: "repo"
+                  subject: "${ subject + '/' + repo }"
+                  args: { repo: "${ repo }" }
+                - { id: "all", waitUntil: "changes.all(c, c.ended)", deadline: "1d", atDeadline: "escalate" }
+              transitions:
+                - { when: "changes.all(c, c.outcome == 'done')", to: "DONE" }
+            DONE:
+              steps: [{ call: "pro.close_issue", args: { issueUrl: "${ subject }" } }]
+              transitions: [{ end: "done" }]
+            ESCALATED: { transitions: [{ end: "escalated" }] }
+    expected: { success: true }
+
+  - id: "apply-item-live"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "item-live" }
+        spec:
+          mode: "live"
+          start: "CLAIMING"
+          escalate: "ESCALATED"
+          states:
+            CLAIMING:
+              steps:
+                - id: "claim"
+                  call: "pro.claim_issue"
+                  args: { issueUrl: "${ subject }" }
+              transitions:
+                - when: "!claim.won"
+                  end: "claimed-elsewhere"
+                - to: "CHANGES"
+            CHANGES:
+              steps:
+                - id: "changes"
+                  run: "change-dry"
+                  forEach: "input.repos"
+                  as: "repo"
+                  subject: "${ subject + '/' + repo }"
+                  args: { repo: "${ repo }" }
+                - { id: "all", waitUntil: "changes.all(c, c.ended)", deadline: "1d", atDeadline: "escalate" }
+              transitions:
+                - { when: "changes.all(c, c.outcome == 'done')", to: "DONE" }
+            DONE:
+              steps: [{ call: "pro.close_issue", args: { issueUrl: "${ subject }" } }]
+              transitions: [{ end: "done" }]
+            ESCALATED: { transitions: [{ end: "escalated" }] }
+    expected: { success: true }
+
+  - id: "start-dry-parent"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "item-1" }
+        spec: { procedure: "item", subject: "github.com/example/roadmap/issues/1", args: { repos: ["example/service"] } }
+    expected: { success: true }
+
+  - id: "child-of-dry-parent-runs-dry"
+    description: "A real ProcedureRun, created by muster; its definition says live, its parent made it dry"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun", labels: { "muster.giantswarm.io/parent": "item-1" } }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        count: 1
+        items.0.spec.procedure: "change"
+        items.0.spec.subject: "github.com/example/roadmap/issues/1/example/service"
+        items.0.status.mode: "dryRun"
+        items.0.status.ended: true
+        items.0.status.outcome: "dryRun"
+        items.0.status.heldWrites: 1
+        items.0.status.dryRun.stoppedAt.state: "IMPLEMENTING"
+        items.0.status.dryRun.stoppedAt.step: "impl"
+        items.0.status.dryRun.stoppedAt.why: "start-would-follow"
+
+  - id: "dry-parent-ends-dry-at-its-run-step"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.mode: "dryRun"
+        status.ended: true
+        status.outcome: "dryRun"
+        status.heldWrites: 0
+        status.visited: ["CHANGES"]
+        status.dryRun.stoppedAt.state: "CHANGES"
+        status.dryRun.stoppedAt.step: "changes"
+        status.dryRun.stoppedAt.why: "unknown-result"
+
+  - id: "start-live-parent"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "item-live-2" }
+        spec: { procedure: "item-live", subject: "github.com/example/roadmap/issues/2", args: { repos: ["example/service"] } }
+    expected: { success: true }
+
+  - id: "child-of-live-parent-runs-dry"
+    description: "Its own definition says dryRun: the PR is held"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun", labels: { "muster.giantswarm.io/parent": "item-live-2" } }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        count: 1
+        items.0.spec.procedure: "change-dry"
+        items.0.status.mode: "dryRun"
+        items.0.status.ended: true
+        items.0.status.outcome: "dryRun"
+        items.0.status.heldWrites: 1
+        items.0.status.dryRun.wouldEnd: "done"
+
+  - id: "live-parent-ends-dry-at-its-run-step"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-live-2" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.mode: "live"
+        status.ended: true
+        status.outcome: "dryRun"
+        status.visited: ["CLAIMING", "CHANGES"]
+        status.results.claim.won: true
+        status.dryRun.stoppedAt.state: "CHANGES"
+        status.dryRun.stoppedAt.step: "changes"
+        status.dryRun.stoppedAt.why: "unknown-result"
+
+  - id: "settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "live-parent-claimed-for-real"
+    tool: "test_get_mock_calls"
+    args: { server: "pro", tool: "claim_issue" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+        calls.0.arguments.issueUrl: "github.com/example/roadmap/issues/2"
+
+  - id: "no-item-closed"
+    tool: "test_get_mock_calls"
+    args: { server: "pro", tool: "close_issue" }
+    expected: { success: true, json_path: { count: 0 } }
+
+  - id: "no-task-offered"
+    tool: "test_get_mock_calls"
+    args: { server: "beekeeper" }
+    expected: { success: true, json_path: { count: 0 } }
+
+  - id: "no-pr-opened"
+    tool: "test_get_mock_calls"
+    args: { server: "devctl" }
+    expected: { success: true, json_path: { count: 0 } }
