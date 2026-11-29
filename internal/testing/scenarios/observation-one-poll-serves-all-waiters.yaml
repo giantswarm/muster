@@ -34,8 +34,8 @@ pending: "giantswarm/muster#1936: shared observations, one poll per key for ever
 # All 100 runs are written out, one line each, because the runner has no
 # loop over steps; 100 is the scale this behaviour has to hold at, and ten
 # waiters per key is what makes "one poll per key" differ from "one poll per
-# run". Polling per waiting run would cost the forge's budget ten times over
-# here, and a thousand times over for a large organization's board.
+# run". Polling per waiting run would spend the GitHub rate limit ten times
+# over here, and a thousand times over for a large organization's board.
 #
 # Observation field names (spec.arguments, status.readers,
 # status.lastAnswerAt) are this scenario's proposal; the slice may rename
