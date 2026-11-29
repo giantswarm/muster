@@ -18,6 +18,7 @@ How muster works and why it is built the way it is. These pages are background r
 
 - [Aggregator](components/aggregator.md): registry, tool factory, event handler and the stores behind a session.
 - [Workflows](components/workflows.md): definitions, execution engine and templating.
+- [Durable runs](components/durable-runs.md): runs that outlive the process driving them, and their history in Postgres.
 
 ## Decisions
 
