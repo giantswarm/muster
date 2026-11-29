@@ -564,6 +564,7 @@ A client's own token never passes as a person. That holds on the MCP endpoints, 
   - a server that uses per-session authentication: a person's sign-in, `forwardToken`, `forwardIdentity`, `tokenExchange` or `providerApps`;
   - every core tool except muster's reads. That covers `core_auth_*` and every tool that changes muster's servers, workflows, services or configuration.
 - Those servers and core tools are absent from its listings and from `servers_requiring_auth`.
+- A refused `call_tool` returns `isError: true`, the reason as text, and `needs-person` or `outside-toolset` in the result's `_meta["muster.giantswarm.io/refusal-kind"]`. The needs-person check runs first.
 - The refusal reads, for example: `server org-bumblebee/agent-manager needs a person's sign-in, which needs a person: client:bumblebee-principal, the principal of organization bumblebee, is no person`.
 - Each downstream server still makes its own authorization decision.
 

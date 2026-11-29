@@ -3,14 +3,20 @@ package aggregator
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	mcpserver "github.com/mark3labs/mcp-go/server"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/metatools"
 	"github.com/giantswarm/muster/v5/internal/toolset"
 	"github.com/giantswarm/muster/v5/pkg/logging"
 )
@@ -193,6 +199,50 @@ func TestCallToolInternalGatesThePrincipal(t *testing.T) {
 	requireRefusal(t, err, "core_auth_login", api.OrganizationPrincipalCallNeedsPerson, "signs a person in or out")
 	_, err = a.CallToolInternal(principalContext(), "x_org-bumblebee_pro_merge", nil)
 	requireRefusal(t, err, "x_org-bumblebee_pro_merge", api.OrganizationPrincipalCallOutsideToolset, "outside the toolset")
+}
+
+func TestPublicCallToolPrincipalRefusals(t *testing.T) {
+	var audit bytes.Buffer
+	logging.InitForCLI(logging.LevelInfo, &audit)
+	t.Cleanup(func() { logging.InitForCLI(logging.LevelInfo, os.Stderr) })
+
+	a := newTestAggregatorWithPool(t)
+	prevMeta, prevData, prevGate := api.GetMetaTools(), api.GetMetaToolsDataProvider(), api.GetToolsetGate()
+	metatools.NewAdapter().Register()
+	api.RegisterMetaToolsDataProvider(a)
+	t.Cleanup(func() {
+		api.RegisterMetaTools(prevMeta)
+		api.RegisterMetaToolsDataProvider(prevData)
+		api.RegisterToolsetGate(prevGate)
+	})
+
+	srv := mcpserver.NewMCPServer("muster", "test")
+	srv.AddTools(a.createToolsFromProviders()...)
+	ctx := srv.WithContext(principalContext(), newLegacySession("transport-1", mcp.ClientCapabilities{}))
+	for _, tc := range []struct{ tool, kind, reason string }{
+		{"core_auth_login", "needs-person", `tool "core_auth_login" signs a person in or out, which needs a person: client:bumblebee-principal, the principal of organization bumblebee, is no person`},
+		{"core_service_list", "outside-toolset", `tool "core_service_list" is outside the toolset [server:org-bumblebee/beekeeper] bound to the session`},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			audit.Reset()
+			request := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"call_tool","arguments":{"name":%q}}}`, tc.tool)
+			raw, err := json.Marshal(srv.HandleMessage(ctx, []byte(request)))
+			require.NoError(t, err)
+			var reply struct {
+				Error  json.RawMessage     `json:"error"`
+				Result *mcp.CallToolResult `json:"result"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &reply))
+			require.Empty(t, reply.Error, string(raw))
+			require.NotNil(t, reply.Result)
+			assert.True(t, reply.Result.IsError)
+			assert.Equal(t, []mcp.Content{mcp.NewTextContent(tc.reason)}, reply.Result.Content)
+			assert.Equal(t, 1, strings.Count(audit.String(), "[AUDIT] action=organization_principal_call"))
+			assert.Contains(t, audit.String(), "outcome=failure subject=client:bumblebee-principal target="+tc.tool+" details=organization=bumblebee namespace=org-bumblebee")
+			require.NotNil(t, reply.Result.Meta)
+			assert.Equal(t, tc.kind, reply.Result.Meta.AdditionalFields["muster.giantswarm.io/refusal-kind"])
+		})
+	}
 }
 
 func TestPrincipalTools(t *testing.T) {

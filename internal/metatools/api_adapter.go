@@ -2,6 +2,7 @@ package metatools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/giantswarm/muster/v5/internal/api"
@@ -153,6 +154,10 @@ func (a *Adapter) CallTool(ctx context.Context, name string, args map[string]int
 	logging.Debug("metatools", "CallTool: calling tool %s with args: %s", name, logging.KeyNames(args))
 	result, err := provider.CallToolInternal(ctx, name, args)
 	if err != nil {
+		// call_tool exposes the gate's reason and kind on the MCP result.
+		if refusal, ok := errors.AsType[*api.OrganizationPrincipalCallRefusal](err); ok {
+			return nil, refusal
+		}
 		logging.Error("metatools", err, "CallTool failed for %s", name)
 		return &mcp.CallToolResult{
 			Content: []mcp.Content{mcp.TextContent{
