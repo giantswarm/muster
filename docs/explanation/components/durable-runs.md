@@ -112,9 +112,12 @@ arguments. Inline waits subscribe while active. A Trigger can read the same answ
 key has one poll schedule. A poll wakes its readers, and the last reader leaving removes the
 Observation. A new leadership term reads active sources again before making a deadline decision.
 
-The namespace's organization principal authorizes shared reads when present. In its absence,
-runs share reads as muster in its namespace. Task follows and decision responses keep their
-existing caller identity. A change of principal or toolset starts a separate reading.
+An Observation belongs to one namespace: runs, Triggers and Queue gates share a reading only
+with readers of their own namespace, so one organization's answer never reaches another's
+runs. The namespace's organization principal authorizes shared reads when present; a principal
+that cannot act shows on its Observation as `Unobserved`. In muster's own namespace without a
+principal, runs share reads as muster. Task follows and decision responses keep their existing
+caller identity. A change of principal or toolset starts a separate reading.
 
 Tools default to one minute between polls and event streams to 15 seconds. The source can
 suggest a different interval with `_meta.nextPollMs`. Configuration bounds the suggestion

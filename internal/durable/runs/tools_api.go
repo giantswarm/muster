@@ -3,6 +3,7 @@ package runs
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/mark3labs/mcp-go/mcp"
 
@@ -66,14 +67,31 @@ func (APITools) CallTool(ctx context.Context, exposed string, args map[string]an
 	return res, err
 }
 
+// organizationPrincipal is the one lookup of the organization principal
+// configured for namespace, through api.GetOrganizationPrincipals: the
+// principal the controller's calls and shared reads act as there, and the
+// only principal the run tools accept for that namespace's runs. h is nil
+// when no handler is registered.
+func organizationPrincipal(namespace string) (h api.OrganizationPrincipalHandler, p api.OrganizationPrincipal, ok bool) {
+	h = api.GetOrganizationPrincipals()
+	if h == nil {
+		return nil, api.OrganizationPrincipal{}, false
+	}
+	p, ok = h.PrincipalOf(namespace)
+	return h, p, ok
+}
+
+// isOrganizationPrincipal reports whether p is the organization principal
+// configured for namespace: the same namespace, Dex client and issuer.
+func isOrganizationPrincipal(p api.OrganizationPrincipal, namespace string) bool {
+	_, bound, ok := organizationPrincipal(namespace)
+	return ok && p.Namespace == namespace && bound.Namespace == namespace && p.ClientID == bound.ClientID && p.Issuer == bound.Issuer
+}
+
 // Principal implements Tools: returns the organization principal's subject
 // ("client:<id>") when namespace has one, else "" for muster itself.
 func (APITools) Principal(namespace string) (string, bool) {
-	h := api.GetOrganizationPrincipals()
-	if h == nil {
-		return "", false
-	}
-	p, ok := h.PrincipalOf(namespace)
+	_, p, ok := organizationPrincipal(namespace)
 	if !ok {
 		return "", false
 	}
@@ -82,20 +100,25 @@ func (APITools) Principal(namespace string) (string, bool) {
 
 // ActAs implements Tools: it is the single path the durable controller uses to
 // act as an organization's principal, for both effectful calls and shared
-// source reads.
+// source reads. On failure it returns ctx as it was, with the namespace's
+// configured principal when there is one, so a failed shared read is kept on
+// the Observation of the authority it was made for.
 func (APITools) ActAs(ctx context.Context, namespace string) (context.Context, api.OrganizationPrincipal, error) {
-	h := api.GetOrganizationPrincipals()
+	h, bound, ok := organizationPrincipal(namespace)
 	if h == nil {
 		return ctx, api.OrganizationPrincipal{}, errors.New("organization principal is unavailable")
 	}
+	if !ok {
+		return ctx, api.OrganizationPrincipal{}, fmt.Errorf("namespace %s has no organization principal configured", namespace)
+	}
 	asPrincipal, err := h.ActAs(ctx, namespace)
 	if err != nil {
-		return ctx, api.OrganizationPrincipal{}, err
+		return ctx, bound, err
 	}
 	// A context that acts as anyone but namespace's principal is never used.
 	p, ok := api.OrganizationPrincipalFromContext(asPrincipal)
-	if !ok || p.Namespace != namespace {
-		return ctx, api.OrganizationPrincipal{}, errors.New("organization principal context does not match namespace " + namespace)
+	if !ok || !isOrganizationPrincipal(p, namespace) {
+		return ctx, bound, errors.New("organization principal context does not match namespace " + namespace)
 	}
 	return asPrincipal, p, nil
 }
