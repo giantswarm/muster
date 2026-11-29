@@ -14,7 +14,7 @@ states:
       - merge-anyway
       deadline: 2h
       atDeadline: escalate
-      escalateTo: team:bumblebee
+      escalateTo: team:org-a
     transitions:
     - when: predictable.answer == 'hold-merges'
       end: held

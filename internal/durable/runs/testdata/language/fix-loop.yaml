@@ -30,7 +30,7 @@ states:
       - cancel
       deadline: 1d
       atDeadline: escalate
-      escalateTo: team:bumblebee
+      escalateTo: team:org-a
     transitions:
     - when: escalation.answer == 'retry'
       to: previous

@@ -246,7 +246,7 @@ func TestAskFinalPollDefaultAndSharedEscalation(t *testing.T) {
 	h.clock.Step(time.Hour)
 	h.reconcile("pr1")
 	h.reconcile("pr2")
-	require.Equal(t, "team:bumblebee", h.get("pr1").Status.Wait.Party)
+	require.Equal(t, "team:org-a", h.get("pr1").Status.Wait.Party)
 	calls = h.tools.requests("klaus.create_decision")
 	require.Len(t, calls, 5)
 	require.Equal(t, calls[3].key, calls[4].key)
