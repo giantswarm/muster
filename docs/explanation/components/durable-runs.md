@@ -242,7 +242,7 @@ history in memory, which is enough for a local trial and lost on restart.
 | `seq` | The row's position in its run's history, from 1, without gaps. |
 | `at` | When the event happened, on muster's clock. |
 | `namespace`, `run_name`, `procedure`, `revision`, `mode` | The run, its definition, the revision of the definition it is pinned to, and whether it runs live or dry. |
-| `kind` | `entered`, `called`, `held`, `observed`, `decided`, `answered`, `migrated` or `ended`. |
+| `kind` | `entered`, `called`, `held`, `observed`, `decided`, `answered`, `signalled`, `migrated` or `ended`. |
 | `state`, `step`, `attempt` | Where in the definition the event happened; `NULL` when it belongs to none. |
 | `tool`, `idempotency_key`, `principal` | For a call: the tool, the key that makes a retry of it a no-op, the subject it was made as. |
 | `outcome` | The result in one word: `ok`, `refusal`, `transient`, `held`, the end a run reached. |

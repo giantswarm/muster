@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/giantswarm/muster/v5/internal/durable/history"
 	v1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
 
@@ -51,6 +52,6 @@ func Signal(run Run, name string, value any, now time.Time) (v1.ProcedureRunStat
 	}
 	r := runner{run: copyRun(run), now: now}
 	r.run.Status.Signals = signals
-	r.record(v1.ProcedureRunHistoryEntry{Kind: "signalled", State: st.State, Arguments: encodeJSON(map[string]any{"name": name, "value": json.RawMessage(raw)})})
+	r.record(v1.ProcedureRunHistoryEntry{Kind: string(history.KindSignalled), State: st.State, Arguments: encodeJSON(map[string]any{"name": name, "value": json.RawMessage(raw)})})
 	return r.run.Status, nil
 }

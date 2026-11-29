@@ -12,6 +12,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/giantswarm/muster/v5/internal/durable/engine"
+	"github.com/giantswarm/muster/v5/internal/durable/history"
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 	"github.com/giantswarm/muster/v5/pkg/logging"
 )
@@ -60,7 +61,7 @@ func (c *Controller) ReconcileRun(ctx context.Context, key types.NamespacedName)
 	}
 	// A signal can keep arriving at an otherwise idle wait. Acknowledge its
 	// flushed outbox even when the planner has no new checkpoint to write.
-	if rows := run.Status.PendingHistory; len(rows) > 0 && rows[len(rows)-1].Kind == "signalled" {
+	if rows := run.Status.PendingHistory; len(rows) > 0 && rows[len(rows)-1].Kind == string(history.KindSignalled) {
 		st := run.Status
 		st.PendingHistory = nil
 		if wrote, req, err := c.checkpoint(ctx, run, m, st); !wrote {
