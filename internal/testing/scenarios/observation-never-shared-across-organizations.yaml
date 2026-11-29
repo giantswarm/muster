@@ -6,27 +6,30 @@ tags: ["procedure", "observations", "organizations", "principal", "namespaces", 
 timeout: "5m"
 pending: "giantswarm/muster#1936: observations keyed by namespace and polled as the organization's principal do not exist yet"
 
-# Given: organizations bumblebee and other, each with its namespace and its
-#        principal; the same procedure in both, waiting on pro.list_issues
-#        for board roadmap. Two runs in bumblebee, one in other: the same
-#        server, tool and arguments everywhere.
+# Given: organizations bumblebee and other, each with its namespace, its
+#        principal (the Dex clients bumblebee-principal and
+#        other-principal) and its own MCPServer pro, which takes that
+#        principal's token for its audience; the same procedure in both,
+#        waiting on pro.list_issues for board roadmap. Two runs in
+#        bumblebee, one in other: a server of the same name, the same tool
+#        and the same arguments everywhere.
 # Then:  there are two Observations, one per namespace: bumblebee's read by
-#        both of its runs, other's by its one run. Each was polled once on
-#        entry, bumblebee's as bumblebee's principal and other's as other's.
+#        both of its runs, other's by its one run. Each organization's pro
+#        was polled once on entry, as that organization's principal.
 # When:  two minutes pass.
-# Then:  each organization's key was polled three times, all as its own
+# Then:  each organization's pro was polled three times, all as its own
 #        principal: six calls, never one answer serving both.
 #
 # An answer is only as visible as the identity that read it: the same
-# arguments can return different issues to different organizations' Apps,
-# and a shared poll would hand one organization what only the other may
-# see, and spend one organization's budget on the other's work. So the
-# namespace is part of an Observation's key, next to server, tool and
-# arguments.
+# arguments can return different issues to different organizations, and a
+# shared poll would hand one organization what only the other may see, and
+# spend one organization's budget on the other's work. So the namespace is
+# part of an Observation's key, next to server, tool and arguments. Keyed
+# without it, one Observation would serve both namespaces, and one of the
+# two servers would see no calls at all.
 #
-# Each organization's principal is a Dex client named after its namespace,
-# so its calls carry that subject (org-bumblebee, org-other); that name and
-# test_get_mock_calls filtering by `principal` are this scenario's proposal.
+# test_get_mock_calls choosing between the two mocks named pro by the
+# `namespace` of their MCPServer is this scenario's proposal.
 
 pre_configuration:
   mode: kubernetes
@@ -36,8 +39,11 @@ pre_configuration:
   organizations: [{ name: bumblebee }, { name: other }]
   mcp_servers:
     - name: "pro"
-      config:
+      namespace: "bumblebee"
+      config: &pro
         type: "streamable-http"
+        oauth:
+          principal_audience: "pro"
         tools:
           - name: "list_issues"
             description: "Lists a board's issues; asks to be polled every minute"
@@ -51,6 +57,9 @@ pre_configuration:
                     - { issue: "giantswarm/roadmap#1", status: "In Progress", updatedAt: "2026-11-20T10:00:00Z" }
                     - { issue: "giantswarm/roadmap#2", status: "In Progress", updatedAt: "2026-11-20T11:00:00Z" }
                 meta: { nextPollMs: 60000 }
+    - name: "pro"
+      namespace: "other"
+      config: *pro
 
 steps:
   - id: "apply-procedure-in-bumblebee"
@@ -147,12 +156,19 @@ steps:
         items.0.spec.arguments.board: "roadmap"
         items.0.status.readers: 1
 
-  - id: "two-polls-on-entry"
+  - id: "bumblebee-polled-once-on-entry"
     tool: "test_get_mock_calls"
-    args: { server: "pro", tool: "list_issues" }
+    args: { server: "pro", namespace: "org-bumblebee", tool: "list_issues" }
     expected:
       success: true
-      json_path: { count: 2 }
+      json_path: { count: 1, calls.0.principal: "bumblebee-principal" }
+
+  - id: "other-polled-once-on-entry"
+    tool: "test_get_mock_calls"
+    args: { server: "pro", namespace: "org-other", tool: "list_issues" }
+    expected:
+      success: true
+      json_path: { count: 1, calls.0.principal: "other-principal" }
 
   - id: "two-intervals-pass"
     tool: "test_advance_clock"
@@ -166,31 +182,32 @@ steps:
     expected:
       success: true
 
-  - id: "six-polls-in-all"
-    tool: "test_get_mock_calls"
-    args: { server: "pro", tool: "list_issues" }
-    expected:
-      success: true
-      json_path: { count: 6 }
-
   - id: "bumblebee-polled-as-bumblebee"
+    description: "Three of the six calls, all of them bumblebee's principal's"
     tool: "test_get_mock_calls"
-    args: { server: "pro", tool: "list_issues", principal: "org-bumblebee" }
+    args: { server: "pro", namespace: "org-bumblebee", tool: "list_issues" }
     expected:
       success: true
       json_path:
         count: 3
         calls.0.at: "2026-11-23T09:00:00Z"
+        calls.0.principal: "bumblebee-principal"
+        calls.1.principal: "bumblebee-principal"
         calls.2.at: "2026-11-23T09:02:00Z"
+        calls.2.principal: "bumblebee-principal"
         calls.2.arguments.board: "roadmap"
 
   - id: "other-polled-as-other"
+    description: "The other three, all of them other's principal's"
     tool: "test_get_mock_calls"
-    args: { server: "pro", tool: "list_issues", principal: "org-other" }
+    args: { server: "pro", namespace: "org-other", tool: "list_issues" }
     expected:
       success: true
       json_path:
         count: 3
         calls.0.at: "2026-11-23T09:00:00Z"
+        calls.0.principal: "other-principal"
+        calls.1.principal: "other-principal"
         calls.2.at: "2026-11-23T09:02:00Z"
+        calls.2.principal: "other-principal"
         calls.2.arguments.board: "roadmap"

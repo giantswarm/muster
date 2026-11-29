@@ -13,7 +13,8 @@ pending: "giantswarm/muster#1938: trigger conditions Unobserved and Gap, and the
 # When:  the board starts failing ("board unavailable") at 09:02 and keeps
 #        failing until 09:07.
 # Then:  items is Unobserved since 09:01, its last good answer, with the
-#        error as reason; the run still waits, and no run starts.
+#        error as reason; it still holds the issue and version it saw, the
+#        run still waits, and no run starts.
 # When:  the board answers again at 09:08, the same set as before.
 # Then:  items is Observing again, and still nothing starts: an answer that
 #        failed is not an empty set, so the next good one holds nothing new.
@@ -209,12 +210,16 @@ steps:
     args: { timeout: "30s" }
     expected: { success: true }
 
-  - id: "items-keeps-its-since"
+  - id: "items-keeps-its-since-and-what-it-saw"
+    description: "Six failed polls emptied nothing: issue 1 is still seen, at its version"
     tool: "test_get_cr"
     args: { kind: "Trigger", name: "items" }
     expected:
       success: true
-      json_path: { status.condition.type: "Unobserved", status.condition.since: "2026-11-23T09:01:00Z" }
+      json_path:
+        status.condition.type: "Unobserved"
+        status.condition.since: "2026-11-23T09:01:00Z"
+        "status.seen.giantswarm/roadmap#1": "2026-11-20T10:00:00Z"
 
   - id: "the-run-still-waits"
     tool: "test_get_cr"

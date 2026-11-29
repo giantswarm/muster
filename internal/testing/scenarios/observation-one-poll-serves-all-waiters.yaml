@@ -92,7 +92,8 @@ steps:
       success: true
 
   # Ten runs for each of the parents giantswarm/roadmap#1 to #10. Run
-  # child-NNK is the K-th child of parent NN (child-1010: parent 10, child 10).
+  # child-<N><KK> is child KK of parent N, KK in two digits (child-110:
+  # parent 1, child 10; child-1001: parent 10, child 1).
   - { id: "start-101", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-101", labels: { parent: "p01" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#101", args: { parent: "giantswarm/roadmap#1" } } } }, expected: { success: true } }
   - { id: "start-102", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-102", labels: { parent: "p01" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#102", args: { parent: "giantswarm/roadmap#1" } } } }, expected: { success: true } }
   - { id: "start-103", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-103", labels: { parent: "p01" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#103", args: { parent: "giantswarm/roadmap#1" } } } }, expected: { success: true } }

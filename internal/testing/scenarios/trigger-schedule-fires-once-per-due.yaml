@@ -1,5 +1,5 @@
 name: "trigger-schedule-fires-once-per-due"
-description: "A schedule Trigger (cron and time zone) starts one run per due time, keyed and named by that due time; crossing two due times starts two runs, and a crash at the instant of the first, right after its run appears, fires neither twice (#1938)"
+description: "A schedule Trigger (cron and time zone) starts one run per due time, keyed and named by that due time; crossing two due times starts two runs, and a crash at the instant of the first, after its run ended, fires neither twice (#1938)"
 category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "triggers", "schedule", "cron", "timezone", "identity", "crash", "kubernetes", "clock", "issue-1938"]
@@ -8,15 +8,17 @@ pending: "giantswarm/muster#1938: schedule triggers do not exist yet"
 
 # Given: Monday 2026-11-23, 09:00 UTC (10:00 in Berlin); a Trigger whose
 #        source is a schedule, every day at 09:00 Europe/Berlin, starting
-#        a procedure that ends at once. Each due time is an item whose key
-#        and subject is that time.
+#        a procedure that ends at once. Each due time is an item whose key,
+#        subject and version are that time, so a due time never gets a new
+#        version and its ended run never a successor.
 # When:  the clock reaches Tuesday 08:00 UTC, 09:00 in Berlin.
 # Then:  one run, report-2026-11-24t08-00-00z-1, with subject
 #        2026-11-24T08:00:00Z: the due time in UTC, from the time zone, not
 #        09:00 UTC. Nothing fired on Monday: the trigger didn't exist at
 #        that day's due time.
-# When:  muster serve is killed (SIGKILL) at that same instant and starts
-#        again; the new process finds the due time at or before now.
+# When:  muster serve is killed (SIGKILL) at that same instant, after the
+#        run ended, and starts again; the new process finds the due time at
+#        or before now.
 # Then:  still one run for it, the same UID: the due time's run name is
 #        the lock, whether or not the trigger had recorded it.
 # When:  the clock reaches Wednesday 08:00 UTC, and then an hour more.
@@ -26,9 +28,10 @@ pending: "giantswarm/muster#1938: schedule triggers do not exist yet"
 # every scheduled procedure handle a second start. Keying the run by its
 # due time makes a second start the same run.
 #
-# The `schedule` source's shape ({cron, timeZone}), the item's `due` field
-# and the name format are this scenario's proposal; names follow
-# trigger-one-run-per-subject, with the due time as the subject.
+# The `schedule` source's shape ({cron, timeZone}), the item's `due` field,
+# its key and version being the due time, and the name format are this
+# scenario's proposal; names follow trigger-one-run-per-subject, with the
+# due time as the subject.
 
 pre_configuration:
   mode: kubernetes
@@ -96,7 +99,7 @@ steps:
         status.outcome: "done"
 
   - id: "crash-at-the-due-time"
-    description: "SIGKILL right after the run appeared; the new process starts at the same instant"
+    description: "SIGKILL at the due time, after its run ended; the new process starts at the same instant"
     tool: "test_restart_instance"
     args: { crash: true }
     expected: { success: true }

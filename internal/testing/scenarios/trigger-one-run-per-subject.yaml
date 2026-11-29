@@ -29,11 +29,11 @@ pending: "giantswarm/muster#1938: triggers do not exist yet"
 # run's name is derived from the procedure, the subject and an ordinal, so
 # a repeated poll can only find the run that is already there.
 #
-# Run names here are the procedure, the subject with every run of
-# characters outside [a-z0-9] turned into "-", and the ordinal; that format
-# and the Trigger's status names (status.seen, status.condition) are this
-# scenario's proposal. That the name is derived and stable is not. Jitter
-# is zero.
+# Run names here are the procedure, the subject lowercased and then with
+# every run of characters outside [a-z0-9] turned into "-", and the
+# ordinal; that format and the Trigger's status names (status.seen,
+# status.condition) are this scenario's proposal. That the name is derived
+# and stable is not. Jitter is zero.
 
 pre_configuration:
   mode: kubernetes

@@ -1,5 +1,5 @@
 name: "observation-unobserved-is-not-stalled"
-description: "When a source starts failing, its Observation becomes Unobserved since the last good answer, with the error as its reason, and every run waiting on it shows unobservedSince; further failures keep that time and write nothing to the runs; an hour of it raises no stall; the first good answer restores Observing (#1936)"
+description: "When a source starts failing, its Observation becomes Unobserved since the last good answer, with the error as its reason, and every run waiting on it shows unobservedSince; further failures keep that time and write nothing to the runs; an hour and a half of it raises no stall; the first good answer restores Observing (#1936)"
 category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "observations", "freshness", "unobserved", "alerts", "learnings", "kubernetes", "clock", "issue-1936"]
@@ -17,11 +17,12 @@ pending: "giantswarm/muster#1936: observation freshness and the Unobserved condi
 # When:  the 09:03 poll fails too.
 # Then:  the condition still says since 09:01, and neither run was written
 #        to: the condition didn't change, so there is nothing to tell them.
-# When:  the source keeps failing until 10:00, an hour without an answer.
+# When:  the source keeps failing until 10:30, an hour and a half without
+#        an answer.
 # Then:  no run is stalled, none escalated, no wait is past its deadline;
 #        one observation counts as unobserved.
-# When:  the source answers again at 10:01.
-# Then:  the condition is Observing since 10:01, and the runs no longer show
+# When:  the source answers again at 10:31.
+# Then:  the condition is Observing since 10:31, and the runs no longer show
 #        unobservedSince.
 #
 # The previous coordinator's PR watcher went blind for 30 to 60 minutes
@@ -174,7 +175,7 @@ steps:
       success: true
       json_path: { status.state: "WAITING", status.wait.unobservedSince: "2026-11-23T09:01:00Z" }
 
-  - id: "item-2-unobserved"
+  - id: "item_2_unobserved"
     tool: "test_get_cr"
     args: { kind: "ProcedureRun", name: "item-2" }
     expected:
@@ -212,19 +213,29 @@ steps:
         metadata.resourceVersion: "{{ .item_1_unobserved.metadata.resourceVersion }}"
         status.wait.unobservedSince: "2026-11-23T09:01:00Z"
 
-  - id: "blind-until-1000"
+  - id: "nor-to-the-other-run"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-2" }
+    expected:
+      success: true
+      json_path:
+        metadata.resourceVersion: "{{ .item_2_unobserved.metadata.resourceVersion }}"
+        status.wait.unobservedSince: "2026-11-23T09:01:00Z"
+
+  - id: "blind-until-1030"
+    description: "89 minutes since the last good answer, well past an hour"
     tool: "test_advance_clock"
-    args: { duration: "57m" }
+    args: { duration: "87m" }
     expected:
       success: true
 
-  - id: "settled-at-1000"
+  - id: "settled-at-1030"
     tool: "test_wait_idle"
     args: { timeout: "30s" }
     expected:
       success: true
 
-  - id: "an-hour-blind-and-still-waiting"
+  - id: "ninety-minutes-blind-and-still-waiting"
     tool: "test_get_cr"
     args: { kind: "ProcedureRun", name: "item-1" }
     expected:
@@ -267,7 +278,7 @@ steps:
     expected:
       success: true
 
-  - id: "the-1001-poll-answers"
+  - id: "the-1031-poll-answers"
     tool: "test_advance_clock"
     args: { duration: "1m" }
     expected:
@@ -281,8 +292,8 @@ steps:
       wait_for_state: "60s"
       json_path:
         status.condition.type: "Observing"
-        status.condition.since: "2026-11-23T10:01:00Z"
-        status.lastAnswerAt: "2026-11-23T10:01:00Z"
+        status.condition.since: "2026-11-23T10:31:00Z"
+        status.lastAnswerAt: "2026-11-23T10:31:00Z"
 
   - id: "item-1-observed-again"
     tool: "test_get_cr"
