@@ -1305,8 +1305,10 @@ and signal check the named run. After authorization, muster writes the resource 
 chart's existing admission policy. The organization's configured principal can start, cancel,
 get and list runs in its own namespace when its toolset includes the corresponding core tool.
 
-A Procedure can observe `muster.list_runs`, the same tool. With `procedure` and `state` it
-answers `count` and `runs` as above. For the compact dependency form, pass `workflow` as the
+A Procedure can observe `muster.list_runs`, the same tool. Without `namespace` it lists the
+runs of the reading run's own namespace: in an organization's namespace the read is made as the
+organization's principal, whose toolset must then include `core_procedure_run_list`. With
+`procedure` and `state` it answers `count` and `runs` as above. For the compact dependency form, pass `workflow` as the
 Procedure filter and `subjects` as an array of subject names. This form returns `count` and
 `items`, each with `name`, `subject` and `visited`. An empty string or omitted `subjects` selects all subjects.
 An empty array selects none. A read with named subjects waits for all of them to exist so a
