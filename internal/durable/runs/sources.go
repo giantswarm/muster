@@ -146,6 +146,9 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 	healthy, failed := true, false
 	for name := range waitSources {
 		q, attempted := readings[name]
+		// A refused follow is read no more: the wait counts it as failed, so
+		// it is unobserved and stalls past its deadline, as a failing one.
+		attempted = attempted || engine.FollowRefused(current, name)
 		healthy = healthy && q.healthy
 		failed = failed || (attempted && !q.healthy)
 	}

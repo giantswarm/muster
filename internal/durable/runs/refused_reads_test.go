@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/durable/engine"
 )
 
 func notVisible(tool string) answerFunc {
@@ -42,6 +43,17 @@ func TestARefusedFollowIsRecordedNotPolledAgain(t *testing.T) {
 	}
 	assert.Equal(t, 1, h.tools.count("beekeeper.task"), "a refused follow is not read again")
 	assert.Len(t, h.get("work-1").Status.Refusals, 1)
+	assert.NotNil(t, h.get("work-1").Status.Wait.UnobservedSince, "the wait it serves can't be observed")
+
+	for range 6 {
+		h.clock.Step(time.Hour)
+		h.drain()
+		h.reconcile("work-1")
+	}
+	stalled := condition(h.get("work-1").Status.Conditions, engine.ConditionStalled)
+	require.NotNil(t, stalled, "past its deadline the wait says it can't be observed, as with a failing follow")
+	assert.Equal(t, engine.StallDeadlinePassed, stalled.Reason)
+	assert.Equal(t, 1, h.tools.count("beekeeper.task"))
 }
 
 func TestARefusedAnswerIsRecordedNotPolledAgain(t *testing.T) {
