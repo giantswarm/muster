@@ -39,6 +39,8 @@ func toGo(v ref.Val) (any, error) {
 			return nil, nil
 		}
 		return toGo(v.GetValue())
+	case signalMap:
+		return mapToGo(v.values)
 	case traits.Mapper:
 		return mapToGo(v)
 	case traits.Lister:

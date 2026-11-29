@@ -58,6 +58,15 @@ func (c *Controller) ReconcileRun(ctx context.Context, key types.NamespacedName)
 	if req, ok := c.flush(ctx, run, m); !ok {
 		return req, nil
 	}
+	// A signal can keep arriving at an otherwise idle wait. Acknowledge its
+	// flushed outbox even when the planner has no new checkpoint to write.
+	if rows := run.Status.PendingHistory; len(rows) > 0 && rows[len(rows)-1].Kind == "signalled" {
+		st := run.Status
+		st.PendingHistory = nil
+		if wrote, req, err := c.checkpoint(ctx, run, m, st); !wrote {
+			return req, err
+		}
+	}
 	c.metrics.observeRun(run)
 	if run.Status.Ended {
 		c.sources.retain(item{kindRun, key}, nil)

@@ -17,6 +17,12 @@ import (
 // routes to that server even when its family groups the tools under a
 // shared name.
 func (a *AggregatorServer) ResolveServerTool(server, tool string) (api.ServerTool, bool) {
+	if server == "muster" && tool == "list_runs" {
+		if api.GetProcedureRunTools() == nil {
+			return api.ServerTool{}, false
+		}
+		return api.ServerTool{Exposed: "core_" + api.ProcedureRunList, ReadOnly: true}, true
+	}
 	if server == "" || tool == "" || strings.Contains(server, "/") {
 		return api.ServerTool{}, false
 	}

@@ -12,7 +12,9 @@ import (
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/callerwrite"
 	"github.com/giantswarm/muster/v5/internal/client"
+	"github.com/giantswarm/muster/v5/internal/clock"
 	"github.com/giantswarm/muster/v5/internal/config"
+	"github.com/giantswarm/muster/v5/internal/durable/runs"
 	"github.com/giantswarm/muster/v5/internal/events"
 	"github.com/giantswarm/muster/v5/internal/metatools"
 	"github.com/giantswarm/muster/v5/internal/orchestrator"
@@ -438,6 +440,11 @@ func InitializeServices(cfg *Config) (*Services, error) {
 		if durableRuns, err = NewDurableRuns(*cfg.MusterConfig, musterClient, namespace); err != nil {
 			return nil, err
 		}
+		gate := callerwrite.NewGate("procedure runs")
+		gate.Enable(callerFactory, cfg.MusterConfig.WritesAsCaller.KubernetesAudience)
+		api.RegisterProcedureRunTools(runs.NewRunTools(musterClient, namespace, gate.Resolve, clock.Process()))
+	} else {
+		api.RegisterProcedureRunTools(nil)
 	}
 
 	return &Services{
