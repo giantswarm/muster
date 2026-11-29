@@ -96,6 +96,11 @@ spec:
                   description: ProcedureStep describes one operation and the expressions
                     that select its inputs.
                   properties:
+                    admit:
+                      description: |-
+                        Admit requests a lease in this Queue of the run's namespace with
+                        Class and Fields; Release returns it.
+                      type: string
                     args:
                       description: |-
                         Args are the arguments of the call or observation. A string value
@@ -120,6 +125,8 @@ spec:
                       pattern: ^[^.]+\..+$
                       type: string
                     cancel:
+                      type: string
+                    class:
                       type: string
                     classify:
                       additionalProperties:
@@ -148,6 +155,11 @@ spec:
                       type: string
                     escalateTo:
                       type: string
+                    fields:
+                      description: |-
+                        Fields are the run's admission fields, the dimensions a Queue's
+                        limits and order read, rendered each time the run reaches admission.
+                      x-kubernetes-preserve-unknown-fields: true
                     follow:
                       type: string
                     forEach:
@@ -187,6 +199,8 @@ spec:
                       type: string
                     question:
                       type: string
+                    release:
+                      type: string
                     reversible:
                       description: 'Reversible: false forbids a Default on an irreversible
                         choice.'
@@ -217,9 +231,9 @@ spec:
                       x-kubernetes-preserve-unknown-fields: true
                   type: object
                   x-kubernetes-validations:
-                  - message: at most one of the fields in [call ask decide start run]
-                      may be set
-                    rule: '[has(self.call),has(self.ask),has(self.decide),has(self.start),has(self.run)].filter(x,x==true).size()
+                  - message: at most one of the fields in [call ask decide start run
+                      admit release] may be set
+                    rule: '[has(self.call),has(self.ask),has(self.decide),has(self.start),has(self.run),has(self.admit),has(self.release)].filter(x,x==true).size()
                       <= 1'
                 maxItems: 256
                 type: array
@@ -286,6 +300,11 @@ spec:
                   description: ProcedureStep describes one operation and the expressions
                     that select its inputs.
                   properties:
+                    admit:
+                      description: |-
+                        Admit requests a lease in this Queue of the run's namespace with
+                        Class and Fields; Release returns it.
+                      type: string
                     args:
                       description: |-
                         Args are the arguments of the call or observation. A string value
@@ -310,6 +329,8 @@ spec:
                       pattern: ^[^.]+\..+$
                       type: string
                     cancel:
+                      type: string
+                    class:
                       type: string
                     classify:
                       additionalProperties:
@@ -338,6 +359,11 @@ spec:
                       type: string
                     escalateTo:
                       type: string
+                    fields:
+                      description: |-
+                        Fields are the run's admission fields, the dimensions a Queue's
+                        limits and order read, rendered each time the run reaches admission.
+                      x-kubernetes-preserve-unknown-fields: true
                     follow:
                       type: string
                     forEach:
@@ -377,6 +403,8 @@ spec:
                       type: string
                     question:
                       type: string
+                    release:
+                      type: string
                     reversible:
                       description: 'Reversible: false forbids a Default on an irreversible
                         choice.'
@@ -407,9 +435,9 @@ spec:
                       x-kubernetes-preserve-unknown-fields: true
                   type: object
                   x-kubernetes-validations:
-                  - message: at most one of the fields in [call ask decide start run]
-                      may be set
-                    rule: '[has(self.call),has(self.ask),has(self.decide),has(self.start),has(self.run)].filter(x,x==true).size()
+                  - message: at most one of the fields in [call ask decide start run
+                      admit release] may be set
+                    rule: '[has(self.call),has(self.ask),has(self.decide),has(self.start),has(self.run),has(self.admit),has(self.release)].filter(x,x==true).size()
                       <= 1'
                 maxItems: 256
                 type: array
@@ -461,6 +489,11 @@ spec:
                         description: ProcedureStep describes one operation and the
                           expressions that select its inputs.
                         properties:
+                          admit:
+                            description: |-
+                              Admit requests a lease in this Queue of the run's namespace with
+                              Class and Fields; Release returns it.
+                            type: string
                           args:
                             description: |-
                               Args are the arguments of the call or observation. A string value
@@ -485,6 +518,8 @@ spec:
                             pattern: ^[^.]+\..+$
                             type: string
                           cancel:
+                            type: string
+                          class:
                             type: string
                           classify:
                             additionalProperties:
@@ -513,6 +548,11 @@ spec:
                             type: string
                           escalateTo:
                             type: string
+                          fields:
+                            description: |-
+                              Fields are the run's admission fields, the dimensions a Queue's
+                              limits and order read, rendered each time the run reaches admission.
+                            x-kubernetes-preserve-unknown-fields: true
                           follow:
                             type: string
                           forEach:
@@ -553,6 +593,8 @@ spec:
                             type: string
                           question:
                             type: string
+                          release:
+                            type: string
                           reversible:
                             description: 'Reversible: false forbids a Default on an
                               irreversible choice.'
@@ -584,8 +626,8 @@ spec:
                         type: object
                         x-kubernetes-validations:
                         - message: at most one of the fields in [call ask decide start
-                            run] may be set
-                          rule: '[has(self.call),has(self.ask),has(self.decide),has(self.start),has(self.run)].filter(x,x==true).size()
+                            run admit release] may be set
+                          rule: '[has(self.call),has(self.ask),has(self.decide),has(self.start),has(self.run),has(self.admit),has(self.release)].filter(x,x==true).size()
                             <= 1'
                       maxItems: 256
                       type: array
@@ -595,6 +637,11 @@ spec:
                         description: ProcedureStep describes one operation and the
                           expressions that select its inputs.
                         properties:
+                          admit:
+                            description: |-
+                              Admit requests a lease in this Queue of the run's namespace with
+                              Class and Fields; Release returns it.
+                            type: string
                           args:
                             description: |-
                               Args are the arguments of the call or observation. A string value
@@ -619,6 +666,8 @@ spec:
                             pattern: ^[^.]+\..+$
                             type: string
                           cancel:
+                            type: string
+                          class:
                             type: string
                           classify:
                             additionalProperties:
@@ -647,6 +696,11 @@ spec:
                             type: string
                           escalateTo:
                             type: string
+                          fields:
+                            description: |-
+                              Fields are the run's admission fields, the dimensions a Queue's
+                              limits and order read, rendered each time the run reaches admission.
+                            x-kubernetes-preserve-unknown-fields: true
                           follow:
                             type: string
                           forEach:
@@ -687,6 +741,8 @@ spec:
                             type: string
                           question:
                             type: string
+                          release:
+                            type: string
                           reversible:
                             description: 'Reversible: false forbids a Default on an
                               irreversible choice.'
@@ -718,8 +774,8 @@ spec:
                         type: object
                         x-kubernetes-validations:
                         - message: at most one of the fields in [call ask decide start
-                            run] may be set
-                          rule: '[has(self.call),has(self.ask),has(self.decide),has(self.start),has(self.run)].filter(x,x==true).size()
+                            run admit release] may be set
+                          rule: '[has(self.call),has(self.ask),has(self.decide),has(self.start),has(self.run),has(self.admit),has(self.release)].filter(x,x==true).size()
                             <= 1'
                       maxItems: 256
                       type: array

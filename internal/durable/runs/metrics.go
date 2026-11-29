@@ -47,7 +47,11 @@ type openRun struct {
 //
 // Ages and deadlines are measured on the injected clock.
 type metrics struct {
-	clock clock.PassiveClock
+	clock                   clock.PassiveClock
+	queues                  map[types.NamespacedName]queueSample
+	evaluations, admissions metric.Int64Counter
+	held                    metric.Int64ObservableGauge
+	queueAge                metric.Float64ObservableGauge
 
 	mu         sync.Mutex
 	runs       map[types.NamespacedName]openRun
@@ -95,6 +99,9 @@ func newMetrics(meter metric.Meter, clk clock.PassiveClock) (*metrics, error) {
 	}
 	if _, err := meter.RegisterCallback(m.observe, m.runsGauge, m.ageGauge, m.pastGauge, m.stallGauge); err != nil {
 		return nil, fmt.Errorf("failed to register the procedure run gauges: %w", err)
+	}
+	if err := m.initQueues(meter); err != nil {
+		return nil, err
 	}
 	return m, nil
 }
@@ -215,4 +222,5 @@ func (m *metrics) reset() {
 	defer m.mu.Unlock()
 	m.runs = map[types.NamespacedName]openRun{}
 	m.procedures = map[types.NamespacedName]struct{}{}
+	m.queues = map[types.NamespacedName]queueSample{}
 }

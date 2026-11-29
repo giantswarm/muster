@@ -14,6 +14,7 @@ muster provides these CRDs:
 | **Procedure** | `muster.giantswarm.io/v1alpha1` | `Procedure` | `proc` | Durable definition: states, steps and transitions of a process that outlives muster's process |
 | **ProcedureRun** | `muster.giantswarm.io/v1alpha1` | `ProcedureRun` | `prun` | One durable run of a Procedure for one subject |
 | **Trigger** | `muster.giantswarm.io/v1alpha1` | `Trigger` | | Starts a ProcedureRun for an observed subject or due time |
+| **Queue** | `muster.giantswarm.io/v1alpha1` | `Queue` | | Orders ProcedureRun admission and records leases and holds |
 
 ## MCPServer
 
@@ -1356,13 +1357,16 @@ A revision can contain up to 256 states. Each list of steps, transitions, interr
 
 #### ProcedureStep Fields
 
-Select one operation per step. Give each long step an `id` so later steps can read its result.
+Select one operation per step: `call`, `waitUntil`, `ask`, `decide`, `start`, `run`, `admit` or `release`. Give each long step an `id` so later steps can read its result.
 
-The API server refuses a step that sets more than one of `call`, `ask`, `decide`, `start` and `run`. `waitUntil`, `deadline` and `atDeadline` take a string or an object, which the API server's CEL rules can't read, so muster checks the rest when it compiles the generation: a step with no operation or with `waitUntil` beside another, and a `waitUntil` step without an `id`, `deadline` and `atDeadline`, are refused as `DefinitionRefused` (reason `Invalid`).
+The API server refuses a step that sets more than one of `call`, `ask`, `decide`, `start`, `run`, `admit` and `release`. `waitUntil`, `deadline` and `atDeadline` take a string or an object, which the API server's CEL rules can't read, so muster checks the rest when it compiles the generation: a step with no operation or with `waitUntil` beside another, and a `waitUntil` step without an `id`, `deadline` and `atDeadline`, are refused as `DefinitionRefused` (reason `Invalid`).
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `id` | string | Names the step; later expressions read its answer by it. Letters, digits and `_`, not starting with a digit. Required for a wait |
+| `admit` | string | Request a lease from this Queue in the run's own namespace |
+| `class`, `fields` | string, object | Templates for the admission class and dimensions, rendered each time the run reaches the step. They read what a call's `args` read. Until a named source they read has answered, the request waits with an input error |
+| `release` | string | Give back this Queue's lease and continue |
 | `call` | string | The tool the step calls, as `<MCPServer>.<tool>`, a server of the run's own namespace named without a namespace. Made once per attempt of the state, with an [idempotency key](../explanation/components/durable-runs.md#keyed-calls) |
 | `args` | object | The arguments of the call or observation. A string `"${ <expression> }"` is replaced by the expression's value; `${ … }` inside a longer string by its text; `$${` writes a literal `${` |
 | `waitUntil` | string or map | A CEL condition over named sources, followed handles, child views or the step’s own observation, or a map of named conditions that must all hold. `party` names the person or team the run is waiting for |
@@ -1430,6 +1434,42 @@ kubectl get procedure durable-wait -o jsonpath='{.status.conditions}'
 
 ---
 
+## Queue
+
+A Queue controls which runs may start work together. The definition below
+allows two active runs per owner and checks free capacity before admitting a
+run in the `starting` class.
+
+```yaml
+apiVersion: muster.giantswarm.io/v1alpha1
+kind: Queue
+metadata:
+  name: starts
+spec:
+  order:
+    - "{'repair': 0, 'starting': 1}[entry.class]"
+    - entry.fields.priority
+  limits:
+    - {name: items per person, key: entry.fields.owner, max: 2}
+  gates:
+    - name: capacity
+      tool: runners.capacity
+      args: {team: "${ entry.fields.team }"}
+      pass: result.available
+      reason: result.reason
+      maxAge: 2m
+      appliesTo: [starting]
+  bypass: [repair]
+```
+
+In a Procedure, `admit: starts` takes the lease using the step's `class` and
+`fields`. The Queue's `status.waiting` lists held run names in order.
+`status.leases` lists grants in admission order with their fields and grant
+times. `status.reservations` lists distinct slots held until a group ends.
+A limit with `max: null` is disabled. A limit with `max: 0` has no free
+slots. See [Queue admission](../explanation/components/durable-runs.md#queue-admission)
+for ordering, decision gates and recovery.
+
 ## ProcedureRun
 
 A `ProcedureRun` is one durable run of a [Procedure](#procedure) for one subject. Its spec names
@@ -1482,7 +1522,7 @@ status:                       # written by muster
 | `dryRun` | boolean | No | Forces dry-run mode for this run, including a child of a dry parent |
 | `version` | string | No | The subject version that started this run |
 | `ordinal` | integer | No | The sequence number of the triggered run for this Procedure and subject |
-| `fields`, `queue` | object, string | No | Admission inputs supplied by the Trigger |
+| `queue`, `fields` | string, object | No | Admission inputs supplied by the Trigger: the run waits in `queue` with `fields`, its class in `fields.class`, before its first step |
 
 #### Status Fields
 
@@ -1508,6 +1548,7 @@ status:                       # written by muster
 | `ended` | bool | True once the run has ended |
 | `outcome` | string | How it ended: the `end` of a transition, `blocked` (it had to escalate and had nowhere to go), or `dryRun` (a dry run stopped at a call it held) |
 | `endedAt` | timestamp | When it ended |
+| `admission` | object | Queue, class, fields, time and decision. A hold includes the first failed limit or gate, its reason and start time, and the queue generation, ledger version, entry version and gate reading times used |
 | `historySeq` | int64 | The sequence number of the last history row the run committed |
 | `pendingHistory[]` | list | History rows committed with this status and not yet confirmed written to the history database (the outbox) |
 | `conditions[]` | list | `Blocked`: the run cannot proceed and says why (`ProcedureNotFound`, `NoAcceptedRevision`, `RevisionNotFound`, `RevisionInvalid`, `InvalidStatus`; `ToolNotServed` while no server serves a step's tool, retried until one does). `Stalled`: a followed task's `heartbeatAt` is older than its `maxSilence` (`HeartbeatSilent`), or a wait is past its deadline and can't be re-observed (`DeadlinePassed`) |

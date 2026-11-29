@@ -6,10 +6,10 @@ release:
 tests:
   # Every file in files/crds/ renders as one CRD. A new CRD changes the count
   # here and belongs in NOTES.txt and UPGRADE.md as well.
-  - it: renders the MCPServer, Workflow, WorkflowExecution, Procedure, ProcedureRun and Trigger CRDs
+  - it: renders the MCPServer, Workflow, WorkflowExecution, Procedure, ProcedureRun, Trigger and Queue CRDs
     asserts:
       - hasDocuments:
-          count: 6
+          count: 7
       - isKind:
           of: CustomResourceDefinition
       - equal:
@@ -48,6 +48,12 @@ tests:
         documentSelector:
           path: metadata.name
           value: triggers.muster.giantswarm.io
+      - equal:
+          path: spec.names.kind
+          value: Queue
+        documentSelector:
+          path: metadata.name
+          value: queues.muster.giantswarm.io
 
   # Annotations are checked key by key: the controller-gen version annotation
   # follows CONTROLLER_GEN_VERSION, and the merge only has to keep it.

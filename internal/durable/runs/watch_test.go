@@ -68,6 +68,7 @@ func TestRunReconcilesWhatTheCacheDeliversUntilItsContextEnds(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- h.c.Run(ctx, cache) }()
+	waitFor(t, cache.added, "the queue handler")
 	waitFor(t, cache.added, "the run handler")
 	waitFor(t, cache.added, "the procedure handler")
 	waitFor(t, cache.added, "the trigger handler")

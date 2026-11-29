@@ -106,6 +106,10 @@ func Migrate(old, rev *Revision, run Run, now time.Time) (musterv1alpha1.Procedu
 		}
 		s.Results = encodeJSON(results)
 	}
+	if a := s.Admission; a != nil && !a.Admitted {
+		// A request not granted yet is rendered again by the new revision.
+		s.Admission = nil
+	}
 	r.settle()
 	return *s, true
 }

@@ -53,9 +53,11 @@ type step struct {
 	def                                      musterv1alpha1.ProcedureStep
 	guard                                    *expr.Condition
 	each, key, inputs, rule, shadow, subject *expr.Template
-	classes                                  []classRule
-	timeout                                  time.Duration
-	background                               bool
+	// class and fields render an admit step's request.
+	class, fields *expr.Template
+	classes       []classRule
+	timeout       time.Duration
+	background    bool
 	// name is the id, or "#<n>" for a step without one; it names the step
 	// in the history and in its call's key.
 	name    string

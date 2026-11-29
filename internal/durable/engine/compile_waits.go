@@ -70,6 +70,9 @@ func compileWait(env *expr.Env, spec v1.ProcedureSpec, s *step, p string) error 
 			}
 		}
 	}
+	if err := oneNamedSource(spec, s, p); err != nil {
+		return err
+	}
 	if d.Party != "" {
 		if s.party, err = env.Template(d.Party); err != nil {
 			return fmt.Errorf("%s.party: %w", p, err)
@@ -147,6 +150,31 @@ func compileAtDeadline(env *expr.Env, spec v1.ProcedureSpec, s *step, p string) 
 		}
 	case !isState:
 		return fmt.Errorf("%s: %q is neither escalate nor a state", p, action)
+	}
+	return nil
+}
+
+// oneNamedSource refuses a wait without its own observe whose conditions
+// read more than one named observation: their readings are polled apart,
+// and only the shared wait engine can say when they were true together.
+func oneNamedSource(spec v1.ProcedureSpec, s *step, p string) error {
+	if s.observe != "" {
+		return nil
+	}
+	conditions := slices.Collect(maps.Values(s.conditions))
+	if s.until != nil {
+		conditions = append(conditions, s.until)
+	}
+	read := map[string]bool{}
+	for _, c := range conditions {
+		for _, name := range c.Reads() {
+			if _, ok := spec.Observe[name]; ok {
+				read[name] = true
+			}
+		}
+	}
+	if len(read) > 1 {
+		return fmt.Errorf("%s.waitUntil: multiple named observations require the shared wait engine", p)
 	}
 	return nil
 }

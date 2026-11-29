@@ -38,9 +38,13 @@ rules:
     verbs: ["get", "update", "patch"]
   {{- if .Values.muster.procedures.enabled }}
 
-  # Durable runs - muster reads Procedures and Triggers and drives their
-  # ProcedureRuns (a finalizer on each run keeps its history). It creates
-  # runs only in its own namespace, through the Role below.
+  # Durable runs - muster reads Procedures, Triggers and Queues, drives
+  # their ProcedureRuns (a finalizer on each run keeps its history) and
+  # keeps each Queue's lease ledger in its status. It creates runs only in
+  # its own namespace, through the Role below.
+  - apiGroups: ["muster.giantswarm.io"]
+    resources: ["queues"]
+    verbs: ["get", "list", "watch"]
   - apiGroups: ["muster.giantswarm.io"]
     resources: ["procedures", "procedureruns"]
     verbs: ["get", "list", "watch", "update", "patch"]
@@ -48,7 +52,7 @@ rules:
     resources: ["triggers"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["muster.giantswarm.io"]
-    resources: ["procedures/status", "procedureruns/status", "triggers/status"]
+    resources: ["procedures/status", "procedureruns/status", "triggers/status", "queues/status"]
     verbs: ["get", "update", "patch"]
   {{- end }}
 

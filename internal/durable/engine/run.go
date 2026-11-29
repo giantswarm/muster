@@ -20,9 +20,13 @@ type Run struct {
 	DryRun    bool
 	Namespace string
 	Input     *apiextensionsv1.JSON
-	UID       string
-	Subject   string
-	Status    musterv1alpha1.ProcedureRunStatus
+	// Queue and Fields are a triggered run's admission request: it waits
+	// in Queue before its first step.
+	Queue   string
+	Fields  *apiextensionsv1.JSON
+	UID     string
+	Subject string
+	Status  musterv1alpha1.ProcedureRunStatus
 }
 
 // ActionKind is the kind of external thing a run needs next.
@@ -45,6 +49,11 @@ const (
 	// SampleDeadline: fix a wait's deadline from earlier runs' durations,
 	// the SampleQuantile of them, with SampledDeadline.
 	SampleDeadline
+	// Admit: request a lease in Queue with Args {class, fields}, or wait
+	// for it; ApplyAdmission folds the grant in.
+	Admit
+	// Release: return the lease in Queue with ApplyAdmission.
+	Release
 )
 
 // Action is the one external thing a run needs next.
@@ -73,6 +82,13 @@ type Action struct {
 	Key string
 	// Deadline is when an observed wait's deadline passes.
 	Deadline time.Time
+	// Queue is the Queue an Admit or a Release names.
+	Queue string
+	// Implicit marks the admission a triggered run waits for before its
+	// first step, which is no step of the revision.
+	Implicit bool
+	// InputError says why an Admit's fields can't be rendered yet.
+	InputError string
 }
 
 // Start pins rev on a run that has no status yet and enters the start

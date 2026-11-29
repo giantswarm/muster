@@ -84,9 +84,9 @@ func TestProceduresAdmissionPolicyRenders(t *testing.T) {
 }
 
 // TestProceduresAdmissionPolicyEnvtest runs the chart's procedures admission
-// policy on a real kube-apiserver: Flux writes Procedures and Triggers,
-// configured run writers and muster write runs, only muster writes any of
-// their statuses, and the garbage collector may delete. A request without a subresource carries no
+// policy on a real kube-apiserver: Flux writes Procedures, Triggers and
+// Queues, configured run writers and muster write runs, only muster writes
+// any of their statuses, and the garbage collector may delete. A request without a subresource carries no
 // subResource key, so a policy that reads it unguarded fails to evaluate and,
 // failing closed, refuses every writer but muster; a template test can't see
 // that, an API server does.
@@ -157,6 +157,11 @@ func TestProceduresAdmissionPolicyEnvtest(t *testing.T) {
 			"source":    map[string]any{"schedule": map[string]any{"cron": "0 * * * *", "timeZone": "UTC"}},
 		})
 	}
+	queue := func(name string) *unstructured.Unstructured {
+		return object("Queue", name, map[string]any{
+			"limits": []any{map[string]any{"name": "items per person", "key": "entry.fields.owner", "max": int64(1)}},
+		})
+	}
 	statusPatch := func(c client.Client, obj *unstructured.Unstructured, status string) error {
 		return c.Status().Patch(ctx, obj, client.RawPatch(types.MergePatchType, []byte(`{"status":`+status+`}`)))
 	}
@@ -197,6 +202,16 @@ func TestProceduresAdmissionPolicyEnvtest(t *testing.T) {
 		require.NoError(t, statusPatch(muster, hourly, `{"observedGeneration":1}`))
 		refused(t, statusPatch(flux, hourly, `{"observedGeneration":2}`))
 		require.NoError(t, as(policyTestCollector).Delete(ctx, hourly))
+	})
+	t.Run("Flux writes a Queue, and only muster its status", func(t *testing.T) {
+		starts := queue("starts")
+		require.NoError(t, flux.Create(ctx, starts))
+		require.NoError(t, flux.Update(ctx, starts))
+		refused(t, stranger.Create(ctx, queue("other")))
+		refused(t, muster.Create(ctx, queue("other")))
+		require.NoError(t, statusPatch(muster, starts, `{"ledgerVersion":0,"leased":0,"held":0}`))
+		refused(t, statusPatch(flux, starts, `{"ledgerVersion":1,"leased":0,"held":1}`))
+		require.NoError(t, as(policyTestCollector).Delete(ctx, starts))
 	})
 	t.Run("run writers and muster write runs", func(t *testing.T) {
 		require.NoError(t, runWriter.Create(ctx, run("by-writer")))

@@ -47,6 +47,9 @@ func (r *runner) plan() Action {
 func (r *runner) planState() (Action, error) {
 	st := &r.run.Status
 	s := r.rev.states[st.State]
+	if r.awaitsQueue() {
+		return r.implicitAdmit(), nil
+	}
 	a := activation(r.rev, r.run)
 	if st.Leaving != nil {
 		return r.leave(a)
@@ -232,6 +235,9 @@ func (r *runner) stepAction(s *step, values map[string]any, background bool) (Ac
 				}
 				continue
 			}
+		}
+		if s.def.Admit != "" || s.def.Release != "" {
+			return r.admission(s, local), nil
 		}
 		slot := s.name
 		if s.each != nil {

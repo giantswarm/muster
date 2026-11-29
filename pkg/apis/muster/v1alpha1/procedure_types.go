@@ -118,7 +118,7 @@ type ProcedureState struct {
 
 // ProcedureStep describes one operation and the expressions that select its inputs.
 //
-// +kubebuilder:validation:AtMostOneOf=call;ask;decide;start;run
+// +kubebuilder:validation:AtMostOneOf=call;ask;decide;start;run;admit;release
 type ProcedureStep struct {
 	If       string                        `json:"if,omitempty"`
 	ForEach  string                        `json:"forEach,omitempty"`
@@ -157,6 +157,16 @@ type ProcedureStep struct {
 	// Run starts a child Procedure with Subject for each distinct element.
 	Run     string `json:"run,omitempty"`
 	Subject string `json:"subject,omitempty"`
+
+	// Admit requests a lease in this Queue of the run's namespace with
+	// Class and Fields; Release returns it.
+	Admit   string `json:"admit,omitempty"`
+	Release string `json:"release,omitempty"`
+	Class   string `json:"class,omitempty"`
+	// Fields are the run's admission fields, the dimensions a Queue's
+	// limits and order read, rendered each time the run reaches admission.
+	// +kubebuilder:validation:XPreserveUnknownFields
+	Fields *apiextensionsv1.JSON `json:"fields,omitempty"`
 
 	// ID names the step; later expressions read its answer by it.
 	// +kubebuilder:validation:Pattern=`^[a-zA-Z_][a-zA-Z0-9_]*$`

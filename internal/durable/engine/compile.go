@@ -218,7 +218,7 @@ func compileStep(env *expr.Env, spec v1.ProcedureSpec, d v1.ProcedureStep, p str
 	if d.WaitUntil != nil {
 		wait = "waitUntil"
 	}
-	if numSet(d.Call, wait, d.Decide, d.Ask, d.Run, d.Start) != 1 {
+	if numSet(d.Call, wait, d.Decide, d.Ask, d.Run, d.Start, d.Admit, d.Release) != 1 {
 		return nil, fmt.Errorf("%s: a step requires exactly one operation", p)
 	}
 	s := &step{def: d, id: d.ID, name: d.ID, call: d.Call, observe: d.Observe}
@@ -281,6 +281,9 @@ func compileStep(env *expr.Env, spec v1.ProcedureSpec, d v1.ProcedureStep, p str
 		if err != nil {
 			return nil, fmt.Errorf("%s.subject: %w", p, err)
 		}
+	}
+	if err := compileAdmission(env, s, p); err != nil {
+		return nil, err
 	}
 	if err := compileControls(env, spec, s, p); err != nil {
 		return nil, err

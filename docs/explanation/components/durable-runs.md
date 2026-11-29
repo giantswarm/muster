@@ -136,6 +136,42 @@ before applying a declared default or addressing the question to `escalateTo`.
 A shared `key` lets the decision service deduplicate identical questions across runs
 of the same Procedure. Each run records its answer in its own history.
 
+## Queue admission
+
+An `admit` step waits for a lease in a Queue in the run's namespace. A Queue
+can serve several Procedures. Its CEL order expressions rank candidates using
+`entry.class`, `entry.fields` and the current `leases`. Ties go to the oldest
+request and then to the run name. Each grant counts in the same batch. A held
+candidate leaves room for other candidates that pass their checks.
+
+Muster checks limits in definition order, then applicable gates in definition
+order. A list key counts each different element once per lease. A distinct limit
+counts different nonempty values for each key. With `reserveUntilEnded`, a
+distinct value keeps its slot between leases until the named Procedure's run
+for that subject ends. Bypass classes skip limits. Their leases count toward
+subsequent admissions, and gates whose `appliesTo` includes them still apply.
+
+An admit step's `class` and `fields` are templates over the same values as a call's
+arguments: `subject`, `input`, step results, named `observe` sources and `let` bindings.
+The run polls its named sources as in any other state. Until a source the fields read has
+answered, the request waits in the queue with an input error. A run keeps its place in
+time when its fields change. A run a Trigger created with `queue` and `fields` waits in
+that queue before its first step, its class in `fields.class`. A child run waits at the
+admit steps of its own Procedure, like any run.
+
+Gate observations share reads by tool and rendered arguments, and read through the same
+path as a run's named sources: as the namespace's organization principal when it has
+one. A tool must be read-only. A missing reading or one older than `maxAge` closes the
+gate. A decision gate evaluates a CEL rule against the candidate and existing leases.
+Source polls follow the tool's `_meta.nextPollMs`. Queue evaluations wake on changed
+inputs.
+
+The Queue commits a batch of leases and reservations with one status update.
+A run consumes the grant for its UID and checkpoints its admission history
+before continuing. A new leader can finish either side of that handover.
+A `release` step or the end of the run frees the slot, including the end of
+a dry run. The current hold is in `status.admission.hold` on the run.
+
 ## History
 
 Every run has a history: one row per state it entered, call it made, observation that changed
@@ -300,6 +336,10 @@ answered from its [history](#history). The elector's metrics are under [Leadersh
 | `muster_procedure_reconcile_errors_total{kind,reason}` | Errors reconciling a `run` or a `procedure`: `get`, `list`, `history` (an append failed), `status` and `conflict` (a status write), `finalizer`, `revision`, `unresolved` (a tool muster cannot resolve), `transient` (a call to retry), `poll`, `blocked`. |
 | `muster_procedure_waits_past_deadline{namespace,procedure}` | Open waits whose deadline has passed. Every Procedure muster knows reports, 0 included, so "nothing is late" is told apart from "nothing reports". |
 | `muster_procedure_stalls{namespace,procedure}` | Open runs with a true `Stalled` condition: a followed task's heartbeat is older than its `maxSilence`, or a wait is past its deadline and can't be re-observed. Every Procedure muster knows reports, 0 included. |
+| `muster_queue_admission_evaluations_total{namespace,queue}` | Admission evaluations. |
+| `muster_queue_admissions_total{namespace,queue}` | New leases committed to the ledger. |
+| `muster_queue_held{namespace,queue,limit,gate}` | Runs held by each limit or gate. |
+| `muster_queue_age_seconds{namespace,queue}` | Age of the oldest waiting run. |
 
 ## Triggers
 
@@ -323,11 +363,11 @@ Schedule triggers use the controller clock and need no external source.
   wait's own `observe` read as it; the follow of a task and the answer to a question read as
   muster, which started them. Runs in an organization's namespace, with calls made as the
   organization's principal, come later.
-- **Queues.** Runs do not wait for a slot: every run that is created starts.
 - **Observation resources.** Reads as the same organization principal share an answer within a
-  leadership term while it is fresh: a Trigger's source, a run's named observations and a wait's
-  own `observe`. Without a principal, every run polls its own observations, even when several
-  runs watch the same thing. Persistent observation resources and subscriber wakeups are a
+  leadership term while it is fresh: a Trigger's source, a run's named observations, a wait's
+  own `observe` and a Queue's gates. Without a principal, every run polls its own observations,
+  even when several runs watch the same thing. A wait without its own `observe` reads at most
+  one named observation until the shared wait engine can tell when several were true together. Persistent observation resources and subscriber wakeups are a
   separate engine slice.
 - **Dry-run continuation.** Continuing a dry run after a held write requires an assumed
   answer.
