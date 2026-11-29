@@ -1,0 +1,206 @@
+name: "procedure-steps-in-order-first-transition-fires"
+description: "A state's steps run in the order they are written, each seeing the results of the ones before; then the first transition whose when holds fires, even when later ones hold too; when none holds, the run goes to the escalate state and its escalation says that no transition fit (#1935)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "definition-language", "transitions", "escalate", "kubernetes", "issue-1935"]
+timeout: "5m"
+pending: "giantswarm/muster#1935: procedure states, ordered steps and transitions do not exist yet"
+
+# Given: a procedure whose SORTING state marks its subject, measures it and
+#        marks it again with the measured size; then three transitions:
+#        size > 10 to BIG, size > 5 to MEDIUM, size > 0 to SMALL.
+# When:  a run measures 20.
+# Then:  the fake sees mark(first), measure, mark(third, size 20), in that
+#        order. Both "> 10" and "> 5" hold; the first one fires: BIG.
+# When:  a run measures 7.
+# Then:  only "> 5" and "> 0" hold; the first of them fires: MEDIUM.
+# When:  a run measures 0.
+# Then:  no transition holds. The run goes to the escalate state,
+#        ESCALATED, from SORTING, with a reason saying that no transition
+#        fit, and ends there.
+#
+# A run that no transition fits used to sit where it was, and looked like
+# work in progress. Here it reaches a state that says so, and a person sees
+# it.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "fixture"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "mark"
+            description: "Writes a marker for a subject"
+            input_schema:
+              type: "object"
+              properties:
+                subject: { type: "string" }
+                step: { type: "string" }
+                size: { type: "integer" }
+            responses:
+              - response: { marked: true }
+          - name: "measure"
+            description: "Reads a subject's size"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { subject: { type: "string" } }
+            responses:
+              - condition: { subject: "fixture/big" }
+                response: { size: 20 }
+              - condition: { subject: "fixture/medium" }
+                response: { size: 7 }
+              - response: { size: 0 }
+
+steps:
+  - id: "apply-procedure"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "sorting" }
+        spec:
+          mode: "live"
+          start: "SORTING"
+          escalate: "ESCALATED"
+          states:
+            SORTING:
+              steps:
+                - call: "fixture.mark"
+                  args: { subject: "${ subject }", step: "first" }
+                - id: "measured"
+                  call: "fixture.measure"
+                  args: { subject: "${ subject }" }
+                - call: "fixture.mark"
+                  args: { subject: "${ subject }", step: "third", size: "${ measured.size }" }
+              transitions:
+                - when: "measured.size > 10"
+                  to: "BIG"
+                - when: "measured.size > 5"
+                  to: "MEDIUM"
+                - when: "measured.size > 0"
+                  to: "SMALL"
+            BIG:
+              transitions:
+                - end: "big"
+            MEDIUM:
+              transitions:
+                - end: "medium"
+            SMALL:
+              transitions:
+                - end: "small"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "start-big"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "sorting-big" }
+        spec: { procedure: "sorting", subject: "fixture/big" }
+    expected:
+      success: true
+
+  - id: "big-takes-the-first-that-holds"
+    description: "Both size > 10 and size > 5 hold; the first one written fires"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sorting-big" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.ended: true
+        status.outcome: "big"
+        status.visited: ["SORTING", "BIG"]
+
+  - id: "steps-ran-in-order"
+    description: "One run so far: its three calls, in the order written, the third with the second's result"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture" }
+    expected:
+      success: true
+      json_path:
+        count: 3
+        calls.0.tool: "mark"
+        calls.0.arguments.step: "first"
+        calls.1.tool: "measure"
+        calls.2.tool: "mark"
+        calls.2.arguments.step: "third"
+        calls.2.arguments.size: 20
+
+  - id: "start-medium"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "sorting-medium" }
+        spec: { procedure: "sorting", subject: "fixture/medium" }
+    expected:
+      success: true
+
+  - id: "start-none"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "sorting-none" }
+        spec: { procedure: "sorting", subject: "fixture/none" }
+    expected:
+      success: true
+
+  - id: "medium-skips-the-one-that-does-not-hold"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sorting-medium" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.ended: true
+        status.outcome: "medium"
+        status.visited: ["SORTING", "MEDIUM"]
+
+  - id: "none-goes-to-the-escalate-state"
+    description: "Size 0: no transition holds; the escalation says so and where"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sorting-none" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.ended: true
+        status.outcome: "escalated"
+        status.visited: ["SORTING", "ESCALATED"]
+        status.escalation.from: "SORTING"
+      contains: ["no transition"]
+
+  - id: "settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "no-state-entered-twice"
+    description: "Each run entered SORTING once and one state after it"
+    tool: "test_query_postgres"
+    args:
+      sql: >-
+        SELECT count(*) FILTER (WHERE kind = 'entered') AS entered,
+               count(DISTINCT run_uid) AS runs
+        FROM procedure_run_history
+    expected:
+      success: true
+      json_path:
+        "rows.0.entered": 6
+        "rows.0.runs": 3

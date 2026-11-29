@@ -1,5 +1,5 @@
 name: "durable-run-keyed-call-once-across-crash"
-description: "Every effectful call carries an idempotency key derived from run, state and attempt: retries after transient errors and the repeat after a crash between the call and its checkpoint carry the same key, so a tool that honours keys makes one effect; the run continues with the answer the repeat got (#1934)"
+description: "An effectful call keeps its key across transient retries and a crash before its checkpoint, so the tool makes one effect and the run continues with its answer. Keys are distinct across attempts, state visits, changed arguments and separate calls of one tool in a state. The slice chooses their composition (#1934)"
 category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "durable-runs", "idempotency", "keys", "crash", "faults", "postgres", "kubernetes", "issue-1934"]

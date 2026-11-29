@@ -1,0 +1,325 @@
+name: "long-step-deadline-passes-moves-or-ends"
+description: "At a wait's deadline the run re-observes once and then acts on atDeadline: pass lets a quiet alert window count as the proof, but an alert that fired after the last poll is seen by the re-observation and wins; a state goes there; end ends the run with its outcome; none acts before its deadline (#1937)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "long-steps", "wait", "deadline", "atDeadline", "pass", "clock", "kubernetes", "issue-1937"]
+timeout: "5m"
+pending: "giantswarm/muster#1937: atDeadline actions of long waits do not exist yet"
+
+# Given: a watch procedure that waits one hour for an alert to fire, with
+#        atDeadline pass: a quiet window proves the rollout, an alert is an
+#        incident. A procedure with atDeadline {to: STUCK}, and one with
+#        atDeadline {end: not-ready}, each waiting one hour for a check.
+#        Every source asks to be polled every 25 minutes. Four runs at
+#        09:00: two watches (quiet, late), goto and end.
+# When:  the clock reaches 09:59. An alert has fired for late at 09:58,
+#        after its 09:50 poll. The next regular poll is due at 10:15.
+# Then:  at 09:59 all four still wait.
+# When:  the clock reaches 10:00.
+# Then:  each run polls once at 10:00, then acts. quiet's window stayed
+#        quiet: it passes and ends proven. late's re-observation sees the
+#        alert: its wait holds, and it ends incident, not proven. goto
+#        goes to STUCK and ends stuck. end ends not-ready without another
+#        state.
+#
+# A pass that didn't look once more would call a window quiet that had an
+# alert after its last poll, and promote a change that broke something.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  main_config:
+    config:
+      observations:
+        interval: { min: "1m", max: "30m" }
+  mcp_servers:
+    - name: "fixture"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "alerts"
+            description: "Reads the alerts firing for a subject; asks to be polled every 25 minutes"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { subject: { type: "string" } }
+            responses:
+              - response: { firing: [] }
+                meta: { nextPollMs: 1500000 }
+          - name: "check"
+            description: "Reads a subject's status; asks to be polled every 25 minutes"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { subject: { type: "string" } }
+            responses:
+              - response: { status: "running" }
+                meta: { nextPollMs: 1500000 }
+
+steps:
+  - id: "apply-pass"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "deadline-pass" }
+        spec:
+          mode: "live"
+          start: "WAITING"
+          escalate: "ESCALATED"
+          states:
+            WAITING:
+              steps:
+                - id: "alerts"
+                  waitUntil: "size(alerts.firing) > 0"
+                  observe: "fixture.alerts"
+                  args: { subject: "${ subject }" }
+                  deadline: "1h"
+                  atDeadline: "pass"
+              transitions:
+                - when: "size(alerts.firing) > 0"
+                  end: "incident"
+                - end: "proven"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "apply-goto"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "deadline-goto" }
+        spec:
+          mode: "live"
+          start: "WAITING"
+          escalate: "ESCALATED"
+          states:
+            WAITING:
+              steps:
+                - id: "check"
+                  waitUntil: "check.status == 'done'"
+                  observe: "fixture.check"
+                  args: { subject: "${ subject }" }
+                  deadline: "1h"
+                  atDeadline: { to: "STUCK" }
+              transitions:
+                - end: "done"
+            STUCK:
+              transitions:
+                - end: "stuck"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "apply-end"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "deadline-end" }
+        spec:
+          mode: "live"
+          start: "WAITING"
+          escalate: "ESCALATED"
+          states:
+            WAITING:
+              steps:
+                - id: "check"
+                  waitUntil: "check.status == 'done'"
+                  observe: "fixture.check"
+                  args: { subject: "${ subject }" }
+                  deadline: "1h"
+                  atDeadline: { end: "not-ready" }
+              transitions:
+                - end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "start-quiet"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "deadline-pass-quiet" }
+        spec: { procedure: "deadline-pass", subject: "fixture/quiet" }
+    expected:
+      success: true
+
+  - id: "start-late"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "deadline-pass-late" }
+        spec: { procedure: "deadline-pass", subject: "fixture/late" }
+    expected:
+      success: true
+
+  - id: "start-goto"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "deadline-goto-1" }
+        spec: { procedure: "deadline-goto", subject: "fixture/goto" }
+    expected:
+      success: true
+
+  - id: "start-end"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "deadline-end-1" }
+        spec: { procedure: "deadline-end", subject: "fixture/end" }
+    expected:
+      success: true
+
+  - id: "all-wait-until-ten"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        count: 4
+        items.0.status.wait.deadline: "2026-11-23T10:00:00Z"
+        items.1.status.wait.deadline: "2026-11-23T10:00:00Z"
+        items.2.status.wait.deadline: "2026-11-23T10:00:00Z"
+        items.3.status.wait.deadline: "2026-11-23T10:00:00Z"
+
+  - id: "to-0959"
+    tool: "test_advance_clock"
+    args: { duration: "59m", step: "1m" }
+    expected:
+      success: true
+
+  - id: "settled-at-0959"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "none-acted-before-its-deadline"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected:
+      success: true
+      json_path:
+        items.0.status.state: "WAITING"
+        items.1.status.state: "WAITING"
+        items.2.status.state: "WAITING"
+        items.3.status.state: "WAITING"
+
+  - id: "an-alert-fires-for-late-after-its-last-poll"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "fixture"
+      tool: "alerts"
+      responses:
+        - condition: { subject: "fixture/late" }
+          response: { firing: [{ name: "ErrorBudgetBurn", since: "2026-11-23T09:58:00Z" }] }
+          meta: { nextPollMs: 1500000 }
+        - response: { firing: [] }
+          meta: { nextPollMs: 1500000 }
+    expected:
+      success: true
+
+  - id: "at-the-deadline"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected:
+      success: true
+
+  - id: "quiet-passes-as-proven"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "deadline-pass-quiet" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.ended: true
+        status.outcome: "proven"
+
+  - id: "late-sees-the-alert-and-ends-incident"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "deadline-pass-late" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.ended: true
+        status.outcome: "incident"
+
+  - id: "goto-goes-to-stuck"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "deadline-goto-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.ended: true
+        status.outcome: "stuck"
+        status.visited: ["WAITING", "STUCK"]
+
+  - id: "end-ends-not-ready"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "deadline-end-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.ended: true
+        status.outcome: "not-ready"
+        status.visited: ["WAITING"]
+
+  - id: "settled-after-the-deadline"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "alerts-re-observed-once-each-at-ten"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "alerts" }
+    expected:
+      success: true
+      json_path:
+        count: 8
+        calls.6.at: "2026-11-23T10:00:00Z"
+        calls.7.at: "2026-11-23T10:00:00Z"
+
+  - id: "checks-re-observed-once-each-at-ten"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "check" }
+    expected:
+      success: true
+      json_path:
+        count: 8
+        calls.6.at: "2026-11-23T10:00:00Z"
+        calls.7.at: "2026-11-23T10:00:00Z"
+
+  - id: "nothing-past-its-deadline"
+    tool: "test_scrape_metrics"
+    args: { filter: "muster_procedure_waits_past_deadline" }
+    expected:
+      success: true
+      contains: ["} 0"]
+      not_contains: ["} 1"]
