@@ -126,13 +126,12 @@ func NewDurableRuns(cfg config.MusterConfig, client ctrlclient.Client, namespace
 	d := newDurableRuns(cfg.Procedures.Postgres, client, namespace, elector)
 	d.observations = cfg.Observations
 	d.newCache = func() (ctrlcache.Cache, error) {
-		// Watch across namespaces so the controller covers muster's own
-		// namespace, every configured organization principal's namespace,
-		// and reports Blocked (NoOrganizationPrincipal) on runs created in
-		// namespaces without a principal.
+		// Watch muster's own namespace and every configured organization
+		// principal's, and no other: another muster's runs stay its own.
 		return ctrlcache.New(restConfig, ctrlcache.Options{
-			Scheme: client.Scheme(),
-			Mapper: client.RESTMapper(),
+			Scheme:            client.Scheme(),
+			Mapper:            client.RESTMapper(),
+			DefaultNamespaces: durableNamespaces(namespace, cfg.Aggregator.OAuth.Server.OrganizationPrincipals),
 		})
 	}
 	return d, nil

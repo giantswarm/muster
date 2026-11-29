@@ -74,6 +74,12 @@ func keyOf(obj metav1.Object) types.NamespacedName {
 	return types.NamespacedName{Namespace: obj.GetNamespace(), Name: obj.GetName()}
 }
 
+// untouched reports whether no writer has started the run: it has no
+// finalizer and nothing in its status.
+func untouched(run *musterv1alpha1.ProcedureRun) bool {
+	return len(run.Finalizers) == 0 && equality.Semantic.DeepEqual(run.Status, musterv1alpha1.ProcedureRunStatus{})
+}
+
 // failed counts an error of a reconcile and logs it.
 func (c *Controller) failed(kind itemKind, key types.NamespacedName, reason string, err error) {
 	c.metrics.reconcileError(kind.String(), reason)

@@ -161,9 +161,12 @@ Runs in an organization's namespace act as that organization's configured
   `classify` rules cannot override a principal refusal or Dex unavailability.
 - **Namespaces without a principal.** Runs in muster's own namespace act as muster itself when no
   organization principal is configured for it (history rows record an empty `principal`). Any
-  other namespace without a configured organization principal is not reconciled: a `ProcedureRun`
-  created there receives a `Blocked` condition (`Reason: NoOrganizationPrincipal`) and makes no
-  calls.
+  other namespace without a configured organization principal is not watched nor reconciled:
+  muster reads and writes the runs of its own namespace and of its organizations' only, so two
+  muster installations on one API server leave each other's runs alone. A run in such a namespace
+  gets no status from this muster; if one ever reaches it untouched (no finalizer, empty status),
+  it is marked `Blocked` (`Reason: NoOrganizationPrincipal`), and a run that any writer has
+  started is never written.
 
 ## Writing a definition
 

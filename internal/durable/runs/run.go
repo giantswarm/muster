@@ -49,11 +49,10 @@ func (c *Controller) ReconcileRun(ctx context.Context, key types.NamespacedName)
 	}
 	deleting := !run.DeletionTimestamp.IsZero()
 	if !c.reconcilesNamespace(run.Namespace) {
-		if deleting {
-			return c.finish(ctx, run, m)
-		}
-		if run.Status.Ended {
-			c.stopWake(m)
+		// Another muster may drive this namespace: leave every run alone
+		// that anyone has started, written to or holds for deletion.
+		if deleting || !untouched(run) {
+			c.forgetRun(key)
 			return RequeueNone, nil
 		}
 		return c.block(ctx, run, m, ReasonNoPrincipal,

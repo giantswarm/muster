@@ -2,8 +2,10 @@
 // reconciles Procedure, ProcedureRun, Trigger and Queue objects in muster's
 // own namespace and in every namespace with a configured organization
 // principal, driving each run through its pinned revision, one external step
-// at a time. Runs in any other namespace without a principal are marked
-// Blocked (NoOrganizationPrincipal) and not reconciled.
+// at a time. Its cache watches no other namespace; a run of another
+// namespace that still reaches it is marked Blocked (NoOrganizationPrincipal)
+// only while nothing has started it, and otherwise left alone: it may be
+// another muster's.
 //
 // # Level-triggered
 //
