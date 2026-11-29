@@ -2,32 +2,17 @@ package runs
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
-	"golang.org/x/sync/singleflight"
-	"k8s.io/utils/lru"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/durable/call"
 	"github.com/giantswarm/muster/v5/internal/durable/engine"
 	"github.com/giantswarm/muster/v5/internal/durable/triggers"
 )
-
-// sourceReads shares on-demand reads within a leader term. Triggers and a
-// run's shared sources use the same answer only when authenticated as the
-// same principal.
-type sourceReads struct {
-	c       *Controller
-	answers *lru.Cache
-	flight  singleflight.Group
-}
-type sourceAnswer struct {
-	reading triggers.Reading
-	err     error
-}
 
 func principalContext(ctx context.Context, ns string) (context.Context, api.OrganizationPrincipal, error) {
 	h := api.GetOrganizationPrincipals()
@@ -46,38 +31,17 @@ func principalContext(ctx context.Context, ns string) (context.Context, api.Orga
 }
 
 func (s *sourceReads) Observe(ctx context.Context, src triggers.Source) (triggers.Reading, error) {
-	ctx, p, err := principalContext(ctx, src.Namespace)
-	if err != nil {
-		return triggers.Reading{}, err
+	principalCtx, p, err := principalContext(ctx, src.Namespace)
+	if err == nil {
+		ctx = principalCtx
+	} else if h := api.GetOrganizationPrincipals(); h != nil {
+		p, _ = h.PrincipalOf(src.Namespace)
 	}
-	if src.Arguments == nil {
-		src.Arguments = map[string]any{}
+	r, err := s.observe(ctx, src, p, err)
+	if src.Reader != "" {
+		s.retain(item{kindTrigger, types.NamespacedName{Namespace: src.Namespace, Name: src.Reader}}, map[types.NamespacedName]bool{{Namespace: src.Namespace, Name: r.Ref}: true})
 	}
-	// The context's authority is part of the key. A change to its issuer,
-	// client, namespace or toolset cannot reuse an earlier grant's reading.
-	key, err := json.Marshal([]any{p, src.Tool, src.Server, src.Event, src.Cursor, src.Arguments})
-	if err != nil {
-		return triggers.Reading{}, err
-	}
-	v, err, _ := s.flight.Do(string(key), func() (any, error) {
-		if old, ok := s.answers.Get(string(key)); ok {
-			cached := old.(sourceAnswer)
-			freshUntil := cached.reading.At.Add(src.Bounds(cached.reading.Interval))
-			if s.c.now().Before(freshUntil) && !cached.reading.At.Before(src.NotBefore) {
-				return cached, nil
-			}
-		}
-		r, err := s.read(ctx, src)
-		r.At = s.c.now()
-		a := sourceAnswer{reading: r, err: err}
-		s.answers.Add(string(key), a)
-		return a, nil
-	})
-	if err != nil {
-		return triggers.Reading{}, err
-	}
-	a := v.(sourceAnswer)
-	return a.reading, a.err
+	return r, err
 }
 
 func (s *sourceReads) read(ctx context.Context, src triggers.Source) (triggers.Reading, error) {
@@ -98,9 +62,11 @@ func (s *sourceReads) read(ctx context.Context, src triggers.Source) (triggers.R
 	}
 	r.Result = result
 	r.More, _ = result["hasMore"].(bool)
-	if ms, ok := number(result["nextPollMs"]); ok && ms > 0 {
-		r.Interval = time.Duration(min(ms, float64((24*time.Hour).Milliseconds()))) * time.Millisecond
+	hint := result[MetaNextPollMs]
+	if meta, ok := result["_meta"].(map[string]any); ok && meta[MetaNextPollMs] != nil {
+		hint = meta[MetaNextPollMs]
 	}
+	r.Interval = hintedInterval(hint, defaultEventPollInterval)
 	return r, nil
 }
 
@@ -111,16 +77,14 @@ func (s *sourceReads) read(ctx context.Context, src triggers.Source) (triggers.R
 // always for the follow of a task or the answer to a question, which muster
 // started, it reads as muster.
 func (c *Controller) read(ctx context.Context, ns string, a engine.Action, deadline time.Time) (triggers.Reading, error) {
-	if h := api.GetOrganizationPrincipals(); h != nil && a.Shared() {
-		if _, ok := h.PrincipalOf(ns); ok {
-			src := triggers.Source{Namespace: ns, Tool: a.Tool, Arguments: a.Args}
-			if !c.now().Before(deadline) {
-				src.NotBefore = deadline
+	if a.Shared() {
+		src := triggers.Source{Namespace: ns, Tool: a.Tool, Arguments: a.Args, NotBefore: deadline}
+		if h := api.GetOrganizationPrincipals(); h != nil {
+			if _, ok := h.PrincipalOf(ns); ok {
+				return c.sources.Observe(ctx, src)
 			}
-			r, err := c.sources.Observe(ctx, src)
-			r.Interval = src.Bounds(r.Interval)
-			return r, err
 		}
+		return c.sources.observe(ctx, src, api.OrganizationPrincipal{}, nil)
 	}
 	return c.readTool(ctx, a.Tool, a.Args)
 }

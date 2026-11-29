@@ -84,7 +84,7 @@ func (c *Controller) reconcileQueue(ctx context.Context, key types.NamespacedNam
 	q := &api.Queue{}
 	if err := c.cfg.Client.Get(ctx, key, q); err != nil {
 		if apierrors.IsNotFound(err) {
-			c.gateReads.remove(item{kindQueue, key})
+			c.removeGateReader(item{kindQueue, key})
 			c.metrics.forgetQueue(key)
 			c.mu.Lock()
 			delete(c.policies, key)
@@ -102,7 +102,7 @@ func (c *Controller) reconcileQueue(ctx context.Context, key types.NamespacedNam
 	policy, err := c.queuePolicy(q)
 	var next api.QueueStatus
 	if err != nil {
-		c.gateReads.remove(item{kindQueue, key})
+		c.removeGateReader(item{kindQueue, key})
 		next = api.QueueStatus{Leases: snap.Leases, Reservations: snap.Reservations, Leased: len(snap.Leases)}
 		for _, e := range snap.Queued {
 			if next.Holds == nil {

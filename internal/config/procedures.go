@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/giantswarm/muster/v5/pkg/logging"
 )
@@ -14,6 +15,15 @@ const (
 	EnvPostgresDSN        = "MUSTER_POSTGRES_DSN"
 	EnvPostgresMigrateDSN = "MUSTER_POSTGRES_MIGRATE_DSN"
 )
+
+// ObservationsConfig bounds the source's suggested interval. YAML durations
+// use Go units, for example 30s or 10m.
+type ObservationsConfig struct {
+	Interval struct {
+		Min time.Duration `yaml:"min,omitempty"`
+		Max time.Duration `yaml:"max,omitempty"`
+	} `yaml:"interval,omitempty"`
+}
 
 // ProceduresConfig configures durable runs: Procedures and their
 // ProcedureRuns, driven by the replica that holds the Lease muster in

@@ -89,7 +89,7 @@ func (r *runner) transitions(rules []*transition, values map[string]any) (bool, 
 	st := &r.run.Status
 	unknown := false
 	for _, rule := range rules {
-		if len(rule.in) > 0 && !slices.Contains(rule.in, st.State) || slices.Contains(rule.notIn, st.State) {
+		if !rule.applies(st.State) {
 			continue
 		}
 		if rule.when != nil {
@@ -328,7 +328,21 @@ func (r *runner) stepAction(s *step, values map[string]any, background bool) (Ac
 func (r *runner) wait(s *step, values map[string]any) (Action, error) {
 	st := &r.run.Status
 	if st.Wait == nil {
-		st.Wait = &v1.ProcedureRunWait{On: s.name, Since: r.at(), Deadline: metav1.NewTime(r.at().Add(s.deadline)), AtDeadline: s.atDeadline}
+		duration := s.deadline
+		if s.deadlineExpr != nil {
+			v, err := s.deadlineExpr.Render(values)
+			if err != nil {
+				return Action{}, err
+			}
+			text, _ := v.(string)
+			if duration, err = expr.ParseDuration(text); err != nil {
+				return Action{}, fmt.Errorf("%s.deadline: %w", s.name, err)
+			}
+		}
+		st.Wait = &v1.ProcedureRunWait{On: s.name, Since: r.at(), Deadline: metav1.NewTime(r.at().Add(duration)), AtDeadline: s.atDeadline}
+		if s.deadlineExpr != nil && s.atDeadline == atDeadlineReobserve {
+			st.Wait.Period = duration.String()
+		}
 		if s.observe == "" && r.observedAny() {
 			// The wait begins on the readings the run holds now.
 			at := st.Wait.Since

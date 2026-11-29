@@ -32,8 +32,9 @@ const MetaNextPollMs = "nextPollMs"
 // The poll interval without _meta.nextPollMs, and the shortest one muster
 // honours.
 const (
-	DefaultPollInterval = time.Minute
-	MinPollInterval     = time.Second
+	DefaultPollInterval      = time.Minute
+	defaultEventPollInterval = 15 * time.Second
+	MinPollInterval          = time.Second
 )
 
 // trackedTools is call.Tool over Tools, telling Track about each request.
@@ -120,9 +121,13 @@ func pollInterval(res *mcp.CallToolResult) time.Duration {
 	if res == nil || res.Meta == nil {
 		return DefaultPollInterval
 	}
-	ms, ok := number(res.Meta.AdditionalFields[MetaNextPollMs])
+	return hintedInterval(res.Meta.AdditionalFields[MetaNextPollMs], DefaultPollInterval)
+}
+
+func hintedInterval(hint any, fallback time.Duration) time.Duration {
+	ms, ok := number(hint)
 	if !ok || ms <= 0 {
-		return DefaultPollInterval
+		return fallback
 	}
 	if ms > float64(math.MaxInt64/int64(time.Millisecond)) {
 		return time.Duration(math.MaxInt64)

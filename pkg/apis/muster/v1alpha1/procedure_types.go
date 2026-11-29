@@ -113,7 +113,7 @@ type ProcedureState struct {
 // no schema type, and an API server's CEL rules can't read a field without
 // one. Admission therefore checks only that the typed operations are not
 // combined; muster's compiler refuses a step without exactly one operation,
-// and a waitUntil step without an id, deadline and atDeadline, as
+// and a waitUntil step without deadline and atDeadline, as
 // DefinitionRefused.
 
 // ProcedureStep describes one operation and the expressions that select its inputs.

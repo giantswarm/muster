@@ -30,12 +30,10 @@ A run moves like this:
 - **A tool not served.** When no server serves a step's tool now, the run holds with the
   condition `Blocked`, reason `ToolNotServed`, naming the tool and the step, and tries again with
   backoff: its server may come back. The condition goes once the tool is served.
-- **Waits.** A `waitUntil` step begins a wait. Its deadline is fixed when it begins
-  (`status.wait.since` plus the step's `deadline`). muster polls the step's `observe` tool when
-  the wait begins and then as often as the answer's `_meta.nextPollMs` asks, a minute without
-  it. An answer that changed is recorded (an `observed` row, `status.wait.observedAt`); an answer
-  that did not writes nothing, neither status nor history, so a run that waits for days leaves
-  its object's `resourceVersion` alone. Once the condition holds, the run takes its next step.
+- **Waits.** A `waitUntil` step fixes its deadline when it begins. It can read several named
+  observations or poll its own `observe` tool. An optional `id` names the wait. Without one,
+  status and history use its definition path, for example `states.ELIGIBLE.steps.0`.
+  The run advances when its condition holds. Its history records changes to the answer.
 - **Deadlines.** At the deadline muster observes once more: the run acts on what holds at the
   deadline, not on the last answer it saw. If the condition still does not hold, the run follows
   `atDeadline`: `escalate` moves it to the Procedure's `escalate` state with the reason in
@@ -57,8 +55,9 @@ A run moves like this:
   starts the new state afresh. A mapping that leaves out a state an open run is in is refused as
   a whole (`MigrationRefused`, naming each run and state): no run moves, and none is stranded.
 - **Observation tools.** Before each poll, muster checks that the tool lists
-  `readOnlyHint: true`. If the tool is unavailable (`ToolNotServed`, above) or lacks that hint,
-  the run waits and retries the lookup with backoff. This applies in both live and dry runs.
+  `readOnlyHint: true`. If no server serves the tool, the run holds (`ToolNotServed`, above); if
+  the tool lacks that hint, the run waits and retries on the shared poll schedule. This applies
+  in both live and dry runs.
 - **Dry runs.** A run of a `dryRun` revision makes the calls to read-only tools (those whose
   `readOnlyHint` is true) and holds every other call: it is recorded as a `held` row with its
   arguments, not made. For now a dry run stops at its first held write and ends with outcome
@@ -74,6 +73,31 @@ A run moves like this:
 Every reconcile reads the run again and decides from its status alone, so a restart, a new leader
 or an upgraded build that reads the same status does the same thing next. "Now", for a run's
 waits and deadlines, is muster's clock; retries after errors run on the process's own clock.
+
+## Shared observations
+
+The leader keeps one namespaced `Observation` for a server, tool and evaluated arguments.
+A run subscribes to the named sources referenced by its current state's checked expressions,
+including applicable `always` transitions, ensures, and dependencies through `let` and source
+arguments. Inline waits subscribe while active. A Trigger can read the same answer. Each
+key has one poll schedule. A poll wakes its readers, and the last reader leaving removes the
+Observation. A new leadership term reads active sources again before making a deadline decision.
+
+The namespace's organization principal authorizes shared reads when present. In its absence,
+runs share reads as muster in its namespace. Task follows and decision responses keep their
+existing caller identity. A change of principal or toolset starts a separate reading.
+
+Tools default to one minute between polls and event streams to 15 seconds. The source can
+suggest a different interval with `_meta.nextPollMs`. Configuration bounds the suggestion
+with `observations.interval.min` and `max` (defaults `1s` and `10m`). An earlier wait deadline
+brings the poll forward for every reader of that key. A deadline action waits for its
+observation inputs to answer at or after the deadline.
+
+An Observation records `lastAttemptAt` and `lastAnswerAt`, including successful unchanged
+answers. A failed poll makes it `Unobserved` since the last answer, or since its first
+attempt if it has never answered. An unanswered named source is unknown in CEL. A named
+wait lists its unmet conditions and their inputs' last answer times in `status.wait.readings`.
+For an inline wait, `status.wait.ref` names the Observation with its live freshness.
 
 ## Writing a definition
 
@@ -234,7 +258,7 @@ is held like any other refused call. The tools must honour idempotency keys acro
 including a retry after the provider succeeded and muster lost its response.
 
 A reported `heartbeatAt` older than `maxSilence` sets `Stalled` with reason `HeartbeatSilent`.
-When the source fails, `wait.unobservedSince` records the first failure. A failed re-read five
+When a task follow fails, `wait.unobservedSince` records the first failure. A failed re-read five
 minutes past a deadline sets `Stalled` with reason `DeadlinePassed`. A successful read clears
 the visibility failure and lets the run evaluate its deadline action. The gauge
 `muster_procedure_stalls` counts open stalled runs by Procedure and namespace.
@@ -363,11 +387,5 @@ Schedule triggers use the controller clock and need no external source.
   wait's own `observe` read as it; the follow of a task and the answer to a question read as
   muster, which started them. Runs in an organization's namespace, with calls made as the
   organization's principal, come later.
-- **Observation resources.** Reads as the same organization principal share an answer within a
-  leadership term while it is fresh: a Trigger's source, a run's named observations, a wait's
-  own `observe` and a Queue's gates. Without a principal, every run polls its own observations,
-  even when several runs watch the same thing. A wait without its own `observe` reads at most
-  one named observation until the shared wait engine can tell when several were true together. Persistent observation resources and subscriber wakeups are a
-  separate engine slice.
 - **Dry-run continuation.** Continuing a dry run after a held write requires an assumed
   answer.

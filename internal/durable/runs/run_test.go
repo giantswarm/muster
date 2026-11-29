@@ -74,6 +74,7 @@ func TestAnIdleWaitWritesNothing(t *testing.T) {
 
 func TestADeadlineIsReobservedThenEscalatesOnce(t *testing.T) {
 	h := newHarness(t)
+	h.c.cfg.MaxPollInterval = time.Hour
 	h.applyProcedure("c", 1, specC)
 	h.tools.answer("fixture.check", func(_ int, args map[string]any) (*mcp.CallToolResult, error) {
 		status := "running"
@@ -262,7 +263,7 @@ func TestAnUnservedToolIsRetriedWithBackoff(t *testing.T) {
 
 	h.tools.readOnly["fixture.mark"] = false
 	delete(h.tools.readOnly, "fixture.check")
-	assert.Equal(t, RequeueBackoff, h.reconcile("unserved"), "an unserved observation is retried the same way")
+	assert.Equal(t, RequeueNone, h.reconcile("unserved"), "all readers retry on the shared clock")
 	assert.Equal(t, "WAITING", h.get("unserved").Status.State)
 	assert.Zero(t, h.tools.count("fixture.check"))
 }
@@ -274,10 +275,11 @@ func TestObservationRequiresAReadOnlyTool(t *testing.T) {
 			h.applyProcedure("p", 1, strings.Replace(specD, "mode: live", "mode: "+mode, 1))
 			h.tools.readOnly["fixture.check"] = false
 			h.createRun("observe", "p", "fixture/1")
-			assert.Equal(t, RequeueBackoff, h.reconcile("observe"))
+			assert.Equal(t, RequeueNone, h.reconcile("observe"))
 			assert.Zero(t, h.tools.total())
 
 			h.tools.readOnly["fixture.check"] = true
+			h.clock.Step(DefaultPollInterval)
 			h.reconcile("observe")
 			assert.Equal(t, 1, h.tools.count("fixture.check"))
 		})

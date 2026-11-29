@@ -45,20 +45,31 @@ type ProcedureRunRevision struct {
 	ProcedureUID string `json:"procedureUID,omitempty"`
 }
 
+// ProcedureWaitReading timestamps a condition input. An empty object means
+// the source has not answered yet.
+type ProcedureWaitReading struct {
+	LastAnswerAt *metav1.Time `json:"lastAnswerAt,omitempty"`
+}
+
 // ProcedureRunWait is the wait a run is in.
 type ProcedureRunWait struct {
-	// Ref is the decision an ask waits on.
+	// Ref names an inline wait's Observation or the decision an ask waits on.
 	Ref string `json:"ref,omitempty"`
 	// Party is the person or team the run waits for.
 	Party string `json:"party,omitempty"`
 	// Unmet names the conditions of a named waitUntil that don't hold.
 	Unmet []string `json:"unmet,omitempty"`
+	// Readings maps unmet conditions to their observations and the time of
+	// each last answer. A nil timestamp means the source has never answered.
+	Readings map[string]map[string]ProcedureWaitReading `json:"readings,omitempty"`
 	// UnobservedSince is when a poll this wait depends on first failed; a
 	// successful poll clears it.
 	UnobservedSince *metav1.Time `json:"unobservedSince,omitempty"`
+	// Period keeps the duration evaluated on entry for a repeating expression deadline.
+	Period string `json:"period,omitempty"`
 	// Sampled is true once a deadline estimated from earlier runs is fixed.
 	Sampled bool `json:"sampled,omitempty"`
-	// On is the id of the waitUntil step.
+	// On names the step by id, or by definition path when it has no id.
 	On string `json:"on"`
 	// Since is when the wait began, on muster's clock.
 	Since metav1.Time `json:"since"`

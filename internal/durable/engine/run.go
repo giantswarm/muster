@@ -58,14 +58,16 @@ const (
 
 // Action is the one external thing a run needs next.
 type Action struct {
-	element    int
-	background bool
-	operation  *step
-	values     map[string]any
-	slot       string
-	digest     string
-	version    int64
-	task       string
+	// HoldDeadline keeps a deadline action pending while another source it reads is unobserved.
+	HoldDeadline bool
+	element      int
+	background   bool
+	operation    *step
+	values       map[string]any
+	slot         string
+	digest       string
+	version      int64
+	task         string
 	// ChildName identifies the deterministic child for a run step.
 	ChildName string
 	Timeout   time.Duration

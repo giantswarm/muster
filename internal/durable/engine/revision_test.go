@@ -47,7 +47,7 @@ func TestCompileRefusesWhatCannotRun(t *testing.T) {
 		`is not <MCPServer>.<tool>`:               "start: A\nstates:\n  A: { steps: [ {call: notool} ] }",
 		"requires exactly one operation":          "start: A\nstates:\n  A: { steps: [ {id: x} ] }",
 		"a step requires exactly one operation":   "start: A\nstates:\n  A: { steps: [ {id: x, call: s.t, waitUntil: 'true', deadline: 1h, atDeadline: A} ] }",
-		"needs an id, deadline":                   "start: A\nstates:\n  A: { steps: [ {id: x, waitUntil: 'true'} ] }",
+		"needs deadline":                          "start: A\nstates:\n  A: { steps: [ {id: x, waitUntil: 'true'} ] }",
 		"escalate needs the procedure's escalate": "start: A\nstates:\n  A: { steps: [ {id: x, waitUntil: 'true', observe: s.t, deadline: 1h, atDeadline: escalate} ] }",
 		"is neither escalate nor a state":         "start: A\nstates:\n  A: { steps: [ {id: x, waitUntil: 'true', observe: s.t, deadline: 1h, atDeadline: NOPE} ] }",
 		"steps.0.deadline":                        "start: A\nstates:\n  A: { steps: [ {id: x, waitUntil: 'true', observe: s.t, deadline: soon, atDeadline: A} ] }",

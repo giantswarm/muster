@@ -35,6 +35,7 @@ type fixture struct {
 	args      []map[string]any
 }
 
+func (*fixture) Release(string, string) {}
 func (f *fixture) Observe(_ context.Context, s Source) (Reading, error) {
 	f.calls++
 	f.read = s

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/clock"
 
 	"github.com/giantswarm/muster/v5/internal/durable/admission"
 	"github.com/giantswarm/muster/v5/internal/durable/engine"
@@ -20,28 +19,30 @@ import (
 // successful read wakes admission.
 type gateObservations struct {
 	mu      sync.Mutex
-	sources map[admission.Source]*gateSource
+	sources map[gateKey]*gateSource
+}
+
+type gateKey struct {
+	ns string
+	admission.Source
 }
 
 type gateSource struct {
 	readers map[item]bool
-	timer   clock.Timer
 	reading admission.Reading
 }
 
-func (g *gateObservations) remove(key item) {
+func (c *Controller) removeGateReader(key item) {
+	g := &c.gateReads
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for _, s := range g.sources {
+	for src, s := range g.sources {
 		if !s.readers[key] {
 			continue
 		}
 		delete(s.readers, key)
 		if len(s.readers) == 0 {
-			if s.timer != nil {
-				s.timer.Stop()
-				s.timer = nil
-			}
+			c.sources.retain(sourceItem(src.ns, src.Source), nil)
 		}
 	}
 }
@@ -49,11 +50,6 @@ func (g *gateObservations) remove(key item) {
 func (g *gateObservations) reset() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for _, s := range g.sources {
-		if s.timer != nil {
-			s.timer.Stop()
-		}
-	}
 	g.sources = nil
 }
 
@@ -66,23 +62,23 @@ func (c *Controller) gateReadings(key item, want map[admission.Source]bool) map[
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.sources == nil {
-		g.sources = map[admission.Source]*gateSource{}
+		g.sources = map[gateKey]*gateSource{}
 	}
 	for src, s := range g.sources {
-		if !want[src] {
+		if s.readers[key] && !want[src.Source] {
 			delete(s.readers, key)
-			if len(s.readers) == 0 && s.timer != nil {
-				s.timer.Stop()
-				s.timer = nil
+			if len(s.readers) == 0 {
+				c.sources.retain(sourceItem(src.ns, src.Source), nil)
 			}
 		}
 	}
 	out := map[admission.Source]admission.Reading{}
 	for src := range want {
-		s := g.sources[src]
+		k := gateKey{key.key.Namespace, src}
+		s := g.sources[k]
 		if s == nil {
 			s = &gateSource{readers: map[item]bool{}}
-			g.sources[src] = s
+			g.sources[k] = s
 		}
 		if len(s.readers) == 0 {
 			c.enqueue(sourceItem(key.key.Namespace, src))
@@ -96,13 +92,13 @@ func (c *Controller) gateReadings(key item, want map[admission.Source]bool) map[
 	// A returning waiter can explain a stale reading even when its poll fails.
 	const idleLimit = 256
 	if len(g.sources) > idleLimit {
-		var idle []admission.Source
+		var idle []gateKey
 		for src, s := range g.sources {
 			if len(s.readers) == 0 {
 				idle = append(idle, src)
 			}
 		}
-		slices.SortFunc(idle, func(a, b admission.Source) int { return g.sources[a].reading.At.Compare(g.sources[b].reading.At) })
+		slices.SortFunc(idle, func(a, b gateKey) int { return g.sources[a].reading.At.Compare(g.sources[b].reading.At) })
 		for _, src := range idle[:max(0, len(idle)-idleLimit)] {
 			delete(g.sources, src)
 		}
@@ -112,7 +108,7 @@ func (c *Controller) gateReadings(key item, want map[admission.Source]bool) map[
 
 func (c *Controller) pollGate(ctx context.Context, it item) {
 	tool, args, _ := strings.Cut(it.key.Name, "\n")
-	src := admission.Source{Tool: tool, Arguments: args}
+	src := gateKey{it.key.Namespace, admission.Source{Tool: tool, Arguments: args}}
 	g := &c.gateReads
 	g.mu.Lock()
 	s := g.sources[src]
@@ -126,11 +122,8 @@ func (c *Controller) pollGate(ctx context.Context, it item) {
 	// A gate reads through the same path as a run's named observations: as
 	// the namespace's organization principal, sharing its answers, when the
 	// namespace has one, and as muster otherwise.
+	ctx, reader := readingFor(ctx, it)
 	r, err := c.read(ctx, it.key.Namespace, engine.Action{Tool: tool, Args: arguments}, time.Time{})
-	next := r.Interval
-	if next <= 0 {
-		next = DefaultPollInterval
-	}
 	var reading admission.Reading
 	if err == nil && r.Result != nil {
 		// A shared answer is as old as its read, not as this poll.
@@ -139,6 +132,7 @@ func (c *Controller) pollGate(ctx context.Context, it item) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.sources[src] != s || len(s.readers) == 0 || ctx.Err() != nil {
+		c.sources.retain(it, nil)
 		return
 	}
 	if !reading.At.IsZero() {
@@ -148,8 +142,5 @@ func (c *Controller) pollGate(ctx context.Context, it item) {
 			c.enqueue(reader)
 		}
 	}
-	if s.timer != nil {
-		s.timer.Stop()
-	}
-	s.timer = c.wake(it, c.now().Add(next))
+	c.sources.retain(it, reader.seen)
 }

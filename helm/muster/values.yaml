@@ -378,6 +378,11 @@ muster:
   # Durable runs: Procedures and their ProcedureRuns in muster's namespace,
   # driven by the one replica that holds the Lease "muster" there. Who may
   # write them is procedures.admissionPolicy.
+  # Shared tool and event polling bounds, before an earlier wait deadline.
+  observations:
+    interval:
+      min: 1s
+      max: 10m
   procedures:
     # Drive durable runs and render what they need: their RBAC, the Lease
     # Role and procedures.admissionPolicy. Off by default; muster renders

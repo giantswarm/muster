@@ -225,7 +225,7 @@ func newHarness(t *testing.T) *harness {
 			WithIndex(&musterv1alpha1.ProcedureRun{}, musterv1alpha1.ProcedureRunProcedureField, func(o ctrlclient.Object) []string {
 				return []string{o.(*musterv1alpha1.ProcedureRun).Spec.Procedure}
 			}).
-			WithStatusSubresource(&musterv1alpha1.Procedure{}, &musterv1alpha1.ProcedureRun{}, &musterv1alpha1.Trigger{}, &musterv1alpha1.Queue{}).Build(),
+			WithStatusSubresource(&musterv1alpha1.Procedure{}, &musterv1alpha1.ProcedureRun{}, &musterv1alpha1.Trigger{}, &musterv1alpha1.Queue{}, &musterv1alpha1.Observation{}).Build(),
 		clock:   clk,
 		memory:  memory,
 		history: &flakyHistory{Store: memory},
@@ -338,6 +338,10 @@ func (h *harness) drain() []string {
 		case kindRun:
 			woke = append(woke, it.key.Name)
 			h.reconcile(it.key.Name)
+		case kindTrigger:
+			require.NoError(h.t, h.c.reconcileTrigger(h.ctx, it))
+		case kindObservation:
+			require.NoError(h.t, h.c.sources.reconcile(h.ctx, it.key))
 		case kindProcedure:
 			require.NoError(h.t, h.c.ReconcileProcedure(h.ctx, it.key))
 		}

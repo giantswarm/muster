@@ -257,6 +257,10 @@ data:
     toolsetPresets:
       {{- toYaml . | nindent 6 }}
     {{- end }}
+    {{- with .Values.muster.observations }}
+    observations:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
     procedures:
       enabled: {{ .Values.muster.procedures.enabled }}
       {{- if include "muster.postgresSecret" . }}

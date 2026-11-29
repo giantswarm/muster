@@ -910,6 +910,24 @@
                         }
                     }
                 },
+                "observations": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "interval": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "max": {
+                                    "type": "string"
+                                },
+                                "min": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                },
                 "procedures": {
                     "type": "object",
                     "additionalProperties": false,

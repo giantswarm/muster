@@ -234,17 +234,21 @@ func TestAToolNotServedBlocksTheRunUntilItIs(t *testing.T) {
 			h.tools.mu.Unlock()
 			h.createRun("missing", "a", "fixture/1")
 
-			assert.Equal(t, RequeueBackoff, h.reconcile("missing"), "its server may come back: the run tries again")
+			h.reconcile("missing")
 			blocked := condition(h.get("missing").Status.Conditions, ConditionBlocked)
 			require.NotNil(t, blocked, "the run's status says why it doesn't move")
 			assert.Equal(t, ReasonToolNotServed, blocked.Reason)
 			assert.Contains(t, blocked.Message, tc.says)
 			assert.Zero(t, h.tools.total())
-			assert.Equal(t, RequeueBackoff, h.reconcile("missing"), "still not served: no refusal, another try")
+			h.clock.Step(DefaultPollInterval)
+			h.reconcile("missing")
+			assert.Equal(t, ReasonToolNotServed, condition(h.get("missing").Status.Conditions, ConditionBlocked).Reason,
+				"still not served: no refusal, another try")
 
 			h.tools.mu.Lock()
 			h.tools.readOnly[tc.tool] = readOnly
 			h.tools.mu.Unlock()
+			h.clock.Step(DefaultPollInterval)
 			h.reconcile("missing")
 			assert.Nil(t, condition(h.get("missing").Status.Conditions, ConditionBlocked), "served again: the condition goes")
 			assert.Equal(t, 1, h.tools.count(tc.tool))

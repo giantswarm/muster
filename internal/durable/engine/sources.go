@@ -53,7 +53,18 @@ func Sources(rev *Revision, run Run) ([]Action, error) {
 		return nil, nil
 	}
 	values := activation(rev, run)
-	for _, name := range slices.Sorted(maps.Keys(rev.sources)) {
+	state := rev.states[run.Status.State]
+	if state == nil {
+		return nil, nil
+	}
+	names := state.sources
+	if run.Status.Leaving != nil {
+		names = nil
+		if run.Status.CancelReason != "" {
+			names = rev.cleanupSources
+		}
+	}
+	for _, name := range names {
 		s := rev.sources[name]
 		args, err := s.args.Render(values)
 		if errors.Is(err, expr.ErrUnknown) {

@@ -29,17 +29,19 @@ type Revision struct {
 	Generation   int64
 	Spec         musterv1alpha1.ProcedureSpec
 
-	states   map[string]*state
-	stepIDs  []string
-	let      map[string]*expr.Template
-	letOrder []string
-	sources  map[string]*step
-	always   []*transition
-	ensure   []*step
-	onCancel []*step
+	states         map[string]*state
+	stepIDs        []string
+	let            map[string]*expr.Template
+	letOrder       []string
+	cleanupSources []string
+	sources        map[string]*step
+	always         []*transition
+	ensure         []*step
+	onCancel       []*step
 }
 
 type state struct {
+	sources     []string
 	limit       int
 	exhausted   string
 	always      []*transition
@@ -73,9 +75,10 @@ type step struct {
 type wait struct {
 	until *expr.Condition
 	// conditions are a waitUntil's named conditions, which must all hold.
-	conditions map[string]*expr.Condition
-	party      *expr.Template
-	deadline   time.Duration
+	conditions   map[string]*expr.Condition
+	party        *expr.Template
+	deadlineExpr *expr.Template
+	deadline     time.Duration
 	// sample estimates the deadline from earlier runs; deadline is its floor.
 	sample     *WaitSample
 	atDeadline string
@@ -148,11 +151,13 @@ func Compile(name, uid string, generation int64, spec musterv1alpha1.ProcedureSp
 	if err := r.compileBindings(env, lets); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrRefused, err)
 	}
+	r.cleanupSources = r.sourceNames(stepReads(r.onCancel))
 	for _, sn := range names {
 		s, err := compileState(env, spec, sn)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrRefused, err)
 		}
+		s.sources = r.stateSources(s)
 		r.states[sn] = s
 	}
 	for i, m := range spec.Migrate {

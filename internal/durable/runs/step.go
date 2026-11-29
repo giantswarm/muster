@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/equality"
+
 	"github.com/giantswarm/muster/v5/internal/durable/call"
 	"github.com/giantswarm/muster/v5/internal/durable/engine"
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
@@ -91,20 +93,25 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 		m.pollID, m.nextAt, m.lastPoll = id, time.Time{}, time.Time{}
 	}
 	now := c.now()
-	if now.Before(m.nextAt) && (now.Before(action.Deadline) || m.lastPoll.After(action.Deadline) || m.lastPoll.Equal(action.Deadline)) {
+	if !action.Shared() && now.Before(m.nextAt) && (now.Before(action.Deadline) || m.lastPoll.After(action.Deadline) || m.lastPoll.Equal(action.Deadline)) {
 		c.wakeAt(key, m, wakeTime(now, m.nextAt, action.Deadline))
 		return false, RequeueNone, nil
 	}
-	_, readOnly, ok := c.cfg.Tools.Resolve(splitTool(action.Tool))
-	if !ok {
-		return c.unresolved(ctx, run, m, action, "wait")
-	}
-	if req, ok, err := c.unblock(ctx, run, m, ReasonToolNotServed); !ok {
-		return false, req, err
-	}
-	if !readOnly {
-		c.failed(kindRun, key, errPoll, fmt.Errorf("observation tool %s of wait %s requires readOnlyHint", action.Tool, action.Step))
-		return false, RequeueBackoff, nil
+	if action.Tool != "" {
+		// The read checks the tool's readOnlyHint; a tool no server serves
+		// holds the run, as a call's does, and like every reader it tries
+		// again on the shared clock.
+		if _, _, ok := c.cfg.Tools.Resolve(splitTool(action.Tool)); !ok {
+			wrote, req, err := c.unresolved(ctx, run, m, action, "wait")
+			if err == nil && req == RequeueBackoff {
+				m.nextAt, req = now.Add(DefaultPollInterval), RequeueNone
+				c.wakeAt(key, m, wakeTime(now, m.nextAt, action.Deadline))
+			}
+			return wrote, req, err
+		}
+		if req, ok, err := c.unblock(ctx, run, m, ReasonToolNotServed); !ok {
+			return false, req, err
+		}
 	}
 	if err := c.cfg.Fence.Check(); err != nil {
 		logging.Debug(logSubsystem, "run %s not polled: %v", key, err)
@@ -112,24 +119,53 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 	}
 	reading, err := c.read(ctx, run.Namespace, action, action.Deadline)
 	now = c.now()
+	if !reading.Started.IsZero() && reading.Started.Before(action.Deadline) && !now.Before(action.Deadline) {
+		return false, RequeueNow, nil
+	}
 	m.lastPoll = now
 	// A shared answer goes stale an interval after it was read.
 	m.nextAt = reading.At.Add(reading.Interval)
 	if !m.nextAt.After(now) {
 		m.nextAt = now.Add(DefaultPollInterval)
 	}
+	if !action.Shared() {
+		c.wakeAt(key, m, wakeTime(now, m.nextAt, action.Deadline))
+	} else if !m.sourceWake.IsZero() {
+		c.wakeAt(key, m, m.sourceWake)
+	}
 	if err != nil {
-		if ctx.Err() == nil {
+		if !action.Shared() && ctx.Err() == nil {
 			c.failed(kindRun, key, errPoll, fmt.Errorf("the poll %s of wait %s failed: %w", action.Tool, action.Step, err))
 		}
-		c.wakeAt(key, m, wakeTime(now, m.nextAt, action.Deadline))
+
 		// The first failure marks the wait unobserved, a later one past
 		// the deadline stalls it; others change nothing.
-		return c.checkpoint(ctx, run, m, engine.FailedObservation(rev, engineRun(run), now))
+		st := engine.FailedObservation(rev, engineRun(run), action, reading.LastAnswer.IsZero(), now)
+		if reading.Ref != "" {
+			st.Wait.Ref = reading.Ref
+			markFailure(st.Wait, reading)
+			deps, _ := engine.WaitDependencies(rev, engineRun(run))
+			setWaitReadings(st.Wait, deps, m.waitReadings)
+			addInlineReadings(st.Wait, reading, rev, action)
+		}
+		return c.checkpoint(ctx, run, m, st)
 	}
+	action.HoldDeadline = !m.waitSourcesHealthy
 	st, changed := engine.ApplyObservation(rev, engineRun(run), action, reading.Result, now)
+	if w := st.Wait; w != nil && w.Since.Equal(&run.Status.Wait.Since) && w.On == action.Step && reading.Ref != "" {
+		w.Ref = reading.Ref
+		deps, _ := engine.WaitDependencies(rev, engineRun(run))
+		setWaitReadings(w, deps, m.waitReadings)
+		if m.waitSourceFailed {
+			evaluated := engineRun(run)
+			evaluated.Status = st
+			st = engine.FailedObservation(rev, evaluated, action, false, now)
+			w = st.Wait
+		}
+		addInlineReadings(w, reading, rev, action)
+		changed = !equality.Semantic.DeepEqual(st, run.Status)
+	}
 	if !changed {
-		c.wakeAt(key, m, wakeTime(now, m.nextAt, action.Deadline))
 		return false, RequeueNone, nil
 	}
 	wrote, req, err := c.checkpoint(ctx, run, m, st)

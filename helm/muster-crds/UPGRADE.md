@@ -1,6 +1,6 @@
 # Upgrading muster-crds
 
-`muster-crds` ships the `MCPServer`, `Workflow`, `WorkflowExecution`, `Procedure`, `ProcedureRun`, `Trigger` and `Queue` CustomResourceDefinitions.
+`muster-crds` ships the `MCPServer`, `Workflow`, `WorkflowExecution`, `Procedure`, `ProcedureRun`, `Trigger`, `Queue` and `Observation` CustomResourceDefinitions.
 It is a regular Helm chart (the CRDs live in `files/crds/` and are rendered by
 `templates/crds.yaml`), so CRD changes are applied on `helm upgrade` like any
 other templated resource — unlike CRDs placed in the Helm 3 `crds/` directory,

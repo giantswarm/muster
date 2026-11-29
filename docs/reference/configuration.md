@@ -128,6 +128,11 @@ gets no new right.
 
 ### Durable runs
 
+`observations.interval.min` and `observations.interval.max` bound shared source polling.
+The Helm values are `muster.observations.interval.min` (default `1s`) and
+`muster.observations.interval.max` (default `10m`). An earlier wait deadline triggers a fresh
+read even inside the minimum interval.
+
 In Kubernetes mode muster drives the [durable runs](../explanation/components/durable-runs.md)
 of its namespace: `Procedure` and `ProcedureRun` objects, on the one replica that holds the
 Lease `muster` there. Their history and every accepted revision of a Procedure are kept in

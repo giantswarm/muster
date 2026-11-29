@@ -1357,9 +1357,9 @@ A revision can contain up to 256 states. Each list of steps, transitions, interr
 
 #### ProcedureStep Fields
 
-Select one operation per step: `call`, `waitUntil`, `ask`, `decide`, `start`, `run`, `admit` or `release`. Give each long step an `id` so later steps can read its result.
+Select one operation per step: `call`, `waitUntil`, `ask`, `decide`, `start`, `run`, `admit` or `release`. A wait can omit its `id`. Its status and history then use its definition path. Give it an `id` when another step needs to read its result.
 
-The API server refuses a step that sets more than one of `call`, `ask`, `decide`, `start`, `run`, `admit` and `release`. `waitUntil`, `deadline` and `atDeadline` take a string or an object, which the API server's CEL rules can't read, so muster checks the rest when it compiles the generation: a step with no operation or with `waitUntil` beside another, and a `waitUntil` step without an `id`, `deadline` and `atDeadline`, are refused as `DefinitionRefused` (reason `Invalid`).
+The API server refuses a step that sets more than one of `call`, `ask`, `decide`, `start`, `run`, `admit` and `release`. `waitUntil`, `deadline` and `atDeadline` take a string or an object, which the API server's CEL rules can't read, so muster checks the rest when it compiles the generation: a step with no operation or with `waitUntil` beside another, and a `waitUntil` step missing either `deadline` or `atDeadline`, are refused as `DefinitionRefused` (reason `Invalid`).
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -1379,7 +1379,7 @@ The API server refuses a step that sets more than one of `call`, `ask`, `decide`
 | `ask` | string | Recipient of `question` with `options`. Set a `deadline`, `atDeadline` and either a `default` choice or an `escalateTo` recipient. An optional `key` shares the decision across runs; `reversible: false` forbids a `default` |
 | `decide` | string | Name of a decision point. `type` is `choice`, `yesno` or `score`. In `mode: rule`, CEL `rule` selects one of `options` from `inputs` and the definition’s bindings; `mode: shadow` also records the `shadow` expression's answer as evidence |
 | `observe` | string | The read-only tool a wait polls, as `<MCPServer>.<tool>`: when the wait begins, then as often as its answer's `_meta.nextPollMs` asks (a minute without it) |
-| `deadline` | string or object | A duration such as `1h`, or `{quantile: 0.9, times: 2, atLeast: 30m}` to estimate a wait from earlier runs |
+| `deadline` | string or object | A duration such as `1h`, a wait expression returning a duration string, or `{quantile: 0.9, times: 2, atLeast: 30m}` to estimate a wait from earlier runs |
 | `atDeadline` | string or object | After a fresh read, `pass`, `re-observe`, `escalate`, apply a CEL `{default: …}`, move to `{to: …}` or finish with `{end: …}`. An ask uses `default` or `escalate` |
 
 Expressions are [CEL](https://cel.dev). They read `subject` (the run's subject), `run` (the run,
@@ -1540,7 +1540,7 @@ status:                       # written by muster
 | `observations` | map | Last successful reading of each named source |
 | `enteredAt` | timestamp | When the run entered its state, on muster's clock |
 | `results` | object | The steps' answers by step `id`, small values only (a larger answer is replaced by a note that it was too large) |
-| `wait` | object | The wait the run is in: `on` (the step's `id`), `since`, `deadline` (fixed when the wait began; `sampled` once estimated from earlier runs), `atDeadline`, `observedAt` (when the observation last changed), `party` and `ref` (who the run waits for, and the decision), `unmet` (the named conditions that don't hold yet) and `unobservedSince` (the first failed poll since the last successful one) |
+| `wait` | object | The wait the run is in: `on` (the step's id or definition path), `since`, `deadline` (fixed when the wait began; `sampled` once estimated from earlier runs), `atDeadline`, `observedAt` (when the observation last changed), `party` and `ref` (who the run waits for, and its decision or inline Observation), `unmet` (conditions still pending), `readings` (their inputs and each input's `lastAnswerAt`, absent until the first answer) and `unobservedSince` (when visibility was lost) |
 | `tasks`, `children` | maps | Owned task handles by slot, and child run names by step in creation order |
 | `pendingCall` | object | A `start` or `ask` frozen before its first delivery: `slot`, `tool`, `key` and `args`. It is replayed with the same key until its answer is checkpointed |
 | `leaving` | object | A pending exit (`to` a state or an `outcome`) whose cleanup of tasks, children and `onCancel` calls is not yet checkpointed |
@@ -1568,6 +1568,16 @@ kubectl get prun durable-wait-subject-1 -o jsonpath='{.status.wait}'
 `kubectl get procedureruns` prints `Procedure`, `Subject`, `State`, `Outcome` and `Age`.
 
 ---
+
+## Observation
+
+Muster creates one Observation for active readers of the same source in a namespace.
+Its spec contains the server, tool and evaluated arguments. Event sources include the event
+name and cursor. Status reports the reader count, last attempt, last successful answer and
+an `Observing` or `Unobserved` condition with its start time and reason. To find the age of
+an inline wait's reading, look up its `status.wait.ref` in the run's namespace and subtract
+`status.lastAnswerAt` from the current time. The controller deletes the Observation after
+the last reader leaves.
 
 ## Trigger
 

@@ -12,7 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/utils/clock"
-	"k8s.io/utils/lru"
+
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/giantswarm/muster/v5/internal/durable/history"
@@ -46,6 +46,7 @@ const workers = 2
 
 // Config configures a Controller.
 type Config struct {
+	MinPollInterval, MaxPollInterval time.Duration
 	// Client reads and writes Procedures, ProcedureRuns and their status.
 	Client ctrlclient.Client
 	// Namespace is muster's namespace, the only one reconciled.
@@ -94,9 +95,13 @@ const (
 	kindTrigger
 	kindQueue
 	kindGate
+	kindObservation
 )
 
 func (k itemKind) String() string {
+	if k == kindObservation {
+		return "observation"
+	}
 	if k == kindQueue {
 		return "queue"
 	}
@@ -135,11 +140,14 @@ type runMemory struct {
 	timer clock.Timer
 	// pollID names the wait the poll schedule is for; nextAt is when it
 	// polls next.
-	pollID     string
-	nextAt     time.Time
-	lastPoll   time.Time
-	sources    map[string]sourceSchedule
-	sourceWake time.Time
+	pollID             string
+	nextAt             time.Time
+	lastPoll           time.Time
+	waitSourcesHealthy bool
+	waitSourceFailed   bool
+	waitReadings       map[string]sourceSchedule
+	sources            map[string]sourceSchedule
+	sourceWake         time.Time
 }
 
 // Controller reconciles Procedures and ProcedureRuns.
@@ -189,13 +197,25 @@ func New(cfg Config) (*Controller, error) {
 	if cfg.BusyProbe == nil {
 		cfg.BusyProbe = func(string, func() (bool, string)) func() { return func() {} }
 	}
+	if cfg.MinPollInterval == 0 {
+		cfg.MinPollInterval = MinPollInterval
+	}
+	if cfg.MaxPollInterval == 0 {
+		cfg.MaxPollInterval = 10 * time.Minute
+	}
+	if cfg.MinPollInterval < time.Second || cfg.MaxPollInterval < cfg.MinPollInterval {
+		return nil, errors.New("observations.interval requires 1s <= min <= max")
+	}
 	c := &Controller{cfg: cfg, revs: newRevisionCache(), runs: map[types.NamespacedName]*runMemory{}}
 	m, err := newMetrics(cfg.Meter, cfg.Clock)
 	if err != nil {
 		return nil, err
 	}
 	c.metrics = m
-	c.sources = &sourceReads{c: c, answers: lru.New(512)}
+	c.sources, err = newSourceReads(c)
+	if err != nil {
+		return nil, err
+	}
 	c.triggers, err = triggers.New(cfg.Client, cfg.Namespace, cfg.Fence, cfg.Clock, c.sources, cfg.Meter)
 	if err != nil {
 		return nil, err
@@ -247,6 +267,7 @@ func (c *Controller) forgetRun(key types.NamespacedName) {
 	if m != nil && m.timer != nil {
 		m.timer.Stop()
 	}
+	c.sources.retain(item{kindRun, key}, nil)
 	c.metrics.forgetRun(key)
 }
 
@@ -266,7 +287,7 @@ func (c *Controller) forgetAll() {
 	for _, t := range timers {
 		t.Stop()
 	}
-	c.sources.answers.Clear()
+	c.sources.reset()
 	c.revs.reset()
 	c.gateReads.reset()
 }
@@ -296,14 +317,16 @@ func (c *Controller) wake(it item, at time.Time) clock.Timer {
 // due time comes, replacing its earlier wake.
 func (c *Controller) reconcileTrigger(ctx context.Context, it item) error {
 	defer c.cfg.Track(TrackTrigger)()
-	at, err := c.triggers.Reconcile(ctx, it.key)
+	at, err := c.triggers.ReconcileSource(ctx, it.key, c.sources.consumeWake(it))
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if t := c.triggerTimers[it.key]; t != nil {
 		t.Stop()
 		delete(c.triggerTimers, it.key)
 	}
-	if err == nil && !at.IsZero() {
+	// A tool or event source owns its poll timer. Immediate wakes still drain
+	// a cursor page or deliver a pending gap. Schedule triggers own their timer.
+	if err == nil && !at.IsZero() && (!at.After(c.now()) || !c.sources.subscribed(it)) {
 		if t := c.wake(it, at); t != nil {
 			c.triggerTimers[it.key] = t
 		}

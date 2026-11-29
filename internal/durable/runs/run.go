@@ -60,11 +60,13 @@ func (c *Controller) ReconcileRun(ctx context.Context, key types.NamespacedName)
 	}
 	c.metrics.observeRun(run)
 	if run.Status.Ended {
+		c.sources.retain(item{kindRun, key}, nil)
 		c.stopWake(m)
 		return RequeueNone, nil
 	}
 	rev, req, err := c.follow(ctx, run, m)
 	if rev == nil {
+		c.sources.retain(item{kindRun, key}, nil)
 		return req, err
 	}
 	if deleting && !ownsWork(run, rev) {
@@ -243,7 +245,11 @@ func (c *Controller) currentRevision(ctx context.Context, proc *musterv1alpha1.P
 // advance takes the run's steps until it needs to wait, has ended, or a
 // step can't be taken now.
 func (c *Controller) advance(ctx context.Context, run *musterv1alpha1.ProcedureRun, m *runMemory, rev *engine.Revision) (Requeue, error) {
+	ctx, reader := readingFor(ctx, item{kindRun, keyOf(run)})
+	defer func() { c.sources.retain(reader.owner, reader.seen) }()
 	for range maxSteps {
+		clear(reader.seen)
+		clear(reader.deadlines)
 		if run.Status.Ended {
 			c.stopWake(m)
 			if !run.DeletionTimestamp.IsZero() {

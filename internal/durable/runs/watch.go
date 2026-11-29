@@ -98,6 +98,9 @@ func (c *Controller) Run(ctx context.Context, cache ctrlcache.Cache) error {
 	defer func() { _ = trigs.RemoveEventHandler(trigReg) }()
 
 	logging.Info(logSubsystem, "reconciling durable runs in namespace %s", c.cfg.Namespace)
+	if err := c.sources.restore(ctx); err != nil {
+		return fmt.Errorf("failed to list observations: %w", err)
+	}
 	var wg sync.WaitGroup
 	for range workers {
 		wg.Go(func() {
@@ -134,6 +137,8 @@ func (c *Controller) processNext(ctx context.Context, q queue) bool {
 		err = c.reconcileTrigger(ctx, it)
 	case kindQueue:
 		err = c.reconcileQueue(ctx, it.key)
+	case kindObservation:
+		err = c.sources.reconcile(ctx, it.key)
 	case kindGate:
 		c.pollGate(ctx, it)
 	case kindProcedure:

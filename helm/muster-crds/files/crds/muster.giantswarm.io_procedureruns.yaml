@@ -504,13 +504,35 @@ spec:
                     format: date-time
                     type: string
                   "on":
-                    description: On is the id of the waitUntil step.
+                    description: On names the step by id, or by definition path when
+                      it has no id.
                     type: string
                   party:
                     description: Party is the person or team the run waits for.
                     type: string
+                  period:
+                    description: Period keeps the duration evaluated on entry for
+                      a repeating expression deadline.
+                    type: string
+                  readings:
+                    additionalProperties:
+                      additionalProperties:
+                        description: |-
+                          ProcedureWaitReading timestamps a condition input. An empty object means
+                          the source has not answered yet.
+                        properties:
+                          lastAnswerAt:
+                            format: date-time
+                            type: string
+                        type: object
+                      type: object
+                    description: |-
+                      Readings maps unmet conditions to their observations and the time of
+                      each last answer. A nil timestamp means the source has never answered.
+                    type: object
                   ref:
-                    description: Ref is the decision an ask waits on.
+                    description: Ref names an inline wait's Observation or the decision
+                      an ask waits on.
                     type: string
                   sampled:
                     description: Sampled is true once a deadline estimated from earlier

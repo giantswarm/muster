@@ -332,7 +332,7 @@ current-context: c
 	client := ctrlfake.NewClientBuilder().WithScheme(testScheme(t)).Build()
 
 	t.Run("a replica named after its pod, with a cache of muster's namespace", func(t *testing.T) {
-		d, err := NewDurableRuns(config.ProceduresConfig{}, client, testNamespace)
+		d, err := NewDurableRuns(config.MusterConfig{}, client, testNamespace)
 		require.NoError(t, err)
 		assert.Equal(t, "muster-5c6d-xyz12", d.elector.Identity())
 		cache, err := d.newCache()
@@ -341,14 +341,14 @@ current-context: c
 	})
 
 	t.Run("a DSN that does not parse stops the start", func(t *testing.T) {
-		_, err := NewDurableRuns(config.ProceduresConfig{Postgres: config.PostgresConfig{DSN: "postgres://%zz"}}, client, testNamespace)
+		_, err := NewDurableRuns(config.MusterConfig{Procedures: config.ProceduresConfig{Postgres: config.PostgresConfig{DSN: "postgres://%zz"}}}, client, testNamespace)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "procedures.postgres.dsn")
 	})
 
 	t.Run("a lease duration of no whole seconds stops the start", func(t *testing.T) {
 		t.Setenv(envLeaseDuration, "1500ms")
-		_, err := NewDurableRuns(config.ProceduresConfig{}, client, testNamespace)
+		_, err := NewDurableRuns(config.MusterConfig{}, client, testNamespace)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "whole number of seconds")
 	})

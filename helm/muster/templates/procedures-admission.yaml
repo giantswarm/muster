@@ -35,7 +35,7 @@ spec:
       - apiGroups: ["muster.giantswarm.io"]
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE", "DELETE"]
-        resources: ["procedures", "procedures/status", "procedureruns", "procedureruns/status", "triggers", "triggers/status", "queues", "queues/status"]
+        resources: ["procedures", "procedures/status", "procedureruns", "procedureruns/status", "triggers", "triggers/status", "queues", "queues/status", "observations", "observations/status"]
   variables:
     # A request without a subresource has no subResource key (the admission
     # request's field is omitempty), and reading a missing key is an
@@ -76,6 +76,9 @@ spec:
       reason: Forbidden
     - expression: "request.resource.resource != 'procedureruns' || variables.subResource != 'status' || variables.user == variables.muster"
       message: "only muster writes the status of ProcedureRuns"
+      reason: Forbidden
+    - expression: "request.resource.resource != 'observations' || variables.collector || variables.user == variables.muster"
+      message: "only muster writes Observations"
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

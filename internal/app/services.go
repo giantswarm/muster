@@ -435,7 +435,7 @@ func InitializeServices(cfg *Config) (*Services, error) {
 	// Step 7: Durable runs are custom resources: Kubernetes mode only.
 	var durableRuns *DurableRuns
 	if musterClient.IsKubernetesMode() && cfg.MusterConfig.Procedures.IsEnabled() {
-		if durableRuns, err = NewDurableRuns(cfg.MusterConfig.Procedures, musterClient, namespace); err != nil {
+		if durableRuns, err = NewDurableRuns(*cfg.MusterConfig, musterClient, namespace); err != nil {
 			return nil, err
 		}
 	}

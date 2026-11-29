@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -123,4 +124,11 @@ func TestProceduresPostgresDSN(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "runtime role")
 	})
+}
+
+func TestObservationIntervals(t *testing.T) {
+	cfg, err := loadProceduresConfig(t, "observations:\n  interval: {min: 1m, max: 2h}\n")
+	require.NoError(t, err)
+	require.Equal(t, time.Minute, cfg.Observations.Interval.Min)
+	require.Equal(t, 2*time.Hour, cfg.Observations.Interval.Max)
 }

@@ -105,12 +105,12 @@ func ApplyObservation(rev *Revision, run Run, action Action, answer map[string]a
 		return r.run.Status, !reflect.DeepEqual(run.Status, r.run.Status)
 	}
 	results := decodeResults(st.Results)
-	if prev, seen := results[s.id]; !seen || !reflect.DeepEqual(normalise(prev), normalise(answer)) {
+	if prev, seen := results[s.name]; !seen || !reflect.DeepEqual(normalise(prev), normalise(answer)) {
 		r.record(musterv1alpha1.ProcedureRunHistoryEntry{
 			Kind: string(history.KindObserved), State: st.State, Step: s.name, Attempt: st.Attempts[st.State],
 			Tool: s.observe, Arguments: encodeJSON(answer),
 		})
-		r.keepResult(s.id, answer)
+		r.keepResult(s.name, answer)
 		at := r.at()
 		st.Wait.ObservedAt = &at
 	}
@@ -129,7 +129,7 @@ func ApplyObservation(rev *Revision, run Run, action Action, answer map[string]a
 		st.Wait = nil
 		r.finishElement(s, answer)
 		r.settle()
-	case !now.Before(action.Deadline):
+	case !action.HoldDeadline && !now.Before(action.Deadline):
 		r.deadlinePassed(s, action.Deadline, values)
 		r.settle()
 	}
@@ -148,6 +148,7 @@ func (r *runner) deadlinePassed(s *step, deadline time.Time, values map[string]a
 	}
 	reason := fmt.Sprintf("deadline %s of step %s passed; re-observed at %s, %s still unmet",
 		deadline.UTC().Format(time.RFC3339), s.name, r.now.UTC().Format(time.RFC3339), unmet)
+	r.record(musterv1alpha1.ProcedureRunHistoryEntry{Kind: string(history.KindObserved), State: st.State, Step: s.name, Attempt: st.Attempts[st.State], Outcome: "deadline", Arguments: encodeJSON(map[string]any{"deadline": deadline, "atDeadline": s.atDeadline, "unmet": unmet})})
 	switch {
 	case s.fallback != nil:
 		v, err := s.fallback.Render(values)
@@ -165,9 +166,18 @@ func (r *runner) deadlinePassed(s *step, deadline time.Time, values map[string]a
 		st.Wait = nil
 		r.finishElement(s, nil)
 	case s.atDeadline == atDeadlineReobserve:
-		next := deadline.Add(s.deadline)
+		duration := s.deadline
+		if s.deadlineExpr != nil {
+			var err error
+			duration, err = expr.ParseDuration(st.Wait.Period)
+			if err != nil {
+				r.bug("ExpressionError", err.Error())
+				return
+			}
+		}
+		next := deadline.Add(duration)
 		if !next.After(r.now) {
-			next = r.now.Add(s.deadline)
+			next = r.now.Add(duration)
 		}
 		st.Wait.Deadline = metav1.NewTime(next)
 	default:

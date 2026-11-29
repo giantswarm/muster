@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	ext "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 
@@ -50,8 +51,8 @@ func decodeStrict(raw *ext.JSON, v any) error {
 // party it waits for, its deadline and what it does at the deadline.
 func compileWait(env *expr.Env, spec v1.ProcedureSpec, s *step, p string) error {
 	d := s.def
-	if d.ID == "" || d.Deadline == nil || d.AtDeadline == nil {
-		return fmt.Errorf("%s: waitUntil needs an id, deadline and atDeadline", p)
+	if d.Deadline == nil || d.AtDeadline == nil {
+		return fmt.Errorf("%s: waitUntil needs deadline and atDeadline", p)
 	}
 	var err error
 	if text, ok := jsonText(d.WaitUntil); ok {
@@ -70,15 +71,19 @@ func compileWait(env *expr.Env, spec v1.ProcedureSpec, s *step, p string) error 
 			}
 		}
 	}
-	if err := oneNamedSource(spec, s, p); err != nil {
-		return err
+	if d.ID == "" {
+		s.name = p
 	}
 	if d.Party != "" {
 		if s.party, err = env.Template(d.Party); err != nil {
 			return fmt.Errorf("%s.party: %w", p, err)
 		}
 	}
-	if err := compileDeadline(s, p, true); err != nil {
+	if text, ok := jsonText(d.Deadline); ok && strings.Contains(text, "${") {
+		if s.deadlineExpr, err = env.Template(text); err != nil {
+			return fmt.Errorf("%s.deadline: %w", p, err)
+		}
+	} else if err := compileDeadline(s, p, true); err != nil {
 		return err
 	}
 	return compileAtDeadline(env, spec, s, p)
@@ -150,31 +155,6 @@ func compileAtDeadline(env *expr.Env, spec v1.ProcedureSpec, s *step, p string) 
 		}
 	case !isState:
 		return fmt.Errorf("%s: %q is neither escalate nor a state", p, action)
-	}
-	return nil
-}
-
-// oneNamedSource refuses a wait without its own observe whose conditions
-// read more than one named observation: their readings are polled apart,
-// and only the shared wait engine can say when they were true together.
-func oneNamedSource(spec v1.ProcedureSpec, s *step, p string) error {
-	if s.observe != "" {
-		return nil
-	}
-	conditions := slices.Collect(maps.Values(s.conditions))
-	if s.until != nil {
-		conditions = append(conditions, s.until)
-	}
-	read := map[string]bool{}
-	for _, c := range conditions {
-		for _, name := range c.Reads() {
-			if _, ok := spec.Observe[name]; ok {
-				read[name] = true
-			}
-		}
-	}
-	if len(read) > 1 {
-		return fmt.Errorf("%s.waitUntil: multiple named observations require the shared wait engine", p)
 	}
 	return nil
 }
