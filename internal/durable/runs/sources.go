@@ -168,6 +168,18 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 	if (len(waitSources) == 0 && !engine.InlineWait(rev, current) || !m.sourceWake.IsZero()) && deadline.After(now) && (m.sourceWake.IsZero() || deadline.Before(m.sourceWake)) {
 		m.sourceWake = deadline
 	}
+	// A failed source may set no wake of its own (a refused follow is read
+	// no more), so the wait is woken at its deadline and again once past the
+	// grace, when it stalls.
+	if failed && !deadline.IsZero() {
+		at := deadline
+		if !at.After(now) {
+			at = deadline.Add(engine.DeadlineGrace)
+		}
+		if at.After(now) && (m.sourceWake.IsZero() || at.Before(m.sourceWake)) {
+			m.sourceWake = at
+		}
+	}
 	if !equality.Semantic.DeepEqual(current.Status, run.Status) {
 		wrote, req, err := c.checkpoint(ctx, run, m, current.Status)
 		if !wrote {

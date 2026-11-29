@@ -27,9 +27,9 @@ const (
 	StallDeadlinePassed  = "DeadlinePassed"
 )
 
-// deadlineGrace is how long a wait may stay past its deadline without a
+// DeadlineGrace is how long a wait may stay past its deadline without a
 // successful re-observation before the run is stalled.
-const deadlineGrace = 5 * time.Minute
+const DeadlineGrace = 5 * time.Minute
 
 // handled says whether a step's call answers a handle, a task's or a
 // decision's, that a lost response would leave the run without.
@@ -303,7 +303,7 @@ func (r *runner) unobserved() {
 		at := r.at()
 		w.UnobservedSince = &at
 	}
-	if !r.now.Before(w.Deadline.Add(deadlineGrace)) {
+	if !r.now.Before(w.Deadline.Add(DeadlineGrace)) {
 		r.stall(StallDeadlinePassed, fmt.Sprintf("wait %s is past its deadline %s and can't be re-observed since %s",
 			w.On, w.Deadline.UTC().Format(time.RFC3339), w.UnobservedSince.UTC().Format(time.RFC3339)))
 	}

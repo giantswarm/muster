@@ -56,6 +56,60 @@ func TestARefusedFollowIsRecordedNotPolledAgain(t *testing.T) {
 	assert.Equal(t, 1, h.tools.count("beekeeper.task"))
 }
 
+// specRefusedFollow follows its task and waits on it alone. It observes
+// nothing shared, as followed-task does with its issue: that Observation's
+// polls would wake the run.
+const specRefusedFollow = `
+mode: "live"
+start: "IMPLEMENTING"
+escalate: "ESCALATED"
+states:
+  IMPLEMENTING:
+    steps:
+      - id: "impl"
+        start: "beekeeper.offer_task"
+        args: { kind: "implement", subject: "${ subject }" }
+        follow: "beekeeper.task"
+        cancel: "beekeeper.cancel_task"
+      - id: "finished"
+        waitUntil: "impl.ended"
+        deadline: "1m"
+        atDeadline: "escalate"
+    transitions:
+      - when: "impl.outcome == 'succeeded'"
+        end: "done"
+  ESCALATED:
+    transitions:
+      - end: "escalated"
+`
+
+// The wait's only source is a refused follow, which sets no wake of its own:
+// only the run's own wakes may reconcile it here, and they stall it.
+func TestARefusedFollowStallsItsWaitOnItsOwnWakes(t *testing.T) {
+	h := newHarness(t)
+	h.applyProcedure("work", 1, specRefusedFollow)
+	h.serve("beekeeper.offer_task", false, text(`{"handle":"task-1"}`))
+	h.serve("beekeeper.task", true, notVisible("beekeeper.task"))
+	h.serve("beekeeper.cancel_task", false, text(`{"cancelled":true}`))
+	h.createRun("work-1", "work", "fixture/item")
+	h.reconcile("work-1")
+	require.Len(t, h.get("work-1").Status.Refusals, 1)
+	require.NotNil(t, h.get("work-1").Status.Wait.UnobservedSince)
+	require.Empty(t, h.observations(), "no shared read wakes the run")
+	deadline := h.get("work-1").Status.Wait.Deadline.Time
+
+	h.clock.SetTime(deadline.Add(time.Second))
+	assert.Contains(t, h.drain(), "work-1", "the run is woken at its wait's deadline")
+	assert.Nil(t, condition(h.get("work-1").Status.Conditions, engine.ConditionStalled), "within the grace it isn't stalled yet")
+
+	h.clock.SetTime(deadline.Add(engine.DeadlineGrace + time.Second))
+	assert.Contains(t, h.drain(), "work-1", "and again once past the grace")
+	stalled := condition(h.get("work-1").Status.Conditions, engine.ConditionStalled)
+	require.NotNil(t, stalled, "past its deadline and the grace the wait stalls without any other event")
+	assert.Equal(t, engine.StallDeadlinePassed, stalled.Reason)
+	assert.Equal(t, 1, h.tools.count("beekeeper.task"), "and the refused follow is still not read again")
+}
+
 func TestARefusedAnswerIsRecordedNotPolledAgain(t *testing.T) {
 	h := newHarness(t)
 	h.fixture("default", "file-actions")
