@@ -95,7 +95,7 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 		c.wakeAt(key, m, wakeTime(now, m.nextAt, action.Deadline))
 		return false, RequeueNone, nil
 	}
-	exposed, readOnly, ok := c.cfg.Tools.Resolve(splitTool(action.Tool))
+	_, readOnly, ok := c.cfg.Tools.Resolve(splitTool(action.Tool))
 	if !ok {
 		return c.unresolved(ctx, run, m, action, "wait")
 	}
@@ -110,16 +110,13 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 		logging.Debug(logSubsystem, "run %s not polled: %v", key, err)
 		return false, RequeueNone, nil
 	}
-	res, err := trackedTools{c}.CallTool(ctx, exposed, action.Args)
+	reading, err := c.read(ctx, run.Namespace, action, action.Deadline)
 	now = c.now()
 	m.lastPoll = now
-	m.nextAt = now.Add(pollInterval(res))
-	switch {
-	case err != nil:
-	case res == nil:
-		err = errors.New("the tool gave no answer")
-	case res.IsError:
-		err = errors.New(textOf(res))
+	// A shared answer goes stale an interval after it was read.
+	m.nextAt = reading.At.Add(reading.Interval)
+	if !m.nextAt.After(now) {
+		m.nextAt = now.Add(DefaultPollInterval)
 	}
 	if err != nil {
 		if ctx.Err() == nil {
@@ -130,7 +127,7 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 		// the deadline stalls it; others change nothing.
 		return c.checkpoint(ctx, run, m, engine.FailedObservation(rev, engineRun(run), now))
 	}
-	st, changed := engine.ApplyObservation(rev, engineRun(run), action, answerOf(res), now)
+	st, changed := engine.ApplyObservation(rev, engineRun(run), action, reading.Result, now)
 	if !changed {
 		c.wakeAt(key, m, wakeTime(now, m.nextAt, action.Deadline))
 		return false, RequeueNone, nil

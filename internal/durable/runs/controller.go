@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -11,10 +12,12 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/utils/clock"
+	"k8s.io/utils/lru"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/giantswarm/muster/v5/internal/durable/history"
 	"github.com/giantswarm/muster/v5/internal/durable/leader"
+	"github.com/giantswarm/muster/v5/internal/durable/triggers"
 )
 
 // Finalizer keeps a deleted run until its last history rows are written.
@@ -24,6 +27,7 @@ const Finalizer = "muster.giantswarm.io/history"
 const (
 	TrackRun       = "procedure-run"
 	TrackProcedure = "procedure"
+	TrackTrigger   = "trigger"
 )
 
 // logSubsystem names the controller in muster's logs.
@@ -85,9 +89,13 @@ type itemKind int
 const (
 	kindRun itemKind = iota
 	kindProcedure
+	kindTrigger
 )
 
 func (k itemKind) String() string {
+	if k == kindTrigger {
+		return "trigger"
+	}
 	if k == kindProcedure {
 		return "procedure"
 	}
@@ -126,10 +134,13 @@ type runMemory struct {
 
 // Controller reconciles Procedures and ProcedureRuns.
 type Controller struct {
-	cfg     Config
-	metrics *metrics
-	revs    *revisionCache
-	queue   atomic.Pointer[queueHolder]
+	cfg           Config
+	metrics       *metrics
+	revs          *revisionCache
+	triggers      *triggers.Controller
+	sources       *sourceReads
+	triggerTimers map[types.NamespacedName]clock.Timer
+	queue         atomic.Pointer[queueHolder]
 	// callPause overrides call.Caller's pause between retries; tests set it.
 	callPause func(int) time.Duration
 
@@ -171,6 +182,12 @@ func New(cfg Config) (*Controller, error) {
 		return nil, err
 	}
 	c.metrics = m
+	c.sources = &sourceReads{c: c, answers: lru.New(512)}
+	c.triggers, err = triggers.New(cfg.Client, cfg.Namespace, cfg.Fence, cfg.Clock, c.sources, cfg.Meter)
+	if err != nil {
+		return nil, err
+	}
+	c.triggerTimers = map[types.NamespacedName]clock.Timer{}
 	c.queue.Store(&queueHolder{q: newQueue()})
 	return c, nil
 }
@@ -223,14 +240,18 @@ func (c *Controller) forgetRun(key types.NamespacedName) {
 // forgetAll drops everything kept in memory, as a restart would.
 func (c *Controller) forgetAll() {
 	c.mu.Lock()
-	runs := c.runs
-	c.runs = map[types.NamespacedName]*runMemory{}
+	runs, timers := c.runs, c.triggerTimers
+	c.runs, c.triggerTimers = map[types.NamespacedName]*runMemory{}, map[types.NamespacedName]clock.Timer{}
 	c.mu.Unlock()
 	for _, m := range runs {
 		if m.timer != nil {
 			m.timer.Stop()
 		}
 	}
+	for _, t := range timers {
+		t.Stop()
+	}
+	c.sources.answers.Clear()
 	c.revs.reset()
 }
 
@@ -241,13 +262,37 @@ func (c *Controller) wakeAt(key types.NamespacedName, m *runMemory, at time.Time
 	if !m.sourceWake.IsZero() && m.sourceWake.Before(at) {
 		at = m.sourceWake
 	}
-	it := item{kind: kindRun, key: key}
+	m.timer = c.wake(item{kind: kindRun, key: key}, at)
+}
+
+// wake enqueues it at at, on the injected clock: at once when at has
+// passed, else through the timer it returns.
+func (c *Controller) wake(it item, at time.Time) clock.Timer {
 	d := at.Sub(c.now())
 	if d <= 0 {
 		c.enqueue(it)
-		return
+		return nil
 	}
-	m.timer = c.cfg.Clock.AfterFunc(d, func() { c.enqueue(it) })
+	return c.cfg.Clock.AfterFunc(d, func() { c.enqueue(it) })
+}
+
+// reconcileTrigger reconciles a Trigger and wakes it when its next poll or
+// due time comes, replacing its earlier wake.
+func (c *Controller) reconcileTrigger(ctx context.Context, it item) error {
+	defer c.cfg.Track(TrackTrigger)()
+	at, err := c.triggers.Reconcile(ctx, it.key)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if t := c.triggerTimers[it.key]; t != nil {
+		t.Stop()
+		delete(c.triggerTimers, it.key)
+	}
+	if err == nil && !at.IsZero() {
+		if t := c.wake(it, at); t != nil {
+			c.triggerTimers[it.key] = t
+		}
+	}
+	return err
 }
 
 func (c *Controller) stopWake(m *runMemory) {

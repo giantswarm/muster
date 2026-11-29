@@ -63,13 +63,14 @@ func TestRunReconcilesWhatTheCacheDeliversUntilItsContextEnds(t *testing.T) {
 		return func() { unregistered++ }
 	}
 
-	cache := signallingCache{FakeInformers: &informertest.FakeInformers{Scheme: testScheme()}, added: make(chan struct{}, 2)}
+	cache := signallingCache{FakeInformers: &informertest.FakeInformers{Scheme: testScheme()}, added: make(chan struct{}, 3)}
 	ctx, cancel := context.WithCancel(h.ctx)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- h.c.Run(ctx, cache) }()
 	waitFor(t, cache.added, "the run handler")
 	waitFor(t, cache.added, "the procedure handler")
+	waitFor(t, cache.added, "the trigger handler")
 	assert.Equal(t, 1, probes)
 	busy, _ := probe()
 	assert.False(t, busy, "nothing is queued yet")

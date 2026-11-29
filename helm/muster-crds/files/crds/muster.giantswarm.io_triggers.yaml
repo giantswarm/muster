@@ -1,0 +1,204 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+  name: triggers.muster.giantswarm.io
+spec:
+  group: muster.giantswarm.io
+  names:
+    kind: Trigger
+    listKind: TriggerList
+    plural: triggers
+    singular: trigger
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.procedure
+      name: Procedure
+      type: string
+    - jsonPath: .status.condition.type
+      name: Condition
+      type: string
+    - jsonPath: .status.nextPollAt
+      name: Next
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: TriggerSpec starts a run for each new subject seen in its
+              namespace.
+            properties:
+              description:
+                type: string
+              emit:
+                items:
+                  enum:
+                  - new
+                  type: string
+                type: array
+              fields:
+                additionalProperties:
+                  type: string
+                description: Fields maps run dimensions to CEL expressions over item.
+                type: object
+              interval:
+                properties:
+                  max:
+                    type: string
+                  min:
+                    type: string
+                type: object
+              onGap:
+                items:
+                  properties:
+                    args:
+                      x-kubernetes-preserve-unknown-fields: true
+                    call:
+                      pattern: ^[^.]+\..+$
+                      type: string
+                  required:
+                  - call
+                  type: object
+                type: array
+              procedure:
+                minLength: 1
+                type: string
+              queue:
+                type: string
+              source:
+                description: TriggerSource selects one read. Tool sources supply CEL
+                  paths over result and item.
+                properties:
+                  args:
+                    x-kubernetes-preserve-unknown-fields: true
+                  cursor:
+                    type: string
+                  events:
+                    description: TriggerEvents names an MCP events/poll subscription.
+                    properties:
+                      arguments:
+                        x-kubernetes-preserve-unknown-fields: true
+                      name:
+                        minLength: 1
+                        type: string
+                      server:
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    - server
+                    type: object
+                  gap:
+                    type: string
+                  items:
+                    type: string
+                  key:
+                    type: string
+                  schedule:
+                    properties:
+                      cron:
+                        type: string
+                      timeZone:
+                        type: string
+                    required:
+                    - cron
+                    - timeZone
+                    type: object
+                  tool:
+                    pattern: ^[^.]+\..+$
+                    type: string
+                  version:
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: select exactly one of tool, events or schedule
+                  rule: '(has(self.tool) ? 1 : 0) + (has(self.events) ? 1 : 0) + (has(self.schedule)
+                    ? 1 : 0) == 1'
+                - message: a list tool requires items, key and version
+                  rule: '!has(self.tool) || (has(self.items) && has(self.key) && has(self.version))'
+              subject:
+                description: Subject is a CEL expression over item.
+                minLength: 1
+                type: string
+            required:
+            - procedure
+            - source
+            - subject
+            type: object
+          status:
+            description: TriggerStatus checkpoints an answer only after its runs have
+              been created.
+            properties:
+              condition:
+                properties:
+                  reason:
+                    type: string
+                  since:
+                    format: date-time
+                    type: string
+                  type:
+                    type: string
+                required:
+                - since
+                - type
+                type: object
+              cursor:
+                type: string
+              gapCount:
+                description: GapCount gives each stretch of truncated answers its
+                  own notification keys.
+                format: int64
+                type: integer
+              gapOpen:
+                type: boolean
+              lastAnswerAt:
+                format: date-time
+                type: string
+              nextPollAt:
+                format: date-time
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+              pendingGap:
+                description: PendingGap keeps the cursor and the next call to deliver
+                  across a restart.
+                properties:
+                  cursor:
+                    type: string
+                  step:
+                    type: integer
+                type: object
+              seen:
+                additionalProperties:
+                  type: string
+                type: object
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

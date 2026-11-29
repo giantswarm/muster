@@ -1,7 +1,6 @@
 # Upgrading muster-crds
 
-`muster-crds` ships the `MCPServer`, `Workflow`, `WorkflowExecution`, `Procedure` and
-`ProcedureRun` CustomResourceDefinitions.
+`muster-crds` ships the `MCPServer`, `Workflow`, `WorkflowExecution`, `Procedure`, `ProcedureRun` and `Trigger` CustomResourceDefinitions.
 It is a regular Helm chart (the CRDs live in `files/crds/` and are rendered by
 `templates/crds.yaml`), so CRD changes are applied on `helm upgrade` like any
 other templated resource — unlike CRDs placed in the Helm 3 `crds/` directory,
@@ -53,13 +52,12 @@ convertible. Practical consequences for upgrades:
 ## Uninstall / removal
 
 The CRDs carry `helm.sh/resource-policy: keep`, so `helm uninstall muster-crds`
-leaves them — and every `MCPServer`, `Workflow`, `WorkflowExecution`, `Procedure` and
-`ProcedureRun` resource — untouched. Removing
+leaves them — and every `MCPServer`, `Workflow`, `WorkflowExecution`, `Procedure`, `ProcedureRun` and `Trigger` resource — untouched. Removing
 the CRDs is a deliberate, destructive operation that also deletes all dependent
 custom resources:
 
 ```bash
 kubectl delete crd mcpservers.muster.giantswarm.io workflows.muster.giantswarm.io \
   workflowexecutions.muster.giantswarm.io procedures.muster.giantswarm.io \
-  procedureruns.muster.giantswarm.io
+  procedureruns.muster.giantswarm.io triggers.muster.giantswarm.io
 ```

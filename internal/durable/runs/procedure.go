@@ -127,17 +127,12 @@ func (c *Controller) judge(ctx context.Context, proc *musterv1alpha1.Procedure, 
 // runsOf lists the runs of the Procedure.
 func (c *Controller) runsOf(ctx context.Context, proc *musterv1alpha1.Procedure) ([]musterv1alpha1.ProcedureRun, error) {
 	list := &musterv1alpha1.ProcedureRunList{}
-	if err := c.cfg.Client.List(ctx, list, ctrlclient.InNamespace(proc.Namespace)); err != nil {
+	if err := c.cfg.Client.List(ctx, list, ctrlclient.InNamespace(proc.Namespace),
+		ctrlclient.MatchingFields{musterv1alpha1.ProcedureRunProcedureField: proc.Name}); err != nil {
 		c.metrics.reconcileError(kindProcedure.String(), errList)
 		return nil, fmt.Errorf("failed to list the runs of procedure %s: %w", keyOf(proc), err)
 	}
-	var out []musterv1alpha1.ProcedureRun
-	for _, r := range list.Items {
-		if r.Spec.Procedure == proc.Name {
-			out = append(out, r)
-		}
-	}
-	return out, nil
+	return list.Items, nil
 }
 
 // openRuns are the runs that have not ended and are pinned to a revision of

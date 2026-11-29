@@ -22,6 +22,15 @@ type ProcedureRunSpec struct {
 	// Expressions read it as subject.
 	// +kubebuilder:validation:MinLength=1
 	Subject string `json:"subject"`
+	// Ordinal is the sequence number of a triggered run for this subject.
+	// +kubebuilder:validation:Minimum=1
+	Ordinal int64 `json:"ordinal,omitempty"`
+	// Version is the subject version at creation; two edits may restore the same value.
+	Version string `json:"version,omitempty"`
+	// Queue and Fields are the admission inputs supplied by a trigger.
+	Queue string `json:"queue,omitempty"`
+	// +kubebuilder:validation:XPreserveUnknownFields
+	Fields *apiextensionsv1.JSON `json:"fields,omitempty"`
 }
 
 // ProcedureRunRevision is the revision of its Procedure a run is pinned to.
@@ -204,8 +213,13 @@ type ProcedureRunStatus struct {
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
+// ProcedureRunProcedureField is the field selector of a Procedure's runs,
+// served by the API server: the marker below makes spec.procedure selectable.
+const ProcedureRunProcedureField = "spec.procedure"
+
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:selectablefield:JSONPath=".spec.procedure"
 // +kubebuilder:resource:shortName=prun
 // +kubebuilder:printcolumn:name="Procedure",type="string",JSONPath=".spec.procedure"
 // +kubebuilder:printcolumn:name="Subject",type="string",JSONPath=".spec.subject"

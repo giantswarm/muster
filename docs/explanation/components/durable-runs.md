@@ -301,14 +301,33 @@ answered from its [history](#history). The elector's metrics are under [Leadersh
 | `muster_procedure_waits_past_deadline{namespace,procedure}` | Open waits whose deadline has passed. Every Procedure muster knows reports, 0 included, so "nothing is late" is told apart from "nothing reports". |
 | `muster_procedure_stalls{namespace,procedure}` | Open runs with a true `Stalled` condition: a followed task's heartbeat is older than its `maxSilence`, or a wait is past its deadline and can't be re-observed. Every Procedure muster knows reports, 0 included. |
 
+## Triggers
+
+The leader watches Triggers alongside Procedures and runs. It reads the runs for the
+Procedure and conditionally creates each new run before checkpointing the answer. Two
+triggers racing to start the same subject choose the same name. The API server accepts one
+create. A successor carries the new subject version and an incremented ordinal in its
+immutable spec. See the [Trigger reference](../../reference/crds.md#trigger).
+
+The controller exports `muster_trigger_polls_total`, `muster_trigger_gaps_total` and
+`muster_trigger_runs_started_total`. The counters count trigger reads, newly checkpointed
+gaps and successful creates, respectively. Tool and event sources require an organization
+principal for their namespace. A missing principal leaves the trigger Unobserved.
+Schedule triggers use the controller clock and need no external source.
+
 ## What is not built yet
 
-- **Organization namespaces and the principal.** muster drives runs in its own namespace only,
-  and makes their calls as itself (history rows record no principal). Runs in an organization's
-  namespace, with calls made as the organization's principal, come later.
-- **Triggers.** A caller or a parent run creates each `ProcedureRun`. Automatic triggers are a separate feature.
+- **Organization namespaces and the principal.** muster drives runs and Triggers in its own
+  namespace only, and makes their calls as itself (history rows record no principal). When that
+  namespace has an organization principal, a Trigger's source, a run's named observations and a
+  wait's own `observe` read as it; the follow of a task and the answer to a question read as
+  muster, which started them. Runs in an organization's namespace, with calls made as the
+  organization's principal, come later.
 - **Queues.** Runs do not wait for a slot: every run that is created starts.
-- **Shared observations.** Every run polls its own observations, even when several runs watch
-  the same thing.
+- **Observation resources.** Reads as the same organization principal share an answer within a
+  leadership term while it is fresh: a Trigger's source, a run's named observations and a wait's
+  own `observe`. Without a principal, every run polls its own observations, even when several
+  runs watch the same thing. Persistent observation resources and subscriber wakeups are a
+  separate engine slice.
 - **Dry-run continuation.** Continuing a dry run after a held write requires an assumed
   answer.

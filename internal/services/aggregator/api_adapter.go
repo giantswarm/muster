@@ -320,3 +320,15 @@ func (a *APIAdapter) DescriptionConflict(key string, previous, auth *api.MCPServ
 	}
 	return server.DescriptionConflict(key, previous, auth, newClient)
 }
+
+// PollEvents dispatches the events extension on the organization's connection.
+func (a *APIAdapter) PollEvents(ctx context.Context, server, name string, args map[string]any, cursor string) (map[string]any, error) {
+	if a.service == nil || a.service.GetManager() == nil {
+		return nil, fmt.Errorf("aggregator is unavailable")
+	}
+	s := a.service.GetManager().GetAggregatorServer()
+	if s == nil {
+		return nil, fmt.Errorf("aggregator server is unavailable")
+	}
+	return s.PollEvents(ctx, server, name, args, cursor)
+}

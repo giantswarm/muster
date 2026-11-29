@@ -26,7 +26,7 @@ tests:
             - apiGroups: ["muster.giantswarm.io"]
               apiVersions: ["*"]
               operations: ["CREATE", "UPDATE", "DELETE"]
-              resources: ["procedures", "procedures/status", "procedureruns", "procedureruns/status"]
+              resources: ["procedures", "procedures/status", "procedureruns", "procedureruns/status", "triggers", "triggers/status"]
         documentIndex: 0
       - notExists:
           path: spec.matchConstraints.namespaceSelector
@@ -71,7 +71,7 @@ tests:
         documentIndex: 0
       - matchRegex:
           path: spec.validations[0].messageExpression
-          pattern: "^'only Flux writes Procedures: a Procedure acts as the organization"
+          pattern: "^'only definition writers may write Procedures and Triggers"
         documentIndex: 0
       - equal:
           path: spec.validations[0].reason
@@ -119,13 +119,13 @@ tests:
           path: spec.variables[2]
           value:
             name: definition
-            expression: "request.resource.resource == 'procedures' && variables.subResource == ''"
+            expression: "request.resource.resource in ['procedures', 'triggers'] && variables.subResource == ''"
         documentIndex: 0
       - equal:
           path: spec.variables[3]
           value:
             name: definitionStatus
-            expression: "request.resource.resource == 'procedures' && variables.subResource == 'status'"
+            expression: "request.resource.resource in ['procedures', 'triggers'] && variables.subResource == 'status'"
         documentIndex: 0
 
   - it: always lets the garbage collector and the namespace controller delete
