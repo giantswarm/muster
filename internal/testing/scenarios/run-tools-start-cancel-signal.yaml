@@ -1,0 +1,266 @@
+name: "run-tools-start-cancel-signal"
+description: "core_procedure_run_start is idempotent per subject: a second start of a live subject returns the same run and leaves its arguments alone, and a start after the run ended makes a new one; core_procedure_run_signal is an input a wait reads as signals.<name>, recorded in the run's history; core_procedure_run_cancel runs onCancel with the reason, frees the run's lease and ends it cancelled; an ended run takes no signal (#1940)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "run-tools", "start", "signal", "cancel", "queue", "postgres", "kubernetes", "clock", "issue-1940"]
+timeout: "5m"
+pending: "giantswarm/muster#1940: the run tools start, signal and cancel do not exist yet"
+
+# Given: a Queue with one slot per team; a procedure that is admitted,
+#        waits for a signal "approval" to be "go", then marks its subject
+#        with the signal's value and works; its onCancel unmarks the subject
+#        with the cancel reason.
+# When:  board/a is started, then started again with other arguments.
+# Then:  the second start answers the same run, created: false; there is one
+#        run, and its arguments are those of the first start.
+# When:  board/b is started.
+# Then:  it is held behind a.
+# When:  a is signalled approval=wait, then approval=go.
+# Then:  "wait" leaves a waiting; "go" moves it on, and the mark carries
+#        "go". Both signals are rows of a's history, in order.
+# When:  a is cancelled with the reason "moved back to Backlog".
+# Then:  onCancel unmarks board/a with that reason, a ends cancelled with
+#        it, its lease goes and b is admitted. A signal to a is refused: it
+#        has ended. Starting board/a now makes a new run.
+#
+# A person or another system steers a run only through these three tools,
+# never by editing its resource: each one is recorded, and repeating a
+# start, as a retrying client does, never makes a second run.
+#
+# The answers' fields (run, uid, created) and the history kind "signalled"
+# are this scenario's proposal; the slice may rename them.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "fixture"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "mark"
+            description: "Writes a marker for a subject"
+            input_schema: { type: "object", properties: { subject: { type: "string" }, note: { type: "string" } } }
+            responses:
+              - response: { marked: true }
+          - name: "unmark"
+            description: "Removes a subject's marker"
+            input_schema: { type: "object", properties: { subject: { type: "string" }, reason: { type: "string" } } }
+            responses:
+              - response: { unmarked: true }
+          - name: "check"
+            description: "Reads a subject's status; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: { subject: { type: "string" } } }
+            responses:
+              - { response: { status: "running" }, meta: { nextPollMs: 60000 } }
+
+steps:
+  - id: "apply-queue"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Queue"
+        metadata: { name: "one" }
+        spec:
+          limits:
+            - { name: "runs per team", key: "entry.fields.team", max: 1 }
+    expected: { success: true }
+
+  - id: "apply-procedure"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "signalled" }
+        spec:
+          mode: "live"
+          start: "QUEUED"
+          escalate: "ESCALATED"
+          onCancel:
+            - call: "fixture.unmark"
+              args: { subject: "${ subject }", reason: "${ run.cancelReason }" }
+          states:
+            QUEUED:
+              steps:
+                - admit: "one"
+                  class: "starting"
+                  fields: { team: "bumblebee", owner: "${ input.owner }" }
+              transitions:
+                - to: "WAITING"
+            WAITING:
+              steps:
+                - id: "approval"
+                  waitUntil: "signals.approval == 'go'"
+                  deadline: "1d"
+                  atDeadline: "escalate"
+              transitions:
+                - to: "WORKING"
+            WORKING:
+              steps:
+                - call: "fixture.mark"
+                  args: { subject: "${ subject }", note: "${ signals.approval }" }
+                - id: "work"
+                  waitUntil: "work.status == 'done'"
+                  observe: "fixture.check"
+                  args: { subject: "${ subject }" }
+                  deadline: "7d"
+                  atDeadline: "escalate"
+              transitions:
+                - end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected: { success: true }
+
+  - id: "start_a"
+    tool: "core_procedure_run_start"
+    args: { procedure: "signalled", subject: "board/a", args: { owner: "dave" } }
+    expected: { success: true, json_path: { created: true } }
+
+  - id: "start-a-again"
+    description: "A retrying client, or a second caller, with other arguments"
+    tool: "core_procedure_run_start"
+    args: { procedure: "signalled", subject: "board/a", args: { owner: "alice" } }
+    expected:
+      success: true
+      json_path: { created: false, run: "{{ .start_a.run }}", uid: "{{ .start_a.uid }}" }
+
+  - id: "one-run-with-the-first-arguments"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected:
+      success: true
+      json_path: { count: 1, items.0.spec.subject: "board/a", items.0.spec.args.owner: "dave" }
+
+  - id: "a-waits-for-its-signal"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "{{ .start_a.run }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "WAITING", status.admission.admitted: true, status.wait.on: "approval" }
+
+  - id: "start_b"
+    tool: "core_procedure_run_start"
+    args: { procedure: "signalled", subject: "board/b", args: { owner: "alice" } }
+    expected: { success: true, json_path: { created: true } }
+
+  - id: "b-held-behind-a"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "{{ .start_b.run }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "QUEUED", status.admission.hold.reason: "limit runs per team team=bumblebee 1/1" }
+
+  - id: "signal-wait"
+    tool: "core_procedure_run_signal"
+    args: { run: "{{ .start_a.run }}", name: "approval", value: "wait" }
+    expected: { success: true }
+
+  - id: "settled-after-wait"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "wait-is-not-go"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "{{ .start_a.run }}" }
+    expected:
+      success: true
+      json_path: { status.state: "WAITING", status.wait.on: "approval" }
+
+  - id: "signal-go"
+    tool: "core_procedure_run_signal"
+    args: { run: "{{ .start_a.run }}", name: "approval", value: "go" }
+    expected: { success: true }
+
+  - id: "a-moves-on"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "{{ .start_a.run }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "WORKING" }
+
+  - id: "mark-carries-the-signal"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "mark" }
+    expected:
+      success: true
+      json_path: { count: 1, calls.0.arguments.subject: "board/a", calls.0.arguments.note: "go" }
+
+  - id: "signals-in-history"
+    tool: "test_query_postgres"
+    args:
+      sql: "SELECT arguments->>'name' AS name, arguments->>'value' AS value FROM procedure_run_history WHERE run_uid = $1 AND kind = 'signalled' ORDER BY seq"
+      params: ["{{ .start_a.uid }}"]
+    expected:
+      success: true
+      json_path: { count: 2, rows.0.name: "approval", rows.0.value: "wait", rows.1.value: "go" }
+
+  - id: "cancel-a"
+    tool: "core_procedure_run_cancel"
+    args: { run: "{{ .start_a.run }}", reason: "moved back to Backlog" }
+    expected: { success: true }
+
+  - id: "a-cancelled-with-the-reason"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "{{ .start_a.run }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.ended: true, status.outcome: "cancelled", status.cancelReason: "moved back to Backlog" }
+
+  - id: "on-cancel-ran-once"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "unmark" }
+    expected:
+      success: true
+      json_path: { count: 1, calls.0.arguments.subject: "board/a", calls.0.arguments.reason: "moved back to Backlog" }
+
+  - id: "lease-freed-b-admitted"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "{{ .start_b.run }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "WAITING", status.admission.admitted: true }
+
+  - id: "ended-run-takes-no-signal"
+    tool: "core_procedure_run_signal"
+    args: { run: "{{ .start_a.run }}", name: "approval", value: "go" }
+    expected:
+      success: false
+      error_contains: ["ended"]
+
+  - id: "start-after-the-end-is-a-new-run"
+    tool: "core_procedure_run_start"
+    args: { procedure: "signalled", subject: "board/a", args: { owner: "dave" } }
+    expected: { success: true, json_path: { created: true } }
+
+  - id: "settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "three-runs"
+    description: "The cancelled a, b, and the new run of board/a, held behind b"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected:
+      success: true
+      json_path: { count: 3 }
+
+  - id: "no-more-signals-recorded"
+    tool: "test_query_postgres"
+    args:
+      sql: "SELECT count(*) AS signals FROM procedure_run_history WHERE kind = 'signalled'"
+    expected:
+      success: true
+      json_path: { rows.0.signals: 2 }
