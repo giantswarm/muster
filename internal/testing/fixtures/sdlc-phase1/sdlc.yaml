@@ -47,7 +47,7 @@ spec:
       tool: beekeeper.capacity
       args:
         kind: implement
-        fields: {Team: "${ entry.fields.team }"}
+        fields: {Team: ["${ entry.fields.team }"]}
       pass: result.available
       reason: result.reason
       maxAge: 2m
@@ -90,7 +90,7 @@ spec:
       args: {repo: "${ input.repo }"}
     pr:
       tool: devctl.pr_get
-      args: {repo: "${ input.repo }", branch: "${ input.branch }"}
+      args: {repository: "${ input.repo }", branch: "${ input.branch }"}
 
   ensure:
     # A plain comment on the PR doesn't block anything; it goes to the
@@ -132,7 +132,7 @@ spec:
             dependencyFailed ||
             (size(predecessors) == size(input.after) && predecessors.all(d, 'MERGED' in d.visited))
           observe: muster.list_runs
-          args: {procedure: sdlc-change}
+          args: {procedure: sdlc-change, subjects: "${ input.after }"}
           deadline: 14d
           atDeadline: escalate
         # The proof plan is fixed here, one proof per acceptance criterion,
@@ -165,7 +165,7 @@ spec:
         - id: impl
           start: beekeeper.offer_task
           args:
-            fields: {Team: "${ input.team }"}
+            fields: {Team: ["${ input.team }"]}
             kind: "${ input.kind == 'revert' ? 'fix-forward' : input.kind }"
             class: "${ input.class == 'starting' && run.attempts['IMPLEMENTING'] > 1 ? 'continuing' : input.class }"
             subject: ${ input.item }

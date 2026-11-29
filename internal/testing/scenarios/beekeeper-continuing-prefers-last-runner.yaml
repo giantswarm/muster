@@ -4,7 +4,9 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "beekeeper", "placement", "affinity", "continuing", "learnings", "clock", "issue-4041"]
 timeout: "5m"
-pending: "giantswarm/beekeeper#4041: affinity to the subject's last runner and its fallback do not exist yet (the offers also need muster's principalAudience forwarding, the follow-up to giantswarm/muster#1730)"
+pending: >-
+  giantswarm/beekeeper#4041: needs the component and fake harness described in giantswarm/muster#1932.
+  Principal forwarding landed in giantswarm/muster#1961.
 
 # Given: bumblebee's runners laptop-a and laptop-b, one slot each, alike
 #        except that laptop-a's subscription is further behind its pace, so
@@ -73,7 +75,7 @@ steps:
   - id: "first"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "first", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "first", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
 
   - id: "first-runs-on-laptop-b"
@@ -116,7 +118,7 @@ steps:
   - id: "second"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "second", kind: "implement", class: "continuing", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "second", kind: "implement", class: "continuing", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
 
   - id: "second-goes-to-the-last-runner"
@@ -132,7 +134,7 @@ steps:
   - id: "third"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "third", kind: "implement", class: "continuing", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "third", kind: "implement", class: "continuing", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
 
   - id: "third-waits-for-laptop-b"
@@ -148,7 +150,7 @@ steps:
 
   - id: "four-minutes"
     tool: "test_advance_clock"
-    args: { duration: "4m" }
+    args: { duration: "4m", step: "10s" }
     expected: { success: true }
 
   - id: "settled-at-0904"
@@ -165,7 +167,7 @@ steps:
 
   - id: "affinity-wait-ends"
     tool: "test_advance_clock"
-    args: { duration: "1m" }
+    args: { duration: "1m", step: "10s" }
     expected: { success: true }
 
   - id: "laptop-a-gets-it-at-0905"

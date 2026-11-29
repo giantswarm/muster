@@ -4,7 +4,9 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "beekeeper", "placement", "pace", "reservations", "idempotency", "keys", "leader-election", "replicas", "clock", "issue-4041"]
 timeout: "5m"
-pending: "giantswarm/beekeeper#4041: headroom reservations, keyed offers and Beekeeper's leader election do not exist yet (the offers also need muster's principalAudience forwarding, the follow-up to giantswarm/muster#1730)"
+pending: >-
+  giantswarm/beekeeper#4041: needs the component and fake harness described in giantswarm/muster#1932.
+  Principal forwarding landed in giantswarm/muster#1961.
 
 # Open question this scenario settles: with more than one Beekeeper replica,
 # how is headroom reserved without two replicas spending it twice? The answer
@@ -29,7 +31,7 @@ pending: "giantswarm/beekeeper#4041: headroom reservations, keyed offers and Bee
 # When:  Beekeeper's leader is lost and the other replica leads.
 # Then:  s1's reservation is still in its status, s2 still waits with the
 #        same reason, and a retry with s1's key still returns its handle.
-# When:  at 09:01 laptop-b reports claude-1 as read at 08:58: newer than the
+# When:  at 09:01:10 laptop-b reports claude-1 as read at 08:58: newer than the
 #        kept reading, older than the reservation.
 # Then:  the reservation still counts: that sample can't include s1's use.
 # When:  laptop-a reports claude-1 as read at 09:01, at 51%.
@@ -81,7 +83,7 @@ steps:
   - id: "s1"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "s1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "s1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
 
   - id: "s1-starts"
@@ -96,7 +98,7 @@ steps:
   - id: "s2"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "s2", kind: "implement", class: "starting", priority: 1, subject: "acme/app#2", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "s2", kind: "implement", class: "starting", priority: 1, subject: "acme/app#2", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
 
   - id: "s2-waits-for-headroom"
@@ -111,7 +113,7 @@ steps:
   - id: "s1-retried-with-its-key"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "s1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "s1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected:
       success: true
       json_path: { handle: "{{ .s1.handle }}", state: "Started" }
@@ -171,14 +173,14 @@ steps:
   - id: "s1-key-still-returns-its-handle"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "s1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "s1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected:
       success: true
       json_path: { handle: "{{ .s1.handle }}" }
 
   - id: "at-0901"
     tool: "test_advance_clock"
-    args: { duration: "1m" }
+    args: { duration: "1m", step: "10s" }
     expected: { success: true }
 
   - id: "late-sample"
@@ -189,6 +191,8 @@ steps:
       subscriptions:
         - { name: "claude-1", provider: "claude", week_used: 0.50, week_elapsed: 0.50, short_window_used: 0.20, read_at: "2026-11-23T08:58:00Z" }
     expected: { success: true }
+
+  - { id: "report-late-sample", tool: "test_advance_clock", args: { duration: "10s" }, expected: { success: true } }
 
   - id: "late-sample-kept"
     tool: "test_get_cr"
@@ -214,6 +218,8 @@ steps:
         - { name: "claude-1", provider: "claude", week_used: 0.51, week_elapsed: 0.50, short_window_used: 0.25, read_at: "2026-11-23T09:01:00Z" }
     expected: { success: true }
 
+  - { id: "report-newer-sample", tool: "test_advance_clock", args: { duration: "10s" }, expected: { success: true } }
+
   - id: "newer-sample-kept"
     tool: "test_get_cr"
     args: { kind: "Subscription", name: "claude-1", namespace: "org-bumblebee" }
@@ -223,7 +229,7 @@ steps:
       json_path: { status.reading.observedAt: "2026-11-23T09:01:00Z", status.reading.weekly: 51 }
 
   - id: "s2-now-held-by-the-reading"
-    description: "Even pace at 09:01 is 50.01%, shown as 50%"
+    description: "At 09:01:20 even pace still rounds to 50%"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_task"
     args: { handle: "{{ .s2.handle }}" }

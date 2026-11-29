@@ -4,7 +4,10 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "pro", "devctl", "github", "installations", "separation", "lane", "budget", "writes-off", "app-mode", "kubernetes", "clock", "issue-269"]
 timeout: "5m"
-pending: "giantswarm/pro#269: pro's App mode, its one deployment per installation and its lanes do not exist yet (devctl's reads need giantswarm/devctl#3796, and both need muster's principalAudience forwarding, the follow-up to giantswarm/muster#1730)"
+pending: >-
+  giantswarm/pro#269: needs the component and fake harness described in giantswarm/muster#1932.
+  Also uses giantswarm/devctl#3796.
+  Principal forwarding landed in giantswarm/muster#1961.
 
 # Given: organization bumblebee; pro and devctl serve in one pod in their
 #        own namespace, pro, as the workspace App, which is installed on
@@ -40,7 +43,7 @@ pre_configuration:
   clock: { start: "2026-11-23T09:00:00Z" }
   organizations: [{ name: "bumblebee" }]
   components:
-    pro: { namespace: "pro", writes: false }
+    pro: { namespace: "pro", app_owner: "acme", writes: false }
     devctl: { writes: false }
   fake_github:
     installations:
@@ -97,20 +100,20 @@ steps:
   - id: "bumblebee-reads-a-lab-pull-request"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_devctl_pr_get"
-    args: { repo: "acme-labs/lab", number: 3 }
+    args: { repository: "acme-labs/lab", number: 3 }
     expected: { success: true, wait_for_state: "60s", json_path: { headSha: "aaa333" } }
   - id: "separate-installations-and-tokens"
     tool: "test_github_requests"
     args: {}
     expected:
       success: true
-      json_path: { by_installation.101: 2, by_installation.102: 1, by_token_kind.installation: 3, by_token_kind.person: 0, by_token_kind.none: 0 }
+      json_path: { by_installation.101: 2, by_installation.102: 3, by_token_kind.installation: 5, by_token_kind.person: 0, by_token_kind.none: 0 }
 
   - id: "private-repo-not-installed"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_devctl_pr_get"
-    args: { repo: "other-co/tool", number: 1 }
-    expected: { success: false, error_contains: ["Not Found"] }
+    args: { repository: "other-co/tool", number: 1 }
+    expected: { success: true, json_path: { verdict: "not_applicable", exitCode: 3 } }
   - id: "refused-by-github-on-the-home-lane"
     tool: "test_github_requests"
     args: { installation: 101 }
@@ -120,7 +123,7 @@ steps:
   - id: "lab-installation-saw-nothing-of-it"
     tool: "test_github_requests"
     args: { installation: 102 }
-    expected: { success: true, json_path: { count: 1 } }
+    expected: { success: true, json_path: { count: 3 } }
 
   - id: "rate-limit-acme-once"
     tool: "test_github_fault"
@@ -139,14 +142,19 @@ steps:
   - id: "lab-not-slowed"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_devctl_pr_get"
-    args: { repo: "acme-labs/lab", number: 3 }
+    args: { repository: "acme-labs/lab", number: 3 }
     expected: { success: true, json_path: { headSha: "aaa333" } }
   - id: "budgets-apart"
     tool: "test_github_requests"
     args: {}
     expected:
       success: true
-      json_path: { by_installation.101: 4, by_installation.102: 2, requests.5.installation: 102, requests.5.status: 304 }
+      json_path: { by_installation.101: 4, by_installation.102: 6 }
+
+  - id: "lab-pr-and-reviews-revalidated"
+    tool: "test_github_requests"
+    args: { installation: 102, path_contains: "/repos/acme-labs/lab/pulls/3" }
+    expected: { success: true, json_path: { count: 4, by_status.200: 2, by_status.304: 2 } }
 
   - id: "write-listed-as-a-write"
     as_principal: "bumblebee"
@@ -156,7 +164,7 @@ steps:
   - id: "writes-are-off"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_pro_update_issue_field"
-    args: { issueUrl: "acme/app#1", board: "board", field: "Status", value: "Done" }
+    args: { issueUrl: "https://github.com/acme/app/issues/1", board: "board", fieldName: "Status", value: "Done" }
     expected: { success: false, error_contains: ["Writes are off"] }
   - id: "settled"
     tool: "test_wait_idle"
@@ -165,4 +173,4 @@ steps:
   - id: "no-github-request-for-the-write"
     tool: "test_github_requests"
     args: {}
-    expected: { success: true, json_path: { count: 6, writes: 0 } }
+    expected: { success: true, json_path: { count: 10, writes: 0 } }

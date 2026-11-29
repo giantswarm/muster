@@ -4,27 +4,29 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "beekeeper", "placement", "order", "matching", "focus", "capabilities", "pressure", "decline", "clock", "issue-4041"]
 timeout: "5m"
-pending: "giantswarm/beekeeper#4041: placement, offers and declines do not exist yet (the offers also need muster's principalAudience forwarding, the follow-up to giantswarm/muster#1730)"
+pending: >-
+  giantswarm/beekeeper#4041: needs the component and fake harness described in giantswarm/muster#1932.
+  Principal forwarding landed in giantswarm/muster#1961.
 
 # Given: bumblebee's runners: laptop-a (one slot, implement and investigate,
-#        focus team:Bumblebee), hot-d (same, but its CPU load is above its
-#        bound), and, not started yet, build-b and build-c (implement, with
-#        agentlab; build-b declines everything with "disk filling up").
-#        laptop-a is down while the principal offers, one minute apart:
-#        s-old (starting, priority 2), s-p1 (starting, 1), cont (continuing,
-#        3), rep (repair, 5), inc (incident, 9), then review (a review task),
+#        focus team:Bumblebee), hot-d (also has agentlab, with CPU load above
+#        its bound), and build-b and build-c (both stopped, both implement
+#        with agentlab). Build-b declines everything with "disk filling up".
+#        While laptop-a is down the principal queues s-old (starting p2,
+#        09:00), s-p1 (starting p1, 09:01), a-later-p1 (starting p1)
+#        and cont (continuing p3) at 09:02, rep (repair p5) at 09:03,
+#        inc (incident p9) at 09:04, then at 09:05 review (a review task),
 #        other-team (fields Team: Other) and lab (needs agentlab), all
 #        starting with priority 0.
 # Then:  review, other-team and lab wait, each with the reason of the
 #        runner that came closest: hot-d.
-# When:  laptop-a starts, and each session it gets completes.
-# Then:  laptop-a is offered inc, rep, cont, s-p1, s-old, in that order:
+# When:  laptop-a starts, and each session before s-old completes.
+# Then:  laptop-a is offered inc, rep, cont, s-p1, a-later-p1, s-old, in that order:
 #        class first, then priority, then age. The priority-0 tasks that
 #        don't fit it never hold back those that do. hot-d gets nothing.
 # When:  build-b and build-c start.
-# Then:  lab goes to build-b first, whose subscription is furthest behind
-#        its pace; build-b declines it, the decline is recorded with its
-#        reason, and lab goes to build-c.
+# Then:  build-b declines lab with its disk reason. Once build-c starts,
+#        lab goes to build-c and the task still records build-b’s decline.
 #
 # Order and matching span machines, so Beekeeper decides them. Each runner
 # still decides about its own machine and may decline; a decline is
@@ -67,47 +69,52 @@ steps:
   - id: "s_old"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "s-old", kind: "implement", class: "starting", priority: 2, subject: "acme/app#1", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "s-old", kind: "implement", class: "starting", priority: 2, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
-  - { id: "at-0901", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
+  - { id: "at-0901", tool: "test_advance_clock", args: { duration: "1m", step: "10s" }, expected: { success: true } }
   - id: "s_p1"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "s-p1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#2", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "s-p1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#2", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
-  - { id: "at-0902", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
+  - { id: "at-0902", tool: "test_advance_clock", args: { duration: "1m", step: "10s" }, expected: { success: true } }
+  - id: "later_p1"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_offer_task"
+    args: { key: "a-later-p1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#9", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
+    expected: { success: true }
   - id: "cont"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "cont", kind: "implement", class: "continuing", priority: 3, subject: "acme/app#3", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "cont", kind: "implement", class: "continuing", priority: 3, subject: "acme/app#3", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
-  - { id: "at-0903", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
+  - { id: "at-0903", tool: "test_advance_clock", args: { duration: "1m", step: "10s" }, expected: { success: true } }
   - id: "rep"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "rep", kind: "implement", class: "repair", priority: 5, subject: "acme/app#4", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "rep", kind: "implement", class: "repair", priority: 5, subject: "acme/app#4", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
-  - { id: "at-0904", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
+  - { id: "at-0904", tool: "test_advance_clock", args: { duration: "1m", step: "10s" }, expected: { success: true } }
   - id: "inc"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "inc", kind: "investigate", class: "incident", priority: 9, subject: "acme/app#5", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "inc", kind: "investigate", class: "incident", priority: 9, subject: "acme/app#5", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
-  - { id: "at-0905", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
+  - { id: "at-0905", tool: "test_advance_clock", args: { duration: "1m", step: "10s" }, expected: { success: true } }
   - id: "review"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "review", kind: "review", class: "starting", priority: 0, subject: "acme/app#6", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "review", kind: "review", class: "starting", priority: 0, subject: "acme/app#6", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
   - id: "other_team"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "other-team", kind: "implement", class: "starting", priority: 0, subject: "acme/app#7", repo: "acme/app", fields: { Team: "Other" } }
+    args: { key: "other-team", kind: "implement", class: "starting", priority: 0, subject: "acme/app#7", repo: "acme/app", fields: { Team: ["Other"] } }
     expected: { success: true }
   - id: "lab"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "lab", kind: "implement", class: "starting", priority: 0, subject: "acme/app#8", repo: "acme/app", fields: { Team: "Bumblebee" }, capabilities: ["agentlab"] }
+    args: { key: "lab", kind: "implement", class: "starting", priority: 0, subject: "acme/app#8", repo: "acme/app", fields: { Team: ["Bumblebee"] }, requires: { capabilities: ["agentlab"] } }
     expected: { success: true }
 
   - id: "review-waits-for-a-purpose"
@@ -127,7 +134,7 @@ steps:
       success: true
       json_path: { state: "Queued", reason: "no runner's focus matches Team:Other" }
 
-  - id: "lab-waits-for-agentlab"
+  - id: "only-hot-d-has-agentlab-and-is-under-pressure"
     description: "hot-d has agentlab but its pressure is out of bounds; build-b and build-c are down"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_task"
@@ -193,22 +200,27 @@ steps:
     args: { name: "laptop-a", task: "{{ .s_p1.handle }}", state: "COMPLETED" }
     expected: { success: true }
 
-  - id: "then-the-oldest-starting-task"
+  - id: "younger-priority-1-after-the-older-one"
+    tool: "test_runner_offers"
+    args: { name: "laptop-a" }
+    expected: { success: true, wait_for_state: "60s", json_path: { count: 5, offers.4.task: "{{ .later_p1.handle }}" } }
+
+  - id: "later-priority-1-completes"
+    tool: "test_runner_session"
+    args: { name: "laptop-a", task: "{{ .later_p1.handle }}", state: "COMPLETED" }
+    expected: { success: true }
+
+  - id: "priority-2-last"
     tool: "test_runner_offers"
     args: { name: "laptop-a" }
     expected:
       success: true
       wait_for_state: "60s"
-      json_path: { count: 5, offers.4.task: "{{ .s_old.handle }}" }
+      json_path: { count: 6, offers.5.task: "{{ .s_old.handle }}" }
 
   - id: "start-build-b"
     tool: "test_runner_start"
     args: { name: "build-b" }
-    expected: { success: true }
-
-  - id: "start-build-c"
-    tool: "test_runner_start"
-    args: { name: "build-c" }
     expected: { success: true }
 
   - id: "build-b-declines-lab"
@@ -218,6 +230,11 @@ steps:
       success: true
       wait_for_state: "60s"
       json_path: { count: 1, offers.0.task: "{{ .lab.handle }}", offers.0.answered: "declined", offers.0.reason: "disk filling up" }
+
+  - id: "start-build-c"
+    tool: "test_runner_start"
+    args: { name: "build-c" }
+    expected: { success: true }
 
   - id: "lab-runs-on-build-c"
     as_principal: "bumblebee"
@@ -262,4 +279,4 @@ steps:
     args: { name: "laptop-a" }
     expected:
       success: true
-      json_path: { count: 5 }
+      json_path: { count: 6 }

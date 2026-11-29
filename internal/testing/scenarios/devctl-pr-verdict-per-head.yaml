@@ -4,7 +4,10 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "devctl", "pro", "github", "pull-requests", "verdict", "conditional-requests", "lane", "app-mode", "clock", "issue-3796"]
 timeout: "5m"
-pending: "giantswarm/devctl#3796: devctl serve's App mode, pr_get and pr_wait's single evaluation do not exist yet (they also need pro's lane, giantswarm/pro#269, and muster's principalAudience forwarding, the follow-up to giantswarm/muster#1730)"
+pending: >-
+  giantswarm/pro#269: needs the component and fake harness described in giantswarm/muster#1932.
+  Also uses giantswarm/devctl#3796.
+  Principal forwarding landed in giantswarm/muster#1961.
 
 # Given: pro and devctl serving bumblebee in App mode, the workspace App
 #        installed on acme as 101; pull request acme/app#7, a draft, head
@@ -12,11 +15,10 @@ pending: "giantswarm/devctl#3796: devctl serve's App mode, pr_get and pr_wait's 
 # When:  bumblebee's principal calls pr_get and then pr_wait with timeout
 #        0s.
 # Then:  pr_get answers the PR at head abc123; pr_wait answers green for
-#        abc123 at once, with nextPollMs. Every request carried the
-#        installation's token, although devctl holds none: they went
-#        through pro's lane.
+#        abc123 at once, with nextPollMs. The head's check reads carried
+#        the installation's token. Pro saw devctl’s continuing priority on the lane.
 # When:  pr_wait is called again, unchanged.
-# Then:  green again; every read of abc123's checks was answered 304, and
+# Then:  green again; every re-read of abc123's checks was answered 304, and
 #        none was a 200.
 # When:  the PR gets a new head, def456, whose check ci is pending.
 # Then:  pr_get answers def456; pr_wait answers pending at once, without
@@ -36,8 +38,8 @@ pending: "giantswarm/devctl#3796: devctl serve's App mode, pr_get and pr_wait's 
 # that a zero timeout never waits. One lane per installation keeps GitHub's
 # advice to send one client's requests one at a time.
 #
-# test_github_requests' path_contains filter is this scenario's proposal,
-# and so is the pr_get and pr_wait answer shape; the verdicts are devctl's.
+# pro records devctl's lane headers before forwarding to GitHub. The fake
+# GitHub records the installation token, the upstream path and the status.
 
 pre_configuration:
   mode: kubernetes
@@ -69,7 +71,7 @@ steps:
   - id: "pr-get"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_devctl_pr_get"
-    args: { repo: "acme/app", number: 7 }
+    args: { repository: "acme/app", number: 7 }
     expected:
       success: true
       wait_for_state: "60s"
@@ -78,7 +80,7 @@ steps:
   - id: "green"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_devctl_pr_wait"
-    args: { repo: "acme/app", number: 7, timeout: "0s" }
+    args: { repository: "acme/app", number: 7, timeout: "0s" }
     expected:
       success: true
       json_path: { verdict: "green", headSha: "abc123", _meta.nextPollMs: 10000 }
@@ -88,20 +90,22 @@ steps:
     args: { installation: 101, path_contains: "/commits/abc123/" }
     expected:
       success: true
-      json_path: { by_status.304: 0, requests.0.token_kind: "installation", requests.0.priority: "continuing" }
+      json_path: { count: 2, by_status.200: 2, by_token_kind.installation: 2 }
 
-  - id: "all-through-the-lane"
-    description: "devctl holds no GitHub credential, so a request with the installation's token came through pro's lane"
-    tool: "test_github_requests"
-    args: { installation: 101 }
+  - id: "devctl-sent-continuing-to-the-lane"
+    tool: "test_lane_requests"
+    args: { path_contains: "/commits/abc123/" }
     expected:
       success: true
-      json_path: { by_token_kind.person: 0, by_token_kind.none: 0, writes: 0 }
+      json_path:
+        count: "{{ .head_abc_1.count }}"
+        requests.0.headers.X-Lane-Priority: "continuing"
+        requests.1.headers.X-Lane-Priority: "continuing"
 
   - id: "green-again"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_devctl_pr_wait"
-    args: { repo: "acme/app", number: 7, timeout: "0s" }
+    args: { repository: "acme/app", number: 7, timeout: "0s" }
     expected:
       success: true
       json_path: { verdict: "green", headSha: "abc123" }
@@ -112,8 +116,9 @@ steps:
     expected:
       success: true
       json_path:
-        by_status.200: "{{ .head_abc_1.by_status.200 }}"
-        by_status.304: "{{ .head_abc_1.by_status.200 }}"
+        count: 4
+        by_status.200: 2
+        by_status.304: 2
 
   - id: "new-head"
     tool: "test_github_patch"
@@ -123,7 +128,7 @@ steps:
   - id: "pr-get-new-head"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_devctl_pr_get"
-    args: { repo: "acme/app", number: 7 }
+    args: { repository: "acme/app", number: 7 }
     expected:
       success: true
       json_path: { headSha: "def456" }
@@ -131,7 +136,7 @@ steps:
   - id: "pending-without-waiting"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_devctl_pr_wait"
-    args: { repo: "acme/app", number: 7, timeout: "0s" }
+    args: { repository: "acme/app", number: 7, timeout: "0s" }
     expected:
       success: true
       json_path: { verdict: "pending", headSha: "def456", _meta.nextPollMs: 10000 }
@@ -141,12 +146,12 @@ steps:
     args: { installation: 101, path_contains: "/commits/def456/" }
     expected:
       success: true
-      json_path: { by_status.304: 0 }
+      json_path: { count: 2, by_status.200: 2, by_token_kind.installation: 2 }
 
   - id: "pending-again"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_devctl_pr_wait"
-    args: { repo: "acme/app", number: 7, timeout: "0s" }
+    args: { repository: "acme/app", number: 7, timeout: "0s" }
     expected:
       success: true
       json_path: { verdict: "pending", headSha: "def456" }
@@ -157,8 +162,9 @@ steps:
     expected:
       success: true
       json_path:
-        by_status.200: "{{ .head_def_1.by_status.200 }}"
-        by_status.304: "{{ .head_def_1.by_status.200 }}"
+        count: 4
+        by_status.200: 2
+        by_status.304: 2
 
   - id: "ci-fails"
     tool: "test_github_set"
@@ -168,7 +174,7 @@ steps:
   - id: "red"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_devctl_pr_wait"
-    args: { repo: "acme/app", number: 7, timeout: "0s" }
+    args: { repository: "acme/app", number: 7, timeout: "0s" }
     expected:
       success: true
       json_path: { verdict: "red", headSha: "def456" }
@@ -194,10 +200,11 @@ steps:
   - id: "devctl-refused-by-the-paused-lane"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_devctl_pr_wait"
-    args: { repo: "acme/app", number: 7, timeout: "0s" }
+    args: { repository: "acme/app", number: 7, timeout: "0s" }
     expected:
-      success: false
-      error_contains: ["paused"]
+      success: true
+      json_path: { verdict: "unavailable", exitCode: 15 }
+      contains: ["paused"]
 
   - id: "no-request-while-paused"
     tool: "test_github_requests"

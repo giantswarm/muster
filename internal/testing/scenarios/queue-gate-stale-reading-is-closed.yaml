@@ -10,10 +10,10 @@ pending: "giantswarm/muster#1939: queues and gates do not exist yet"
 #        "capacity" read from beekeeper.capacity, maxAge 2m, applying to
 #        class starting only; starting ranks ahead of maintenance. The gate
 #        answers closed: "no runner with focus team:Bumblebee has a free
-#        slot", and asks to be polled every minute.
+#        slot: r1 1/1", and asks to be polled every minute.
 # When:  a starting run and then a maintenance run arrive at 09:00.
 # Then:  the starting run, at the head, is held with "gate capacity: no
-#        runner with focus team:Bumblebee has a free slot", naming the
+#        runner with focus team:Bumblebee has a free slot: r1 1/1", naming the
 #        reading it read (09:00). The maintenance run is admitted behind it:
 #        the gate does not apply to it.
 # When:  a second starting run of the same owner waits at the closed gate.
@@ -52,9 +52,12 @@ pre_configuration:
             annotations: { read_only_hint: true }
             input_schema:
               type: "object"
-              properties: { kind: { type: "string" }, focus: { type: "string" } }
+              required: ["kind", "fields"]
+              properties:
+                kind: { type: "string" }
+                fields: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } }
             responses:
-              - response: { available: false, reason: "no runner with focus team:Bumblebee has a free slot" }
+              - response: { available: false, gate: "slot", reason: "no runner with focus team:Bumblebee has a free slot: r1 1/1" }
                 meta: { nextPollMs: 60000 }
     - name: "fixture"
       config:
@@ -95,7 +98,7 @@ steps:
           gates:
             - name: "capacity"
               tool: "beekeeper.capacity"
-              args: { kind: "implement", focus: "${ 'team:' + entry.fields.team }" }
+              args: { kind: "implement", fields: { Team: ["${ entry.fields.team }"] } }
               pass: "result.available"
               reason: "result.reason"
               maxAge: "2m"
@@ -157,7 +160,7 @@ steps:
       json_path:
         status.state: "QUEUED"
         status.admission.admitted: false
-        status.admission.hold.reason: "gate capacity: no runner with focus team:Bumblebee has a free slot"
+        status.admission.hold.reason: "gate capacity: no runner with focus team:Bumblebee has a free slot: r1 1/1"
         status.admission.hold.gate: "capacity"
         status.admission.hold.since: "2026-11-23T09:00:00Z"
         status.admission.hold.inputs.gates.capacity: "2026-11-23T09:00:00Z"
@@ -211,7 +214,7 @@ steps:
       server: "beekeeper"
       tool: "capacity"
       responses:
-        - response: { available: true, reason: "runner r1 has a free slot for team:Bumblebee" }
+        - response: { available: true, reason: "", gate: "", runner: "r1", harness: "claude", subscription: "claude-1", provider: "claude" }
           meta: { nextPollMs: 60000 }
     expected:
       success: true

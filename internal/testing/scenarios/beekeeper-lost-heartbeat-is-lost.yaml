@@ -4,7 +4,10 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "beekeeper", "lost", "heartbeat", "leases", "attempts", "long-steps", "learnings", "postgres", "kubernetes", "clock", "issue-4041"]
 timeout: "5m"
-pending: "giantswarm/beekeeper#4041: heartbeat leases and the task source do not exist yet (the run also needs durable runs with long steps, giantswarm/muster#1934 and giantswarm/muster#1937, and muster's principalAudience forwarding, the follow-up to giantswarm/muster#1730)"
+pending: >-
+  giantswarm/beekeeper#4041: needs the component and fake harness described in giantswarm/muster#1932.
+  Also uses giantswarm/muster#1934 and giantswarm/muster#1937.
+  Principal forwarding landed in giantswarm/muster#1961.
 
 # Given: bumblebee's runners laptop-a and laptop-b; laptop-a's subscription
 #        is further behind its pace, so it wins a task without affinity.
@@ -25,7 +28,7 @@ pending: "giantswarm/beekeeper#4041: heartbeat leases and the task source do not
 #        later laptop-b gets it.
 # When:  laptop-b's session completes.
 # Then:  the run ends done. An hour later laptop-a still shows no slot in
-#        use and got no further offer.
+#        use, and the live laptop-b has received only attempt 2.
 #
 # The previous coordinator's dead workers stayed "working" for 2 to 24
 # hours and nothing restarted them. Here a task's liveness is its
@@ -148,7 +151,7 @@ steps:
     expected:
       success: true
       wait_for_state: "60s"
-      json_path: { state: "Running", runner: "laptop-a", host: "alice", heartbeatAge: 0 }
+      json_path: { state: "Running", runner: "laptop-a", host: "alice", heartbeatAt: "2026-11-23T09:00:00Z" }
 
   - id: "kill-laptop-a"
     tool: "test_runner_stop"
@@ -157,7 +160,7 @@ steps:
 
   - id: "29-seconds"
     tool: "test_advance_clock"
-    args: { duration: "29s" }
+    args: { duration: "29s", step: "10s" }
     expected: { success: true }
 
   - id: "still-running-within-the-lease"
@@ -167,7 +170,7 @@ steps:
     expected:
       success: true
       wait_for_state: "60s"
-      json_path: { state: "Running", ended: false, heartbeatAge: 29 }
+      json_path: { state: "Running", ended: false, heartbeatAt: "2026-11-23T09:00:00Z" }
 
   - id: "past-the-lease"
     tool: "test_advance_clock"
@@ -194,7 +197,7 @@ steps:
 
   - id: "next-poll"
     tool: "test_advance_clock"
-    args: { duration: "1m" }
+    args: { duration: "1m", step: "10s" }
     expected: { success: true }
 
   - id: "attempt_2"
@@ -210,9 +213,14 @@ steps:
         status.results.impl.state: "Queued"
       contains: ["for runner laptop-a, the runner of the subject's last session: not connected"]
 
+  - id: "live-runner-has-no-offer-during-affinity-wait"
+    tool: "test_runner_offers"
+    args: { name: "laptop-b" }
+    expected: { success: true, json_path: { count: 0 } }
+
   - id: "affinity-wait-over"
     tool: "test_advance_clock"
-    args: { duration: "5m" }
+    args: { duration: "5m", step: "10s" }
     expected: { success: true }
 
   - id: "laptop-b-gets-attempt-2"
@@ -228,6 +236,8 @@ steps:
     args: { name: "laptop-b", task: "{{ .attempt_2.status.results.impl.handle }}", state: "COMPLETED" }
     expected: { success: true }
 
+  - { id: "poll-completed-attempt", tool: "test_advance_clock", args: { duration: "1m", step: "10s" }, expected: { success: true } }
+
   - id: "run-done"
     tool: "test_get_cr"
     args: { kind: "ProcedureRun", name: "implement-41", namespace: "org-bumblebee" }
@@ -238,7 +248,7 @@ steps:
 
   - id: "an-hour-later"
     tool: "test_advance_clock"
-    args: { duration: "1h" }
+    args: { duration: "1h", step: "10s" }
     expected: { success: true }
 
   - id: "settled"
@@ -252,11 +262,11 @@ steps:
     args: {}
     expected:
       success: true
-      json_path: { runners.name=laptop-a.connected: false, runners.name=laptop-a.used: 0 }
+      json_path: { runners.name=laptop-a.connected: false, runners.name=laptop-a.used: 0, runners.name=laptop-b.connected: true }
 
-  - id: "laptop-a-got-one-offer"
+  - id: "live-runner-received-only-attempt-2"
     tool: "test_runner_offers"
-    args: { name: "laptop-a" }
+    args: { name: "laptop-b" }
     expected:
       success: true
-      json_path: { count: 1 }
+      json_path: { count: 1, offers.0.task: "{{ .attempt_2.status.results.impl.handle }}" }

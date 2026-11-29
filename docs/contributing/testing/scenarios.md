@@ -1362,8 +1362,10 @@ pre_configuration:
   clock:                          # built: any scenario may use it, see "A frozen clock" under "Faults and time"
     start: "2026-11-23T09:00:00Z" # a frozen clock that only test_advance_clock moves
   upgrade_from: self              # self | previous: the binary test_upgrade_instance upgrades from
-  components:                     # programs that run for real (Beekeeper, pro, devctl); open shape
+  components:                     # proposed programs to start alongside muster; pending scenarios only
     beekeeper: {}
+    pro: {}
+    devctl: {}
   fake_github: {...}              # the fake GitHub API under pro and devctl; open shape
   fake_runners: [...]             # fake runners that speak Beekeeper's runner API; open shape
 

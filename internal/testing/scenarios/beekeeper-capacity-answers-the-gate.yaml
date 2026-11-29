@@ -4,7 +4,9 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "beekeeper", "capacity", "gates", "queue", "placement", "read-only", "clock", "issue-4041"]
 timeout: "5m"
-pending: "giantswarm/beekeeper#4041: the capacity tool does not exist yet (it also needs muster's principalAudience forwarding, the follow-up to giantswarm/muster#1730)"
+pending: >-
+  giantswarm/beekeeper#4041: needs the component and fake harness described in giantswarm/muster#1932.
+  Principal forwarding landed in giantswarm/muster#1961.
 
 # Given: one runner, laptop-a, with one slot, focus team:Bumblebee and the
 #        claude harness on subscription claude-1, well behind its pace.
@@ -19,12 +21,12 @@ pending: "giantswarm/beekeeper#4041: the capacity tool does not exist yet (it al
 # Then:  capacity answers not available, gate slot, "no runner with focus
 #        team:Bumblebee has a free slot: laptop-a 1/1", and s2 waits with
 #        that same reason.
-# When:  capacity is asked for a task that requires docker.
-# Then:  it answers the capability gate: "no runner with focus
-#        team:Bumblebee has docker".
-# When:  s1's session completes.
-# Then:  s2 takes the slot, and capacity, which asks behind the queued
-#        tasks, still answers the slot gate.
+# When:  capacity is asked about Team Other on the same runner.
+# Then:  it answers the focus gate, before checking the slot.
+# When:  s1 completes while the placement writer is paused and s2 is queued.
+# Then:  laptop-a shows zero used slots, but capacity answers slot, 1/1:
+#        it gives s2 the free slot in its calculation. No offer is written.
+#        Resuming placement gives the real slot to s2.
 #
 # A queue's gate asks capacity before it admits a starting run. If the gate
 # and placement disagreed, a run would be admitted and then wait unseen, or
@@ -68,7 +70,7 @@ steps:
   - id: "available"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_capacity"
-    args: { kind: "implement", fields: { Team: "Bumblebee" } }
+    args: { kind: "implement", fields: { Team: ["Bumblebee"] } }
     expected:
       success: true
       wait_for_state: "60s"
@@ -84,7 +86,7 @@ steps:
   - id: "asked-again"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_capacity"
-    args: { kind: "implement", fields: { Team: "Bumblebee" } }
+    args: { kind: "implement", fields: { Team: ["Bumblebee"] } }
     expected:
       success: true
       json_path: { available: true, runner: "laptop-a" }
@@ -111,7 +113,7 @@ steps:
   - id: "s1"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "s1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "s1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
 
   - id: "s1-goes-where-capacity-said"
@@ -126,7 +128,7 @@ steps:
   - id: "slot-full"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_capacity"
-    args: { kind: "implement", fields: { Team: "Bumblebee" } }
+    args: { kind: "implement", fields: { Team: ["Bumblebee"] } }
     expected:
       success: true
       wait_for_state: "60s"
@@ -139,7 +141,7 @@ steps:
   - id: "s2"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "s2", kind: "implement", class: "starting", priority: 1, subject: "acme/app#2", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "s2", kind: "implement", class: "starting", priority: 1, subject: "acme/app#2", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
 
   - id: "s2-waits-with-the-same-reason"
@@ -151,17 +153,53 @@ steps:
       wait_for_state: "60s"
       json_path: { state: "Queued", reason: "no runner with focus team:Bumblebee has a free slot: laptop-a 1/1" }
 
-  - id: "needs-docker"
+  - id: "team-outside-the-runners-focus"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_capacity"
-    args: { kind: "implement", fields: { Team: "Bumblebee" }, capabilities: ["docker"] }
+    args: { kind: "implement", fields: { Team: ["Other"] } }
     expected:
       success: true
-      json_path: { available: false, gate: "capability", reason: "no runner with focus team:Bumblebee has docker" }
+      json_path: { available: false, gate: "focus", reason: "no runner's focus matches Team:Other" }
+
+  - id: "pause-placement-writes"
+    tool: "test_pause_placement"
+    args: { paused: true }
+    expected: { success: true }
 
   - id: "s1-completes"
     tool: "test_runner_session"
     args: { name: "laptop-a", task: "{{ .s1.handle }}", state: "COMPLETED" }
+    expected: { success: true }
+
+  - id: "slot-is-free"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_list_runners"
+    args: {}
+    expected: { success: true, wait_for_state: "60s", json_path: { runners.name=laptop-a.connected: true, runners.name=laptop-a.used: 0 } }
+
+  - id: "s2-still-queued"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_task"
+    args: { handle: "{{ .s2.handle }}" }
+    expected: { success: true, json_path: { state: "Queued" } }
+
+  - id: "capacity-asks-behind-the-queue"
+    description: "Ignoring the queued s2 would answer available on the free slot"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_capacity"
+    args: { kind: "implement", fields: { Team: ["Bumblebee"] } }
+    expected:
+      success: true
+      json_path: { available: false, gate: "slot", reason: "no runner with focus team:Bumblebee has a free slot: laptop-a 1/1" }
+
+  - id: "probe-did-not-offer-s2"
+    tool: "test_runner_offers"
+    args: { name: "laptop-a" }
+    expected: { success: true, json_path: { count: 1 } }
+
+  - id: "resume-placement-writes"
+    tool: "test_pause_placement"
+    args: { paused: false }
     expected: { success: true }
 
   - id: "s2-takes-the-slot"
@@ -172,15 +210,6 @@ steps:
       success: true
       wait_for_state: "60s"
       json_path: { state: "Started", runner: "laptop-a" }
-
-  - id: "capacity-asks-behind-the-queue"
-    description: "The freed slot went to s2, which was queued first"
-    as_principal: "bumblebee"
-    tool: "x_org-bumblebee_beekeeper_capacity"
-    args: { kind: "implement", fields: { Team: "Bumblebee" } }
-    expected:
-      success: true
-      json_path: { available: false, gate: "slot", reason: "no runner with focus team:Bumblebee has a free slot: laptop-a 1/1" }
 
   - id: "settled"
     tool: "test_wait_idle"

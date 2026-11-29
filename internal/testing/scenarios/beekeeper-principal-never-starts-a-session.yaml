@@ -4,7 +4,10 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "beekeeper", "principal", "sessions", "agent-manager", "callers", "separation", "clock", "issue-4041"]
 timeout: "5m"
-pending: "giantswarm/beekeeper#4041: Beekeeper's caller rules and the runner API do not exist yet (the cluster runner's start needs the platform executor, giantswarm/beekeeper#4043, and the principal's calls need muster's principalAudience forwarding, the follow-up to giantswarm/muster#1730)"
+pending: >-
+  giantswarm/beekeeper#4041: needs the component and fake harness described in giantswarm/muster#1932.
+  Also uses giantswarm/beekeeper#4043.
+  Principal forwarding landed in giantswarm/muster#1961.
 
 # Given: bumblebee (member alice) and a cluster runner, cluster-a, that
 #        alice registered and hosts. agent-manager, a fake in muster's own
@@ -23,8 +26,8 @@ pending: "giantswarm/beekeeper#4041: Beekeeper's caller rules and the runner API
 #        kagent was followed with alice's token. The task names cluster-a
 #        and its host alice.
 # When:  alice's login expires on cluster-a, and the principal offers t2.
-# Then:  t2 waits for a runner whose host may take work; agent-manager
-#        received no second start.
+# Then:  cluster-a stays connected. Its host can no longer take work, so
+#        t2 waits and agent-manager receives no second start.
 #
 # A session acts on GitHub as its host, pushes as that person and spends
 # that person's subscription. If the organization's machine identity could
@@ -41,12 +44,22 @@ pre_configuration:
   intervals: production
   clock: { start: "2026-11-23T09:00:00Z" }
   organizations: [{ name: "bumblebee" }]
+  mock_oauth_servers:
+    - name: "dex"
+      scopes: ["openid", "profile", "email", "groups"]
+      auto_approve: true
+      pkce_required: false
+      token_lifetime: "1h"
+      client_id: "muster"
+      client_secret: "muster-secret"
+      use_as_muster_oauth_server: true
   components:
     beekeeper: {}
   mcp_servers:
     - name: "agent-manager"
       config:
         type: "streamable-http"
+        oauth: { required: true, mock_oauth_server_ref: "dex", forward_token: true }
         tools:
           - name: "start_session"
             description: "Starts a platform session for an agent and answers its session and first A2A task"
@@ -82,7 +95,7 @@ steps:
       success: true
       wait_for_state: "60s"
       contains: ["x_org-bumblebee_beekeeper_offer_task", "x_org-bumblebee_beekeeper_cancel_task"]
-      not_contains: ["start_session", "_answer", "register", "stream"]
+      not_contains: ["x_org-bumblebee_beekeeper_start_session", "x_org-bumblebee_beekeeper_answer_offer", "x_org-bumblebee_beekeeper_register", "x_org-bumblebee_beekeeper_stream"]
 
   - id: "agent-manager-not-shown"
     description: "agent-manager lives in muster's namespace, which the principal doesn't see"
@@ -116,7 +129,7 @@ steps:
   - id: "t1"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "t1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "t1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
 
   - id: "runner-started-it-as-its-host"
@@ -160,10 +173,20 @@ steps:
     args: { name: "cluster-a", host_login_valid: false }
     expected: { success: true }
 
+  - { id: "report-expired-login", tool: "test_advance_clock", args: { duration: "10s" }, expected: { success: true } }
+
+  - id: "runner-connected-after-login-expires"
+    tool: "test_get_cr"
+    args: { kind: "Runner", name: "cluster-a", namespace: "org-bumblebee" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.connected: true, status.hostAccess.allowed: false }
+
   - id: "t2"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "t2", kind: "implement", class: "starting", priority: 1, subject: "acme/app#2", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "t2", kind: "implement", class: "starting", priority: 1, subject: "acme/app#2", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
 
   - id: "t2-waits-for-a-host"

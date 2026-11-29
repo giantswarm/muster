@@ -4,7 +4,9 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "beekeeper", "placement", "pace", "subscriptions", "freshness", "learnings", "clock", "issue-4041"]
 timeout: "5m"
-pending: "giantswarm/beekeeper#4041: subscription pace, its headroom, the short window and stale readings in placement do not exist yet (the offers also need muster's principalAudience forwarding, the follow-up to giantswarm/muster#1730)"
+pending: >-
+  giantswarm/beekeeper#4041: needs the component and fake harness described in giantswarm/muster#1932.
+  Principal forwarding landed in giantswarm/muster#1961.
 
 # Given: laptop-a, with the claude harness on subscription claude-1, which
 #        has used 52% of its week halfway through it (read at 08:55), and
@@ -21,12 +23,13 @@ pending: "giantswarm/beekeeper#4041: subscription pace, its headroom, the short 
 # When:  at 09:01 claude-1 reads its short window at 90%, and a second
 #        continuing task, c2, is offered.
 # Then:  c2 and s1 both wait: "short window at 90%, stop at 90%".
-# When:  31 minutes pass without a new reading.
+# When:  the clock reaches 09:32 without a new reading.
 # Then:  both wait because claude-1's reading is 31 minutes old.
-# When:  at 09:32 fresh readings arrive, read at 09:31: claude-1 at 40%,
-#        codex-1 at 20%; laptop-b starts.
-# Then:  c2 and then s1 start on codex-1, the subscription furthest behind
-#        its pace.
+# When:  laptop-b starts and reports codex-1 at 20%, read at 09:31.
+# Then:  c2 and s1 start on codex-1, the only fresh subscription.
+# When:  laptop-a reports claude-1 at 40%, and s3 arrives without a preference.
+# Then:  both runners have two free slots. Codex at 22% including reservations
+#        beats claude at 40%, although laptop-a sorts first.
 # When:  a starting task that prefers the claude provider is offered.
 # Then:  it starts on claude-1, which fits, although codex-1 is further
 #        behind.
@@ -66,7 +69,7 @@ pre_configuration:
       host: "bob"
       kind: "local"
       started: false
-      slots: 3
+      slots: 4
       focus: "team:Bumblebee"
       purposes: ["implement"]
       harnesses: ["codex"]
@@ -81,7 +84,7 @@ steps:
   - id: "s1"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "s1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "s1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
 
   - id: "s1-held-ahead-of-pace"
@@ -96,7 +99,7 @@ steps:
   - id: "c1"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "c1", kind: "implement", class: "continuing", priority: 1, subject: "acme/app#2", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "c1", kind: "implement", class: "continuing", priority: 1, subject: "acme/app#2", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
 
   - id: "c1-starts-within-the-headroom"
@@ -121,7 +124,7 @@ steps:
 
   - id: "at-0901"
     tool: "test_advance_clock"
-    args: { duration: "1m" }
+    args: { duration: "1m", step: "10s" }
     expected: { success: true }
 
   - id: "short-window-at-its-stop"
@@ -133,10 +136,12 @@ steps:
         - { name: "claude-1", provider: "claude", week_used: 0.52, week_elapsed: 0.50, short_window_used: 0.90, read_at: "2026-11-23T09:01:00Z" }
     expected: { success: true }
 
+  - { id: "report-short-window", tool: "test_advance_clock", args: { duration: "10s" }, expected: { success: true } }
+
   - id: "c2"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "c2", kind: "implement", class: "continuing", priority: 1, subject: "acme/app#3", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "c2", kind: "implement", class: "continuing", priority: 1, subject: "acme/app#3", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
 
   - id: "c2-held-by-the-short-window"
@@ -157,9 +162,9 @@ steps:
       wait_for_state: "60s"
       json_path: { state: "Queued", reason: "subscription claude-1: short window at 90%, stop at 90%" }
 
-  - id: "thirty-one-minutes-without-a-reading"
+  - id: "at-0932"
     tool: "test_advance_clock"
-    args: { duration: "31m" }
+    args: { duration: "30m50s", step: "10s" }
     expected: { success: true }
 
   - id: "c2-held-by-a-stale-reading"
@@ -179,14 +184,6 @@ steps:
       success: true
       json_path: { state: "Queued", reason: "subscription claude-1: reading is 31m0s old, older than 30m0s" }
 
-  - id: "fresh-claude-reading"
-    tool: "test_runner_set"
-    args:
-      name: "laptop-a"
-      subscriptions:
-        - { name: "claude-1", provider: "claude", week_used: 0.40, week_elapsed: 0.50, short_window_used: 0.20, read_at: "2026-11-23T09:31:00Z" }
-    expected: { success: true }
-
   - id: "fresh-codex-reading"
     tool: "test_runner_set"
     args:
@@ -200,7 +197,7 @@ steps:
     args: { name: "laptop-b" }
     expected: { success: true }
 
-  - id: "c2-starts-on-the-furthest-behind"
+  - id: "c2-starts-on-the-fresh-subscription"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_task"
     args: { handle: "{{ .c2.handle }}" }
@@ -209,8 +206,7 @@ steps:
       wait_for_state: "60s"
       json_path: { state: "Started", runner: "laptop-b", subscription: "codex-1" }
 
-  - id: "s1-starts-on-the-furthest-behind"
-    description: "codex-1, at 20% plus c2's 1% reserved, is still further behind than claude-1 at 40%"
+  - id: "s1-starts-on-the-fresh-subscription"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_task"
     args: { handle: "{{ .s1.handle }}" }
@@ -219,10 +215,40 @@ steps:
       wait_for_state: "60s"
       json_path: { state: "Started", runner: "laptop-b", subscription: "codex-1", reason: "" }
 
+  - id: "fresh-claude-reading"
+    tool: "test_runner_set"
+    args:
+      name: "laptop-a"
+      subscriptions:
+        - { name: "claude-1", provider: "claude", week_used: 0.40, week_elapsed: 0.50, short_window_used: 0.20, read_at: "2026-11-23T09:31:00Z" }
+    expected: { success: true }
+
+  - { id: "report-fresh-claude-reading", tool: "test_advance_clock", args: { duration: "10s" }, expected: { success: true } }
+
+  - id: "both-readings-fresh"
+    tool: "test_get_cr"
+    args: { kind: "Subscription", name: "claude-1", namespace: "org-bumblebee" }
+    expected: { success: true, wait_for_state: "60s", json_path: { status.reading.weekly: 40, status.reading.observedAt: "2026-11-23T09:31:00Z" } }
+
+  - id: "s3"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_offer_task"
+    args: { key: "s3", kind: "implement", class: "starting", priority: 1, subject: "acme/app#5", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
+    expected: { success: true }
+
+  - id: "s3-starts-on-the-furthest-behind"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_task"
+    args: { handle: "{{ .s3.handle }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { state: "Started", runner: "laptop-b", subscription: "codex-1" }
+
   - id: "s2"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "s2", kind: "implement", class: "starting", priority: 1, subject: "acme/app#4", repo: "acme/app", fields: { Team: "Bumblebee" }, prefer: { provider: "claude" } }
+    args: { key: "s2", kind: "implement", class: "starting", priority: 1, subject: "acme/app#4", repo: "acme/app", fields: { Team: ["Bumblebee"] }, prefer: { provider: "claude" } }
     expected: { success: true }
 
   - id: "s2-starts-on-its-preferred-provider"

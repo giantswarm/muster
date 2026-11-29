@@ -4,7 +4,9 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "beekeeper", "runners", "registration", "organizations", "separation", "kubernetes", "clock", "issue-4041"]
 timeout: "5m"
-pending: "giantswarm/beekeeper#4041: runner registration, the runner API's key check and the host check before every offer do not exist yet (the offers also need muster's principalAudience forwarding, the follow-up to giantswarm/muster#1730)"
+pending: >-
+  giantswarm/beekeeper#4041: needs the component and fake harness described in giantswarm/muster#1932.
+  Principal forwarding landed in giantswarm/muster#1961.
 
 # Given: organizations bumblebee (members alice and bob) and other; carol is
 #        a member of neither. Two fake runners, laptop-a and laptop-b, are
@@ -232,7 +234,7 @@ steps:
   - id: "offer_bumblebee"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "bb-1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "bb-1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
 
   - id: "laptop-a-gets-bumblebees-offer"
@@ -247,7 +249,7 @@ steps:
     description: "Same kind and fields as laptop-a takes, from another organization"
     as_principal: "other"
     tool: "x_org-other_beekeeper_offer_task"
-    args: { key: "other-1", kind: "implement", class: "starting", priority: 0, subject: "other-co/tool#1", repo: "other-co/tool", fields: { Team: "Bumblebee" } }
+    args: { key: "other-1", kind: "implement", class: "starting", priority: 0, subject: "other-co/tool#1", repo: "other-co/tool", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
 
   - id: "other-task-waits"
@@ -267,7 +269,7 @@ steps:
   - id: "offer_after_loss"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "bb-2", kind: "implement", class: "starting", priority: 1, subject: "acme/app#2", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "bb-2", kind: "implement", class: "starting", priority: 1, subject: "acme/app#2", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
 
   - id: "task-waits-for-a-host-who-may-work"

@@ -4,10 +4,13 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "beekeeper", "principal", "callers", "organizations", "separation", "audit", "messaging", "clock", "issue-4041"]
 timeout: "5m"
-pending: "giantswarm/beekeeper#4041: Beekeeper's caller checks do not exist yet, and send_message, which the messaging steps use, is not scheduled yet (the principal's calls also need muster's principalAudience forwarding, the follow-up to giantswarm/muster#1730)"
+pending: >-
+  giantswarm/beekeeper#4041: needs the component and fake harness described in giantswarm/muster#1932.
+  Principal forwarding landed in giantswarm/muster#1961.
+  The session messaging steps also need Beekeeper’s send_message.
 
 # Given: organizations bumblebee (member alice) and other; laptop-a, alice's
-#        runner for bumblebee, with three slots. bumblebee's principal has
+#        runner for bumblebee, with four slots. bumblebee's principal has
 #        offered t1 (implement acme/app#1), t2 (review acme/app#1) and t3
 #        (implement acme/app#2), and all three sessions run.
 # When:  alice calls offer_task, cancel_task, capacity and task herself.
@@ -45,20 +48,37 @@ pre_configuration:
   organizations:
     - { name: "bumblebee" }
     - { name: "other" }
+  mock_oauth_servers:
+    - name: "dex"
+      scopes: ["openid", "profile", "email", "groups"]
+      auto_approve: true
+      pkce_required: false
+      token_lifetime: "1h"
+      client_id: "muster"
+      client_secret: "muster-secret"
+      use_as_muster_oauth_server: true
+    - name: "beekeeper-dex"
+      client_id: "beekeeper"
+      sign_tokens: true
+      use_tls: true
+      trusted_issuers:
+        - { connector_id: "muster-dex", oauth_server_ref: "dex" }
   components:
     beekeeper:
       person_entry:
         oauth:
           required: true
+          mock_oauth_server_ref: "beekeeper-dex"
           token_exchange:
-            oauth_server_ref: "dex"
+            oauth_server_ref: "beekeeper-dex"
+            connector_id: "muster-dex"
             scopes: "openid profile email groups audience:server:client_id:beekeeper"
   fake_runners:
     - name: "laptop-a"
       organization: "bumblebee"
       host: "alice"
       kind: "local"
-      slots: 3
+      slots: 4
       focus: "team:Bumblebee"
       purposes: ["implement", "review"]
       harnesses: ["claude"]
@@ -70,20 +90,30 @@ pre_configuration:
       heartbeat: "10s"
 
 steps:
+  - id: "alice-signs-in"
+    tool: "test_muster_auth_login"
+    args: { subject: "alice" }
+    expected: { success: true }
+
+  - id: "alice-exists"
+    tool: "test_create_user"
+    args: { name: "alice" }
+    expected: { success: true }
+
   - id: "t1"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "t1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "t1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
   - id: "t2"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "t2", kind: "review", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "t2", kind: "review", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
   - id: "t3"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "t3", kind: "implement", class: "starting", priority: 1, subject: "acme/app#2", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "t3", kind: "implement", class: "starting", priority: 1, subject: "acme/app#2", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
   - id: "three-offers"
     tool: "test_runner_offers"
@@ -96,15 +126,15 @@ steps:
   - id: "principal-asks-capacity"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_capacity"
-    args: { kind: "implement", fields: { Team: "Bumblebee" } }
+    args: { kind: "implement", fields: { Team: ["Bumblebee"] } }
     expected:
       success: true
-      json_path: { available: false, gate: "slot", reason: "no runner with focus team:Bumblebee has a free slot: laptop-a 3/3" }
+      json_path: { available: true, gate: "", runner: "laptop-a" }
 
   - id: "alice-offer-refused"
     as_user: "alice"
     tool: "x_beekeeper_offer_task"
-    args: { key: "alice-1", kind: "implement", class: "starting", subject: "acme/app#9", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "alice-1", kind: "implement", class: "starting", subject: "acme/app#9", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: false, error_contains: ["offer_task", "principal"] }
   - id: "alice-cancel-refused"
     as_user: "alice"
@@ -114,7 +144,7 @@ steps:
   - id: "alice-capacity-refused"
     as_user: "alice"
     tool: "x_beekeeper_capacity"
-    args: { kind: "implement", fields: { Team: "Bumblebee" } }
+    args: { kind: "implement", fields: { Team: ["Bumblebee"] } }
     expected: { success: false, error_contains: ["capacity", "principal"] }
   - id: "alice-task-refused"
     as_user: "alice"
@@ -122,13 +152,25 @@ steps:
     args: { handle: "{{ .t1.handle }}" }
     expected: { success: false, error_contains: ["task", "principal"] }
 
-  - id: "refusals-logged"
+  - id: "refusal-logged-offer-task"
     tool: "test_component_logs"
-    args: { component: "beekeeper", filter: "[AUDIT]" }
-    expected:
-      success: true
-      wait_for_state: "30s"
-      contains: ["offer_task", "cancel_task", "capacity", "alice", "outcome=failure"]
+    args: { component: "beekeeper", filter: "[AUDIT]", tool: "offer_task", user: "alice", outcome: "failure" }
+    expected: { success: true, wait_for_state: "30s", json_path: { count: 1 } }
+
+  - id: "refusal-logged-cancel-task"
+    tool: "test_component_logs"
+    args: { component: "beekeeper", filter: "[AUDIT]", tool: "cancel_task", user: "alice", outcome: "failure" }
+    expected: { success: true, wait_for_state: "30s", json_path: { count: 1 } }
+
+  - id: "refusal-logged-capacity"
+    tool: "test_component_logs"
+    args: { component: "beekeeper", filter: "[AUDIT]", tool: "capacity", user: "alice", outcome: "failure" }
+    expected: { success: true, wait_for_state: "30s", json_path: { count: 1 } }
+
+  - id: "refusal-logged-task"
+    tool: "test_component_logs"
+    args: { component: "beekeeper", filter: "[AUDIT]", tool: "task", user: "alice", outcome: "failure" }
+    expected: { success: true, wait_for_state: "30s", json_path: { count: 1 } }
 
   - id: "settled-after-alice"
     tool: "test_wait_idle"
@@ -196,7 +238,7 @@ steps:
     args:
       component: "beekeeper"
       tool: "offer_task"
-      args: { key: "steal", kind: "implement", class: "starting", subject: "acme/app#1", repo: "acme/app", fields: { Team: "Bumblebee" }, prefer: { runner: "laptop-a" }, organization: "bumblebee" }
+      args: { key: "steal", kind: "implement", class: "starting", subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] }, prefer: { runner: "laptop-a" }, organization: "bumblebee" }
       token: { client: "other-principal", audience: "beekeeper" }
     expected: { success: true, json_path: { isError: false } }
 

@@ -66,15 +66,15 @@ Limit `open Changes per repo`: key the list of target repos, max 2. Repos are gi
 
 ## Gates
 
-Gate `capacity`: tool beekeeper.capacity with the candidate's focus, pass `result.available`, reason `result.reason`, maxAge 2m, appliesTo [starting]. Limits are free unless a row says otherwise.
+Gate `capacity`: tool beekeeper.capacity with the candidate's kind and board fields, for example `{kind: implement, fields: {Team: [Bumblebee]}}`, pass `result.available`, reason `result.reason`, maxAge 2m, appliesTo [starting]. Limits are free unless a row says otherwise.
 
 | # | Reading for the candidate's arguments | Queued | Admitted | Held, with reason |
 |---|---|---|---|---|
-| G1 | closed, read 09:09, reason "no runner with focus team:Bumblebee has a free slot" | s starting | | s: `gate capacity: no runner with focus team:Bumblebee has a free slot` |
+| G1 | closed, read 09:09, reason "no runner with focus team:Bumblebee has a free slot: r1 1/1" | s starting | | s: `gate capacity: no runner with focus team:Bumblebee has a free slot: r1 1/1` |
 | G2 | open, read 09:08:00; now 09:10:00 (exactly maxAge) | s starting | s: fresh | |
 | G3 | open, read 09:08:00; now 09:10:00.000000001 | s starting | | s: `gate capacity: last reading at 2026-11-23T09:08:00Z is older than 2m` |
 | G4 | none yet | s starting | | s: `gate capacity: no reading yet` |
-| G5 | a reading for focus team:Hornet only | s starting, focus team:Bumblebee | | s: `gate capacity: no reading yet` (a reading counts only for the arguments it was read with) |
+| G5 | a reading for `Team: [Hornet]` only | s starting, `Team: [Bumblebee]` | | s: `gate capacity: no reading yet` (a reading counts only for the arguments it was read with) |
 | G6 | closed, read 09:09 | s starting (head); m maintenance | m: the gate does not apply to it | s: as G1 |
 | G7 | closed for team:Bumblebee, open for team:Hornet | s starting team:Bumblebee (head); h starting team:Hornet | h | s: as G1 |
 | G8 | closed; items per person dave 1/1 | s starting dave | | s: `limit items per person owner=dave 1/1` (limits come first) |

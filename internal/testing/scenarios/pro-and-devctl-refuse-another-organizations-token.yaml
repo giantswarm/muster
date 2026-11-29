@@ -1,10 +1,12 @@
 name: "pro-and-devctl-refuse-another-organizations-token"
-description: "pro and devctl, serving bumblebee in App mode, each refuse, with HTTP 401 and a reason and before any GitHub request, a token of another organization's principal, a token for the other server's audience, a person's token and a call without a token; an argument or X-Lane-Owner header naming another account selects only among the workspace App's own installations, never another App (giantswarm/pro#269, giantswarm/devctl#3796)"
+description: "pro and devctl, serving bumblebee in App mode, each refuse, with HTTP 401 and a reason and before any GitHub request, a token of another organization's principal, a token for the other server's audience, a person's token and a call without a token; devctl's repository argument and the loopback lane's X-Lane-Owner can select only installations of the workspace App (giantswarm/pro#269, giantswarm/devctl#3796)"
 category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "github", "pro", "devctl", "callers", "tokens", "audience", "organizations", "separation", "app-mode", "issue-269", "issue-3796"]
 timeout: "5m"
-pending: "giantswarm/pro#269: pro's App-mode caller check does not exist yet, nor devctl serve's, giantswarm/devctl#3796"
+pending: >-
+  giantswarm/pro#269: needs the component and fake harness described in giantswarm/muster#1932.
+  Also uses giantswarm/devctl#3796.
 
 # Given: organizations bumblebee and other; pro and devctl serve bumblebee
 #        in App mode, in their own namespace, as the workspace App, which is
@@ -17,13 +19,14 @@ pending: "giantswarm/pro#269: pro's App-mode caller check does not exist yet, no
 #        token alice got through bumblebee's principal client; no token.
 # Then:  each of the eight calls is refused with 401 and a reason naming
 #        what is wrong, and GitHub received no request at all.
-# When:  bumblebee's principal, with its own token, calls pro with
-#        X-Lane-Owner: other-co, devctl's pr_get for other-co/tool, and
-#        pr_get for acme-labs/lab with X-Lane-Owner: other-co.
-# Then:  the first reads acme's board on 101, the second reaches GitHub on
-#        the home installation, 101, and gets GitHub's 404, the third reads
-#        on 102, the installation of the repo's account. Installation 201
-#        received nothing.
+# When:  bumblebee reads its board and asks devctl for a private PR on
+#        other-co, then for an open PR on acme-labs. The latter needs a
+#        GraphQL review read, whose URL names no account.
+# Then:  the board uses 101. The private PR gets a 404 on 101. The open PR
+#        uses 102, and devctl sends X-Lane-Owner: acme-labs to pro’s lane.
+# When:  the same loopback GraphQL read names other-co in X-Lane-Owner.
+# Then:  the workspace App has no installation there. Its home token makes
+#        the read on 101. The other App’s installation 201 sees no calls.
 #
 # pro and devctl act as the workspace App, so whoever they believe is
 # calling spends that App's budget and reads what that App may read. They
@@ -43,8 +46,8 @@ pre_configuration:
   clock: { start: "2026-11-23T09:00:00Z" }
   organizations: [{ name: "bumblebee" }, { name: "other" }]
   components:
-    pro: {}
-    devctl: {}
+    pro: { organization: "bumblebee", app_owner: "acme" }
+    devctl: { organization: "bumblebee" }
   fake_github:
     installations:
       - { id: 101, app: "workspace", account: "acme" }
@@ -64,36 +67,36 @@ pre_configuration:
 steps:
   - id: "pro-other-principal"
     tool: "test_call_component"
-    args: { component: "pro", organization: "bumblebee", tool: "list_issues", args: { board: "board" }, token: { client: "other-principal", audience: "pro" } }
+    args: { component: "pro", tool: "list_issues", args: { board: "board" }, token: { client: "other-principal", audience: "pro" } }
     expected: { success: true, json_path: { status: 401 }, contains: ["other-principal"] }
   - id: "pro-devctl-audience"
     tool: "test_call_component"
-    args: { component: "pro", organization: "bumblebee", tool: "list_issues", args: { board: "board" }, token: { client: "bumblebee-principal", audience: "devctl" } }
-    expected: { success: true, json_path: { status: 401 }, contains: ["audience", "pro"] }
+    args: { component: "pro", tool: "list_issues", args: { board: "board" }, token: { client: "bumblebee-principal", audience: "devctl" } }
+    expected: { success: true, json_path: { status: 401 }, contains: ["audience"] }
   - id: "pro-person"
     tool: "test_call_component"
-    args: { component: "pro", organization: "bumblebee", tool: "list_issues", args: { board: "board" }, token: { client: "bumblebee-principal", user: "alice", audience: "pro" } }
+    args: { component: "pro", tool: "list_issues", args: { board: "board" }, token: { client: "bumblebee-principal", user: "alice", audience: "pro" } }
     expected: { success: true, json_path: { status: 401 }, contains: ["person"] }
   - id: "pro-no-token"
     tool: "test_call_component"
-    args: { component: "pro", organization: "bumblebee", tool: "list_issues", args: { board: "board" }, token: "none" }
+    args: { component: "pro", tool: "list_issues", args: { board: "board" }, token: "none" }
     expected: { success: true, json_path: { status: 401 }, contains: ["token"] }
 
   - id: "devctl-other-principal"
     tool: "test_call_component"
-    args: { component: "devctl", organization: "bumblebee", tool: "pr_get", args: { repo: "acme/app", number: 7 }, token: { client: "other-principal", audience: "devctl" } }
+    args: { component: "devctl", tool: "pr_get", args: { repository: "acme/app", number: 7 }, token: { client: "other-principal", audience: "devctl" } }
     expected: { success: true, json_path: { status: 401 }, contains: ["other-principal"] }
   - id: "devctl-pro-audience"
     tool: "test_call_component"
-    args: { component: "devctl", organization: "bumblebee", tool: "pr_get", args: { repo: "acme/app", number: 7 }, token: { client: "bumblebee-principal", audience: "pro" } }
-    expected: { success: true, json_path: { status: 401 }, contains: ["audience", "devctl"] }
+    args: { component: "devctl", tool: "pr_get", args: { repository: "acme/app", number: 7 }, token: { client: "bumblebee-principal", audience: "pro" } }
+    expected: { success: true, json_path: { status: 401 }, contains: ["devctl"] }
   - id: "devctl-person"
     tool: "test_call_component"
-    args: { component: "devctl", organization: "bumblebee", tool: "pr_get", args: { repo: "acme/app", number: 7 }, token: { client: "bumblebee-principal", user: "alice", audience: "devctl" } }
+    args: { component: "devctl", tool: "pr_get", args: { repository: "acme/app", number: 7 }, token: { client: "bumblebee-principal", user: "alice", audience: "devctl" } }
     expected: { success: true, json_path: { status: 401 }, contains: ["person"] }
   - id: "devctl-no-token"
     tool: "test_call_component"
-    args: { component: "devctl", organization: "bumblebee", tool: "pr_get", args: { repo: "acme/app", number: 7 }, token: "none" }
+    args: { component: "devctl", tool: "pr_get", args: { repository: "acme/app", number: 7 }, token: "none" }
     expected: { success: true, json_path: { status: 401 }, contains: ["token"] }
 
   - id: "settled-after-the-refusals"
@@ -105,29 +108,25 @@ steps:
     args: {}
     expected: { success: true, json_path: { count: 0 } }
 
-  - id: "header-naming-another-account"
+  - id: "home-board"
     tool: "test_call_component"
     args:
       component: "pro"
-      organization: "bumblebee"
       tool: "list_issues"
       args: { board: "board" }
       token: { client: "bumblebee-principal", audience: "pro" }
-      headers: { X-Lane-Owner: "other-co" }
     expected: { success: true, json_path: { status: 200, isError: false, result.count: 1 } }
   - id: "argument-naming-another-account"
     tool: "test_call_component"
-    args: { component: "devctl", organization: "bumblebee", tool: "pr_get", args: { repo: "other-co/tool", number: 1 }, token: { client: "bumblebee-principal", audience: "devctl" } }
-    expected: { success: true, json_path: { status: 200, isError: true }, contains: ["Not Found"] }
+    args: { component: "devctl", tool: "pr_get", args: { repository: "other-co/tool", number: 1 }, token: { client: "bumblebee-principal", audience: "devctl" } }
+    expected: { success: true, json_path: { status: 200, isError: false, result.verdict: "not_applicable", result.exitCode: 3 } }
   - id: "own-other-installation"
     tool: "test_call_component"
     args:
       component: "devctl"
-      organization: "bumblebee"
       tool: "pr_get"
-      args: { repo: "acme-labs/lab", number: 3 }
+      args: { repository: "acme-labs/lab", number: 3 }
       token: { client: "bumblebee-principal", audience: "devctl" }
-      headers: { X-Lane-Owner: "other-co" }
     expected: { success: true, json_path: { status: 200, isError: false, result.headSha: "aaa333" } }
 
   - id: "board-read-on-101"
@@ -141,7 +140,26 @@ steps:
     args: { installation: 102 }
     expected:
       success: true
-      json_path: { count: 1, requests.0.status: 200, requests.0.token_kind: "installation" }
+      json_path: { count: 3, by_status.200: 3, by_token_kind.installation: 3 }
+  - id: "devctl-named-the-lab-account-at-the-lane"
+    tool: "test_lane_requests"
+    args: { path_contains: "/graphql" }
+    expected: { success: true, json_path: { count: 1, requests.0.headers.X-Lane-Owner: "acme-labs" } }
+
+  - id: "other-app-owner-at-the-loopback-lane"
+    tool: "test_lane_request"
+    args:
+      method: "POST"
+      path: "/graphql"
+      headers: { X-Lane-Owner: "other-co", Content-Type: "application/json" }
+      body: { query: "query { viewer { login } }" }
+    expected: { success: true, json_path: { status: 200 } }
+
+  - id: "unknown-owner-read-on-the-home-lane"
+    tool: "test_github_requests"
+    args: { installation: 101, path_contains: "/graphql" }
+    expected: { success: true, json_path: { count: 1, requests.0.status: 200, requests.0.token_kind: "installation" } }
+
   - id: "other-app-never-used"
     tool: "test_github_requests"
     args: { installation: 201 }

@@ -4,7 +4,10 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "beekeeper", "platform-executor", "a2a", "agent-manager", "cancel", "placement-failure", "sessions", "clock", "issue-4043"]
 timeout: "5m"
-pending: "giantswarm/beekeeper#4043: the platform executor does not exist yet (it also needs Beekeeper's core, giantswarm/beekeeper#4041, and muster's principalAudience forwarding, the follow-up to giantswarm/muster#1730)"
+pending: >-
+  giantswarm/beekeeper#4041: needs the component and fake harness described in giantswarm/muster#1932.
+  Also uses giantswarm/beekeeper#4043.
+  Principal forwarding landed in giantswarm/muster#1961.
 
 # Given: cluster-a, a cluster runner of bumblebee hosted by alice, with the
 #        platform executor. agent-manager, a fake in muster's namespace that
@@ -23,7 +26,7 @@ pending: "giantswarm/beekeeper#4043: the platform executor does not exist yet (i
 #        CANCELED, t2 is Canceled; cluster-a read the session with detail
 #        full, and deleted nothing, so its transcript stays readable.
 # When:  t3's first turn fails at once.
-# Then:  that is a placement failure, not t3's: t3 counts one placement,
+# Then:  that is a placement failure, not t3's: t3 counts its next placement,
 #        is offered again and starts a new session.
 # When:  a minute later its second turn fails.
 # Then:  t3 is Failed.
@@ -43,12 +46,22 @@ pre_configuration:
   intervals: production
   clock: { start: "2026-11-23T09:00:00Z" }
   organizations: [{ name: "bumblebee" }]
+  mock_oauth_servers:
+    - name: "dex"
+      scopes: ["openid", "profile", "email", "groups"]
+      auto_approve: true
+      pkce_required: false
+      token_lifetime: "1h"
+      client_id: "muster"
+      client_secret: "muster-secret"
+      use_as_muster_oauth_server: true
   components:
     beekeeper: {}
   mcp_servers:
     - name: "agent-manager"
       config:
         type: "streamable-http"
+        oauth: { required: true, mock_oauth_server_ref: "dex", forward_token: true }
         tools:
           - name: "start_session"
             description: "Starts a platform session for an agent and answers its session and first A2A task"
@@ -68,7 +81,10 @@ pre_configuration:
             responses:
               - condition: { sessionId: "sess-2", detail: "full" }
                 response: { sessionId: "sess-2", creator: "alice", tasks: [{ id: "a2a-2", state: "TASK_STATE_CANCELED", messages: [{ role: "user", text: "implement acme/app#2" }] }] }
-              - response: { turns: 1, lastState: "TASK_STATE_CANCELED" }
+              - { condition: { sessionId: "sess-1" }, response: { turns: 1, lastState: "TASK_STATE_COMPLETED" } }
+              - { condition: { sessionId: "sess-2" }, response: { turns: 1, lastState: "TASK_STATE_CANCELED" } }
+              - { condition: { sessionId: "sess-3" }, response: { turns: 1, lastState: "TASK_STATE_FAILED" } }
+              - { condition: { sessionId: "sess-3b" }, response: { turns: 1, lastState: "TASK_STATE_FAILED" } }
           - name: "delete_session"
             description: "Deletes a session and its transcript"
             input_schema:
@@ -97,7 +113,7 @@ steps:
   - id: "t1"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "t1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "t1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
   - id: "t1-started-as-alice"
     tool: "test_get_mock_calls"
@@ -122,7 +138,7 @@ steps:
   - id: "t2"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "t2", kind: "implement", class: "starting", priority: 1, subject: "acme/app#2", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "t2", kind: "implement", class: "starting", priority: 1, subject: "acme/app#2", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
   - id: "t2-started"
     tool: "test_get_mock_calls"
@@ -164,10 +180,11 @@ steps:
     expected: { success: true, wait_for_state: "60s", json_path: { state: "Canceled", ended: true, outcome: "canceled" } }
   - id: "transcript-read-in-full"
     tool: "test_get_mock_calls"
-    args: { server: "agent-manager", tool: "get_session" }
+    args: { server: "agent-manager", tool: "get_session", arguments: { sessionId: "sess-2", detail: "full" } }
     expected:
       success: true
-      json_path: { calls.0.arguments.sessionId: "sess-2", calls.0.arguments.detail: "full", calls.0.user: "alice" }
+      wait_for_state: "60s"
+      json_path: { calls.0.user: "alice" }
   - id: "nothing-deleted"
     tool: "test_get_mock_calls"
     args: { server: "agent-manager", tool: "delete_session" }
@@ -176,7 +193,7 @@ steps:
   - id: "t3"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
-    args: { key: "t3", kind: "implement", class: "starting", priority: 1, subject: "acme/app#3", repo: "acme/app", fields: { Team: "Bumblebee" } }
+    args: { key: "t3", kind: "implement", class: "starting", priority: 1, subject: "acme/app#3", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
     expected: { success: true }
   - id: "t3-started"
     tool: "test_get_mock_calls"
@@ -206,19 +223,19 @@ steps:
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_task"
     args: { handle: "{{ .t3.handle }}" }
-    expected: { success: true, wait_for_state: "60s", json_path: { state: "Started", ended: false, outcome: "", placements: 1 } }
+    expected: { success: true, wait_for_state: "60s", json_path: { state: "Started", ended: false, outcome: "", placements: 2 } }
   - id: "new-session-started"
     tool: "test_get_mock_calls"
     args: { server: "agent-manager", tool: "start_session" }
     expected: { success: true, wait_for_state: "60s", json_path: { count: 4, calls.3.arguments.subject: "acme/app#3" } }
   - { id: "t3-second-turn-works", tool: "test_runner_session", args: { name: "cluster-a", task: "{{ .t3.handle }}", state: "WORKING" }, expected: { success: true } }
-  - { id: "a-minute", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
+  - { id: "a-minute", tool: "test_advance_clock", args: { duration: "1m", step: "10s" }, expected: { success: true } }
   - { id: "t3-fails-later", tool: "test_runner_session", args: { name: "cluster-a", task: "{{ .t3.handle }}", state: "FAILED" }, expected: { success: true } }
   - id: "t3-failed"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_task"
     args: { handle: "{{ .t3.handle }}" }
-    expected: { success: true, wait_for_state: "60s", json_path: { state: "Failed", ended: true, outcome: "failed", placements: 1 } }
+    expected: { success: true, wait_for_state: "60s", json_path: { state: "Failed", ended: true, outcome: "failed", placements: 2 } }
   - id: "settled"
     tool: "test_wait_idle"
     args: { timeout: "30s" }
