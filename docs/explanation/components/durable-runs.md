@@ -301,11 +301,6 @@ a dry run. The current hold is in `status.admission.hold` on the run.
 
 ## History
 
-An `observed` tool row carries the answer in `arguments` and the reader's Dex subject
-(`client:<id>`) in `principal`. Reads as muster leave `principal` empty. A local wait
-that evaluates to true or reaches its deadline records a `decided` row. A change in
-a parent's view of a child records `childUpdated`.
-
 Every run has a history: one row per state it entered, call it made, observation that changed
 something, decision it took and the end it reached. The run's custom resource says where the
 run is now; the history says how it got there, and it outlives the resource. Deleting a run
@@ -322,9 +317,9 @@ history in memory, which is enough for a local trial and lost on restart.
 | `seq` | The row's position in its run's history, from 1, without gaps. |
 | `at` | When the event happened, on muster's clock. |
 | `namespace`, `run_name`, `procedure`, `revision`, `mode` | The run, its definition, the revision of the definition it is pinned to, and whether it runs live or dry. |
-| `kind` | `entered`, `called`, `held`, `observed`, `decided`, `answered`, `signalled`, `migrated` or `ended`. |
+| `kind` | `entered`, `called`, `held`, `observed`, `decided`, `answered`, `signalled`, `migrated`, `waitPassed`, `child`, `childUpdated`, `childrenCancelled` or `ended`. An `observed` row is a tool's answer; a wait that holds or reaches its deadline is `decided`, and a change in a parent's view of its children is `childUpdated`. |
 | `state`, `step`, `attempt` | Where in the definition the event happened; `NULL` when it belongs to none. |
-| `tool`, `server`, `listed`, `destructive_hint`, `idempotent_hint`, `idempotency_key`, `principal` | For a call or held write: the tool, MCP server name, whether the tool was listed in the catalogue, its MCP hints (defaulting to destructive and non-idempotent when unannotated), the key that makes a retry a no-op, and the subject it was (or, held, would have been) made as. |
+| `tool`, `server`, `listed`, `destructive_hint`, `idempotent_hint`, `idempotency_key`, `principal` | For a call or held write: the tool, MCP server name, whether the tool was listed in the catalogue, its MCP hints (defaulting to destructive and non-idempotent when unannotated), the key that makes a retry a no-op, and the subject it was (or, held, would have been) made as. An `observed` row names its tool and the subject that read it. The `principal` of a call or read is the organization principal's Dex subject (`client:<id>`), empty when muster made it as itself. |
 | `outcome` | The result in one word: `ok`, `refusal`, `transient`, `not-read-only`, `hint-not-trusted`, `not-listed`, `default`, or the end a run reached. |
 | `arguments`, `observation_versions` | The event's data as JSON, kept small: a call's arguments, the values an observation changed to, a decision's inputs; and for a held write, the digests of the named observations it depended on. |
 
