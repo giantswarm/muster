@@ -158,6 +158,12 @@ steps:
         status.state: "WAITING"
         status.results.task.handle: "task-1"
 
+  # The new process can repeat the start before `start-answers-again` clears
+  # the hang. The fake then holds that call too, and clearing lets it
+  # through, but its record keeps `answered: hang`. So this step checks only
+  # the count and the key. The step before shows that the fake answered the
+  # repeated start: the crash ended the first start's held request, so
+  # `task-1` comes from the second.
   - id: "start-repeated-with-the-same-key"
     tool: "test_get_mock_calls"
     args: { server: "fixture", tool: "start" }
@@ -166,7 +172,6 @@ steps:
       json_path:
         count: 2
         max_per_key: 2
-        calls.1.answered: "ok"
 
   - id: "mark-not-repeated-after-the-crash"
     description: "The mark was checkpointed before the start; the new process didn't repeat it"
