@@ -564,7 +564,7 @@ A client's own token never passes as a person. That holds on the MCP endpoints, 
   - a server that uses per-session authentication: a person's sign-in, `forwardToken`, `forwardIdentity`, `tokenExchange` or `providerApps`;
   - every core tool except muster's reads. That covers `core_auth_*` and every tool that changes muster's servers, workflows, services or configuration.
 - Those servers and core tools are absent from its listings and from `servers_requiring_auth`.
-- A refused `call_tool` returns `isError: true`, the reason as text, and `needs-person` or `outside-toolset` in the result's `_meta["muster.giantswarm.io/refusal-kind"]`. The needs-person check runs first.
+- A refused `call_tool` returns `isError: true`, the reason as text, and `needs-person`, `principal-audience-not-allowed`, or `outside-toolset` in the result's `_meta["muster.giantswarm.io/refusal-kind"]`. muster checks the server’s authentication and destination before the toolset.
 - The refusal reads, for example: `server org-bumblebee/agent-manager needs a person's sign-in, which needs a person: client:bumblebee-principal, the principal of organization bumblebee, is no person`.
 - A server of `namespace` that sets `spec.auth.principalAudience` is the principal's alone: muster reaches it on the principal's session with the principal's own Dex token for that server's audience (see below), and refuses everyone else.
 - Each downstream server still makes its own authorization decision.
@@ -594,13 +594,7 @@ muster reads the Secret with one `get` by name, in its own namespace, as it read
 
 Go callers reach the same token with `api.GetOrganizationPrincipals().TokenFor(ctx, namespace, audience, serverURL)`. It refuses a pair that `principalAudiences` does not list.
 
-**Where the token may go (`principalAudiences`).** Whoever may write MCPServers in an organization's namespace chooses both `spec.auth.principalAudience` and `spec.url`. Dex issues the principal's token for any audience whose client lists the principal in `trustedPeers`. Without a bound of muster's own, such a writer could do this:
-
-1. Point an MCPServer at a host they control and name `principalAudience: forge-pro`.
-2. muster obtains the principal's token for `forge-pro` and sends it to that host.
-3. The writer calls the real forge server with it, as the organization.
-
-`principalAudiences` is that bound. It lives in muster's own configuration, which no namespace writer can change, and lists for each audience the MCP server URLs its token may be sent to:
+**Where the token may go (`principalAudiences`).** Namespace writers choose the audience and URL on an MCPServer. Dex’s `trustedPeers` controls which audience a client can request. The platform controls delivery separately by listing the approved endpoint URLs for each audience in muster configuration. Use the final MCP endpoint. muster stops on HTTP redirects and cancels the request if it cannot obtain the token.
 
 ```yaml
 aggregator:

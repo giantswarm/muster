@@ -2,6 +2,7 @@ package aggregator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -57,12 +58,15 @@ func principalCoreRefusal(p api.OrganizationPrincipal, toolName string) error {
 
 // principalServerRefusal returns why the principal may not use a server, nil
 // for a server muster reaches with no caller's identity or with the
-// principal's own token (spec.auth.principalAudience). Any other server that
+// principal's token at a platform-approved URL. Any other server that
 // uses per-session authentication is reached as a person: with the caller's
 // own token (forwardToken, forwardIdentity, tokenExchange), a person's App
 // grants (providerApps) or a person's sign-in. The principal has none of them.
 func principalServerRefusal(p api.OrganizationPrincipal, info *ServerInfo) error {
-	if info == nil || !info.RequiresSessionAuth() || ShouldUsePrincipalToken(info) {
+	if ShouldUsePrincipalToken(info) {
+		return principalAudienceRefusal(info)
+	}
+	if info == nil || !info.RequiresSessionAuth() {
 		return nil
 	}
 	auth := info.AuthConfig
@@ -102,7 +106,7 @@ func (a *AggregatorServer) refuseForPrincipal(ctx context.Context, p api.Organiz
 }
 
 // principalCallRefusal is refuseForPrincipal's decision, unaudited: a person
-// is needed first, then the toolset.
+// is needed or the destination is forbidden first, then the toolset.
 func (a *AggregatorServer) principalCallRefusal(ctx context.Context, p api.OrganizationPrincipal, toolName string, args map[string]any) *api.OrganizationPrincipalCallRefusal {
 	refuse := func(kind string, err error) *api.OrganizationPrincipalCallRefusal {
 		return &api.OrganizationPrincipalCallRefusal{Tool: toolName, Reason: err.Error(), Kind: kind}
@@ -113,6 +117,9 @@ func (a *AggregatorServer) principalCallRefusal(ctx context.Context, p api.Organ
 	if owner, ok := a.registry.DeclaredOwnerOf(toolName, args); ok && p.Visibility().Sees(owner) {
 		if info, found := a.registry.GetServerInfo(owner); found {
 			if err := principalServerRefusal(p, info); err != nil {
+				if errors.Is(err, api.ErrPrincipalAudienceNotAllowed) {
+					return refuse(api.OrganizationPrincipalCallAudienceNotAllowed, err)
+				}
 				return refuse(api.OrganizationPrincipalCallNeedsPerson, err)
 			}
 		}

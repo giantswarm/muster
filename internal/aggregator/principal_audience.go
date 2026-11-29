@@ -4,13 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/mark3labs/mcp-go/client/transport"
-
 	"github.com/giantswarm/muster/v5/internal/api"
 	internalmcp "github.com/giantswarm/muster/v5/internal/mcpserver"
 	oauthstore "github.com/giantswarm/muster/v5/internal/oauth/store"
 	"github.com/giantswarm/muster/v5/pkg/logging"
-	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 )
 
 // A server that sets spec.auth.principalAudience serves the organization
@@ -45,8 +42,8 @@ func principalOnlyRefusal(ctx context.Context, info *ServerInfo) error {
 	if !ShouldUsePrincipalToken(info) {
 		return nil
 	}
-	if _, ok := api.OrganizationPrincipalFromContext(ctx); ok {
-		return principalAudienceRefusal(info)
+	if p, ok := api.OrganizationPrincipalFromContext(ctx); ok {
+		return principalServerRefusal(p, info)
 	}
 	return fmt.Errorf("server %s serves the organization principal only", info.Name)
 }
@@ -76,40 +73,9 @@ func (a *AggregatorServer) refusePrincipalOnlyOwner(ctx context.Context, toolNam
 	return principalOnlyRefusal(ctx, info)
 }
 
-// principalToken is the principal's Dex token for the server's audience, to
-// be sent to the server's URL. A pair the platform does not list is refused
-// here again, right before the token is asked for.
-func principalToken(ctx context.Context, p api.OrganizationPrincipal, info *ServerInfo) (string, error) {
-	principals := api.GetOrganizationPrincipals()
-	if principals == nil {
-		return "", fmt.Errorf("no organization principal is configured")
-	}
-	audience := info.AuthConfig.PrincipalAudience
-	if err := principals.AudienceRefusal(audience, info.URL); err != nil {
-		return "", err
-	}
-	return principals.TokenFor(ctx, p.Namespace, audience, info.URL)
-}
-
-// principalTokenHeaderFunc sends the principal's token for the server's
-// audience on every request, renewed by TokenFor before it expires. Without
-// one the request goes out without Authorization and the server refuses it.
-func principalTokenHeaderFunc(p api.OrganizationPrincipal, info *ServerInfo) transport.HTTPHeaderFunc {
-	audience := info.AuthConfig.PrincipalAudience
-	return func(ctx context.Context) map[string]string {
-		token, err := principalToken(ctx, p, info)
-		if err != nil {
-			logging.Warn("Aggregator", "No token of %s for %s (audience %s): %v", p.Subject(), info.Name, audience, err)
-			return nil
-		}
-		return map[string]string{pkgoauth.HeaderAuthorization: pkgoauth.SchemeBearer + " " + token}
-	}
-}
-
 // newPrincipalClient builds, uninitialized, the connection of the principal
-// of ctx to a server that serves it. It obtains the first token now, so a
-// principal muster cannot get a token for fails with Dex's reason and not
-// with the server's 401.
+// of ctx to a server that serves it. The transport obtains a token for each request
+// and propagates an issuance failure before sending anything.
 func newPrincipalClient(ctx context.Context, info *ServerInfo) (*internalmcp.StreamableHTTPClient, error) {
 	p, ok := api.OrganizationPrincipalFromContext(ctx)
 	if !ok {
@@ -118,16 +84,27 @@ func newPrincipalClient(ctx context.Context, info *ServerInfo) (*internalmcp.Str
 	if !p.Visibility().Sees(info.Name) {
 		return nil, fmt.Errorf("server %s is not of namespace %s, the namespace of %s", info.Name, p.Namespace, p.Subject())
 	}
-	if _, err := principalToken(ctx, p, info); err != nil {
+	if err := principalAudienceRefusal(info); err != nil {
 		return nil, err
 	}
 	headers, err := sessionHeaders(ctx, info)
 	if err != nil {
 		return nil, err
 	}
-	return internalmcp.NewStreamableHTTPClientWithHeaderFunc(info.URL, principalTokenHeaderFunc(p, info)).
-		WithHeaders(headers).
-		WithMeta(info.RequestMeta).
+	audience := info.AuthConfig.PrincipalAudience
+	tokenFor := func(ctx context.Context, serverURL string) (string, error) {
+		principals := api.GetOrganizationPrincipals()
+		if principals == nil {
+			return "", api.PrincipalAudienceNotAllowed(audience, serverURL)
+		}
+		return principals.TokenFor(ctx, p.Namespace, audience, serverURL)
+	}
+	// Resolve the first credential before starting MCP protocol negotiation.
+	// Dex failures then reach the caller directly and incur one grant attempt.
+	if _, err := tokenFor(ctx, info.URL); err != nil {
+		return nil, err
+	}
+	return internalmcp.NewPrincipalHTTPClient(info.URL, headers, info.RequestMeta, tokenFor).
 		WithTimeout(info.Timeout).
 		WithMaxCallDuration(info.MaxCallDuration), nil
 }

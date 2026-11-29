@@ -201,12 +201,8 @@ func TestCallToolInternalGatesThePrincipal(t *testing.T) {
 	requireRefusal(t, err, "x_org-bumblebee_pro_merge", api.OrganizationPrincipalCallOutsideToolset, "outside the toolset")
 }
 
-func TestPublicCallToolPrincipalRefusals(t *testing.T) {
-	var audit bytes.Buffer
-	logging.InitForCLI(logging.LevelInfo, &audit)
-	t.Cleanup(func() { logging.InitForCLI(logging.LevelInfo, os.Stderr) })
-
-	a := newTestAggregatorWithPool(t)
+func publicPrincipalTestServer(t *testing.T, a *AggregatorServer) *mcpserver.MCPServer {
+	t.Helper()
 	prevMeta, prevData, prevGate := api.GetMetaTools(), api.GetMetaToolsDataProvider(), api.GetToolsetGate()
 	metatools.NewAdapter().Register()
 	api.RegisterMetaToolsDataProvider(a)
@@ -218,9 +214,40 @@ func TestPublicCallToolPrincipalRefusals(t *testing.T) {
 
 	srv := mcpserver.NewMCPServer("muster", "test")
 	srv.AddTools(a.createToolsFromProviders()...)
+	return srv
+}
+
+func TestPublicCallToolPrincipalAudience(t *testing.T) {
+	backend := newBeekeeperBackend(t, false)
+	usePrincipals(t, &tokenPrincipals{audiences: listing(backend.URL)})
+	a := newPrincipalAudienceAggregator(t, backend.URL)
+	srv := publicPrincipalTestServer(t, a)
+	ctx := srv.WithContext(principalContext(), newLegacySession("transport-1", mcp.ClientCapabilities{}))
+	request := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"call_tool","arguments":{"name":%q}}}`, beekeeperTool)
+	raw, err := json.Marshal(srv.HandleMessage(ctx, []byte(request)))
+	require.NoError(t, err)
+	var reply struct {
+		Result *mcp.CallToolResult `json:"result"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &reply))
+	require.NotNil(t, reply.Result, string(raw))
+	require.False(t, reply.Result.IsError, string(raw))
+	require.Contains(t, string(raw), "offered")
+	requireOnlyThePrincipalsToken(t, backend, mcp.MethodToolsCall)
+}
+
+func TestPublicCallToolPrincipalRefusals(t *testing.T) {
+	var audit bytes.Buffer
+	logging.InitForCLI(logging.LevelInfo, &audit)
+	t.Cleanup(func() { logging.InitForCLI(logging.LevelInfo, os.Stderr) })
+
+	a := newPrincipalAudienceAggregator(t, beekeeperURL)
+	usePrincipals(t, &tokenPrincipals{})
+	srv := publicPrincipalTestServer(t, a)
 	ctx := srv.WithContext(principalContext(), newLegacySession("transport-1", mcp.ClientCapabilities{}))
 	for _, tc := range []struct{ tool, kind, reason string }{
 		{"core_auth_login", "needs-person", `tool "core_auth_login" signs a person in or out, which needs a person: client:bumblebee-principal, the principal of organization bumblebee, is no person`},
+		{beekeeperTool, "principal-audience-not-allowed", `principalAudience "beekeeper" may not be sent to https://beekeeper.example.com/mcp: not in aggregator.oauth.server.principalAudiences`},
 		{"core_service_list", "outside-toolset", `tool "core_service_list" is outside the toolset [server:org-bumblebee/beekeeper] bound to the session`},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {

@@ -20,6 +20,7 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/config"
+	oauthstore "github.com/giantswarm/muster/v5/internal/oauth/store"
 	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 )
 
@@ -157,10 +158,7 @@ func (b *beekeeperBackend) received() map[string][]string {
 
 // requireOnlyThePrincipalsToken checks the backend received the handshake
 // (initialize, or server/discover from 2026-07-28) and methods, and every
-// request it received carried the principal's token for its audience. The
-// one exception is mcp-go's DELETE that ends a legacy session when a client
-// closes: it carries the session ID and no header of the client's, so the
-// server refuses it; it opens nothing and reads nothing.
+// request it received carried the principal's token for its audience.
 func requireOnlyThePrincipalsToken(t *testing.T, b *beekeeperBackend, methods ...mcp.MCPMethod) {
 	t.Helper()
 	received := b.received()
@@ -169,7 +167,6 @@ func requireOnlyThePrincipalsToken(t *testing.T, b *beekeeperBackend, methods ..
 	for _, method := range methods {
 		require.NotEmpty(t, received[string(method)], "the backend received no %s, but %v", method, received)
 	}
-	delete(received, http.MethodDelete)
 	for method, headers := range received {
 		for _, authorization := range headers {
 			require.Equal(t, principalBearer, authorization, "a %q request", method)
@@ -232,27 +229,6 @@ func TestPrincipalOnlyRefusal(t *testing.T) {
 	require.False(t, needsManualLogin(principalOnlyServer()))
 	require.False(t, needsGrant(principalOnlyServer()))
 	require.False(t, holdsSubjectGrants(principalOnlyServer()))
-}
-
-func TestPrincipalTokenHeaderFunc(t *testing.T) {
-	principals := &tokenPrincipals{audiences: listing(beekeeperURL)}
-	usePrincipals(t, principals)
-	header := principalTokenHeaderFunc(bumblebeePrincipal, principalOnlyServer())
-
-	assert.Equal(t, map[string]string{"Authorization": "Bearer token-org-bumblebee-beekeeper"}, header(context.Background()))
-	assert.Equal(t, map[string]string{"Authorization": "Bearer token-org-bumblebee-beekeeper"}, header(context.Background()), "asked on every request")
-	assert.Equal(t, []string{"org-bumblebee/beekeeper", "org-bumblebee/beekeeper"}, principals.asked)
-
-	principals.err = errors.New("dex: invalid_scope")
-	assert.Nil(t, header(context.Background()), "without a token the request carries no Authorization")
-
-	// Right before TokenFor, a pair off the list is refused: no token asked.
-	principals.err = nil
-	elsewhere := principalOnlyServer()
-	elsewhere.URL = "https://attacker.example.com/mcp"
-	asked := len(principals.requests())
-	assert.Nil(t, principalTokenHeaderFunc(bumblebeePrincipal, elsewhere)(context.Background()))
-	assert.Len(t, principals.requests(), asked, "no token is asked for a URL off the list")
 }
 
 func TestNewSessionClientOfAPrincipalOnlyServer(t *testing.T) {
@@ -364,6 +340,15 @@ func TestPrincipalTokenRefusedByTheServer(t *testing.T) {
 	require.ErrorContains(t, err, "server org-bumblebee/beekeeper refused the organization principal's token")
 	_, pooled := a.connPool.Get(bumblebeePrincipal.SessionID(), "org-bumblebee/beekeeper")
 	require.False(t, pooled)
+}
+
+func TestPrincipalOnlyServerHidesCapabilitiesCachedForAPerson(t *testing.T) {
+	usePrincipals(t, &tokenPrincipals{audiences: listing(beekeeperURL)})
+	a := newPrincipalAudienceAggregator(t, beekeeperURL)
+	ctx := sessionContext("person-session", "alice")
+	const name = "org-bumblebee/beekeeper"
+	require.NoError(t, a.capabilityStore.Set(ctx, "person-session", name, &oauthstore.Capabilities{Tools: []mcp.Tool{mcp.NewTool("offer_task")}}))
+	require.NotContains(t, a.sessionView(ctx, "person-session"), name)
 }
 
 // The status a person reads leaves the server out; the principal's keeps it.

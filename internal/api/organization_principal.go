@@ -121,12 +121,14 @@ const (
 	// OrganizationPrincipalCallOutsideToolset refuses a call outside the
 	// toolset bound to the principal, or one muster cannot check against it.
 	OrganizationPrincipalCallOutsideToolset = "outside-toolset"
+	// OrganizationPrincipalCallAudienceNotAllowed refuses a server whose URL
+	// the platform has not approved for its audience.
+	OrganizationPrincipalCallAudienceNotAllowed = "principal-audience-not-allowed"
 )
 
 // OrganizationPrincipalCallRefusal is the refusal of a call made as an
 // organization principal (CallToolInternal), before anything runs. Kind says
-// why (OrganizationPrincipalCallNeedsPerson,
-// OrganizationPrincipalCallOutsideToolset); either way the call fails the
+// which principal policy refused the call. The call fails the
 // same until muster's configuration or the toolset changes. Reason is the
 // text the caller gets.
 type OrganizationPrincipalCallRefusal struct {
@@ -137,6 +139,11 @@ type OrganizationPrincipalCallRefusal struct {
 
 func (e *OrganizationPrincipalCallRefusal) Error() string {
 	return e.Reason
+}
+
+// Is preserves the allowlist error for callers checking the cause of a refusal.
+func (e *OrganizationPrincipalCallRefusal) Is(target error) bool {
+	return e.Kind == OrganizationPrincipalCallAudienceNotAllowed && target == ErrPrincipalAudienceNotAllowed
 }
 
 // OrganizationPrincipalHandler is the organization principal: it accepts the
