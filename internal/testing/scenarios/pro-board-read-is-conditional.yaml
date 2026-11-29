@@ -1,14 +1,14 @@
-name: "forge-board-read-is-conditional"
+name: "pro-board-read-is-conditional"
 description: "pro's list_issues in App mode reads an unchanged board again with a conditional request that GitHub answers 304, costing the App installation's budget nothing; every answer carries nextPollMs and what the call cost; a changed item makes the next read a 200 with the new item (giantswarm/pro#269)"
 category: "behavioral"
 concept: "procedure"
-tags: ["procedure", "forge", "pro", "github", "conditional-requests", "budget", "polling", "app-mode", "clock", "issue-269"]
+tags: ["procedure", "pro", "github", "conditional-requests", "budget", "polling", "app-mode", "clock", "issue-269"]
 timeout: "5m"
 pending: "giantswarm/pro#269: pro's App mode with its lane and conditional cache does not exist yet (it also needs muster's principalAudience forwarding, the follow-up to giantswarm/muster#1730)"
 
-# Given: bumblebee's forge, whose App is installed on account acme as
-#        installation 101, and the board "board" on acme with three items:
-#        acme/app#1 and #2 in Up Next, #3 in Backlog.
+# Given: pro serving bumblebee in App mode, the workspace App installed on
+#        account acme as installation 101, and the board "board" on acme
+#        with three items: acme/app#1 and #2 in Up Next, #3 in Backlog.
 # When:  bumblebee's principal calls list_issues for the Up Next items.
 # Then:  it gets #1 and #2 in pro's answer shape, with nextPollMs 10000 and
 #        a cost of 2 REST points: the field list and one items page, both
@@ -31,7 +31,7 @@ pending: "giantswarm/pro#269: pro's App mode with its lane and conditional cache
 # through REST with a conditional request costs no primary budget, so a
 # trigger can poll every board it needs.
 #
-# The forge's lane follows the scenario's clock. A tool result's _meta is
+# pro's lane follows the scenario's clock. A tool result's _meta is
 # read as _meta.<key>.
 
 pre_configuration:
@@ -40,10 +40,11 @@ pre_configuration:
   clock: { start: "2026-11-23T09:00:00Z" }
   organizations: [{ name: "bumblebee" }]
   components:
-    forge: { pro: {}, devctl: {} }
+    pro: {}
+    devctl: {}
   fake_github:
     installations:
-      - { id: 101, app: "bumblebee", account: "acme" }
+      - { id: 101, app: "workspace", account: "acme" }
     rate_limits:
       - { installation: 101, rest_per_hour: 5000, graphql_points: 5000 }
     repos:
@@ -78,8 +79,8 @@ steps:
         issues.0.assignee: "owner-a"
         issues.1.issue: "https://github.com/acme/app/issues/2"
         _meta.nextPollMs: 10000
-        _meta.forge.rest: 2
-        _meta.forge.graphql: 0
+        _meta.github.rest: 2
+        _meta.github.graphql: 0
 
   - id: "first_reads"
     tool: "test_github_requests"
@@ -112,7 +113,7 @@ steps:
         issues.0.issue: "https://github.com/acme/app/issues/1"
         issues.1.issue: "https://github.com/acme/app/issues/2"
         _meta.nextPollMs: 10000
-        _meta.forge.rest: 1
+        _meta.github.rest: 1
 
   - id: "unchanged-read-was-a-304"
     tool: "test_github_requests"
@@ -149,7 +150,7 @@ steps:
         count: 3
         issues.2.issue: "https://github.com/acme/app/issues/3"
         issues.2.status: "Up Next"
-        _meta.forge.rest: 1
+        _meta.github.rest: 1
 
   - id: "changed-read-was-a-200"
     tool: "test_github_requests"
@@ -177,7 +178,7 @@ steps:
     args: { board: "board", filters: { Status: "Up Next" } }
     expected:
       success: true
-      json_path: { count: 3, _meta.forge.rest: 2 }
+      json_path: { count: 3, _meta.github.rest: 2 }
 
   - id: "both-reads-conditional"
     tool: "test_github_requests"

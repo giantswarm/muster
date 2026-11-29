@@ -34,7 +34,8 @@ pre_configuration:
   upgrade_from: self
   components:
     beekeeper: {}
-    forge: {pro: {}, devctl: {}}
+    pro: {}
+    devctl: {}
   fake_github:
     installations:
       - {id: 101, account: giantswarm}
@@ -105,7 +106,7 @@ func TestPendingScenarioIsDecodedStrictly(t *testing.T) {
 	lenient = strings.NewReplacer("  replicas: 2\n", "", "  organizations:\n    - name: bumblebee\n      client_id: bumblebee-principal\n      toolset: [\"tool:x_org-bumblebee_notes_list_notes\", \"preset:full\"]\n", "",
 		"  resources:\n    - namespace: org-bumblebee\n      manifest: {apiVersion: v1, kind: ConfigMap, metadata: {name: x}}\n", "",
 		"  clock:\n    start: \"2026-11-23T09:00:00Z\"\n", "", "  upgrade_from: self\n", "",
-		"  components:\n    beekeeper: {}\n    forge: {pro: {}, devctl: {}}\n", "",
+		"  components:\n    beekeeper: {}\n    pro: {}\n    devctl: {}\n", "",
 		"  fake_github:\n    installations:\n      - {id: 101, account: giantswarm}\n", "",
 		"  fake_runners:\n    - {name: laptop-a, slots: 2}\n", "",
 		"    replica: 1\n", "", "    as_principal: bumblebee\n", "", "      namespace: bumblebee\n", "").Replace(lenient)

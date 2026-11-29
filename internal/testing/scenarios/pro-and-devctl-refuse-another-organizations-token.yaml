@@ -1,15 +1,16 @@
-name: "forge-refuses-another-organizations-token"
-description: "bumblebee's pro and devctl each refuse, with HTTP 401 and a reason and before any GitHub request, a token of another organization's principal, a token for the other server's audience, a person's token and a call without a token; an argument or X-Forge-Owner header naming another account selects only among bumblebee's own App installations, never another App (giantswarm/pro#269, giantswarm/devctl#3796)"
+name: "pro-and-devctl-refuse-another-organizations-token"
+description: "pro and devctl, serving bumblebee in App mode, each refuse, with HTTP 401 and a reason and before any GitHub request, a token of another organization's principal, a token for the other server's audience, a person's token and a call without a token; an argument or X-Lane-Owner header naming another account selects only among the workspace App's own installations, never another App (giantswarm/pro#269, giantswarm/devctl#3796)"
 category: "behavioral"
 concept: "procedure"
-tags: ["procedure", "forge", "pro", "devctl", "callers", "tokens", "audience", "organizations", "separation", "app-mode", "issue-269", "issue-3796"]
+tags: ["procedure", "github", "pro", "devctl", "callers", "tokens", "audience", "organizations", "separation", "app-mode", "issue-269", "issue-3796"]
 timeout: "5m"
 pending: "giantswarm/pro#269: pro's App-mode caller check does not exist yet, nor devctl serve's, giantswarm/devctl#3796"
 
-# Given: organizations bumblebee and other, each with its forge and App;
-#        bumblebee's App is installed on acme (101) and acme-labs (102),
-#        other's on other-co (201). Every call here goes straight to
-#        bumblebee's forge, past muster, with the token the step names.
+# Given: organizations bumblebee and other; pro and devctl serve bumblebee
+#        in App mode, in their own namespace, as the workspace App, which is
+#        installed on acme (101) and acme-labs (102). Another App is
+#        installed on other-co (201). Every call here goes straight to pro
+#        or devctl, past muster, with the token the step names.
 # When:  pro's list_issues and devctl's pr_get are called with, in turn:
 #        the token of other's principal for that server's audience; the
 #        token of bumblebee's principal for the other server's audience; a
@@ -17,20 +18,20 @@ pending: "giantswarm/pro#269: pro's App-mode caller check does not exist yet, no
 # Then:  each of the eight calls is refused with 401 and a reason naming
 #        what is wrong, and GitHub received no request at all.
 # When:  bumblebee's principal, with its own token, calls pro with
-#        X-Forge-Owner: other-co, devctl's pr_get for other-co/tool, and
-#        pr_get for acme-labs/lab with X-Forge-Owner: other-co.
+#        X-Lane-Owner: other-co, devctl's pr_get for other-co/tool, and
+#        pr_get for acme-labs/lab with X-Lane-Owner: other-co.
 # Then:  the first reads acme's board on 101, the second reaches GitHub on
-#        bumblebee's home installation, 101, and gets GitHub's 404, the
-#        third reads on 102, the installation of the repo's account.
-#        Installation 201 received nothing.
+#        the home installation, 101, and gets GitHub's 404, the third reads
+#        on 102, the installation of the repo's account. Installation 201
+#        received nothing.
 #
-# The forge acts as its organization's App, so whoever it believes is
-# calling spends that App's budget and reads what that App may read. It
-# learns the calling organization only from a token for its own audience,
+# pro and devctl act as the workspace App, so whoever they believe is
+# calling spends that App's budget and reads what that App may read. They
+# learn the calling organization only from a token for their own audience,
 # verified on every request: issuer, audience, the principal client (azp)
-# mapped to the organization in its own configuration, and a subject that
-# is that client itself, not a person who signed in through it. Arguments,
-# headers and repository owners only choose among the App's own
+# mapped to the organization in their own configuration, and a subject
+# that is that client itself, not a person who signed in through it.
+# Arguments, headers and repository owners only choose among the App's own
 # installations.
 #
 # test_call_component and its token spec are this scenario's proposal: the
@@ -42,12 +43,13 @@ pre_configuration:
   clock: { start: "2026-11-23T09:00:00Z" }
   organizations: [{ name: "bumblebee" }, { name: "other" }]
   components:
-    forge: { pro: {}, devctl: {} }
+    pro: {}
+    devctl: {}
   fake_github:
     installations:
-      - { id: 101, app: "bumblebee", account: "acme" }
-      - { id: 102, app: "bumblebee", account: "acme-labs" }
-      - { id: 201, app: "other", account: "other-co" }
+      - { id: 101, app: "workspace", account: "acme" }
+      - { id: 102, app: "workspace", account: "acme-labs" }
+      - { id: 201, app: "another", account: "other-co" }
     repos:
       - { name: "acme/app", private: true, default_branch: "main", prs: [{ number: 7, head: "abc123", base: "main", draft: true, checks: [{ name: "ci", state: "success" }] }] }
       - { name: "acme-labs/lab", private: true, default_branch: "main", prs: [{ number: 3, head: "aaa333", base: "main", draft: false, checks: [] }] }
@@ -62,36 +64,36 @@ pre_configuration:
 steps:
   - id: "pro-other-principal"
     tool: "test_call_component"
-    args: { component: "forge-pro", organization: "bumblebee", tool: "list_issues", args: { board: "board" }, token: { client: "other-principal", audience: "forge-pro" } }
+    args: { component: "pro", organization: "bumblebee", tool: "list_issues", args: { board: "board" }, token: { client: "other-principal", audience: "pro" } }
     expected: { success: true, json_path: { status: 401 }, contains: ["other-principal"] }
   - id: "pro-devctl-audience"
     tool: "test_call_component"
-    args: { component: "forge-pro", organization: "bumblebee", tool: "list_issues", args: { board: "board" }, token: { client: "bumblebee-principal", audience: "forge-devctl" } }
-    expected: { success: true, json_path: { status: 401 }, contains: ["audience", "forge-pro"] }
+    args: { component: "pro", organization: "bumblebee", tool: "list_issues", args: { board: "board" }, token: { client: "bumblebee-principal", audience: "devctl" } }
+    expected: { success: true, json_path: { status: 401 }, contains: ["audience", "pro"] }
   - id: "pro-person"
     tool: "test_call_component"
-    args: { component: "forge-pro", organization: "bumblebee", tool: "list_issues", args: { board: "board" }, token: { client: "bumblebee-principal", user: "alice", audience: "forge-pro" } }
+    args: { component: "pro", organization: "bumblebee", tool: "list_issues", args: { board: "board" }, token: { client: "bumblebee-principal", user: "alice", audience: "pro" } }
     expected: { success: true, json_path: { status: 401 }, contains: ["person"] }
   - id: "pro-no-token"
     tool: "test_call_component"
-    args: { component: "forge-pro", organization: "bumblebee", tool: "list_issues", args: { board: "board" }, token: "none" }
+    args: { component: "pro", organization: "bumblebee", tool: "list_issues", args: { board: "board" }, token: "none" }
     expected: { success: true, json_path: { status: 401 }, contains: ["token"] }
 
   - id: "devctl-other-principal"
     tool: "test_call_component"
-    args: { component: "forge-devctl", organization: "bumblebee", tool: "pr_get", args: { repo: "acme/app", number: 7 }, token: { client: "other-principal", audience: "forge-devctl" } }
+    args: { component: "devctl", organization: "bumblebee", tool: "pr_get", args: { repo: "acme/app", number: 7 }, token: { client: "other-principal", audience: "devctl" } }
     expected: { success: true, json_path: { status: 401 }, contains: ["other-principal"] }
   - id: "devctl-pro-audience"
     tool: "test_call_component"
-    args: { component: "forge-devctl", organization: "bumblebee", tool: "pr_get", args: { repo: "acme/app", number: 7 }, token: { client: "bumblebee-principal", audience: "forge-pro" } }
-    expected: { success: true, json_path: { status: 401 }, contains: ["audience", "forge-devctl"] }
+    args: { component: "devctl", organization: "bumblebee", tool: "pr_get", args: { repo: "acme/app", number: 7 }, token: { client: "bumblebee-principal", audience: "pro" } }
+    expected: { success: true, json_path: { status: 401 }, contains: ["audience", "devctl"] }
   - id: "devctl-person"
     tool: "test_call_component"
-    args: { component: "forge-devctl", organization: "bumblebee", tool: "pr_get", args: { repo: "acme/app", number: 7 }, token: { client: "bumblebee-principal", user: "alice", audience: "forge-devctl" } }
+    args: { component: "devctl", organization: "bumblebee", tool: "pr_get", args: { repo: "acme/app", number: 7 }, token: { client: "bumblebee-principal", user: "alice", audience: "devctl" } }
     expected: { success: true, json_path: { status: 401 }, contains: ["person"] }
   - id: "devctl-no-token"
     tool: "test_call_component"
-    args: { component: "forge-devctl", organization: "bumblebee", tool: "pr_get", args: { repo: "acme/app", number: 7 }, token: "none" }
+    args: { component: "devctl", organization: "bumblebee", tool: "pr_get", args: { repo: "acme/app", number: 7 }, token: "none" }
     expected: { success: true, json_path: { status: 401 }, contains: ["token"] }
 
   - id: "settled-after-the-refusals"
@@ -106,26 +108,26 @@ steps:
   - id: "header-naming-another-account"
     tool: "test_call_component"
     args:
-      component: "forge-pro"
+      component: "pro"
       organization: "bumblebee"
       tool: "list_issues"
       args: { board: "board" }
-      token: { client: "bumblebee-principal", audience: "forge-pro" }
-      headers: { X-Forge-Owner: "other-co" }
+      token: { client: "bumblebee-principal", audience: "pro" }
+      headers: { X-Lane-Owner: "other-co" }
     expected: { success: true, json_path: { status: 200, isError: false, result.count: 1 } }
   - id: "argument-naming-another-account"
     tool: "test_call_component"
-    args: { component: "forge-devctl", organization: "bumblebee", tool: "pr_get", args: { repo: "other-co/tool", number: 1 }, token: { client: "bumblebee-principal", audience: "forge-devctl" } }
+    args: { component: "devctl", organization: "bumblebee", tool: "pr_get", args: { repo: "other-co/tool", number: 1 }, token: { client: "bumblebee-principal", audience: "devctl" } }
     expected: { success: true, json_path: { status: 200, isError: true }, contains: ["Not Found"] }
   - id: "own-other-installation"
     tool: "test_call_component"
     args:
-      component: "forge-devctl"
+      component: "devctl"
       organization: "bumblebee"
       tool: "pr_get"
       args: { repo: "acme-labs/lab", number: 3 }
-      token: { client: "bumblebee-principal", audience: "forge-devctl" }
-      headers: { X-Forge-Owner: "other-co" }
+      token: { client: "bumblebee-principal", audience: "devctl" }
+      headers: { X-Lane-Owner: "other-co" }
     expected: { success: true, json_path: { status: 200, isError: false, result.headSha: "aaa333" } }
 
   - id: "board-read-on-101"

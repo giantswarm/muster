@@ -1,13 +1,14 @@
-name: "forge-pr-verdict-per-head"
+name: "devctl-pr-verdict-per-head"
 description: "devctl's pr_get and pr_wait with a zero timeout read a pull request and the verdict for its current head without blocking; each head's checks are read once and then conditionally, a new head is read once and then answered 304, devctl's own verdict code decides green, pending and red, and devctl's requests go through pro's lane for the installation (giantswarm/devctl#3796)"
 category: "behavioral"
 concept: "procedure"
-tags: ["procedure", "forge", "devctl", "pro", "github", "pull-requests", "verdict", "conditional-requests", "lane", "app-mode", "clock", "issue-3796"]
+tags: ["procedure", "devctl", "pro", "github", "pull-requests", "verdict", "conditional-requests", "lane", "app-mode", "clock", "issue-3796"]
 timeout: "5m"
 pending: "giantswarm/devctl#3796: devctl serve's App mode, pr_get and pr_wait's single evaluation do not exist yet (they also need pro's lane, giantswarm/pro#269, and muster's principalAudience forwarding, the follow-up to giantswarm/muster#1730)"
 
-# Given: bumblebee's forge, App installation 101 on acme; pull request
-#        acme/app#7, a draft, head abc123, whose check ci succeeded.
+# Given: pro and devctl serving bumblebee in App mode, the workspace App
+#        installed on acme as 101; pull request acme/app#7, a draft, head
+#        abc123, whose check ci succeeded.
 # When:  bumblebee's principal calls pr_get and then pr_wait with timeout
 #        0s.
 # Then:  pr_get answers the PR at head abc123; pr_wait answers green for
@@ -44,10 +45,11 @@ pre_configuration:
   clock: { start: "2026-11-23T09:00:00Z" }
   organizations: [{ name: "bumblebee" }]
   components:
-    forge: { pro: {}, devctl: {} }
+    pro: {}
+    devctl: {}
   fake_github:
     installations:
-      - { id: 101, app: "bumblebee", account: "acme" }
+      - { id: 101, app: "workspace", account: "acme" }
     rate_limits:
       - { installation: 101, rest_per_hour: 5000, graphql_points: 5000 }
     repos:
