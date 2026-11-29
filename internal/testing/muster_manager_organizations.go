@@ -246,13 +246,30 @@ func organizationPrincipalsConfig(config *MusterPreConfiguration) []interface{} 
 		}
 		principals = append(principals, map[string]interface{}{
 			"organization": org.Name,
-			"namespace":    organizationNamespace(org.Name),
+			keyNamespace:   organizationNamespace(org.Name),
 			"clientId":     organizationClientID(org),
 			"toolset":      toolset,
 			"clientSecret": map[string]interface{}{"name": organizationSecretName(org)},
 		})
 	}
 	return principals
+}
+
+// principalAudiencesConfig pairs each audience with the exact URLs of this
+// scenario's running mocks that accept a token for it.
+func principalAudiencesConfig(config *MusterPreConfiguration, mocks map[string]*MockHTTPServerInfo) []map[string]interface{} {
+	urls := map[string][]string{}
+	for _, server := range config.MCPServers {
+		audience := principalAudienceOf(server.Config)
+		if info := mocks[server.Name]; audience != "" && info != nil {
+			urls[audience] = append(urls[audience], info.Endpoint)
+		}
+	}
+	var entries []map[string]interface{}
+	for _, audience := range sortedPaths(urls) {
+		entries = append(entries, map[string]interface{}{"audience": audience, "urls": urls[audience]})
+	}
+	return entries
 }
 
 // startOrganizations gives a Kubernetes-mode instance its organizations on

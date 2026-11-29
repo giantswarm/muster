@@ -148,14 +148,15 @@ const (
 	// run's API server: the API server gone mid-run, and back. Requires
 	// pre_configuration.mode: kubernetes.
 	TestToolSetAPIServerReachable = "test_set_apiserver_reachable"
-	// TestToolPatchCR applies a JSON merge patch to a CR the scenario applied
-	// (kind MCPServer or Workflow, in the instance's namespace) -- e.g.
-	// {spec: {suspended: true}} -- so the reconciler is driven by a real CR
-	// update. Returns the stored object. Requires mode kubernetes.
+	// TestToolPatchCR applies a JSON merge patch to an object of any kind
+	// (MCPServer when unnamed; in the instance's namespace unless the step
+	// names one) -- e.g. {spec: {suspended: true}} -- so the reconciler is
+	// driven by a real update. Returns the stored object. Requires mode
+	// kubernetes.
 	TestToolPatchCR = "test_patch_cr"
-	// TestToolGetCR reads a CR of the instance's namespace as the API server
-	// stores it, status included, so a scenario can assert on what muster
-	// wrote there. Requires mode kubernetes.
+	// TestToolGetCR reads an object of any kind as the API server stores
+	// it, status included, so a scenario can assert on what muster wrote
+	// there. Requires mode kubernetes.
 	TestToolGetCR = "test_get_cr"
 
 	// TestToolRedeployMockServer replaces a mock MCP server's process behind
@@ -186,6 +187,16 @@ const (
 	// pre_configuration.upgrade_from onto the binary under test, one at a
 	// time, the new process ready before the old one stops.
 	TestToolUpgradeInstance = "test_upgrade_instance"
+	// TestToolApply creates or replaces Kubernetes objects: a manifest, or
+	// every document of a file relative to internal/testing/. Requires mode
+	// kubernetes.
+	TestToolApply = "test_apply"
+	// TestToolListCRs lists the objects of any kind, by namespace and
+	// labels. Requires mode kubernetes.
+	TestToolListCRs = "test_list_crs"
+	// TestToolDeleteCR deletes an object of any kind. Requires mode
+	// kubernetes.
+	TestToolDeleteCR = "test_delete_cr"
 )
 
 // TestToolsHandler handles test-specific tools that operate on mock infrastructure.
@@ -349,6 +360,9 @@ var testToolNames = []string{
 	TestToolWaitIdle,
 	TestToolLoseLeader,
 	TestToolUpgradeInstance,
+	TestToolApply,
+	TestToolListCRs,
+	TestToolDeleteCR,
 	TestToolMeasureMetaTool,
 	TestToolValkeyFootprint,
 	TestToolDecideApproval,
@@ -439,8 +453,14 @@ func (h *TestToolsHandler) HandleTestTool(ctx context.Context, toolName string, 
 		return h.handleLoseLeader(ctx, args)
 	case TestToolUpgradeInstance:
 		return h.handleUpgradeInstance(ctx, args)
+	case TestToolApply:
+		return h.handleApply(ctx, args)
+	case TestToolListCRs:
+		return h.handleListCRs(ctx, args)
+	case TestToolDeleteCR:
+		return h.handleDeleteCR(ctx, args)
 	case TestToolCallMetaTool:
-		return h.handleCallMetaTool(ctx, args)
+		return h.handleCallMetaTool(ctx, h.GetCurrentClient(), args)
 	case TestToolScrapeMetrics:
 		return h.handleScrapeMetrics(ctx, args)
 	case TestToolGetServerInfo:
@@ -2463,7 +2483,7 @@ func intArg(args map[string]interface{}, name string) (int, bool) {
 // Args:
 //   - tool: Required. Name of the meta-tool to invoke (e.g. "filter_tools").
 //   - arguments: Optional. Arguments object passed to the meta-tool.
-func (h *TestToolsHandler) handleCallMetaTool(ctx context.Context, args map[string]interface{}) (interface{}, error) {
+func (h *TestToolsHandler) handleCallMetaTool(ctx context.Context, client MCPTestClient, args map[string]interface{}) (interface{}, error) {
 	toolName, ok := args["tool"].(string)
 	if !ok || toolName == "" {
 		return nil, fmt.Errorf("tool argument is required")
@@ -2474,7 +2494,6 @@ func (h *TestToolsHandler) handleCallMetaTool(ctx context.Context, args map[stri
 		toolArgs = raw
 	}
 
-	client := h.GetCurrentClient()
 	if client == nil {
 		return nil, fmt.Errorf("no MCP client available")
 	}

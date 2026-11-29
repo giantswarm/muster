@@ -30,7 +30,8 @@ const upgradedSuffix = "-upgraded"
 // else -- a pseudo-version between tags, a dirty build, dev -- becomes
 // 0.0.0-upgrade-from-self, below every real version.
 func lowerVersion(underTest string) string {
-	v := strings.TrimPrefix(strings.TrimSpace(underTest), "v")
+	version, _, _ := strings.Cut(strings.TrimSpace(underTest), " ")
+	v := strings.TrimPrefix(version, "v")
 	core, _, _ := strings.Cut(v, "+")
 	parts := strings.Split(core, ".")
 	release := len(parts) == 3 && !strings.Contains(core, "-")
@@ -112,7 +113,7 @@ func (m *musterInstanceManager) upgradeFromBinary(config *MusterPreConfiguration
 		if !fileExists(m.upgradeFromPath) {
 			return "", fmt.Errorf("--upgrade-from %s: no such binary", m.upgradeFromPath)
 		}
-		return m.upgradeFromPath, nil
+		return filepath.Abs(m.upgradeFromPath)
 	default:
 		return "", nil
 	}

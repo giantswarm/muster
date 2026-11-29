@@ -60,54 +60,64 @@ func (h *TestToolsHandler) handleSetAPIServerReachable(_ context.Context, args m
 	}, nil
 }
 
-// handlePatchCR applies a JSON merge patch to a CR of the instance's
-// namespace -- the way kubectl patch --type merge does -- so the reconciler
-// is driven by a real CR update. Nested objects merge, null removes a field.
-// args: name (required), patch (object, required), kind (MCPServer, the
-// default, or Workflow). Returns the object as stored afterwards.
+// handlePatchCR applies a JSON merge patch to an object -- the way kubectl
+// patch --type merge does -- so the reconciler is driven by a real update.
+// Nested objects merge, null removes a field. args: name (required), patch
+// (object, required), kind (any kind the API server serves; MCPServer when
+// omitted), namespace (optional; the instance's when omitted). Returns the
+// object as stored afterwards.
 func (h *TestToolsHandler) handlePatchCR(ctx context.Context, args map[string]interface{}) (interface{}, error) {
 	if h.instanceManager == nil || h.currentInstance == nil {
 		return nil, fmt.Errorf("instance manager or current instance not available")
 	}
-	name, _ := args["name"].(string)
-	if name == "" {
-		return nil, fmt.Errorf("name argument is required")
+	ref, err := objectRefArgs(args, true)
+	if err != nil {
+		return nil, err
 	}
 	patch, ok := args["patch"].(map[string]interface{})
 	if !ok || len(patch) == 0 {
 		return nil, fmt.Errorf("patch argument (a non-empty object) is required")
 	}
-	kind, _ := args["kind"].(string)
 
-	obj, err := h.instanceManager.PatchCR(ctx, h.currentInstance.ID, kind, name, patch)
+	obj, err := h.instanceManager.PatchObject(ctx, h.currentInstance.ID, ref, patch)
 	if err != nil {
 		return nil, err
 	}
 	if h.debug {
-		h.logger.Debug("Patched %s %s in namespace %s with %v\n", kind, name, h.currentInstance.Namespace, patch)
+		h.logger.Debug("Patched %s %s with %v\n", ref.kind, ref.name, patch)
 	}
-	return crResult(obj, fmt.Sprintf("Patched %s '%s'", crKind(obj, kind), name)), nil
+	return crResult(obj, fmt.Sprintf("Patched %s '%s'", crKind(obj, ref.kind), ref.name)), nil
 }
 
-// handleGetCR reads a CR of the instance's namespace as the API server stores
-// it -- metadata, spec and the status muster wrote -- so a scenario can
-// assert with json_path on status.state, labels or a spec field. args: name
-// (required), kind (MCPServer, the default, or Workflow).
+// handleGetCR reads an object as the API server stores it -- metadata, spec
+// or data, and the status muster wrote -- so a scenario can assert with
+// json_path on status.state, labels or a spec field. args: name (required),
+// kind (any kind the API server serves: MCPServer when omitted, ConfigMap,
+// Lease, ProcedureRun, ...), namespace (optional; the instance's when
+// omitted).
 func (h *TestToolsHandler) handleGetCR(ctx context.Context, args map[string]interface{}) (interface{}, error) {
 	if h.instanceManager == nil || h.currentInstance == nil {
 		return nil, fmt.Errorf("instance manager or current instance not available")
 	}
-	name, _ := args["name"].(string)
-	if name == "" {
-		return nil, fmt.Errorf("name argument is required")
-	}
-	kind, _ := args["kind"].(string)
-
-	obj, err := h.instanceManager.GetCR(ctx, h.currentInstance.ID, kind, name)
+	ref, err := objectRefArgs(args, true)
 	if err != nil {
 		return nil, err
 	}
-	return crResult(obj, fmt.Sprintf("Read %s '%s'", crKind(obj, kind), name)), nil
+
+	index, routed, err := h.replicaArg(args)
+	if err != nil {
+		return nil, err
+	}
+	var obj map[string]interface{}
+	if routed {
+		obj, err = h.instanceManager.getObjectViaReplica(ctx, h.currentInstance.ID, ref, index)
+	} else {
+		obj, err = h.instanceManager.GetObject(ctx, h.currentInstance.ID, ref)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return crResult(obj, fmt.Sprintf("Read %s '%s'", crKind(obj, ref.kind), ref.name)), nil
 }
 
 // crKind names the kind of a stored object, falling back to what the caller
@@ -117,22 +127,26 @@ func crKind(obj map[string]interface{}, requested string) string {
 		return kind
 	}
 	if requested == "" {
-		return "MCPServer"
+		return kindMCPServer
 	}
 	return requested
 }
 
-// crResult flattens a stored CR into the shape scenarios assert on:
-// metadata (name, namespace, labels, resourceVersion), spec and status.
+// crResult flattens a stored object into the shape scenarios assert on:
+// every top-level field as stored (apiVersion, metadata, spec or data, ...),
+// status ({} when it has none) and metadata's name, namespace and labels at
+// the top.
 func crResult(obj map[string]interface{}, message string) map[string]interface{} {
 	metadata, _ := obj[keyMetadata].(map[string]interface{})
-	result := map[string]interface{}{
-		api.FieldSuccess: true,
-		api.FieldMessage: message,
-		"kind":           crKind(obj, ""),
-		keyMetadata:      metadata,
-		"spec":           obj["spec"],
+	result := map[string]interface{}{}
+	for key, value := range obj {
+		result[key] = value
 	}
+	result[api.FieldSuccess] = true
+	result[api.FieldMessage] = message
+	result["kind"] = crKind(obj, "")
+	result[keyMetadata] = metadata
+	result["spec"] = obj["spec"]
 	if status, ok := obj["status"]; ok {
 		result["status"] = status
 	} else {
@@ -140,7 +154,7 @@ func crResult(obj map[string]interface{}, message string) map[string]interface{}
 	}
 	if metadata != nil {
 		result["name"] = metadata["name"]
-		result["namespace"] = metadata["namespace"]
+		result[keyNamespace] = metadata[keyNamespace]
 		if labels, ok := metadata["labels"]; ok {
 			result["labels"] = labels
 		}

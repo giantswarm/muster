@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"strconv" // Added for strconv.Atoi
 	"strings"
 	"sync"
 	"time"
@@ -789,28 +788,8 @@ func (r *testRunner) runStep(ctx context.Context, step TestStep, config TestConf
 	stepCtx = WithRequestHeaders(stepCtx, step.Headers)
 	stepCtx = WithElicitationAnswer(stepCtx, step.Elicitation)
 
-	// Resolve template variables in step arguments if scenario context is available
-	resolvedArgs := step.Args
-	if scenarioContext != nil {
-		processor := NewTemplateProcessor(scenarioContext)
-
-		var err error
-		resolvedArgs, err = processor.ResolveArgs(step.Args)
-		if err != nil {
-			result.Result = ResultError
-			result.Error = fmt.Sprintf("template resolution failed: %v", err)
-			result.EndTime = time.Now()
-			result.Duration = result.EndTime.Sub(result.StartTime)
-			return result
-		}
-
-		if r.debug {
-			logger.Debug("🔧 Step %s: Template resolution completed\n", step.ID)
-		}
-	}
-
 	// Execute the tool call with resolved arguments
-	response, err := client.CallTool(stepCtx, step.Tool, resolvedArgs)
+	response, err := client.CallTool(stepCtx, step.Tool, step.Args)
 
 	// Store response (even if there's an error)
 	result.Response = response
@@ -818,7 +797,7 @@ func (r *testRunner) runStep(ctx context.Context, step TestStep, config TestConf
 	result.Duration = result.EndTime.Sub(result.StartTime)
 
 	// Validate expectations (always check, even with errors - they might be expected)
-	met, stalledPoll := r.validateExpectationsWithClient(stepCtx, step.Expected, response, err, client, step.Tool, resolvedArgs, logger)
+	met, stalledPoll := r.validateExpectationsWithClient(stepCtx, step.Expected, response, err, client, step.Tool, step.Args, logger)
 	if !met {
 		if err != nil {
 			result.Result = ResultError
@@ -863,6 +842,15 @@ func (r *testRunner) runStep(ctx context.Context, step TestStep, config TestConf
 // - Test tools that manage users (create, switch) update the handler's current user
 // - Regular tool calls use the current user's MCP client
 func (r *testRunner) runStepWithTestTools(ctx context.Context, step TestStep, config TestConfiguration, client MCPTestClient, scenarioContext *ScenarioContext, testToolsHandler *TestToolsHandler, logger TestLogger) TestStepResult {
+	if scenarioContext != nil {
+		var err error
+		step, err = NewTemplateProcessor(scenarioContext).resolveStep(step)
+		if err != nil {
+			now := time.Now()
+			return TestStepResult{Step: step, StartTime: now, EndTime: now, Result: ResultError, Error: err.Error()}
+		}
+	}
+
 	// Handle as_user field - switch to specified user before executing
 	if step.AsUser != "" && testToolsHandler != nil {
 		previousUser := testToolsHandler.GetCurrentUserName()
@@ -890,8 +878,17 @@ func (r *testRunner) runStepWithTestTools(ctx context.Context, step TestStep, co
 	}
 
 	// Check if this is a test tool that should be handled locally
-	if IsTestTool(step.Tool) {
-		return r.runTestToolStep(ctx, step, config, scenarioContext, testToolsHandler, logger)
+	if IsTestTool(step.Tool) && step.Tool != TestToolCallMetaTool {
+		if step.Replica != nil {
+			// Both supported observations accept args.replica in the handler.
+			args := make(map[string]interface{}, len(step.Args)+1)
+			for k, v := range step.Args {
+				args[k] = v
+			}
+			args["replica"] = *step.Replica
+			step.Args = args
+		}
+		return r.runTestToolStep(ctx, step, scenarioContext, testToolsHandler.HandleTestTool, logger)
 	}
 
 	// For regular tools, use the current user's client from the handler, the
@@ -899,10 +896,14 @@ func (r *testRunner) runStepWithTestTools(ctx context.Context, step TestStep, co
 	// connection of the organization's principal the step calls as.
 	if testToolsHandler != nil {
 		var err error
+		replica := 0
+		if step.Replica != nil {
+			replica = *step.Replica
+		}
 		if step.AsPrincipal != "" {
-			client, err = testToolsHandler.ClientForPrincipal(ctx, step.AsPrincipal, step.Replica)
+			client, err = testToolsHandler.ClientForPrincipal(ctx, step.AsPrincipal, replica)
 		} else {
-			client, err = testToolsHandler.ClientForReplica(ctx, step.Replica)
+			client, err = testToolsHandler.ClientForReplica(ctx, replica)
 		}
 		if err != nil {
 			return TestStepResult{
@@ -910,9 +911,16 @@ func (r *testRunner) runStepWithTestTools(ctx context.Context, step TestStep, co
 				StartTime: time.Now(),
 				EndTime:   time.Now(),
 				Result:    ResultError,
-				Error:     fmt.Sprintf("replica %d: %v", step.Replica, err),
+				Error:     fmt.Sprintf("replica %d: %v", replica, err),
 			}
 		}
+	}
+
+	if step.Tool == TestToolCallMetaTool {
+		call := func(ctx context.Context, _ string, args map[string]interface{}) (interface{}, error) {
+			return testToolsHandler.handleCallMetaTool(ctx, client, args)
+		}
+		return r.runTestToolStep(ctx, step, scenarioContext, call, logger)
 	}
 
 	// Delegate to the standard runStep for regular tools
@@ -920,7 +928,7 @@ func (r *testRunner) runStepWithTestTools(ctx context.Context, step TestStep, co
 }
 
 // runTestToolStep executes a test helper tool locally in the test runner.
-func (r *testRunner) runTestToolStep(ctx context.Context, step TestStep, config TestConfiguration, scenarioContext *ScenarioContext, testToolsHandler *TestToolsHandler, logger TestLogger) TestStepResult {
+func (r *testRunner) runTestToolStep(ctx context.Context, step TestStep, scenarioContext *ScenarioContext, call testToolCall, logger TestLogger) TestStepResult {
 	result := TestStepResult{
 		Step:      step,
 		StartTime: time.Now(),
@@ -943,27 +951,11 @@ func (r *testRunner) runTestToolStep(ctx context.Context, step TestStep, config 
 	// included), so per-request evaluation can be proven on one session.
 	stepCtx = WithRequestHeaders(stepCtx, step.Headers)
 
-	// Resolve template variables in step arguments if scenario context is available
-	resolvedArgs := step.Args
-	if scenarioContext != nil {
-		processor := NewTemplateProcessor(scenarioContext)
-
-		var err error
-		resolvedArgs, err = processor.ResolveArgs(step.Args)
-		if err != nil {
-			result.Result = ResultError
-			result.Error = fmt.Sprintf("template resolution failed: %v", err)
-			result.EndTime = time.Now()
-			result.Duration = result.EndTime.Sub(result.StartTime)
-			return result
-		}
-	}
-
 	// Execute the test tool, re-invoking it until expectations hold when the
 	// step declares wait_for_state. Test tools observe eventually-consistent
 	// state just like the regular tools do -- an exported metric reflects a
 	// reconcile that has already happened, but only from the next collection.
-	response, err := r.callTestToolWithWait(stepCtx, testToolsHandler, step, resolvedArgs, logger)
+	response, err := r.callTestToolWithWait(stepCtx, call, step, step.Args, logger)
 
 	// Wrap the response in MCP-compatible format
 	wrappedResult := WrapTestToolResult(response, err)
@@ -1005,12 +997,8 @@ func (r *testRunner) runTestToolStep(ctx context.Context, step TestStep, config 
 	return result
 }
 
-// testToolInvoker is the part of TestToolsHandler that executing a test_* step
-// depends on. Narrowing the dependency keeps the wait_for_state polling loop
-// testable without standing up a full handler and its instance fixtures.
-type testToolInvoker interface {
-	HandleTestTool(ctx context.Context, toolName string, args map[string]interface{}) (interface{}, error)
-}
+// testToolCall executes a local test tool or a meta-tool on a selected client.
+type testToolCall func(context.Context, string, map[string]interface{}) (interface{}, error)
 
 // testToolPollInterval is how often a wait_for_state test-tool step re-invokes
 // its tool. Matches the 1s interval the regular tool path polls at.
@@ -1023,8 +1011,8 @@ const testToolPollInterval = 1 * time.Second
 // last response is returned either way, so a timeout is reported by the normal
 // validation path with the actual response attached rather than as a bare
 // timeout.
-func (r *testRunner) callTestToolWithWait(ctx context.Context, handler testToolInvoker, step TestStep, args map[string]interface{}, logger TestLogger) (interface{}, error) {
-	response, err := handler.HandleTestTool(ctx, step.Tool, args)
+func (r *testRunner) callTestToolWithWait(ctx context.Context, call testToolCall, step TestStep, args map[string]interface{}, logger TestLogger) (interface{}, error) {
+	response, err := call(ctx, step.Tool, args)
 	if step.Expected.WaitForState <= 0 {
 		return response, err
 	}
@@ -1050,7 +1038,7 @@ func (r *testRunner) callTestToolWithWait(ctx context.Context, handler testToolI
 			}
 			return response, err
 		case <-ticker.C:
-			response, err = handler.HandleTestTool(waitCtx, step.Tool, args)
+			response, err = call(waitCtx, step.Tool, args)
 			if err == nil && r.validateTestToolExpectations(step.Expected, response, nil, logger) {
 				return response, nil
 			}
@@ -1317,62 +1305,6 @@ func (r *testRunner) extractStorableResult(response interface{}, logger TestLogg
 		// For other response types, return as-is
 		return response
 	}
-}
-
-// resolveJSONPath resolves a JSON path in a map, supporting dot notation and array indexing
-func (r *testRunner) resolveJSONPath(obj map[string]interface{}, path string) (interface{}, bool) {
-	// Handle direct key access first (no dots)
-	if !strings.Contains(path, ".") {
-		if val, exists := obj[path]; exists {
-			return val, true
-		}
-		return nil, false
-	}
-
-	// Split the path into segments
-	segments := strings.Split(path, ".")
-	current := interface{}(obj)
-
-	// Traverse the data based on the segments
-	for i, segment := range segments {
-		switch currentData := current.(type) {
-		case map[string]interface{}:
-			if val, exists := currentData[segment]; exists {
-				// If this is the last segment, return the value
-				if i == len(segments)-1 {
-					return val, true
-				}
-				// Continue traversing
-				current = val
-			} else {
-				return nil, false
-			}
-		case []interface{}:
-			// Handle array indexing - segment should be a numeric index
-			if index, err := strconv.Atoi(segment); err == nil {
-				if index >= 0 && index < len(currentData) {
-					// If this is the last segment, return the array element
-					if i == len(segments)-1 {
-						return currentData[index], true
-					}
-					// Continue traversing
-					current = currentData[index]
-				} else {
-					// Index out of bounds
-					return nil, false
-				}
-			} else {
-				// Not a valid array index
-				return nil, false
-			}
-		default:
-			// Value exists but is not a map or array, and we have more segments to traverse
-			return nil, false
-		}
-	}
-
-	// This should not be reached, but return the current object if all segments were traversed
-	return current, true
 }
 
 // compareValuesEnhanced compares two values for equality with partial matching support

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -18,7 +17,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	sigsyaml "sigs.k8s.io/yaml"
@@ -230,6 +228,9 @@ type instanceKubernetes struct {
 	// organizationNamespaces are the organization namespaces the instance
 	// holds (startOrganizations).
 	organizationNamespaces []string
+	// appliedElsewhere are the objects the instance applied outside its own
+	// and its organizations' namespaces, deleted with it.
+	appliedElsewhere []*unstructured.Unstructured
 }
 
 // startKubernetes prepares a Kubernetes-mode instance: the run's control
@@ -333,7 +334,15 @@ func (m *musterInstanceManager) applyModeConfig(mainConfig map[string]interface{
 		return
 	}
 	mainConfig["kubernetes"] = true
-	mainConfig["namespace"] = ik.namespace
+	mainConfig[keyNamespace] = ik.namespace
+	if len(ik.organizationNamespaces) > 0 {
+		// Scope this instance to exactly the organizations its scenario owns.
+		mainConfig["mcpServerNamespaceSelector"] = map[string]interface{}{
+			"matchExpressions": []map[string]interface{}{{
+				"key": "kubernetes.io/metadata.name", "operator": "In", "values": ik.organizationNamespaces,
+			}},
+		}
+	}
 }
 
 // applyDefinitions creates the definitions the harness rendered into
@@ -401,6 +410,7 @@ func (m *musterInstanceManager) stopKubernetes(instanceID string, logger TestLog
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	m.deleteAppliedElsewhere(ctx, instanceID, ik, logger)
 	for _, ns := range ik.organizationNamespaces {
 		m.releaseNamespace(ctx, ns, logger)
 	}
@@ -442,59 +452,17 @@ func (m *musterInstanceManager) SetAPIServerReachable(instanceID string, reachab
 	return nil
 }
 
-// crObject returns an empty unstructured object for a muster CR kind. The
-// kind is matched without regard to case, so scenarios may write mcpserver.
-func crObject(kind string) (*unstructured.Unstructured, error) {
-	obj := &unstructured.Unstructured{}
-	switch strings.ToLower(kind) {
-	case "mcpserver", "":
-		obj.SetGroupVersionKind(musterv1alpha1.GroupVersion.WithKind("MCPServer"))
-	case "workflow":
-		obj.SetGroupVersionKind(musterv1alpha1.GroupVersion.WithKind("Workflow"))
-	default:
-		return nil, fmt.Errorf("kind must be MCPServer or Workflow, got %q", kind)
-	}
-	return obj, nil
-}
-
 // PatchCR applies a JSON merge patch (RFC 7386: nested objects merge, null
-// removes) to a CR of the instance's namespace and returns the stored object.
+// removes) to an object of any kind in the instance's namespace and returns
+// the stored object; kind "" is MCPServer.
 func (m *musterInstanceManager) PatchCR(ctx context.Context, instanceID, kind, name string, patch map[string]interface{}) (map[string]interface{}, error) {
-	ik, err := m.requireKubernetes(instanceID)
-	if err != nil {
-		return nil, err
-	}
-	obj, err := crObject(kind)
-	if err != nil {
-		return nil, err
-	}
-	obj.SetName(name)
-	obj.SetNamespace(ik.namespace)
-	data, err := json.Marshal(patch)
-	if err != nil {
-		return nil, fmt.Errorf("failed to render patch: %w", err)
-	}
-	if err := m.controlPlane.client.Patch(ctx, obj, client.RawPatch(types.MergePatchType, data)); err != nil {
-		return nil, fmt.Errorf("failed to patch %s %s: %w", obj.GetKind(), name, err)
-	}
-	return obj.Object, nil
+	return m.PatchObject(ctx, instanceID, objectRef{kind: kind, name: name}, patch)
 }
 
-// GetCR reads a CR of the instance's namespace as the API server stores it.
+// GetCR reads an object of any kind in the instance's namespace as the API
+// server stores it; kind "" is MCPServer.
 func (m *musterInstanceManager) GetCR(ctx context.Context, instanceID, kind, name string) (map[string]interface{}, error) {
-	ik, err := m.requireKubernetes(instanceID)
-	if err != nil {
-		return nil, err
-	}
-	obj, err := crObject(kind)
-	if err != nil {
-		return nil, err
-	}
-	key := client.ObjectKey{Namespace: ik.namespace, Name: name}
-	if err := m.controlPlane.client.Get(ctx, key, obj); err != nil {
-		return nil, fmt.Errorf("failed to get %s %s: %w", obj.GetKind(), name, err)
-	}
-	return obj.Object, nil
+	return m.GetObject(ctx, instanceID, objectRef{kind: kind, name: name})
 }
 
 // MutateMCPServerDefinition applies mutate to an MCPServer definition of the
@@ -504,10 +472,8 @@ func (m *musterInstanceManager) GetCR(ctx context.Context, instanceID, kind, nam
 // event or filesystem event -- and the reconciler acts on it.
 func (m *musterInstanceManager) MutateMCPServerDefinition(ctx context.Context, instance *MusterInstance, name string, mutate func(definition map[string]interface{}) error) error {
 	if ik := m.kubernetesFor(instance.ID); ik != nil {
-		obj, err := crObject("MCPServer")
-		if err != nil {
-			return err
-		}
+		obj := &unstructured.Unstructured{}
+		obj.SetGroupVersionKind(musterv1alpha1.GroupVersion.WithKind(kindMCPServer))
 		key := client.ObjectKey{Namespace: ik.namespace, Name: name}
 		if err := m.controlPlane.client.Get(ctx, key, obj); err != nil {
 			return fmt.Errorf("failed to get MCPServer %s: %w", name, err)

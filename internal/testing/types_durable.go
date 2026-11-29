@@ -100,7 +100,6 @@ const sliceScenarioRunner = "giantswarm/muster#1933"
 // durableFeaturesNotImplemented lists the keys that only pending scenarios
 // may use for now.
 var durableFeaturesNotImplemented = []durableFeature{
-	{"pre_configuration.resources", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.Resources) > 0 }},
 	{"pre_configuration.components", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.Components) > 0 }},
 	{"pre_configuration.fake_github", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.FakeGitHub) > 0 }},
 	{"pre_configuration.fake_runners", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.FakeRunners) > 0 }},
@@ -144,6 +143,9 @@ func validateDurableEnvironment(scenario TestScenario) error {
 		if err := validateOrganizations(pre); err != nil {
 			return err
 		}
+		if len(pre.Resources) > 0 && instanceMode(pre) != ModeKubernetes {
+			return fmt.Errorf("pre_configuration.resources needs mode: %s: they are applied to the instance's API server", ModeKubernetes)
+		}
 		for _, f := range durableFeaturesNotImplemented {
 			if f.used(pre) {
 				return fmt.Errorf("%s is not implemented yet (%s): mark the scenario pending until it is", f.key, f.slice)
@@ -165,14 +167,20 @@ func validateDurableEnvironment(scenario TestScenario) error {
 // instance runs. It routes the step's call to muster; a test tool that acts
 // on one replica takes it as its own replica argument instead.
 func validateStepReplica(step TestStep, replicas int) error {
-	if step.Replica == 0 {
+	if step.Replica == nil {
 		return nil
 	}
-	if step.Replica < 0 || step.Replica >= replicas {
-		return fmt.Errorf("replica %d is out of range: the instance runs %d (pre_configuration.replicas)", step.Replica, replicas)
+	index := *step.Replica
+	if index < 0 || index >= replicas {
+		return fmt.Errorf("replica %d is out of range: the instance runs %d (pre_configuration.replicas)", index, replicas)
 	}
-	if IsTestTool(step.Tool) {
-		return fmt.Errorf("replica routes a call to muster; %s is a test tool: give it args.replica where it acts on one replica", step.Tool)
+	if IsTestTool(step.Tool) && step.Tool != TestToolCallMetaTool {
+		if step.Tool != TestToolGetCR && step.Tool != TestToolScrapeMetrics {
+			return fmt.Errorf("%s does not support step replica: give it args.replica where it acts on one replica", step.Tool)
+		}
+		if _, ok := step.Args["replica"]; ok {
+			return fmt.Errorf("%s: set replica only once, on the step or in args", step.Tool)
+		}
 	}
 	return nil
 }
@@ -208,7 +216,7 @@ func validateStepPrincipal(step TestStep, pre *MusterPreConfiguration) error {
 	if _, ok := findOrganization(pre, step.AsPrincipal); !ok {
 		return fmt.Errorf("as_principal %q names no organization of pre_configuration.organizations", step.AsPrincipal)
 	}
-	if IsTestTool(step.Tool) {
+	if IsTestTool(step.Tool) && step.Tool != TestToolCallMetaTool {
 		return fmt.Errorf("as_principal calls muster as the principal; %s is a test tool", step.Tool)
 	}
 	if step.AsUser != "" {

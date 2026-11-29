@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -44,7 +46,7 @@ func newDexAt(t *testing.T, issuer string) (*OAuthServer, *MockClock) {
 }
 
 func TestDexClientSubjectIsDexsEncodingOfTheClient(t *testing.T) {
-	require.Equal(t, "ChNidW1ibGViZWUtcHJpbmNpcGFs", DexClientSubject("bumblebee-principal"), "the subject Dex 2.46 issued in the lab")
+	require.Equal(t, "ChNidW1ibGViZWUtcHJpbmNpcGFs", pkgoauth.DexClientSubject("bumblebee-principal"), "the subject Dex 2.46 issued in the lab")
 }
 
 func TestClientCredentialsIssuesThePrincipalsOwnToken(t *testing.T) {
@@ -59,7 +61,7 @@ func TestClientCredentialsIssuesThePrincipalsOwnToken(t *testing.T) {
 	require.Equal(t, "bumblebee-principal", claims["aud"], "a single audience is the client")
 	require.NotContains(t, claims, "azp")
 	require.NotContains(t, claims, "email")
-	require.Equal(t, DexClientSubject("bumblebee-principal"), claims["sub"])
+	require.Equal(t, pkgoauth.DexClientSubject("bumblebee-principal"), claims["sub"])
 	require.Equal(t, float64(time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC).Unix()), claims["exp"], "stamped on the server's clock")
 
 	forServer, err := dex.ClientCredentialsToken("bumblebee-principal", "s3cret", "openid audience:server:client_id:forge-pro")
@@ -122,6 +124,10 @@ func TestClientCredentialsGrantAtTheTokenEndpoint(t *testing.T) {
 	require.NotEmpty(t, answer["id_token"])
 	require.Equal(t, "bearer", answer["token_type"])
 
+	status, answer = post("other-principal", "0ther", url.Values{"grant_type": {"client_credentials"}, "scope": {"openid audience:server:client_id:forge-pro"}})
+	require.Equal(t, http.StatusBadRequest, status)
+	require.Equal(t, "invalid_scope", answer["error"])
+
 	status, answer = post("", "", url.Values{"grant_type": {"client_credentials"}, "scope": {"openid"}, "client_id": {"bumblebee-principal"}, "client_secret": {"nope"}})
 	require.Equal(t, http.StatusUnauthorized, status)
 	require.Equal(t, "invalid_client", answer["error"])
@@ -159,7 +165,7 @@ func TestVerifyPrincipalTokenChecksWhatAToolServerChecks(t *testing.T) {
 
 // TestPrincipalGateRecordsTheVerifiedClient: a mock with a principal
 // verifier refuses a bearer that does not verify before recording it,
-// records a verified one's azp, and lets an anonymous request through.
+// records a verified one's azp, and rejects an anonymous request.
 func TestPrincipalGateRecordsTheVerifiedClient(t *testing.T) {
 	srv := startRecordingMock(t, HTTPTransportStreamableHTTP)
 	srv.SetPrincipalVerifier(func(token string) (string, error) {
@@ -168,8 +174,11 @@ func TestPrincipalGateRecordsTheVerifiedClient(t *testing.T) {
 		}
 		return "", errors.New(`audience "x" is wrong`)
 	})
-	session := initializedSession(t, srv)
-	status, _, _ := mcpPost(t, srv.Endpoint(), toolCallBody(2, "check", `{}`, ""), "good", session)
+	status, _, _ := mcpPost(t, srv.Endpoint(), initializeBody, "", "")
+	require.Equal(t, http.StatusUnauthorized, status)
+	status, session, _ := mcpPost(t, srv.Endpoint(), initializeBody, "good", "")
+	require.Equal(t, http.StatusOK, status)
+	status, _, _ = mcpPost(t, srv.Endpoint(), toolCallBody(2, "check", `{}`, ""), "good", session)
 	require.Equal(t, http.StatusOK, status)
 	status, _, _ = mcpPost(t, srv.Endpoint(), toolCallBody(3, "check", `{}`, ""), "bad", session)
 	require.Equal(t, http.StatusUnauthorized, status)
@@ -178,6 +187,6 @@ func TestPrincipalGateRecordsTheVerifiedClient(t *testing.T) {
 
 	calls := srv.Calls()
 	require.Len(t, calls, 2, "the refused requests were never recorded")
-	require.Equal(t, "", calls[0].Principal, "the anonymous initialize")
+	require.Equal(t, "bumblebee-principal", calls[0].Principal, "the authenticated initialize")
 	require.Equal(t, "bumblebee-principal", calls[1].Principal)
 }

@@ -86,6 +86,22 @@ steps:
       success: true
       json_path: { replicas: ["replica-1"] }
 
+  - id: "replica-1-cannot-read"
+    tool: "test_get_cr"
+    replica: 1
+    args: { kind: "MCPServer", name: "replica-fake" }
+    expected:
+      success: false
+      error_contains: ["through replica 1"]
+
+  - id: "replica-0-can-read"
+    tool: "test_get_cr"
+    replica: 0
+    args: { kind: "MCPServer", name: "replica-fake" }
+    expected:
+      success: true
+      json_path: { name: "replica-fake" }
+
   - id: "replica-1-reaches-it-again"
     tool: "test_set_apiserver_reachable"
     args: { replica: 1, reachable: true }
@@ -102,6 +118,7 @@ steps:
 
   - id: "replica-1-exports-metrics"
     tool: "test_scrape_metrics"
-    args: { replica: 1 }
+    replica: 1
+    args: {}
     expected:
       success: true

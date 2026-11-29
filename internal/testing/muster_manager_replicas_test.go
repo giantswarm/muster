@@ -85,17 +85,18 @@ func TestMergeReplicaLogsKeepsEveryReplicaUnderItsName(t *testing.T) {
 
 func TestStepReplicaIsChecked(t *testing.T) {
 	require.NoError(t, validateStepReplica(TestStep{Tool: "core_service_list"}, 1))
-	require.NoError(t, validateStepReplica(TestStep{Tool: "core_service_list", Replica: 1}, 2))
-	require.ErrorContains(t, validateStepReplica(TestStep{Tool: "core_service_list", Replica: 2}, 2), "out of range: the instance runs 2")
-	require.ErrorContains(t, validateStepReplica(TestStep{Tool: "core_service_list", Replica: -1}, 2), "out of range")
-	require.ErrorContains(t, validateStepReplica(TestStep{Tool: TestToolGetCR, Replica: 1}, 2), "give it args.replica")
+	require.NoError(t, validateStepReplica(TestStep{Tool: "core_service_list", Replica: new(1)}, 2))
+	require.ErrorContains(t, validateStepReplica(TestStep{Tool: "core_service_list", Replica: new(2)}, 2), "out of range: the instance runs 2")
+	require.ErrorContains(t, validateStepReplica(TestStep{Tool: "core_service_list", Replica: new(-1)}, 2), "out of range")
+	require.NoError(t, validateStepReplica(TestStep{Tool: TestToolGetCR, Replica: new(1)}, 2))
+	require.ErrorContains(t, validateStepReplica(TestStep{Tool: TestToolWaitIdle, Replica: new(0)}, 2), "does not support step replica")
 
 	base := "name: x\ncategory: behavioral\nconcept: workflow\n"
 	_, err := loadScenarioText(t, base+"pre_configuration:\n  replicas: 2\nsteps:\n  - id: s\n    tool: core_service_list\n    expected: {success: true}\n")
 	require.ErrorContains(t, err, "replicas needs mode: kubernetes")
 	scenario, err := loadScenarioText(t, base+"pre_configuration:\n  mode: kubernetes\n  replicas: 2\nsteps:\n  - id: s\n    tool: core_service_list\n    replica: 1\n    expected: {success: true}\n")
 	require.NoError(t, err, "a running scenario may run replicas and route a step to one")
-	require.Equal(t, 1, scenario.Steps[0].Replica)
+	require.Equal(t, new(1), scenario.Steps[0].Replica)
 	_, err = loadScenarioText(t, base+"steps:\n  - id: s\n    tool: core_service_list\n    replica: 1\n    expected: {success: true}\n")
 	require.ErrorContains(t, err, "out of range: the instance runs 1")
 }

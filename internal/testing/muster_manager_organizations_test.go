@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/muster/v5/internal/testing/mock"
@@ -114,7 +116,7 @@ func TestPrincipalsSignInAtMustersDexAndServersVerifyThem(t *testing.T) {
 	require.Equal(t, time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC).Unix(), exp)
 	claims := claimsOfJWT(t, token)
 	require.Equal(t, "bumblebee-principal", claims["aud"])
-	require.Equal(t, mock.DexClientSubject("bumblebee-principal"), claims["sub"])
+	require.Equal(t, pkgoauth.DexClientSubject("bumblebee-principal"), claims["sub"])
 	now, ok := m.dexNow("i")
 	require.True(t, ok)
 	require.Equal(t, time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC), now)
@@ -130,7 +132,7 @@ func TestPrincipalsSignInAtMustersDexAndServersVerifyThem(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "bumblebee-principal", azp)
 
-	_, _, err = m.PrincipalToken("i", "gazelle")
+	_, _, err = m.PrincipalToken("i", "unknown")
 	require.ErrorContains(t, err, "names no organization")
 	_, _, err = m.PrincipalToken("j", "bumblebee")
 	require.ErrorContains(t, err, "declares no pre_configuration.organizations")

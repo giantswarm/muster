@@ -1,0 +1,21 @@
+# Two ConfigMaps for harness-kubernetes-objects-apply-list-and-select: one
+# test_apply step applies both, in order, into the instance's namespace.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: harness-first
+  labels:
+    suite: harness
+data:
+  order: "1"
+---
+# An empty document between two objects is skipped.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: harness-second
+  labels:
+    suite: harness
+data:
+  order: "2"

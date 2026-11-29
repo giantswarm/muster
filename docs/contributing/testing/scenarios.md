@@ -319,7 +319,15 @@ expected:
     status: "running"
     available: true
     metadata.name: "test-workflow"
+    metadata.resourceVersion: "{{ .before.metadata.resourceVersion }}"
+    status.conditions.type=Ready.status: "True"
 ```
+
+A dot separates path segments. In an array, `0` selects the first element and
+`type=Ready` selects the first object whose `type` field equals `Ready`.
+A missing match fails the assertion. Values in `expected.json_path` use the
+same templates as step arguments. In the example, `before` is the ID of an
+earlier step that read the object.
 
 #### Error Validation
 For testing error conditions:
@@ -571,13 +579,20 @@ go build -tags k8senv -o muster-k8senv .
 ./muster-k8senv test --mode kubernetes --parallel 8 --base-port 21000
 ```
 
-Three test tools act on the CRs and the API server while a scenario runs:
+The object tools discover the kinds served by the scenario's API server.
+Use a kind such as `ConfigMap` or `ProcedureRun`, a resource name such as
+`configmaps`, or a group-qualified name such as `Lease.coordination.k8s.io`.
+For namespaced objects the default namespace is the instance's. With a
+manifest, the step's `namespace` overrides `metadata.namespace`.
 
-| Tool | Args | Effect |
-|------|------|--------|
-| `test_patch_cr` | `name` (required), `patch` (object, required), `kind` (`MCPServer`, the default, or `Workflow`) | Applies a JSON merge patch to a CR of the instance's namespace, the way `kubectl patch --type merge` does: nested objects merge, `null` removes a field. `{spec: {suspended: true}}` suspends a server through a real CR update; `{metadata: {labels: {...}}}` relabels it. Returns the stored object (`metadata`, `labels`, `spec`, `status`). |
-| `test_get_cr` | `name` (required), `kind` | Reads a CR as the API server stores it -- `spec`, `labels` and the `status` muster wrote (`status.state: Connected`, `lastAttempt`, ...) -- for `json_path` assertions on what reached the cluster. |
-| `test_set_apiserver_reachable` | `reachable` (bool, required) | Closes (`false`) or opens (`true`) the instance's API server proxy: closed, muster's watches end and its next request is refused; open again, they resume. The control plane and the other instances are untouched. |
+| Tool | Arguments | Result |
+|------|-----------|--------|
+| `test_apply` | Exactly one of `manifest` or `file`, optional `namespace` | Creates or replaces objects. A file is relative to `internal/testing/` and can contain multiple YAML documents. Returns `count` and `applied` with each kind, name and namespace in document order. A single manifest also returns the stored object's fields. |
+| `test_get_cr` | `name`, optional `kind` (default `MCPServer`) and `namespace` | Reads the stored object, including metadata, data, spec and status where present. A step with `replica` reads through that replica's API server connection. |
+| `test_list_crs` | `kind`, optional `namespace` and `labels` | Returns `{count, items}` in creation order, sorted by name for equal timestamps. A label map requires every entry to match. |
+| `test_patch_cr` | `name`, `patch`, optional `kind` (default `MCPServer`) and `namespace` | Applies a JSON merge patch and returns the stored object. Nested objects merge and `null` removes a field. |
+| `test_delete_cr` | `kind`, `name`, optional `namespace` | Requests deletion and returns `deleted: true`. Use `test_list_crs` with `wait_for_state` to wait for finalizers. |
+| `test_set_apiserver_reachable` | `reachable` (boolean), optional `replica` index in the arguments | Closes or opens the selected replica's API server relay. Omitting the index changes every replica of this instance. |
 
 `test_set_mcpserver_labels` and `test_pin_mcpserver_authorization_server` work
 in both modes: they update the CR in Kubernetes mode and the definition file in
@@ -855,7 +870,8 @@ A recorded call carries:
 | `tool`, `arguments` | A `tools/call`'s tool name and arguments; only on a `tools/call` |
 | `key` | The idempotency key: the string under `giantswarm.io/idempotency-key` in the call's `params._meta` (`api.IdempotencyKeyRequestMetaKey`, the key muster's durable runs send); `""` when the call carries none |
 | `meta` | The call's whole `params._meta` |
-| `principal` | The `sub` of the bearer the request carried, unverified: a JWT's `sub` claim, or the subject the mock authorization server issued an opaque token to; `""` when the request was anonymous |
+| `replica` | The calling process’s `MUSTER_REPLICA_ID` for a replicated instance on Linux, determined from its TCP socket. Empty when unavailable. |
+| `principal` | For a mock with `oauth.principal_audience`, the verified Dex client ID (`azp`). For other mocks, the `sub` of the bearer the request carried, unverified: a JWT's `sub` claim, or the subject the mock authorization server issued an opaque token to; `""` when the request was anonymous |
 | `at` | When the server received it, RFC 3339 in UTC, on the scenario clock: the system time plus what `test_advance_clock` added, so it moves with muster's clock |
 | `answered` | `ok`, or the fault that answered the call (`transient`, `refusal`, `bug`, `hang`); a `hang` stays `hang` when clearing the fault later let the call through |
 
@@ -1337,42 +1353,95 @@ pending: "giantswarm/muster#1934: durable runs do not exist yet"
 
 ### Keys of the durable-runs environment
 
-These keys are part of the format so pending scenarios can use them. The
-contents of `components`, `fake_github` and `fake_runners` are not checked
-until the harness runs them. A scenario
-that is not pending fails validation with "not implemented yet" when it uses one
-before the harness provides it; `postgres` it provides (see "Postgres: a
-database per scenario"):
+In Kubernetes mode, `replicas` starts several muster processes on the same
+namespace, database (when configured) and mocks. Each process has its own MCP
+endpoint, metrics port, clock socket and API server relay. Replica 0 starts
+first. If it creates the `muster` Lease during startup, the runner waits for
+it to hold the Lease before starting the other replicas. Leader election uses
+wall time with a 5s lease duration, 3s renewal deadline and 1s retry period.
 
 ```yaml
 pre_configuration:
-  postgres: true                  # a database of its own on the run's Postgres server
-  replicas: 2                     # muster serve processes on one API server and database
-  organizations:                  # a namespace and a principal per organization (giantswarm/muster#1730)
-    - name: bumblebee
-      client_id: bumblebee-principal  # optional; <name>-principal by default
-      toolset: ["preset:full"]        # optional inline selectors; ["preset:full"] by default
+  mode: kubernetes
+  replicas: 2
+  postgres: true
+  clock: {start: "2026-11-23T09:00:00Z"}
+  upgrade_from: self
+  resources:
+    - manifest:
+        apiVersion: v1
+        kind: ConfigMap
+        metadata: {name: settings}
+        data: {mode: staging}
+steps:
+  - id: follower-reads-settings
+    tool: test_get_cr
+    replica: 1
+    args: {kind: ConfigMap, name: settings}
+    expected: {success: true, json_path: {data.mode: staging}}
+```
+
+- Put `replica: 1` on an MCP step to send the call to the second process.
+  Calls default to replica 0. `test_scrape_metrics` also accepts a replica.
+  `test_advance_clock` and `test_wait_idle` cover all replicas.
+- `test_lose_leader` reads the Lease (optional `args.lease`, default `muster`),
+  kills its holder with SIGKILL, waits for a different holder on the API server
+  and restarts the old process as a follower. Its result names `old_leader` and
+  `new_leader`. This requires a build that runs leader election.
+- With `upgrade_from: self`, the runner builds the checkout once with a lower
+  version. With `upgrade_from: previous`, pass the previous binary to
+  `muster test --upgrade-from ./muster-previous`. Without the binary, the run
+  reports that scenario as skipped. `test_upgrade_instance` rolls each replica
+  onto the binary under test, waiting for its replacement to become ready
+  before stopping the old process. The result includes both versions and the
+  old and new replica IDs.
+- `resources` applies manifests in order before muster starts. Use `test_apply`
+  in a step to exercise reconciliation after startup.
+
+#### Organization principals
+
+An entry in `pre_configuration.organizations` creates `org-<name>` and a
+confidential client at the scenario's mock Dex. The client's Secret lives in
+muster's namespace with keys `client-id` and `client-secret`. The default
+client ID is `<name>-principal` and the default toolset is `["preset:full"]`.
+Use `client_id` and `toolset` to override them.
+
+```yaml
+pre_configuration:
+  mode: kubernetes
+  organizations: [{name: team}]
   mcp_servers:
-    - name: pro
-      namespace: bumblebee        # apply this server's MCPServer in the organization's namespace
-      config: {...}
-  resources:                      # Kubernetes objects applied before muster serve starts
-    - namespace: org-bumblebee
-      manifest: {...}
-  clock:                          # built: any scenario may use it, see "A frozen clock" under "Faults and time"
-    start: "2026-11-23T09:00:00Z" # a frozen clock that only test_advance_clock moves
-  upgrade_from: self              # self | previous: the binary test_upgrade_instance upgrades from
-  components:                     # proposed programs to start alongside muster; pending scenarios only
+    - name: notes
+      namespace: team
+      config:
+        type: streamable-http
+        tools:
+          - name: read
+            responses: [{response: {note: hello}}]
+steps:
+  - id: read-note
+    as_principal: team
+    tool: x_org-team_notes_read
+    expected: {success: true, contains: [hello]}
+```
+
+The runner sends the principal's signed Dex ID token to muster's MCP endpoint.
+A mock with `config.oauth.principal_audience` requires a token for that
+audience and records the verified `azp` in `calls[].principal`. Scenarios that
+exercise token forwarding need a muster build that supports
+`spec.auth.principalAudience`.
+
+Pending scenarios can describe programs to start alongside muster and the
+APIs those programs use. These blocks accept the proposed configuration.
+
+```yaml
+pre_configuration.
+  components:
     beekeeper: {}
     pro: {}
     devctl: {}
-  fake_github: {...}              # the fake GitHub API under pro and devctl; open shape
-  fake_runners: [...]             # fake runners that speak Beekeeper's runner API; open shape
-
-steps:
-  - id: "on-the-follower"
-    replica: 1                    # the replica the step's call goes to (default 0)
-    as_principal: bumblebee       # call muster as the organization's principal
+  fake_github: {}    # GitHub API used by pro and devctl
+  fake_runners: []   # runners that speak Beekeeper's runner API
 ```
 
 ## Validation and Testing

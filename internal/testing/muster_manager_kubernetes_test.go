@@ -87,6 +87,7 @@ func TestKubernetesModeUnavailableReason(t *testing.T) {
 }
 
 func TestModeUnavailableReasonOnlyForKubernetesMode(t *testing.T) {
+	t.Setenv(envKubeAPIServerBinary, filepath.Join(t.TempDir(), "missing"))
 	t.Setenv("KUBEBUILDER_ASSETS", "")
 	require.Empty(t, modeUnavailableReason(TestScenario{}))
 	require.Empty(t, modeUnavailableReason(TestScenario{PreConfiguration: &MusterPreConfiguration{Mode: "filesystem"}}))
@@ -147,17 +148,6 @@ func TestRenderKubeconfigPointsAtTheProxy(t *testing.T) {
 	require.ErrorContains(t, err, "no CA data")
 	_, err = renderKubeconfig(&rest.Config{Host: cfg.Host, TLSClientConfig: rest.TLSClientConfig{CAData: []byte("ca")}}, "https://127.0.0.1:1")
 	require.ErrorContains(t, err, "neither a bearer token nor a client certificate")
-}
-
-func TestCRObjectKinds(t *testing.T) {
-	for kind, want := range map[string]string{"": "MCPServer", "MCPServer": "MCPServer", "mcpserver": "MCPServer", "Workflow": "Workflow", "workflow": "Workflow"} {
-		obj, err := crObject(kind)
-		require.NoError(t, err, kind)
-		require.Equal(t, want, obj.GetKind(), kind)
-		require.Equal(t, musterv1alpha1.GroupVersion.String(), obj.GetAPIVersion())
-	}
-	_, err := crObject("Pod")
-	require.ErrorContains(t, err, "kind must be MCPServer or Workflow")
 }
 
 func TestKubernetesToolsRefuseAFilesystemInstance(t *testing.T) {

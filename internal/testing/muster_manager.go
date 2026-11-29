@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"time"
 
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
 	"github.com/giantswarm/muster/v5/internal/listenfds"
 	"github.com/giantswarm/muster/v5/internal/netdiag"
 	"github.com/giantswarm/muster/v5/internal/testing/mock"
@@ -36,6 +38,8 @@ const (
 	// Keys of the CR-shaped definitions the harness renders.
 	keyAPIVersion = "apiVersion"
 	keyMetadata   = "metadata"
+	keyNamespace  = "namespace"
+	kindMCPServer = "MCPServer"
 	// musterAPIVersion is the apiVersion of every definition the harness writes.
 	musterAPIVersion = "muster.giantswarm.io/v1alpha1"
 )
@@ -283,6 +287,9 @@ type musterInstanceManager struct {
 	// an instance holds while it runs, shared by name across the run.
 	organizations  map[string]*instanceOrganizations
 	namespaceHolds map[string]chan struct{}
+
+	// objectKinds maps discovered resource names to their preferred kinds.
+	objectKinds map[string]schema.GroupVersionKind
 }
 
 // NewMusterInstanceManagerWithLogger creates a new muster instance manager with custom logger
@@ -469,6 +476,11 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 	if err := m.applyDefinitions(ctx, instanceID, m.definitionsRoot(configPath, instanceID), logger); err != nil {
 		cleanupSetup()
 		return nil, fmt.Errorf("failed to apply definitions: %w", err)
+	}
+	// pre_configuration.resources, in order, before muster serve lists them.
+	if err := m.applyResources(ctx, instanceID, config, logger); err != nil {
+		cleanupSetup()
+		return nil, err
 	}
 
 	// Start muster serve process with log capture: replica 0 in Kubernetes
@@ -1740,7 +1752,7 @@ func (m *musterInstanceManager) configureOAuthForInstance(
 	// This enables testing of SSO token forwarding with muster's OAuth server protection
 	for _, oauthCfg := range config.MockOAuthServers {
 		if oauthCfg.UseAsMusterOAuthServer {
-			oauthServerConfig := m.buildMusterOAuthServerConfig(oauthCfg, port, instanceID, oauthMCPClientConfig, logger)
+			oauthServerConfig := m.buildMusterOAuthServerConfig(oauthCfg, port, instanceID, len(config.Organizations) > 0, logger)
 			if oauthServerConfig != nil {
 				oauthConfig["server"] = oauthServerConfig
 			}
@@ -1826,7 +1838,7 @@ func (m *musterInstanceManager) buildMusterOAuthServerConfig(
 	oauthCfg MockOAuthServerConfig,
 	port int,
 	instanceID string,
-	oauthProxyConfig map[string]interface{},
+	hasOrganizations bool,
 	logger TestLogger,
 ) map[string]interface{} {
 	// Get the mock OAuth server info (should already be started)
@@ -1850,6 +1862,10 @@ func (m *musterInstanceManager) buildMusterOAuthServerConfig(
 		"issuerUrl":    issuerURL,
 		"clientId":     oauthCfg.ClientID,
 		"clientSecret": oauthCfg.ClientSecret,
+	}
+	if hasOrganizations && oauthCfg.Issuer == "" {
+		// The harness-generated issuer serves its signed keys on loopback.
+		dexConfig["allowPrivateIPJWKS"] = true
 	}
 	if oauthCfg.DexConnectorID != "" {
 		dexConfig["connectorId"] = oauthCfg.DexConnectorID
@@ -1924,6 +1940,9 @@ func (m *musterInstanceManager) generateConfigFilesWithMocks(configPath string, 
 			return fmt.Errorf("organizations need muster's OAuth server on a mock Dex (use_as_muster_oauth_server)")
 		}
 		server["organizationPrincipals"] = organizationPrincipalsConfig(config)
+		if audiences := principalAudiencesConfig(config, mockHTTPServers); len(audiences) > 0 {
+			server["principalAudiences"] = audiences
+		}
 	}
 
 	// Point every backed store at the instance's Valkey stand-in when the
@@ -2150,7 +2169,7 @@ func (m *musterInstanceManager) generateConfigFilesWithMocks(configPath string, 
 
 					mcpServerCRD := map[string]interface{}{
 						keyAPIVersion: musterAPIVersion,
-						"kind":        "MCPServer",
+						"kind":        kindMCPServer,
 						keyMetadata:   mcpServerMetadata(mcpServer),
 						"spec":        spec,
 					}
@@ -2189,7 +2208,7 @@ func (m *musterInstanceManager) generateConfigFilesWithMocks(configPath string, 
 					applyMockSpecOptions(stdioSpec, mcpServer.Config)
 					mcpServerCRD := map[string]interface{}{
 						keyAPIVersion: musterAPIVersion,
-						"kind":        "MCPServer",
+						"kind":        kindMCPServer,
 						keyMetadata:   mcpServerMetadata(mcpServer),
 						"spec":        stdioSpec,
 					}
@@ -2224,7 +2243,7 @@ func (m *musterInstanceManager) generateConfigFilesWithMocks(configPath string, 
 					}
 					mcpServerCRD := map[string]interface{}{
 						keyAPIVersion: musterAPIVersion,
-						"kind":        "MCPServer",
+						"kind":        kindMCPServer,
 						keyMetadata:   mcpServerMetadata(mcpServer),
 						"spec":        spec,
 					}
@@ -2248,8 +2267,8 @@ func (m *musterInstanceManager) generateConfigFilesWithMocks(configPath string, 
 			for _, workflow := range config.Workflows {
 				// Create Workflow CRD structure with proper conversion
 				metadata := map[string]interface{}{
-					"name":      workflow.Name,
-					"namespace": "default",
+					"name":       workflow.Name,
+					keyNamespace: "default",
 				}
 				if len(workflow.Labels) > 0 {
 					labels := make(map[string]interface{}, len(workflow.Labels))
@@ -2501,7 +2520,7 @@ func (m *musterInstanceManager) Cleanup() error {
 func serverExpectsReadiness(mcpServer MCPServerConfig) bool {
 	// An organization's server is its principal's alone: the harness's own
 	// session never sees it.
-	if mockServerSuspended(mcpServer.Config) || mcpServer.Namespace != "" {
+	if mockServerSuspended(mcpServer.Config) || mcpServer.Namespace != "" || principalAudienceOf(mcpServer.Config) != "" {
 		return false
 	}
 	expectReady, ok := mcpServer.Config["expect_ready"].(bool)
@@ -2790,12 +2809,12 @@ func (m *musterInstanceManager) convertWorkflowConfigToCRDSpec(config map[string
 // select by.
 func mcpServerMetadata(mcpServer MCPServerConfig) map[string]interface{} {
 	metadata := map[string]interface{}{
-		"name":      mcpServer.Name,
-		"namespace": "default",
+		"name":       mcpServer.Name,
+		keyNamespace: "default",
 	}
 	// An organization's server lives in its namespace (applyDefinitions).
 	if mcpServer.Namespace != "" {
-		metadata["namespace"] = organizationNamespace(mcpServer.Namespace)
+		metadata[keyNamespace] = organizationNamespace(mcpServer.Namespace)
 	}
 	if len(mcpServer.Labels) > 0 {
 		labels := make(map[string]interface{}, len(mcpServer.Labels))

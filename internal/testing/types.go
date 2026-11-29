@@ -851,7 +851,7 @@ type TestStep struct {
 	// Replica is the replica of the instance the step's call goes to when
 	// pre_configuration.replicas runs more than one; 0, the first, when
 	// unset.
-	Replica int `yaml:"replica,omitempty"`
+	Replica *int `yaml:"replica,omitempty"`
 	// AsPrincipal calls muster as the principal of the named organization
 	// (pre_configuration.organizations) instead of as a person.
 	AsPrincipal string `yaml:"as_principal,omitempty"`

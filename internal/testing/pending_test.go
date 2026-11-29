@@ -92,8 +92,8 @@ func TestPendingScenarioLoadsWithTheDurableEnvironment(t *testing.T) {
 	if pre.Components["beekeeper"] == nil || pre.FakeGitHub["installations"] == nil || len(pre.FakeRunners) != 1 {
 		t.Errorf("components, fake_github or fake_runners not decoded: %+v", pre.DurableEnvironment)
 	}
-	if step := scenario.Steps[0]; step.Replica != 1 || step.AsPrincipal != "bumblebee" {
-		t.Errorf("step fields not decoded: replica %d, as_principal %q", step.Replica, step.AsPrincipal)
+	if step := scenario.Steps[0]; step.Replica == nil || *step.Replica != 1 || step.AsPrincipal != "bumblebee" {
+		t.Errorf("step fields not decoded: replica %v, as_principal %q", step.Replica, step.AsPrincipal)
 	}
 }
 
@@ -118,7 +118,6 @@ func TestPendingScenarioIsDecodedStrictly(t *testing.T) {
 
 func TestRunningScenarioRefusesUnbuiltDurableFeatures(t *testing.T) {
 	cases := map[string]string{
-		"resources":    "  resources:\n    - manifest: {apiVersion: v1, kind: ConfigMap}\n",
 		"components":   "  components:\n    beekeeper: {}\n",
 		"fake_github":  "  fake_github:\n    installations: [{id: 101}]\n",
 		"fake_runners": "  fake_runners:\n    - name: laptop-a\n",
@@ -147,8 +146,8 @@ func TestRunningScenarioOrganizationsAreChecked(t *testing.T) {
 		"accepted":             {base + orgs + fmt.Sprintf(server, "bumblebee") + fmt.Sprintf(step, "x_org-bumblebee_pro_x", "    as_principal: bumblebee\n"), ""},
 		"filesystem mode":      {base + "  organizations:\n    - name: bumblebee\n" + fmt.Sprintf(step, "core_service_list", ""), "organizations needs mode: kubernetes"},
 		"twice":                {base + orgs + "    - name: bumblebee\n" + fmt.Sprintf(step, "core_service_list", ""), "names \"bumblebee\" twice"},
-		"unknown namespace":    {base + orgs + fmt.Sprintf(server, "gazelle") + fmt.Sprintf(step, "core_service_list", ""), "namespace \"gazelle\" names no organization"},
-		"unknown principal":    {base + orgs + fmt.Sprintf(step, "core_service_list", "    as_principal: gazelle\n"), "as_principal \"gazelle\" names no organization"},
+		"unknown namespace":    {base + orgs + fmt.Sprintf(server, "unknown") + fmt.Sprintf(step, "core_service_list", ""), "namespace \"unknown\" names no organization"},
+		"unknown principal":    {base + orgs + fmt.Sprintf(step, "core_service_list", "    as_principal: unknown\n"), "as_principal \"unknown\" names no organization"},
 		"principal test tool":  {base + orgs + fmt.Sprintf(step, "test_wait_idle", "    as_principal: bumblebee\n"), "is a test tool"},
 		"principal and a user": {base + orgs + fmt.Sprintf(step, "core_service_list", "    as_principal: bumblebee\n    as_user: alice\n"), "set one"},
 	} {

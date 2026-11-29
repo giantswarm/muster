@@ -1,0 +1,48 @@
+name: harness-principal-audience-at-the-backend
+description: "The recording server verifies the token for its audience and records the organization's Dex client as the caller."
+category: behavioral
+concept: service
+tags: ["organizations", "principal", "harness", "kubernetes"]
+pending: "giantswarm/muster#1961: muster must acquire and send an ID token for the server's audience"
+pre_configuration:
+  mode: kubernetes
+  organizations: [{name: harness-audience}]
+  mcp_servers:
+    - name: notes
+      namespace: harness-audience
+      config:
+        type: streamable-http
+        oauth: {principal_audience: notes}
+        tools:
+          - name: read
+            description: Read a note
+            input_schema: {type: object, properties: {}}
+            responses:
+              - response: {note: hello}
+steps:
+  - id: "audience-is-configured"
+    tool: test_get_cr
+    args: {kind: MCPServer, name: notes, namespace: org-harness-audience}
+    expected:
+      success: true
+      json_path: {spec.auth.principalAudience: notes}
+  - id: "discover-as-principal"
+    as_principal: harness-audience
+    tool: test_call_meta_tool
+    args: {tool: list_tools, arguments: {limit: 100}}
+    expected:
+      success: true
+      wait_for_state: 30s
+      contains: ["x_org-harness-audience_notes_read"]
+  - id: "read-as-principal"
+    as_principal: harness-audience
+    tool: x_org-harness-audience_notes_read
+    expected:
+      success: true
+      contains: ["hello"]
+  - id: "verified-caller"
+    tool: test_get_mock_calls
+    args: {server: notes, tool: read}
+    expected:
+      success: true
+      json_path: {count: 1, calls.0.principal: harness-audience-principal}

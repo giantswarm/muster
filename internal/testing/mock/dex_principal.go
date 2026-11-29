@@ -3,7 +3,6 @@ package mock
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
-	"google.golang.org/protobuf/encoding/protowire"
 
 	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 )
@@ -29,16 +27,6 @@ const crossClientScopePrefix = "audience:server:client_id:"
 // principalTokenSkew is the clock skew a server verifying a principal's
 // token allows on its exp, as the forge and Beekeeper do.
 const principalTokenSkew = 30 * time.Second
-
-// DexClientSubject is the sub Dex gives a client's own token: base64url,
-// unpadded, of the protobuf IDTokenSubject{user_id: clientID} with no
-// conn_id -- for an ID shorter than 128 bytes the bytes 0x0a,
-// len(clientID), clientID.
-func DexClientSubject(clientID string) string {
-	b := protowire.AppendTag(nil, 1, protowire.BytesType)
-	b = protowire.AppendString(b, clientID)
-	return base64.RawURLEncoding.EncodeToString(b)
-}
 
 // AddPrincipalClient registers a confidential client that may use the
 // client_credentials grant: an organization's principal.
@@ -84,7 +72,6 @@ func (e *tokenError) Error() string { return e.code + ": " + e.description }
 func (s *OAuthServer) ClientCredentialsToken(clientID, secret, scope string) (*TokenResponse, error) {
 	s.mu.RLock()
 	want, known := s.principalClients[clientID]
-	trusted := s.trustedPeers
 	s.mu.RUnlock()
 	if !known || subtle.ConstantTimeCompare([]byte(want), []byte(secret)) != 1 {
 		return nil, &tokenError{http.StatusUnauthorized, pkgoauth.ErrInvalidClient, "invalid client credentials"}
@@ -99,14 +86,17 @@ func (s *OAuthServer) ClientCredentialsToken(clientID, secret, scope string) (*T
 		if !ok {
 			continue
 		}
-		if peer != clientID && !trusted[peer][clientID] {
-			return nil, &tokenError{http.StatusBadRequest, pkgoauth.ErrInvalidClient, fmt.Sprintf("client %s is not trusted to request a token for client %s", clientID, peer)}
+		s.mu.RLock()
+		trusted := s.trustedPeers[peer][clientID]
+		s.mu.RUnlock()
+		if peer != clientID && !trusted {
+			return nil, &tokenError{http.StatusBadRequest, pkgoauth.ErrInvalidScope, fmt.Sprintf("client %s is not trusted to request a token for client %s", clientID, peer)}
 		}
 		if peer != clientID && !slices.Contains(audiences, peer) {
 			audiences = append(audiences, peer)
 		}
 	}
-	claims := map[string]any{"sub": DexClientSubject(clientID)}
+	claims := map[string]any{"sub": pkgoauth.DexClientSubject(clientID)}
 	if len(audiences) == 0 {
 		claims["aud"] = clientID
 	} else {
@@ -197,7 +187,7 @@ func (s *OAuthServer) VerifyPrincipalToken(token, audience string, principals ma
 		return "", fmt.Errorf("audience %v does not contain %q", claims.audiences(), audience)
 	case !principals[claims.Azp]:
 		return "", fmt.Errorf("azp %q is no organization's principal", claims.Azp)
-	case claims.Sub != DexClientSubject(claims.Azp):
+	case claims.Sub != pkgoauth.DexClientSubject(claims.Azp):
 		return "", fmt.Errorf("sub %q is not the client %s itself: a person signed in through it", claims.Sub, claims.Azp)
 	case now.After(time.Unix(claims.Exp, 0).Add(principalTokenSkew)):
 		return "", fmt.Errorf("expired at %s", time.Unix(claims.Exp, 0).UTC().Format(time.RFC3339))
@@ -215,13 +205,13 @@ type PrincipalVerifier func(token string) (string, error)
 
 // principalGate refuses a request whose bearer does not verify with 401
 // invalid_token, before anything records or answers it, and hands a verified
-// principal to the recorder. A request without a bearer passes: muster's
-// own connection carries none, and the recorder records it as "".
+// principal to the recorder. A server configured with a principal audience
+// requires that bearer on every request, including discovery.
 func principalGate(verify func() PrincipalVerifier, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		v := verify()
 		token := ExtractBearerToken(r.Header.Get("Authorization"))
-		if v == nil || token == "" {
+		if v == nil {
 			next.ServeHTTP(w, r)
 			return
 		}

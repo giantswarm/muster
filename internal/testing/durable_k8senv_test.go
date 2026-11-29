@@ -155,4 +155,66 @@ func TestDurableHarnessK8senv(t *testing.T) {
 		require.NoError(t, m.acquireNamespace(againCtx, "org-bumblebee"), "and is free again")
 		m.releaseNamespace(ctx, "org-bumblebee", m.logger)
 	})
+
+	t.Run("objects", func(t *testing.T) {
+		gvk, namespaced, err := m.resolveKind("Lease.coordination.k8s.io")
+		require.NoError(t, err)
+		require.Equal(t, "Lease", gvk.Kind)
+		require.True(t, namespaced)
+		for _, kind := range []string{"", "mcpserver", "MCPServer", "mcpservers"} {
+			gvk, _, err := m.resolveKind(kind)
+			require.NoError(t, err, kind)
+			require.Equal(t, "MCPServer", gvk.Kind, kind)
+		}
+		gvk, namespaced, err = m.resolveKind("namespace")
+		require.NoError(t, err)
+		require.Equal(t, "Namespace", gvk.Kind)
+		require.False(t, namespaced)
+		_, _, err = m.resolveKind("ProcedureRunThatIsNot")
+		require.ErrorContains(t, err, "serves no such kind")
+
+		require.NoError(t, m.applyResources(ctx, instanceID, &MusterPreConfiguration{DurableEnvironment: DurableEnvironment{Resources: []ResourceConfig{
+			{Manifest: map[string]interface{}{"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]interface{}{"name": "seeded", "labels": map[string]interface{}{"suite": "harness"}}, "data": map[string]interface{}{"x": "1"}}},
+		}}}, m.logger))
+		got, err := m.GetObject(ctx, instanceID, objectRef{kind: "configmap", name: "seeded"})
+		require.NoError(t, err)
+		require.Equal(t, ns, got["metadata"].(map[string]interface{})["namespace"], "in the instance's namespace by default")
+
+		applied, err := m.ApplyFile(ctx, instanceID, "fixtures/harness/configmaps.yaml", "")
+		require.NoError(t, err)
+		require.Len(t, applied, 2)
+		require.Equal(t, []string{"harness-first", "harness-second"}, []string{applied[0].GetName(), applied[1].GetName()})
+
+		replaced, err := m.ApplyObject(ctx, instanceID, map[string]interface{}{"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]interface{}{"name": "seeded"}, "data": map[string]interface{}{"x": "2"}}, "")
+		require.NoError(t, err, "applying an existing object replaces it")
+		require.Equal(t, "2", replaced.Object["data"].(map[string]interface{})["x"])
+
+		items, err := m.ListObjects(ctx, instanceID, objectRef{kind: "ConfigMap"}, map[string]string{"suite": "harness"})
+		require.NoError(t, err)
+		require.Len(t, items, 2, "the replaced object lost its label")
+
+		patched, err := m.PatchObject(ctx, instanceID, objectRef{kind: "ConfigMap", name: "harness-first"}, map[string]interface{}{"data": map[string]interface{}{"extra": "y"}})
+		require.NoError(t, err)
+		require.Equal(t, "1", patched["data"].(map[string]interface{})["order"], "a merge patch keeps the other fields")
+
+		_, err = m.DeleteObject(ctx, instanceID, objectRef{kind: "ConfigMap", name: "harness-first"})
+		require.NoError(t, err)
+		_, err = m.GetObject(ctx, instanceID, objectRef{kind: "ConfigMap", name: "harness-first"})
+		require.Error(t, err)
+
+		elsewhere, err := m.ApplyObject(ctx, instanceID, map[string]interface{}{"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]interface{}{"name": "durable-harness-elsewhere", "namespace": "default"}}, "")
+		require.NoError(t, err)
+		require.Equal(t, "default", elsewhere.GetNamespace())
+		require.Len(t, m.kubernetesFor(instanceID).appliedElsewhere, 1, "deleted with the instance")
+		m.deleteAppliedElsewhere(ctx, instanceID, m.kubernetesFor(instanceID), m.logger)
+		_, err = m.GetObject(ctx, instanceID, objectRef{kind: "ConfigMap", name: "durable-harness-elsewhere", namespace: "default"})
+		require.Error(t, err)
+
+		_, err = m.ApplyObject(ctx, instanceID, map[string]interface{}{"kind": "ConfigMap"}, "")
+		require.ErrorContains(t, err, "needs apiVersion and kind")
+		_, err = m.ApplyObject(ctx, instanceID, map[string]interface{}{"apiVersion": "v1", "kind": "ConfigMap"}, "")
+		require.ErrorContains(t, err, "needs metadata.name")
+		_, err = m.ApplyFile(ctx, instanceID, "fixtures/harness/none.yaml", "")
+		require.ErrorContains(t, err, "no such file")
+	})
 }

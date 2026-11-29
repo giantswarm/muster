@@ -40,7 +40,8 @@ type RecordedCall struct {
 	Key string
 	// Meta is the message's whole params._meta.
 	Meta map[string]interface{}
-	// Principal is the sub of the bearer the request carried, unverified:
+	// Principal is the verified azp for a principal-audience server.
+	// For other servers it is the sub of the bearer the request carried:
 	// a JWT's sub claim, or the subject the mock authorization server issued
 	// an opaque token to. "" when the request was anonymous.
 	Principal string

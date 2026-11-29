@@ -18,6 +18,7 @@ func TestLowerVersionIsBelowTheBinaryUnderTest(t *testing.T) {
 		"v5.23.6-0.20260915195350-977012d023ba":             "0.0.0-upgrade-from-self",
 		"dev":                                               "0.0.0-upgrade-from-self",
 		"version unknown: exit 1":                           "0.0.0-upgrade-from-self",
+		"v5.24.2 (commit abc, built today)":                 "5.24.2-pre-upgrade",
 		"v5.24":                                             "0.0.0-upgrade-from-self",
 		"v5.x.0":                                            "0.0.0-upgrade-from-self",
 		"":                                                  "0.0.0-upgrade-from-self",

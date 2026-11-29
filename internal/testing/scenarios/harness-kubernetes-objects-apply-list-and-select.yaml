@@ -1,0 +1,116 @@
+name: "harness-kubernetes-objects-apply-list-and-select"
+description: "A Kubernetes-mode scenario applies objects of any kind: pre_configuration.resources before muster starts, test_apply from a manifest and from a multi-document file, test_list_crs by label, test_get_cr, test_patch_cr and test_delete_cr on ConfigMaps (#1933)"
+category: "behavioral"
+concept: "service"
+tags: ["kubernetes", "harness", "durable-runs", "issue-1933"]
+timeout: "3m"
+
+# Given: a ConfigMap applied before muster serve starts.
+# When:  a step applies a ConfigMap from a manifest, another applies the two
+#        ConfigMaps of a fixture file, one is patched, one deleted.
+# Then:  each step answers what it applied; test_list_crs finds the
+#        labelled ones (oldest first, by name within a second); test_get_cr
+#        reads any of them, data included; the patch kept the other fields;
+#        the deleted one is gone from the list.
+#
+# Durable runs are objects of muster's own kinds (Procedure, ProcedureRun,
+# Trigger) next to ConfigMaps and Leases; their scenarios apply definitions
+# in steps, because the controllers are level-triggered, and read the runs
+# muster creates. The tools take any kind the API server serves.
+
+pre_configuration:
+  mode: kubernetes
+  resources:
+    - manifest:
+        apiVersion: "v1"
+        kind: "ConfigMap"
+        metadata:
+          name: "harness-seeded"
+          labels: { suite: "harness" }
+        data: { order: "0" }
+
+steps:
+  - id: "seeded"
+    tool: "test_get_cr"
+    args: { kind: "ConfigMap", name: "harness-seeded" }
+    expected:
+      success: true
+      json_path:
+        kind: "ConfigMap"
+        data.order: "0"
+
+  - id: "apply-a-manifest"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "v1"
+        kind: "ConfigMap"
+        metadata:
+          name: "harness-unlabelled"
+        data: { order: "x" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+        applied.0.kind: "ConfigMap"
+        applied.0.name: "harness-unlabelled"
+        data.order: "x"
+
+  - id: "apply-a-file"
+    tool: "test_apply"
+    args: { file: "fixtures/harness/configmaps.yaml" }
+    expected:
+      success: true
+      json_path:
+        count: 2
+        applied.0.name: "harness-first"
+        applied.name=harness-second.kind: "ConfigMap"
+
+  - id: "list-by-label"
+    tool: "test_list_crs"
+    args: { kind: "configmaps", labels: { suite: "harness" } }
+    expected:
+      success: true
+      json_path:
+        count: 3
+
+  - id: "seed-kept-its-resource-version"
+    tool: "test_get_cr"
+    args: { kind: "ConfigMap", name: "harness-seeded" }
+    expected:
+      success: true
+      json_path:
+        metadata.resourceVersion: "{{ .seeded.metadata.resourceVersion }}"
+
+  - id: "patch-one"
+    tool: "test_patch_cr"
+    args:
+      kind: "ConfigMap"
+      name: "harness-first"
+      patch: { data: { extra: "y" } }
+    expected:
+      success: true
+      json_path:
+        data.order: "1"
+        data.extra: "y"
+
+  - id: "delete-one"
+    tool: "test_delete_cr"
+    args: { kind: "ConfigMap", name: "harness-second" }
+    expected:
+      success: true
+      json_path: { deleted: true }
+
+  - id: "gone-from-the-list"
+    tool: "test_list_crs"
+    args: { kind: "ConfigMap", labels: { suite: "harness" } }
+    expected:
+      success: true
+      json_path: { count: 2 }
+
+  - id: "unknown-kind-refused"
+    tool: "test_list_crs"
+    args: { kind: "NoSuchKind" }
+    expected:
+      success: false
+      error_contains: ["serves no such kind"]
