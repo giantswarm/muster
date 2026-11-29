@@ -143,7 +143,7 @@ procedures:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `enabled` | `bool` | `true` | Drive durable runs. It takes effect in Kubernetes mode only; in filesystem mode there are none. Helm: `muster.procedures.enabled`. |
+| `enabled` | `bool` | `true` | Drive durable runs. It takes effect in Kubernetes mode only; in filesystem mode there are none. Helm: `muster.procedures.enabled`, `false` by default, which the chart renders here explicitly. |
 | `postgres.dsn` | `string` | `""` | The DSN of muster's runtime role, which inserts and selects history rows. Prefer `dsnFile`. Without `dsn` and `dsnFile`, `MUSTER_POSTGRES_DSN`. |
 | `postgres.dsnFile` | `string` | `""` | A file holding that DSN, such as a mounted Secret key; read at start. A missing or empty file stops the start. Helm: `muster.procedures.postgres.existingSecret` and `secretKey`. |
 | `postgres.migrateDsn` | `string` | `""` | The DSN of the role that owns the history schema and applies its migrations at start; the runtime role then creates nothing. Without it, the runtime role applies them and owns the table. Without `migrateDsn` and `migrateDsnFile`, `MUSTER_POSTGRES_MIGRATE_DSN`. Needs a runtime DSN. |

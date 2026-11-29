@@ -108,7 +108,7 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | muster.mcpServerNamespaceSelector | string | `nil` |  |
 | muster.mcpServerSelector | string | `nil` |  |
 | muster.secretBinding.protectedSecrets | list | `[]` |  |
-| muster.procedures.enabled | bool | `true` |  |
+| muster.procedures.enabled | bool | `false` |  |
 | muster.procedures.postgres.existingSecret | string | `""` |  |
 | muster.procedures.postgres.secretKey | string | `"dsn"` |  |
 | muster.procedures.postgres.migrateSecretKey | string | `"migrate-dsn"` |  |

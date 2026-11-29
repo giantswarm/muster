@@ -17,6 +17,7 @@ The garbage collector and the namespace controller may always delete either:
 an owner's or a namespace's deletion is never held up by this policy. The
 policy fails closed.
 */}}
+{{- if .Values.muster.procedures.enabled }}
 {{- with .Values.procedures.admissionPolicy }}
 {{- if .enabled }}
 {{- $name := include "muster.proceduresAdmissionName" $ }}
@@ -86,5 +87,6 @@ metadata:
 spec:
   policyName: {{ $name }}
   validationActions: [Deny]
+{{- end }}
 {{- end }}
 {{- end }}

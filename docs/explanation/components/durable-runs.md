@@ -12,7 +12,7 @@ A [`Procedure`](../../reference/crds.md#procedure) is the definition: the states
 through, the steps each state runs and the transitions between them. A
 [`ProcedureRun`](../../reference/crds.md#procedurerun) is one run of it for one subject. muster
 drives the Procedures and runs of its own namespace, on the replica that leads (see
-[Leadership](#leadership)); `procedures.enabled` turns this off
+[Leadership](#leadership)) when `procedures.enabled` turns it on; the chart leaves it off
 ([configuration](../../reference/configuration.md#durable-runs)). Who writes them is the chart's
 admission policy: Flux writes Procedures, because a Procedure acts as the organization, and only
 muster writes runs and the status of both. [ADR 012](../decisions/012-durable-runs-are-a-new-kind.md)

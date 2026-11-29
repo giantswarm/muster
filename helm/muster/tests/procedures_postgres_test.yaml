@@ -4,12 +4,12 @@ templates:
   - templates/configmap.yaml
 
 tests:
-  - it: turns durable runs on without a database by default
+  - it: leaves durable runs off by default
     template: templates/configmap.yaml
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          pattern: "(?m)^procedures:\\n  enabled: true\\nnamespace:"
+          pattern: "(?m)^procedures:\\n  enabled: false\\nnamespace:"
 
   - it: renders durable runs off
     template: templates/configmap.yaml
@@ -22,6 +22,8 @@ tests:
           pattern: "(?m)^procedures:\\n  enabled: false\\nnamespace:"
 
   - it: mounts no secrets volume without OAuth or a database
+    set:
+      muster.procedures.enabled: true
     template: templates/deployment.yaml
     asserts:
       - notContains:
@@ -36,6 +38,7 @@ tests:
   - it: reads both DSNs from the Secret's files
     template: templates/configmap.yaml
     set:
+      muster.procedures.enabled: true
       muster.procedures.postgres.existingSecret: muster-postgres
     asserts:
       - matchRegex:
@@ -45,6 +48,7 @@ tests:
   - it: reads only the runtime DSN without a migrate key
     template: templates/configmap.yaml
     set:
+      muster.procedures.enabled: true
       muster.procedures.postgres.existingSecret: muster-postgres
       muster.procedures.postgres.migrateSecretKey: ""
     asserts:
@@ -55,6 +59,7 @@ tests:
   - it: mounts the runtime DSN, and the migrate DSN when the Secret holds it, without OAuth
     template: templates/deployment.yaml
     set:
+      muster.procedures.enabled: true
       muster.procedures.postgres.existingSecret: muster-postgres
       muster.procedures.postgres.secretKey: runtime
       muster.procedures.postgres.migrateSecretKey: owner
@@ -87,6 +92,7 @@ tests:
   - it: mounts the DSNs beside the OAuth credentials
     template: templates/deployment.yaml
     set:
+      muster.procedures.enabled: true
       muster.oauth.server.enabled: true
       muster.oauth.server.baseUrl: "https://muster.example.com"
       muster.oauth.server.existingSecret: muster-oauth
@@ -131,6 +137,7 @@ tests:
   - it: rolls muster when the DSN Secret's mark changes
     template: templates/deployment.yaml
     set:
+      muster.procedures.enabled: true
       muster.procedures.postgres.existingSecret: muster-postgres
       muster.procedures.postgres.existingSecretChecksum: "2026-11-28"
     asserts:
@@ -141,6 +148,7 @@ tests:
   - it: protects the DSN Secret from MCPServers
     template: templates/configmap.yaml
     set:
+      muster.procedures.enabled: true
       muster.procedures.postgres.existingSecret: muster-postgres
     asserts:
       - matchRegex:

@@ -4,6 +4,8 @@ templates:
 
 tests:
   - it: ships the policy and its binding, denying and failing closed, on Procedures, ProcedureRuns and their status
+    set:
+      muster.procedures.enabled: true
     asserts:
       - hasDocuments:
           count: 2
@@ -47,12 +49,15 @@ tests:
 
   - it: ships nothing when disabled
     set:
+      muster.procedures.enabled: true
       procedures.admissionPolicy.enabled: false
     asserts:
       - hasDocuments:
           count: 0
 
   - it: lets only Flux's kustomize-controller write Procedures by default, and says why
+    set:
+      muster.procedures.enabled: true
     asserts:
       - equal:
           path: spec.variables[5]
@@ -74,6 +79,8 @@ tests:
         documentIndex: 0
 
   - it: lets only muster's ServiceAccount write ProcedureRuns, their status and a Procedure's status by default
+    set:
+      muster.procedures.enabled: true
     asserts:
       - equal:
           path: spec.variables[6]
@@ -99,6 +106,8 @@ tests:
         documentIndex: 0
 
   - it: tells a Procedure from its status
+    set:
+      muster.procedures.enabled: true
     asserts:
       - equal:
           path: spec.variables[0]
@@ -120,6 +129,8 @@ tests:
         documentIndex: 0
 
   - it: always lets the garbage collector and the namespace controller delete
+    set:
+      muster.procedures.enabled: true
     asserts:
       - equal:
           path: spec.variables[4].name
@@ -136,6 +147,7 @@ tests:
 
   - it: takes the definition writers from the values
     set:
+      muster.procedures.enabled: true
       procedures.admissionPolicy.definitionWriters:
         - system:serviceaccount:flux-giantswarm:kustomize-controller
         - system:serviceaccount:org-acme:flux
@@ -147,6 +159,7 @@ tests:
 
   - it: renders an empty list of definition writers as one nobody is in
     set:
+      muster.procedures.enabled: true
       procedures.admissionPolicy.definitionWriters: []
     asserts:
       - equal:
@@ -156,6 +169,7 @@ tests:
 
   - it: allows additional run writers to write only the parent resource
     set:
+      muster.procedures.enabled: true
       procedures.admissionPolicy.runWriters:
         - system:serviceaccount:muster-test:harness
     asserts:
@@ -181,6 +195,7 @@ tests:
 
   - it: names muster's ServiceAccount as the chart names it
     set:
+      muster.procedures.enabled: true
       serviceAccount.name: muster-sa
     release:
       namespace: muster
@@ -189,3 +204,8 @@ tests:
           path: spec.variables[6].expression
           value: '["system:serviceaccount:muster:muster-sa"]'
         documentIndex: 0
+
+  - it: ships nothing while durable runs are off, the default
+    asserts:
+      - hasDocuments:
+          count: 0

@@ -24,7 +24,7 @@ tests:
       rbac.create: true
     asserts:
       - hasDocuments:
-          count: 6
+          count: 4
       - isKind:
           of: ClusterRole
         documentIndex: 0
@@ -37,12 +37,6 @@ tests:
       - isKind:
           of: RoleBinding
         documentIndex: 3
-      - isKind:
-          of: Role
-        documentIndex: 4
-      - isKind:
-          of: RoleBinding
-        documentIndex: 5
 
   - it: should not create any RBAC when serviceAccount.create is false
     set:
@@ -94,6 +88,8 @@ tests:
   # ==========================================
 
   - it: reads Procedures and drives ProcedureRuns, creating and deleting neither
+    set:
+      muster.procedures.enabled: true
     asserts:
       - contains:
           path: rules
@@ -112,6 +108,7 @@ tests:
 
   - it: takes part in the election of the replica that drives durable runs, in muster's namespace
     set:
+      muster.procedures.enabled: true
       muster.namespace: mcp-servers
     asserts:
       - equal:
