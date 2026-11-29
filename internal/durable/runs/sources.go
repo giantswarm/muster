@@ -3,22 +3,27 @@ package runs
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/equality"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/giantswarm/muster/v5/internal/durable/engine"
+	"github.com/giantswarm/muster/v5/internal/durable/triggers"
 	v1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
 
 type sourceSchedule struct {
-	query      string
-	next, last time.Time
-	healthy    bool
+	query   string
+	next    time.Time
+	reading triggers.Reading
+	healthy bool
 }
 
-// refreshSources polls due sources before choosing the run's next effect.
-// Timers are disposable. The readings used to choose calls survive restart.
+// refreshSources consumes one snapshot of the active state's dependencies.
+// Shared reads get their wake from the observation. Only private task follows
+// keep a per-run poll schedule.
 func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m *runMemory, rev *engine.Revision) (bool, Requeue, error) {
 	current := engineRun(run)
 	actions, err := engine.Sources(rev, current)
@@ -33,57 +38,90 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 		m.sources = map[string]sourceSchedule{}
 	}
 	m.sourceWake = time.Time{}
-	healthy, polled := true, false
+	deps, extra := engine.WaitDependencies(rev, current)
+	waitSources := map[string]bool{}
+	for _, name := range extra {
+		waitSources[name] = true
+	}
+	for _, names := range deps {
+		for _, name := range names {
+			waitSources[name] = true
+		}
+	}
 	var deadline time.Time
-	if run.Status.Wait != nil {
-		deadline = run.Status.Wait.Deadline.Time
+	if w := run.Status.Wait; w != nil {
+		deadline = w.Deadline.Time
 	}
+	readings := map[string]sourceSchedule{}
+	now := c.now()
+	tasksFresh := false
+	taskAnswers := map[string]time.Time{}
 	for _, a := range actions {
-		query := a.QueryKey()
-		schedule := m.sources[a.Step]
-		now := c.now()
-		dueForDeadline := !deadline.IsZero() && !now.Before(deadline) && schedule.last.Before(deadline)
-		if schedule.query != query || !now.Before(schedule.next) || dueForDeadline {
-			schedule = sourceSchedule{query: query, last: now, next: now.Add(DefaultPollInterval)}
-			_, read, ok := c.cfg.Tools.Resolve(splitTool(a.Tool))
-			if ok && read {
-				if err := c.cfg.Fence.Check(); err != nil {
-					return false, RequeueNone, nil
-				}
-				r, err := c.read(ctx, run.Namespace, a, deadline)
-				polled = true
-				interval := r.Interval
-				if limit := a.PollCap(); limit > 0 {
-					interval = min(interval, limit)
-				}
-				// A shared answer goes stale an interval after it was read.
-				if schedule.next = r.At.Add(interval); !schedule.next.After(now) {
-					schedule.next = now.Add(interval)
-				}
+		var limit time.Time
+		if waitSources[a.Step] {
+			limit = deadline
+		}
+		q := m.sources[a.Step]
+		if a.Shared() || q.query != a.QueryKey() || !now.Before(q.next) || (!limit.IsZero() && !now.Before(limit) && q.reading.At.Before(limit)) {
+			if c.cfg.Fence.Check() != nil {
+				return false, RequeueNone, nil
+			}
+			r, err := c.read(ctx, run.Namespace, a, limit)
+			lastAnswer := q.reading.LastAnswer
+			if !a.Shared() {
 				if err == nil {
-					schedule.healthy = true
-					current.Status = engine.SourceReading(rev, current, a, r.Result, now)
+					r.LastAnswer = r.At
+				} else {
+					r.LastAnswer = lastAnswer
 				}
 			}
-			if !schedule.healthy {
-				c.failed(kindRun, keyOf(run), errPoll, fmt.Errorf("no successful read-only observation from %s", a.Tool))
+			q = sourceSchedule{query: a.QueryKey(), reading: r, healthy: err == nil}
+			if err == nil {
+				current.Status = engine.SourceReading(rev, current, a, r.Result, now)
+			} else if !a.Shared() {
+				c.failed(kindRun, keyOf(run), errPoll, err)
 			}
-			m.sources[a.Step] = schedule
+			if !a.Shared() {
+				tasksFresh = true
+				interval := r.Interval
+				if cap := a.PollCap(); cap > 0 {
+					interval = min(interval, cap)
+				}
+				q.next = now.Add(interval)
+				m.sources[a.Step] = q
+			}
 		}
-		healthy = healthy && schedule.healthy
-		if m.sourceWake.IsZero() || schedule.next.Before(m.sourceWake) {
-			m.sourceWake = schedule.next
+		if !a.Shared() {
+			if q.healthy {
+				taskAnswers[a.Step] = q.reading.At
+			}
+		}
+		readings[a.Step] = q
+		if !q.next.IsZero() && (m.sourceWake.IsZero() || q.next.Before(m.sourceWake)) {
+			m.sourceWake = q.next
 		}
 	}
-	if deadline.After(c.now()) && (m.sourceWake.IsZero() || deadline.Before(m.sourceWake)) {
+	healthy, failed := true, false
+	for name := range waitSources {
+		q, attempted := readings[name]
+		healthy = healthy && q.healthy
+		failed = failed || (attempted && !q.healthy)
+	}
+	m.waitSourceFailed = failed
+	m.waitSourcesHealthy = healthy
+	m.waitReadings = readings
+	if tasksFresh || len(waitSources) > 0 {
+		current.Status = engine.Observed(rev, current, failed, tasksFresh, taskAnswers, now)
+	}
+	if w := current.Status.Wait; w != nil && len(waitSources) > 0 && !engine.InlineWait(rev, current) {
+		setWaitReadings(w, deps, readings)
+	}
+	if healthy && current.Status.HistorySeq == run.Status.HistorySeq {
+		current.Status = engine.SharedDeadline(rev, current, now)
+	}
+	// A wait with no active shared source (e.g. a child run) still has a deadline.
+	if (len(waitSources) == 0 && !engine.InlineWait(rev, current) || !m.sourceWake.IsZero()) && deadline.After(now) && (m.sourceWake.IsZero() || deadline.Before(m.sourceWake)) {
 		m.sourceWake = deadline
-	}
-	if polled {
-		// Only a fresh answer reports a silent heartbeat or an unobserved wait.
-		current.Status = engine.Observed(rev, current, healthy, c.now())
-	}
-	if healthy {
-		current.Status = engine.SharedDeadline(rev, current, c.now())
 	}
 	if !equality.Semantic.DeepEqual(current.Status, run.Status) {
 		wrote, req, err := c.checkpoint(ctx, run, m, current.Status)
@@ -93,6 +131,80 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 		return wrote, req, err
 	}
 	return false, RequeueNone, nil
+}
+
+func readingTime(at time.Time) *metav1.Time {
+	if at.IsZero() {
+		return nil
+	}
+	t := metav1.NewTime(at.UTC().Truncate(time.Second))
+	return &t
+}
+
+func markFailure(w *v1.ProcedureRunWait, r triggers.Reading) {
+	if at := readingTime(r.UnobservedSince); at != nil && (w.UnobservedSince == nil || at.Before(w.UnobservedSince)) {
+		w.UnobservedSince = at
+	}
+}
+
+func addInlineReadings(w *v1.ProcedureRunWait, r triggers.Reading, rev *engine.Revision, a engine.Action) {
+	// Single-condition inline waits link to the shared freshness via Ref;
+	// unchanged polls need only update the Observation.
+	for _, name := range w.Unmet {
+		if !a.ReadsInline(rev, name) {
+			continue
+		}
+		if w.Readings == nil {
+			w.Readings = map[string]map[string]v1.ProcedureWaitReading{}
+		}
+		if w.Readings[name] == nil {
+			w.Readings[name] = map[string]v1.ProcedureWaitReading{}
+		}
+		w.Readings[name][r.Ref] = v1.ProcedureWaitReading{LastAnswerAt: readingTime(r.LastAnswer)}
+	}
+	for name := range w.Readings {
+		if !slices.Contains(w.Unmet, name) {
+			delete(w.Readings, name)
+		}
+	}
+}
+
+func setWaitReadings(w *v1.ProcedureRunWait, deps map[string][]string, readings map[string]sourceSchedule) {
+	unmet := w.Unmet
+	if len(unmet) == 0 {
+		unmet = []string{w.On}
+	}
+	var ages map[string]map[string]v1.ProcedureWaitReading
+	for _, condition := range unmet {
+		for _, source := range deps[condition] {
+			q := readings[source]
+			if ages == nil {
+				ages = map[string]map[string]v1.ProcedureWaitReading{}
+			}
+			if ages[condition] == nil {
+				ages[condition] = map[string]v1.ProcedureWaitReading{}
+			}
+			at := q.reading.LastAnswer
+			if q.healthy && at.IsZero() {
+				at = q.reading.At
+			}
+			ages[condition][source] = v1.ProcedureWaitReading{LastAnswerAt: readingTime(at)}
+		}
+	}
+	w.Readings = ages
+	var oldest time.Time
+	for _, names := range deps {
+		for _, name := range names {
+			r := readings[name].reading
+			markFailure(w, r)
+			if at := r.LastAnswer; !at.IsZero() && (oldest.IsZero() || at.Before(oldest)) {
+				oldest = at
+			}
+		}
+	}
+	if len(deps) > 0 && w.Ref == "" {
+		w.ObservedAt = readingTime(oldest)
+	}
 }
 
 // sample fixes the deadline of a wait estimated from the durations of the

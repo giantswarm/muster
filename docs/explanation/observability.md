@@ -184,10 +184,17 @@ these instruments. None carries a label per run; one run's story is its history 
 | `muster.procedure_state_duration`               | `Float64Histogram`/s       | `procedure`, `state`, `mode`              | `muster_procedure_state_duration_seconds`            |
 | `muster.procedure_bugs` | `Int64Counter` | `procedure` | `muster_procedure_bugs_total` |
 | `muster.procedure_reconcile_errors`             | `Int64Counter`             | `kind`, `reason`                          | `muster_procedure_reconcile_errors_total`            |
+| `muster.observation.polls` | `Int64Counter` | `namespace`, `server`, `tool`, `event` | `muster_observation_polls_total` |
+| `muster.observation.freshness` | `Float64ObservableGauge`/s | `namespace`, `server`, `tool`, `event` | `muster_observation_freshness_seconds` |
+| `muster.observation.unobserved` | `Int64ObservableGauge` | `namespace`, `server`, `tool`, `event` | `muster_observation_unobserved` |
 | `muster.procedure_waits_past_deadline`          | `Int64ObservableGauge`     | `namespace`, `procedure`                  | `muster_procedure_waits_past_deadline`               |
 | `muster.procedure_stalls`                       | `Int64ObservableGauge`     | `namespace`, `procedure`                  | `muster_procedure_stalls`                            |
 | `muster.procedure_controller_leader`            | `Int64ObservableGauge`     | `lease`                                   | `muster_procedure_controller_leader`                 |
 | `muster.procedure_controller_leader_decisions`  | `Int64Counter`             | `lease`, `decision`                       | `muster_procedure_controller_leader_decisions_total` |
+
+Observation polls count actual shared read attempts. Freshness is the age of the oldest
+successful answer among active keys for that source. Unobserved counts the keys whose most
+recent attempt failed. Evaluated arguments stay out of the metric labels.
 
 `muster_procedure_runs` counts open runs; `muster_procedure_run_state_age_seconds` is how long
 the oldest of them has been in its state, on muster's clock, and

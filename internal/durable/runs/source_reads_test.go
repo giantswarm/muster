@@ -129,18 +129,20 @@ func TestSourceHintFenceAndKeyedGapCall(t *testing.T) {
 
 type eventHandler struct {
 	api.AggregatorHandler
-	seen string
+	seen   string
+	result map[string]any
+	err    error
 }
 
 func (h *eventHandler) PollEvents(ctx context.Context, server, name string, _ map[string]any, cursor string) (map[string]any, error) {
 	p, _ := api.OrganizationPrincipalFromContext(ctx)
 	h.seen = p.Subject() + "/" + server + "/" + name + "/" + cursor
-	return map[string]any{"nextPollMs": float64(3000), "hasMore": true}, nil
+	return h.result, h.err
 }
 func TestEventReadUsesNativePollAsPrincipal(t *testing.T) {
 	h := newHarness(t)
 	registerPrincipals(t)
-	agg := &eventHandler{}
+	agg := &eventHandler{result: map[string]any{"nextPollMs": float64(3000), "hasMore": true}}
 	old := api.GetAggregator()
 	api.RegisterAggregator(agg)
 	t.Cleanup(func() { api.RegisterAggregator(old) })
@@ -149,6 +151,17 @@ func TestEventReadUsesNativePollAsPrincipal(t *testing.T) {
 	require.True(t, r.More)
 	require.Equal(t, 3*time.Second, r.Interval)
 	require.Equal(t, "client:robot/mail/received/c1", agg.seen)
+	h.clock.Step(3 * time.Second)
+	agg.result["_meta"] = map[string]any{MetaNextPollMs: 7000}
+	src := triggers.Source{Namespace: ns, Server: "mail", Event: "received", Cursor: "c1"}
+	r, err = h.c.sources.Observe(t.Context(), src)
+	require.NoError(t, err)
+	require.Equal(t, 7*time.Second, r.Interval)
+	h.clock.Step(r.Interval)
+	agg.err = errors.New("events unavailable")
+	r, err = h.c.sources.Observe(t.Context(), src)
+	require.ErrorIs(t, err, agg.err)
+	require.Equal(t, 7*time.Second, r.Interval, "a failing source keeps the pace it last asked for")
 	require.Zero(t, h.tools.total())
 }
 

@@ -86,7 +86,8 @@ func TestProceduresAdmissionPolicyRenders(t *testing.T) {
 // TestProceduresAdmissionPolicyEnvtest runs the chart's procedures admission
 // policy on a real kube-apiserver: Flux writes Procedures, Triggers and
 // Queues, configured run writers and muster write runs, only muster writes
-// any of their statuses, and the garbage collector may delete. A request without a subresource carries no
+// Observations and any of their statuses, and the garbage collector may
+// delete. A request without a subresource carries no
 // subResource key, so a policy that reads it unguarded fails to evaluate and,
 // failing closed, refuses every writer but muster; a template test can't see
 // that, an API server does.
@@ -157,6 +158,9 @@ func TestProceduresAdmissionPolicyEnvtest(t *testing.T) {
 			"source":    map[string]any{"schedule": map[string]any{"cron": "0 * * * *", "timeZone": "UTC"}},
 		})
 	}
+	observation := func(name string) *unstructured.Unstructured {
+		return object("Observation", name, map[string]any{"server": "fixture", "tool": "check"})
+	}
 	queue := func(name string) *unstructured.Unstructured {
 		return object("Queue", name, map[string]any{
 			"limits": []any{map[string]any{"name": "items per person", "key": "entry.fields.owner", "max": int64(1)}},
@@ -212,6 +216,15 @@ func TestProceduresAdmissionPolicyEnvtest(t *testing.T) {
 		require.NoError(t, statusPatch(muster, starts, `{"ledgerVersion":0,"leased":0,"held":0}`))
 		refused(t, statusPatch(flux, starts, `{"ledgerVersion":1,"leased":0,"held":1}`))
 		require.NoError(t, as(policyTestCollector).Delete(ctx, starts))
+	})
+	t.Run("only muster writes an Observation and its status", func(t *testing.T) {
+		check := observation("check")
+		require.NoError(t, muster.Create(ctx, check))
+		refused(t, flux.Create(ctx, observation("other")))
+		refused(t, stranger.Create(ctx, observation("other")))
+		require.NoError(t, statusPatch(muster, check, `{"readers":1}`))
+		refused(t, statusPatch(flux, check, `{"readers":2}`))
+		require.NoError(t, as(policyTestCollector).Delete(ctx, check))
 	})
 	t.Run("run writers and muster write runs", func(t *testing.T) {
 		require.NoError(t, runWriter.Create(ctx, run("by-writer")))

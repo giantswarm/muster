@@ -25,9 +25,10 @@ const (
 // cursors are protocol parameters. A list tool's cursor is in its arguments.
 type Source struct {
 	Namespace, Tool, Server, Event, Cursor string
+	Reader                                 string
 	Arguments                              map[string]any
 	MinInterval, MaxInterval               time.Duration
-	// NotBefore forces a fresh answer at a wait's deadline.
+	// NotBefore schedules a fresh read at a wait's deadline.
 	NotBefore time.Time
 }
 
@@ -44,10 +45,12 @@ func (s Source) Bounds(delay time.Duration) time.Duration {
 
 // Reading is one source answer and the source's suggested delay.
 type Reading struct {
-	Result   map[string]any
-	At       time.Time
-	Interval time.Duration
-	More     bool
+	Result                               map[string]any
+	At                                   time.Time
+	Interval                             time.Duration
+	More                                 bool
+	Ref                                  string
+	Started, LastAnswer, UnobservedSince time.Time
 }
 
 // Sources reads as the namespace's organization principal. A read-only
@@ -55,6 +58,7 @@ type Reading struct {
 // Notify delivers a gap call as that same principal with an idempotency key.
 type Sources interface {
 	Observe(context.Context, Source) (Reading, error)
+	Release(namespace, name string)
 	Notify(ctx context.Context, namespace, tool string, args map[string]any, key string) error
 }
 
@@ -87,14 +91,23 @@ func New(kube client.Client, namespace string, fence leader.Fence, clk clock.Pas
 // Reconcile returns the next wake on the injected clock. API or delivery
 // failures are retried by the caller. Deleted triggers have no wake.
 func (c *Controller) Reconcile(ctx context.Context, key client.ObjectKey) (time.Time, error) {
+	return c.ReconcileSource(ctx, key, false)
+}
+
+// ReconcileSource also consumes an answer delivered early by a shared observation.
+func (c *Controller) ReconcileSource(ctx context.Context, key client.ObjectKey, fresh bool) (time.Time, error) {
 	if key.Namespace != c.namespace {
 		return time.Time{}, nil
 	}
 	var t v1.Trigger
 	if err := c.client.Get(ctx, key, &t); err != nil {
+		if client.IgnoreNotFound(err) == nil {
+			c.sources.Release(key.Namespace, key.Name)
+		}
 		return time.Time{}, client.IgnoreNotFound(err)
 	}
 	if !t.DeletionTimestamp.IsZero() {
+		c.sources.Release(key.Namespace, key.Name)
 		return time.Time{}, nil
 	}
 	now := c.clock.Now().UTC()
@@ -103,11 +116,12 @@ func (c *Controller) Reconcile(ctx context.Context, key client.ObjectKey) (time.
 		t.Status = v1.TriggerStatus{ObservedGeneration: t.Generation, GapCount: t.Status.GapCount}
 	}
 	st := &t.Status
-	if st.PendingGap == nil && st.NextPollAt != nil && st.NextPollAt.After(now) {
+	if st.PendingGap == nil && st.NextPollAt != nil && st.NextPollAt.After(now) && (!fresh || t.Spec.Source.Schedule != nil) {
 		return st.NextPollAt.Time, nil
 	}
 	d, err := compile(t.Spec)
 	if err != nil {
+		c.sources.Release(key.Namespace, key.Name)
 		condition(st, unobserved, err.Error(), now)
 		st.NextPollAt = stamp(now.Add(time.Minute))
 		return c.checkpoint(ctx, &t)
@@ -116,6 +130,7 @@ func (c *Controller) Reconcile(ctx context.Context, key client.ObjectKey) (time.
 		return c.deliver(ctx, &t, d)
 	}
 	if d.schedule != nil {
+		c.sources.Release(key.Namespace, key.Name)
 		return c.scheduled(ctx, &t, d, now)
 	}
 	return c.poll(ctx, &t, d)
@@ -180,7 +195,7 @@ func (c *Controller) scheduled(ctx context.Context, t *v1.Trigger, d *definition
 func (c *Controller) poll(ctx context.Context, t *v1.Trigger, d *definition) (time.Time, error) {
 	src := t.Spec.Source
 	st := &t.Status
-	s := Source{Namespace: t.Namespace, Tool: src.Tool, MinInterval: d.min, MaxInterval: d.max}
+	s := Source{Reader: t.Name, Namespace: t.Namespace, Tool: src.Tool, MinInterval: d.min, MaxInterval: d.max}
 	if src.Events != nil {
 		s.Server, s.Event, s.Cursor = src.Events.Server, src.Events.Name, st.Cursor
 	}

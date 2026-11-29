@@ -33,6 +33,8 @@ type MusterConfig struct {
 	// SecretBinding names the Secrets muster never reads for an MCPServer
 	// (spec.headersFrom and the clientCredentialsSecretRef of its auth).
 	SecretBinding SecretBindingConfig `yaml:"secretBinding,omitempty"`
+	// Observations configures the shared source poll intervals.
+	Observations ObservationsConfig `yaml:"observations,omitempty"`
 	// Procedures configures durable runs and the database of their history.
 	Procedures ProceduresConfig `yaml:"procedures,omitempty"`
 }

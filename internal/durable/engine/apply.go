@@ -105,12 +105,12 @@ func ApplyObservation(rev *Revision, run Run, action Action, answer map[string]a
 		return r.run.Status, !reflect.DeepEqual(run.Status, r.run.Status)
 	}
 	results := decodeResults(st.Results)
-	if prev, seen := results[s.id]; !seen || !reflect.DeepEqual(normalise(prev), normalise(answer)) {
+	if prev, seen := results[s.name]; !seen || !reflect.DeepEqual(normalise(prev), normalise(answer)) {
 		r.record(musterv1alpha1.ProcedureRunHistoryEntry{
 			Kind: string(history.KindObserved), State: st.State, Step: s.name, Attempt: st.Attempts[st.State],
 			Tool: s.observe, Arguments: encodeJSON(answer),
 		})
-		r.keepResult(s.id, answer)
+		r.keepResult(s.name, answer)
 		at := r.at()
 		st.Wait.ObservedAt = &at
 	}
@@ -129,7 +129,7 @@ func ApplyObservation(rev *Revision, run Run, action Action, answer map[string]a
 		st.Wait = nil
 		r.finishElement(s, answer)
 		r.settle()
-	case !now.Before(action.Deadline):
+	case !action.HoldDeadline && !now.Before(action.Deadline):
 		r.deadlinePassed(s, action.Deadline, values)
 		r.settle()
 	}
@@ -148,6 +148,7 @@ func (r *runner) deadlinePassed(s *step, deadline time.Time, values map[string]a
 	}
 	reason := fmt.Sprintf("deadline %s of step %s passed; re-observed at %s, %s still unmet",
 		deadline.UTC().Format(time.RFC3339), s.name, r.now.UTC().Format(time.RFC3339), unmet)
+	r.record(musterv1alpha1.ProcedureRunHistoryEntry{Kind: string(history.KindObserved), State: st.State, Step: s.name, Attempt: st.Attempts[st.State], Outcome: "deadline", Arguments: encodeJSON(map[string]any{"deadline": deadline, "atDeadline": s.atDeadline, "unmet": unmet})})
 	switch {
 	case s.fallback != nil:
 		v, err := s.fallback.Render(values)
@@ -165,9 +166,18 @@ func (r *runner) deadlinePassed(s *step, deadline time.Time, values map[string]a
 		st.Wait = nil
 		r.finishElement(s, nil)
 	case s.atDeadline == atDeadlineReobserve:
-		next := deadline.Add(s.deadline)
+		duration := s.deadline
+		if s.deadlineExpr != nil {
+			var err error
+			duration, err = expr.ParseDuration(st.Wait.Period)
+			if err != nil {
+				r.bug("ExpressionError", err.Error())
+				return
+			}
+		}
+		next := deadline.Add(duration)
 		if !next.After(r.now) {
-			next = r.now.Add(s.deadline)
+			next = r.now.Add(duration)
 		}
 		st.Wait.Deadline = metav1.NewTime(next)
 	default:
@@ -229,6 +239,8 @@ func (r *runner) enter(name string) {
 	results := decodeResults(st.Results)
 	for _, s := range r.rev.states[name].steps {
 		delete(results, s.id)
+		// A wait without an id keeps its last answer by its path.
+		delete(results, s.name)
 	}
 	st.Results = encodeJSON(results)
 	r.record(musterv1alpha1.ProcedureRunHistoryEntry{Kind: string(history.KindEntered), State: name, Attempt: st.Attempts[name]})
@@ -251,6 +263,19 @@ func (r *runner) settle() {
 	// Refresh them at the controller boundary before taking another decision.
 	if len(r.rev.sources) == 0 {
 		r.plan()
+	}
+}
+
+// forgetAnswer drops the last answer a wait without an id keeps by its
+// path to tell a changed answer from an unchanged one.
+func (r *runner) forgetAnswer(s *step) {
+	if s.id != "" || s.observe == "" {
+		return
+	}
+	results := decodeResults(r.run.Status.Results)
+	if _, ok := results[s.name]; ok {
+		delete(results, s.name)
+		r.run.Status.Results = encodeJSON(results)
 	}
 }
 

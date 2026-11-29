@@ -75,11 +75,12 @@ type postgresStore interface {
 // Lease; each term watches the runs through a cache of its own and stops,
 // cache included, before the Lease is released.
 type DurableRuns struct {
-	namespace string
-	postgres  config.PostgresConfig
-	client    ctrlclient.Client
-	elector   *leader.Elector
-	meter     metric.Meter
+	namespace    string
+	postgres     config.PostgresConfig
+	observations config.ObservationsConfig
+	client       ctrlclient.Client
+	elector      *leader.Elector
+	meter        metric.Meter
 
 	// newCache returns the cache one term watches Procedures and
 	// ProcedureRuns through.
@@ -100,8 +101,8 @@ type DurableRuns struct {
 // NewDurableRuns returns the durable runs of namespace, read and written
 // through client. It refuses a DSN that does not parse and election timings
 // that do not fit together, so a misconfiguration stops the start.
-func NewDurableRuns(cfg config.ProceduresConfig, client ctrlclient.Client, namespace string) (*DurableRuns, error) {
-	if err := validateDSNs(cfg.Postgres); err != nil {
+func NewDurableRuns(cfg config.MusterConfig, client ctrlclient.Client, namespace string) (*DurableRuns, error) {
+	if err := validateDSNs(cfg.Procedures.Postgres); err != nil {
 		return nil, err
 	}
 	restConfig, err := ctrl.GetConfig()
@@ -121,7 +122,8 @@ func NewDurableRuns(cfg config.ProceduresConfig, client ctrlclient.Client, names
 	if err != nil {
 		return nil, err
 	}
-	d := newDurableRuns(cfg.Postgres, client, namespace, elector)
+	d := newDurableRuns(cfg.Procedures.Postgres, client, namespace, elector)
+	d.observations = cfg.Observations
 	d.newCache = func() (ctrlcache.Cache, error) {
 		return ctrlcache.New(restConfig, ctrlcache.Options{
 			Scheme:            client.Scheme(),
@@ -251,7 +253,8 @@ func (d *DurableRuns) run(ctx context.Context) {
 	}
 	defer closeStore()
 	controller, err := runs.New(runs.Config{
-		Client:    d.client,
+		Client:          d.client,
+		MinPollInterval: d.observations.Interval.Min, MaxPollInterval: d.observations.Interval.Max,
 		Namespace: d.namespace,
 		History:   store,
 		Revisions: runs.HistoryRevisions{Store: store},

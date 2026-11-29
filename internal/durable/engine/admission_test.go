@@ -85,7 +85,6 @@ func TestAdmitStepsCompileWithTheLanguage(t *testing.T) {
 		"an admit step takes no forEach": "start: A\nstates:\n  A: { steps: [ {admit: q, forEach: '[1]', as: x} ] }",
 		"A.steps.0.fields":               "start: A\nstates:\n  A: { steps: [ {admit: q, fields: {x: '${ nope }'}} ] }",
 		"expected a call":                "start: A\nensure: [ {admit: q} ]\nstates: { A: {} }",
-		"require the shared wait engine": "start: A\nobserve: {a: {tool: s.a}, b: {tool: s.b}}\nstates:\n  A: { steps: [ {id: w, waitUntil: 'a.x && b.y', deadline: 1h, atDeadline: pass} ] }",
 	} {
 		t.Run(want, func(t *testing.T) {
 			var spec api.ProcedureSpec

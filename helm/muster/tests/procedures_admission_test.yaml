@@ -26,7 +26,7 @@ tests:
             - apiGroups: ["muster.giantswarm.io"]
               apiVersions: ["*"]
               operations: ["CREATE", "UPDATE", "DELETE"]
-              resources: ["procedures", "procedures/status", "procedureruns", "procedureruns/status", "triggers", "triggers/status", "queues", "queues/status"]
+              resources: ["procedures", "procedures/status", "procedureruns", "procedureruns/status", "triggers", "triggers/status", "queues", "queues/status", "observations", "observations/status"]
         documentIndex: 0
       - notExists:
           path: spec.matchConstraints.namespaceSelector

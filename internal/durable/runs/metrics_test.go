@@ -84,7 +84,8 @@ func TestMetricsCountOpenRunsWithoutALabelPerRun(t *testing.T) {
 	h.createRun("p-3", "p", "fixture/3")
 	h.reconcile("p-3")
 	h.reconcile("p-3")
-	assert.Equal(t, float64(2), h.points("muster.procedure_reconcile_errors")["run/unresolved"])
+	assert.Equal(t, float64(2), h.points("muster.procedure_reconcile_errors")["run/unresolved"],
+		"a wait whose tool is not served holds before any poll, as a call does")
 
 	require.NoError(t, h.client.Delete(h.ctx, h.procedure("q")))
 	require.NoError(t, h.c.ReconcileProcedure(h.ctx, key("q")))

@@ -160,42 +160,54 @@ func SampledDeadline(rev *Revision, run Run, a Action, quantile time.Duration, n
 // or a waitUntil with observe does, rather than reading named sources.
 func (r *runner) polls() bool {
 	st := r.run.Status
-	steps := r.rev.states[st.State].steps
-	return st.Wait != nil && st.Step < len(steps) && (steps[st.Step].observe != "" || steps[st.Step].def.Ask != "")
+	state := r.rev.states[st.State]
+	return st.Wait != nil && state != nil && st.Step >= 0 && st.Step < len(state.steps) && (state.steps[st.Step].observe != "" || state.steps[st.Step].def.Ask != "")
 }
 
 // Observed applies a refresh of the named sources and followed tasks:
-// every one answered (healthy) or one failed. A wait on them is unobserved
-// while one fails; only a fresh answer reports a silent heartbeat.
-func Observed(rev *Revision, run Run, healthy bool, now time.Time) v1.ProcedureRunStatus {
+// a failed dependency marks the wait unobserved. Task heartbeat age is
+// measured at the time its own poll answered.
+func Observed(rev *Revision, run Run, failed, tasksPolled bool, taskAnswers map[string]time.Time, now time.Time) v1.ProcedureRunStatus {
 	r := runner{rev: rev, run: copyRun(run), now: now}
-	st := &r.run.Status
-	own := r.polls()
-	if !healthy {
-		r.unstall(StallHeartbeatSilent)
-		if !own {
+	if !r.polls() {
+		if failed {
 			r.unobserved()
+		} else {
+			if w := r.run.Status.Wait; w != nil {
+				w.UnobservedSince = nil
+			}
+			r.unstall(StallDeadlinePassed)
 		}
-		return *st
 	}
-	if !own {
-		if st.Wait != nil {
-			st.Wait.UnobservedSince = nil
+	if tasksPolled {
+		if silent := r.silentTask(taskAnswers); silent != "" {
+			r.stall(StallHeartbeatSilent, silent)
+		} else {
+			r.unstall(StallHeartbeatSilent)
 		}
-		r.unstall(StallDeadlinePassed)
 	}
-	if silent := r.silentTask(); silent != "" {
-		r.stall(StallHeartbeatSilent, silent)
-	} else {
-		r.unstall(StallHeartbeatSilent)
-	}
-	return *st
+	return r.run.Status
 }
 
+// InlineWait reports whether the current wait polls its own tool or decision.
+func InlineWait(rev *Revision, run Run) bool { return (&runner{rev: rev, run: run}).polls() }
+
 // FailedObservation records a failed poll of a wait's own observe tool.
-func FailedObservation(rev *Revision, run Run, now time.Time) v1.ProcedureRunStatus {
+func FailedObservation(rev *Revision, run Run, a Action, unanswered bool, now time.Time) v1.ProcedureRunStatus {
 	r := runner{rev: rev, run: copyRun(run), now: now}
 	r.unobserved()
+	if s := a.operation; s != nil && len(s.conditions) > 0 {
+		values := activation(rev, r.run)
+		if unanswered && s.id != "" {
+			values[s.id] = expr.Unknown(s.id)
+		}
+		if s.each != nil {
+			values[s.def.As] = a.values[s.def.As]
+		}
+		if _, err := r.waitHolds(s, values); err != nil && !errors.Is(err, expr.ErrUnknown) {
+			r.bug("ExpressionError", err.Error())
+		}
+	}
 	return r.run.Status
 }
 
@@ -226,7 +238,7 @@ func (r *runner) reobserved() {
 
 // silentTask describes the first followed task whose last answer reports a
 // heartbeat older than its step's maxSilence; empty for none.
-func (r *runner) silentTask() string {
+func (r *runner) silentTask(answers map[string]time.Time) string {
 	st := r.run.Status
 	results := decodeResults(st.Results)
 	for _, slot := range slices.Sorted(maps.Keys(st.Tasks)) {
@@ -248,7 +260,7 @@ func (r *runner) silentTask() string {
 		}
 		beat, _ := reading["heartbeatAt"].(string)
 		at, err := time.Parse(time.RFC3339Nano, beat)
-		if err == nil && r.now.Sub(at) > s.silence {
+		if fresh := answers[slot]; err == nil && !fresh.IsZero() && fresh.Sub(at) > s.silence {
 			return fmt.Sprintf("task %s last reported a heartbeat at %s, longer ago than its maxSilence %s", task.Handle, beat, s.silence)
 		}
 	}
