@@ -29,7 +29,7 @@ func (c *Controller) call(ctx context.Context, run *musterv1alpha1.ProcedureRun,
 	rev *engine.Revision, action engine.Action,
 ) (bool, Requeue, error) {
 	server, toolName := splitTool(action.Tool)
-	exposed, readOnly, ok := c.cfg.Tools.ResolveInNamespace(run.Namespace, server, toolName)
+	exposed, readOnly, ok := c.cfg.Tools.Resolve(run.Namespace, server, toolName)
 	if !ok {
 		return c.unresolved(ctx, run, m, action, "step")
 	}
@@ -88,7 +88,8 @@ func (c *Controller) call(ctx context.Context, run *musterv1alpha1.ProcedureRun,
 func (c *Controller) unresolved(ctx context.Context, run *musterv1alpha1.ProcedureRun, m *runMemory,
 	action engine.Action, kind string,
 ) (bool, Requeue, error) {
-	msg := fmt.Sprintf("tool %s of %s %s is not served; the run tries again until it is", action.Tool, kind, action.Step)
+	msg := fmt.Sprintf("tool %s of %s %s is not served in namespace %s; the run tries again until it is",
+		action.Tool, kind, action.Step, run.Namespace)
 	c.failed(kindRun, keyOf(run), errUnresolved, errors.New(msg))
 	req, err := c.block(ctx, run, m, ReasonToolNotServed, msg)
 	if err != nil || req == RequeueNow {
@@ -122,7 +123,8 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 		// The read checks the tool's readOnlyHint; a tool no server serves
 		// holds the run, as a call's does, and like every reader it tries
 		// again on the shared clock.
-		if _, _, ok := c.cfg.Tools.Resolve(splitTool(action.Tool)); !ok {
+		server, toolName := splitTool(action.Tool)
+		if _, _, ok := c.cfg.Tools.Resolve(run.Namespace, server, toolName); !ok {
 			wrote, req, err := c.unresolved(ctx, run, m, action, "wait")
 			if err == nil && req == RequeueBackoff {
 				m.nextAt, req = now.Add(DefaultPollInterval), RequeueNone

@@ -18,19 +18,10 @@ var errNoAggregator = errors.New("the aggregator is not available")
 // api.ServerToolResolver, acts as the namespace's organization principal when
 // one is configured (through api.GetOrganizationPrincipals), and calls through
 // the registered aggregator.
-type APITools struct {
-	// MusterNamespace is muster's own namespace, used by Resolve when no
-	// namespace is passed.
-	MusterNamespace string
-}
+type APITools struct{}
 
-// Resolve implements Tools, resolving in muster's own namespace.
-func (t APITools) Resolve(server, tool string) (string, bool, bool) {
-	return t.ResolveInNamespace(t.MusterNamespace, server, tool)
-}
-
-// ResolveInNamespace implements Tools.
-func (t APITools) ResolveInNamespace(namespace, server, tool string) (string, bool, bool) {
+// Resolve implements Tools.
+func (t APITools) Resolve(namespace, server, tool string) (string, bool, bool) {
 	r := api.GetServerToolResolver()
 	if r == nil {
 		return "", false, false

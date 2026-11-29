@@ -121,11 +121,11 @@ func TestAPITools(t *testing.T) {
 		api.RegisterAggregator(previousAggregator)
 		api.RegisterOrganizationPrincipals(previousPrincipals)
 	})
-	tools := APITools{MusterNamespace: ns}
+	tools := APITools{}
 	api.RegisterServerToolResolver(nil)
 	api.RegisterAggregator(nil)
 	api.RegisterOrganizationPrincipals(nil)
-	_, _, ok := tools.Resolve("fixture", "check")
+	_, _, ok := tools.Resolve(ns, "fixture", "check")
 	assert.False(t, ok, "nothing resolves without an aggregator")
 	_, err := tools.CallTool(t.Context(), "x_fixture_check", nil)
 	assert.Equal(t, call.Transient, call.Classify(nil, err), "a call before the aggregator is up is retried")
@@ -143,13 +143,13 @@ func TestAPITools(t *testing.T) {
 	})
 	agg := &stubAggregator{}
 	api.RegisterAggregator(agg)
-	exposed, readOnly, ok := tools.Resolve("fixture", "check")
+	exposed, readOnly, ok := tools.Resolve(ns, "fixture", "check")
 	assert.True(t, ok)
 	assert.True(t, readOnly)
 	assert.Equal(t, "x_fixture_check", exposed)
-	_, _, ok = tools.Resolve("fixture", "missing")
+	_, _, ok = tools.Resolve(ns, "fixture", "missing")
 	assert.False(t, ok)
-	_, _, ok = tools.ResolveInNamespace(ns, "signin", "op")
+	_, _, ok = tools.Resolve(ns, "signin", "op")
 	assert.False(t, ok, "muster itself does not resolve session-auth servers")
 	res, err := tools.CallTool(t.Context(), exposed, nil)
 	require.NoError(t, err)
@@ -171,13 +171,13 @@ func TestAPITools(t *testing.T) {
 	assert.False(t, hasPrincipal)
 	assert.Empty(t, subject)
 
-	exposed, readOnly, ok = tools.ResolveInNamespace("org-a", "notes", "add")
+	exposed, readOnly, ok = tools.Resolve("org-a", "notes", "add")
 	assert.True(t, ok)
 	assert.False(t, readOnly)
 	assert.Equal(t, "x_org-a_notes_add", exposed)
 	// A session-auth server in an organization namespace resolves with
 	// readOnly=false so a live call reaches CallToolInternal's needs-person refusal.
-	exposed, readOnly, ok = tools.ResolveInNamespace("org-a", "signin", "add")
+	exposed, readOnly, ok = tools.Resolve("org-a", "signin", "add")
 	assert.True(t, ok)
 	assert.False(t, readOnly)
 	assert.Equal(t, "x_org-a_signin_add", exposed)

@@ -262,7 +262,7 @@ func (d *DurableRuns) run(ctx context.Context) {
 		Namespace: d.namespace,
 		History:   store,
 		Revisions: runs.HistoryRevisions{Store: store},
-		Tools:     runs.APITools{MusterNamespace: d.namespace},
+		Tools:     runs.APITools{},
 		Fence:     d.elector.Fence(),
 		// The process clock is what "now" is for runs: when their waits
 		// began, when their deadlines pass, when they poll next. A test

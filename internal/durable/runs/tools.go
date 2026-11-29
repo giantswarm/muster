@@ -16,13 +16,10 @@ import (
 
 // Tools resolves and calls the downstream tools runs use.
 type Tools interface {
-	// Resolve returns the name muster exposes server's tool under and
-	// whether its readOnlyHint is true, for a server in muster's own
-	// namespace.
-	Resolve(server, tool string) (exposed string, readOnly bool, ok bool)
-	// ResolveInNamespace returns the name muster exposes server's tool
-	// under in namespace and whether its readOnlyHint is true.
-	ResolveInNamespace(namespace, server, tool string) (exposed string, readOnly bool, ok bool)
+	// Resolve returns the name muster exposes the tool of server in
+	// namespace under, and whether its readOnlyHint is true: a definition
+	// names the servers of its run's own namespace only.
+	Resolve(namespace, server, tool string) (exposed string, readOnly bool, ok bool)
 	// CallTool calls an exposed tool through the aggregator. ctx carries a
 	// call's idempotency key in its caller metadata (call.Caller adds it),
 	// and the organization principal when ActAs returned it.

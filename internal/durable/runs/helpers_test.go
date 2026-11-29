@@ -98,13 +98,6 @@ func newFakeTools(clk clock.PassiveClock) *fakeTools {
 	}
 }
 
-func (f *fakeTools) Resolve(server, tool string) (string, bool, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	ro, ok := f.readOnly[server+"."+tool]
-	return "x_" + server + "_" + tool, ro, ok
-}
-
 func (f *fakeTools) CallTool(ctx context.Context, exposed string, args map[string]any) (*mcp.CallToolResult, error) {
 	f.mu.Lock()
 	var (

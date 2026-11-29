@@ -80,7 +80,7 @@ func (c *Controller) readTool(ctx context.Context, ns, ref string, args map[stri
 		return r, err
 	}
 	server, toolName := splitTool(ref)
-	tool, readOnly, ok := c.cfg.Tools.ResolveInNamespace(ns, server, toolName)
+	tool, readOnly, ok := c.cfg.Tools.Resolve(ns, server, toolName)
 	if !ok {
 		return r, fmt.Errorf("%s: source tool is unavailable", ref)
 	}
@@ -107,7 +107,7 @@ func (s *sourceReads) Notify(ctx context.Context, ns, ref string, args map[strin
 		return err
 	}
 	server, toolName := splitTool(ref)
-	tool, _, ok := s.c.cfg.Tools.ResolveInNamespace(ns, server, toolName)
+	tool, _, ok := s.c.cfg.Tools.Resolve(ns, server, toolName)
 	if !ok {
 		return fmt.Errorf("gap notification tool %s is unavailable", ref)
 	}
