@@ -38,6 +38,10 @@ type HeldCall struct {
 	Destructive bool
 	Idempotent  bool
 	Reason      string
+	// Principal is the subject a live run would have made the call as:
+	// "client:<id>" in a namespace with an organization principal, "" for
+	// muster itself.
+	Principal string
 }
 
 // IsAsk reports whether action is the decision creation call of an ask step.
@@ -81,6 +85,7 @@ func ApplyHeld(rev *Revision, run Run, action Action, held HeldCall, now time.Ti
 		Destructive:         &destructive,
 		Idempotent:          &idempotent,
 		IdempotencyKey:      action.Key,
+		Principal:           held.Principal,
 		Outcome:             reason,
 		Arguments:           encodeJSON(action.Args),
 		ObservationVersions: r.observationVersions(action.operation),

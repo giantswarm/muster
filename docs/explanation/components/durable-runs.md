@@ -73,11 +73,11 @@ A run moves like this:
     queue admissions run for real.
   - Every other `call`, `start`, `ensure` and `ask` is recorded as a `held` history row with its
     server, catalogue status, MCP hints (`destructive_hint`, `idempotent_hint`), evaluated
-    arguments, idempotency key, observation versions, and outcome (`not-read-only`,
-    `hint-not-trusted`, or `not-listed`), and is never called. A step tool no server serves is
-    held as `not-listed` rather than blocking the run (`ToolNotServed`). A tool without
-    `readOnlyHint: true` counts as a write; a step declaring `readOnly` is refused at compile time
-    (`DefinitionRefused`, reason `ReadOnlyDeclared`).
+    arguments, idempotency key, observation versions, the principal a live run would have called
+    as, and outcome (`not-read-only`, `hint-not-trusted`, or `not-listed`), and is never called. A
+    step tool no server serves is held as `not-listed` rather than blocking the run
+    (`ToolNotServed`). A tool without `readOnlyHint: true` counts as a write; a step declaring
+    `readOnly` is refused at compile time (`DefinitionRefused`, reason `ReadOnlyDeclared`).
   - A `call` step with a `dryRun` CEL expression continues with that assumed result; one without
     leaves its result unknown and ends the run `dryRun` (`status.dryRun.stoppedAt` naming the held
     step with `why: unknown-result`) as soon as a later expression needs it.
@@ -315,7 +315,7 @@ history in memory, which is enough for a local trial and lost on restart.
 | `namespace`, `run_name`, `procedure`, `revision`, `mode` | The run, its definition, the revision of the definition it is pinned to, and whether it runs live or dry. |
 | `kind` | `entered`, `called`, `held`, `observed`, `decided`, `answered`, `signalled`, `migrated` or `ended`. |
 | `state`, `step`, `attempt` | Where in the definition the event happened; `NULL` when it belongs to none. |
-| `tool`, `server`, `listed`, `destructive_hint`, `idempotent_hint`, `idempotency_key`, `principal` | For a call or held write: the tool, MCP server name, whether the tool was listed in the catalogue, its MCP hints (defaulting to destructive and non-idempotent when unannotated), the key that makes a retry a no-op, and the subject it was made as. |
+| `tool`, `server`, `listed`, `destructive_hint`, `idempotent_hint`, `idempotency_key`, `principal` | For a call or held write: the tool, MCP server name, whether the tool was listed in the catalogue, its MCP hints (defaulting to destructive and non-idempotent when unannotated), the key that makes a retry a no-op, and the subject it was (or, held, would have been) made as. |
 | `outcome` | The result in one word: `ok`, `refusal`, `transient`, `not-read-only`, `hint-not-trusted`, `not-listed`, `default`, or the end a run reached. |
 | `arguments`, `observation_versions` | The event's data as JSON, kept small: a call's arguments, the values an observation changed to, a decision's inputs; and for a held write, the digests of the named observations it depended on. |
 

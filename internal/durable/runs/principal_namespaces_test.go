@@ -15,6 +15,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/durable/history"
 	v1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
 
@@ -231,4 +232,33 @@ states:
 	}
 	assert.Equal(t, []item{{kind: kindQueue, key: qKeyA}}, woken, "org-a run end must not wake org-b's queue reservation")
 	assert.NotEqual(t, qKeyA, qKeyB)
+}
+
+func TestAHeldCallNamesThePrincipalItWouldCallAs(t *testing.T) {
+	h := newHarness(t)
+	h.tools.setPrincipal(orgPrincipal("org-a"))
+	h.tools.serveIn("org-a", "notes.add", false, text(`{"added":true}`))
+	h.applyProcedureIn("org-a", "p", 1, `
+start: ADDING
+states:
+  ADDING:
+    steps: [{id: add, call: notes.add, args: {text: "${ subject }"}}]
+    transitions: [{end: done}]
+`)
+	h.createRunIn("org-a", "r1", "p", "s1")
+	h.reconcileIn("org-a", "r1")
+	run := h.getIn("org-a", "r1")
+	require.True(t, run.Status.Ended)
+	assert.Equal(t, "dryRun", run.Status.Outcome)
+	assert.Empty(t, h.tools.requestsIn("org-a", "notes.add"), "a dry run makes no write")
+	entries, err := h.memory.List(h.ctx, string(run.UID))
+	require.NoError(t, err)
+	var held []history.Entry
+	for _, e := range entries {
+		if e.Kind == history.KindHeld {
+			held = append(held, e)
+		}
+	}
+	require.Len(t, held, 1)
+	assert.Equal(t, "client:org-a-principal", held[0].Principal, "the row says whom the call would have been made as")
 }

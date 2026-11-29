@@ -52,6 +52,7 @@ func (c *Controller) call(ctx context.Context, run *musterv1alpha1.ProcedureRun,
 				Destructive: info.IsDestructive(),
 				Idempotent:  info.IsIdempotent(),
 				Reason:      holdReason(listed, info.ReadOnly, trusted),
+				Principal:   principal,
 			}
 			return c.checkpoint(ctx, run, m, engine.ApplyHeld(rev, engineRun(run), action, held, c.now()))
 		}
