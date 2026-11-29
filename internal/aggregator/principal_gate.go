@@ -87,11 +87,14 @@ func principalServerRefusal(p api.OrganizationPrincipal, info *ServerInfo) error
 // refuseForPrincipal returns why a call made as the principal may not run,
 // nil when it may: an *api.OrganizationPrincipalCallRefusal for a core tool or
 // a server of its namespace that needs a person, or a tool outside its
-// toolset. A server the principal does not see is left to the dispatch, which
-// answers as for a missing one. The refusal is audited.
+// toolset; or, in place of the toolset's refusal, the error that the tool's
+// principal-only server is unavailable (principalServerUnavailable), which is
+// no refusal: the same call can run once muster connects the server. A server
+// the principal does not see is left to the dispatch, which answers as for a
+// missing one. Either is audited.
 func (a *AggregatorServer) refuseForPrincipal(ctx context.Context, p api.OrganizationPrincipal, toolName string, args map[string]any) error {
-	refusal := a.principalCallRefusal(ctx, p, toolName, args)
-	if refusal == nil {
+	err := a.principalCallRefusal(ctx, p, toolName, args)
+	if err == nil {
 		return nil
 	}
 	logging.Audit(logging.AuditEvent{
@@ -100,14 +103,14 @@ func (a *AggregatorServer) refuseForPrincipal(ctx context.Context, p api.Organiz
 		Subject: p.Subject(),
 		Target:  toolName,
 		Details: fmt.Sprintf("organization=%s namespace=%s", p.Organization, p.Namespace),
-		Error:   refusal.Reason,
+		Error:   err.Error(),
 	})
-	return refusal
+	return err
 }
 
 // principalCallRefusal is refuseForPrincipal's decision, unaudited: a person
 // is needed or the destination is forbidden first, then the toolset.
-func (a *AggregatorServer) principalCallRefusal(ctx context.Context, p api.OrganizationPrincipal, toolName string, args map[string]any) *api.OrganizationPrincipalCallRefusal {
+func (a *AggregatorServer) principalCallRefusal(ctx context.Context, p api.OrganizationPrincipal, toolName string, args map[string]any) error {
 	refuse := func(kind string, err error) *api.OrganizationPrincipalCallRefusal {
 		return &api.OrganizationPrincipalCallRefusal{Tool: toolName, Reason: err.Error(), Kind: kind}
 	}
@@ -131,9 +134,48 @@ func (a *AggregatorServer) principalCallRefusal(ctx context.Context, p api.Organ
 			fmt.Errorf("tool %q: muster cannot check it against the toolset of %s, so it does not run", toolName, p.Subject()))
 	}
 	if err := gate.RefuseOutsideToolset(ctx, toolName, args); err != nil {
+		if unavailable := a.principalServerUnavailable(p, toolName, args); unavailable != nil {
+			return unavailable
+		}
 		return refuse(api.OrganizationPrincipalCallOutsideToolset, err)
 	}
 	return nil
+}
+
+// principalServerUnavailable returns why a call of the principal's that its
+// toolset refused cannot run when the toolset could not see the tool at all:
+// the tool's declared owner is a principal-only server of its namespace that
+// has no connection on the principal's session, because it is down or muster
+// could not connect to it and waits for the retry. The toolset resolves
+// against the tools muster has listed, so such a server's tools look outside a
+// toolset that names it. Every listing connects the principal-only servers the
+// principal sees, whatever its toolset (connectPrincipalServers), so a server
+// with a connection is one the toolset did see. Nil otherwise.
+func (a *AggregatorServer) principalServerUnavailable(p api.OrganizationPrincipal, toolName string, args map[string]any) error {
+	if a.connPool == nil {
+		return nil
+	}
+	owner, ok := a.registry.DeclaredOwnerOf(toolName, args)
+	if !ok || !p.Visibility().Sees(owner) {
+		return nil
+	}
+	info, found := a.registry.GetServerInfo(owner)
+	if !found || !ShouldUsePrincipalToken(info) {
+		return nil
+	}
+	if _, pooled := a.connPool.Get(p.SessionID(), owner); pooled {
+		return nil
+	}
+	why := "muster could not connect to it"
+	switch {
+	case info.IsDown():
+		why = fmt.Sprintf("its service is %s", info.GetStatus())
+	case a.ssoTracker != nil:
+		if reason := a.ssoTracker.SSOFailureReason(p.Subject(), owner); reason != "" {
+			why += ": " + reason
+		}
+	}
+	return fmt.Errorf("server %s is unavailable, so tool %q did not run: %s", owner, toolName, why)
 }
 
 // principalTools keeps the tools the principal may call: no core tool that

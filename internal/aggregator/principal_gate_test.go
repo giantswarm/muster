@@ -319,3 +319,44 @@ func TestDispatchLineNamesThePrincipal(t *testing.T) {
 	require.Equal(t, map[string]string{"principal": "client:bumblebee-principal", "organization": "bumblebee", "namespace": "org-bumblebee"}, got)
 	require.Empty(t, principalAttrs(context.Background()))
 }
+
+// While its principal-only server has no connection on the principal's
+// session, the principal's call fails as the server being unavailable, not as
+// outside a toolset that names the server: the toolset sees listed tools only.
+// Once the server is connected, a tool the toolset refuses stays refused.
+func TestPrincipalCallToAnUnavailableServer(t *testing.T) {
+	t.Run("not connected", func(t *testing.T) {
+		usePrincipals(t, &tokenPrincipals{audiences: listing(beekeeperURL)})
+		a := newPrincipalAudienceAggregator(t, beekeeperURL)
+		useGate(t, &recordingGate{refuse: map[string]bool{beekeeperTool: true}})
+		_, err := a.CallToolInternal(principalContext(), beekeeperTool, nil)
+		require.EqualError(t, err, `server org-bumblebee/beekeeper is unavailable, so tool "`+beekeeperTool+`" did not run: muster could not connect to it`)
+		var refusal *api.OrganizationPrincipalCallRefusal
+		require.False(t, errors.As(err, &refusal), "an unavailable server is no refusal")
+	})
+	t.Run("connected", func(t *testing.T) {
+		backend := newBeekeeperBackend(t, false)
+		usePrincipals(t, &tokenPrincipals{audiences: listing(backend.URL)})
+		a := newPrincipalAudienceAggregator(t, backend.URL)
+		a.connectPrincipalServers(principalContext(), bumblebeePrincipal)
+		useGate(t, &recordingGate{refuse: map[string]bool{beekeeperTool: true}})
+		_, err := a.CallToolInternal(principalContext(), beekeeperTool, nil)
+		requireRefusal(t, err, beekeeperTool, api.OrganizationPrincipalCallOutsideToolset, "outside the toolset")
+	})
+}
+
+// A principal-only server's registration waits for no sign-in, and its log
+// line does not send anyone to core_auth_login.
+func TestRegisterPendingAuthNamesAPrincipalOnlyServer(t *testing.T) {
+	var buf bytes.Buffer
+	logging.InitForCLI(logging.LevelInfo, &buf)
+	t.Cleanup(func() { logging.InitForCLI(logging.LevelInfo, os.Stderr) })
+	r := NewServerRegistry("x")
+	require.NoError(t, r.RegisterPendingAuth(PendingAuthRegistration{
+		ServerRegistration: ServerRegistration{Name: "org-bumblebee/beekeeper", Namespace: "org-bumblebee"},
+		URL:                beekeeperURL,
+		AuthConfig:         &api.MCPServerAuth{PrincipalAudience: "beekeeper"},
+	}))
+	require.Contains(t, buf.String(), "Registered principal-only server: org-bumblebee/beekeeper")
+	require.NotContains(t, buf.String(), "core_auth_login")
+}

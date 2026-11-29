@@ -1600,9 +1600,14 @@ func (r *ServerRegistry) RegisterPendingAuth(registration PendingAuthRegistratio
 	r.servers[registration.Name] = info
 	r.notifyUpdate()
 
-	if authConfig.ForwardToken {
+	switch {
+	case authConfig.ServesOrganizationPrincipal():
+		// No sign-in waits: the server is connected on its namespace's
+		// organization principal's session only, with the principal's token.
+		logging.Info("Aggregator", "Registered principal-only server: %s (serves its namespace's organization principal only, connected on its session)", registration.Name)
+	case authConfig.ForwardToken:
 		logging.Info("Aggregator", "Registered pending auth server: %s (requires auth, SSO token forwarding enabled)", registration.Name)
-	} else {
+	default:
 		logging.Info("Aggregator", "Registered pending auth server: %s (requires authentication, use core_auth_login)", registration.Name)
 	}
 	return nil

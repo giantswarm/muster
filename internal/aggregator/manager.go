@@ -586,12 +586,25 @@ func (am *AggregatorManager) isServerSSOBased(serverName string) bool {
 // definition (the "auth" entry of its service data), which is what the
 // reconciler applies on a configuration change.
 func serviceUsesSessionAuth(service api.ServiceInfo) bool {
+	return serviceAuth(service).UsesSessionAuth()
+}
+
+// serviceServesOrganizationPrincipal reports whether service is an MCPServer
+// that serves its namespace's organization principal only
+// (spec.auth.principalAudience). Its registration is no pending sign-in:
+// RegisterPendingAuth logs it as what it is.
+func serviceServesOrganizationPrincipal(service api.ServiceInfo) bool {
+	return serviceAuth(service).ServesOrganizationPrincipal()
+}
+
+// serviceAuth is the auth configuration in service's data, nil without one.
+func serviceAuth(service api.ServiceInfo) *api.MCPServerAuth {
 	serviceData := service.GetServiceData()
 	if serviceData == nil {
-		return false
+		return nil
 	}
 	authConfig, _ := serviceData["auth"].(*api.MCPServerAuth)
-	return authConfig.UsesSessionAuth()
+	return authConfig
 }
 
 // handleAuthCompletion is called after successful OAuth browser authentication.
@@ -901,7 +914,7 @@ func (am *AggregatorManager) attemptPendingRegistrations(ctx context.Context) {
 			}
 			if err := am.registerPendingAuthFromService(service); err != nil {
 				logging.Debug("Aggregator-Manager", "Pending-auth heal failed for %s: %v", service.GetName(), err)
-			} else {
+			} else if !serviceServesOrganizationPrincipal(service) {
 				logging.Info("Aggregator-Manager", "Healed missing pending-auth registration for %s", service.GetName())
 			}
 			continue
