@@ -26,9 +26,11 @@ type sdlcManifests struct {
 	rawDocs    map[string][]byte
 }
 
+// loadSDLCFixture reads the SDLC fixture the scenarios apply, the contract
+// itself rather than a copy of it.
 func loadSDLCFixture(t *testing.T) sdlcManifests {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("testdata", "sdlc", "sdlc.yaml"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testing", "fixtures", "sdlc-phase1", "sdlc.yaml"))
 	require.NoError(t, err)
 
 	out := sdlcManifests{
@@ -197,6 +199,19 @@ func setupSDLCHarness(t *testing.T, trusted []string) *harness {
 	return h
 }
 
+// pollGates polls every gate a queue reads, as the controller's workers do.
+func (h *harness) pollGates() {
+	h.c.gateReads.mu.Lock()
+	var gates []item
+	for k := range h.c.gateReads.sources {
+		gates = append(gates, sourceItem(k.ns, k.Source))
+	}
+	h.c.gateReads.mu.Unlock()
+	for _, it := range gates {
+		h.c.pollGate(h.ctx, it)
+	}
+}
+
 func TestSDLCDryRunQueuesClaimsAndStopsAtOfferedTask(t *testing.T) {
 	h := setupSDLCHarness(t, []string{"pro", "plans", "agent-manager", "repos", "devctl", "beekeeper", "klaus"})
 	h.serve("pro.get_issue_details", true, text(`{
@@ -224,7 +239,7 @@ func TestSDLCDryRunQueuesClaimsAndStopsAtOfferedTask(t *testing.T) {
 
 	// Poll the capacity gate and admit the dry run.
 	require.NoError(t, h.c.reconcileQueue(h.ctx, key("sdlc-start")))
-	h.c.pollGate(h.ctx, sourceItem(ns, admission.Source{Tool: "beekeeper.capacity", Arguments: `{"fields":{"Team":"team-a"},"kind":"implement"}`}))
+	h.pollGates()
 	require.NoError(t, h.c.reconcileQueue(h.ctx, key("sdlc-start")))
 	h.reconcile("sdlc-601")
 
