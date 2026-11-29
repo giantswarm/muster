@@ -54,3 +54,32 @@ matters, an administrator applies the schema as another role and gives muster a 
 only insert and select: muster reads the schema version on start and, finding it current,
 creates nothing. A muster that finds a schema newer than it knows refuses to start rather than
 write rows a newer release may not expect.
+
+## Leadership
+
+One muster replica drives durable runs at a time: the one that holds the Lease `muster` in
+muster's namespace (`coordination.k8s.io/v1`). The other replicas keep serving their other
+traffic and campaign for the Lease; `spec.leaseTransitions` counts the handovers.
+
+- **Handover.** A replica that shuts down stops the work it leads first and only then releases
+  the Lease, so a follower takes over within a retry period, about two seconds, and never while
+  the old leader is still at work. A replica that crashes holds the Lease until it expires: a
+  follower takes over 15 seconds after the last renewal it saw.
+- **Losing the Lease.** A replica that can't renew stops what it leads, keeps running and
+  campaigns again as a follower. muster does not exit for it: it is also the gateway people and
+  agents are connected to.
+- **Fencing.** A leader cut off from the API server still believes it leads until its renewals
+  have failed for the renew deadline, and a call it starts in that time could reach a tool after
+  a follower took over. So the leader records when it sent the last renewal the API server
+  accepted, and every effectful call is checked against that first: 10 seconds after it, the
+  fence closes. A follower takes over 15 seconds after the last renewal it saw at the earliest,
+  so at least 5 seconds lie between the fence closing and the earliest takeover. A call already
+  in flight when the fence closes is retried by the new leader with the same idempotency key.
+
+The election and the fence run on the process's own clock, not on the clock a test advances:
+what they guard against is measured on the other replicas' clocks.
+
+| Metric | Meaning |
+|---|---|
+| `muster_procedure_controller_leader{lease}` | 1 while this replica leads and its fence is open, else 0. Every replica reports, so "no replica leads" is visible. |
+| `muster_procedure_controller_leader_decisions_total{lease,decision}` | This replica's decisions: `acquired`, `lost`, `released`, and `fenced` for each call the fence refused. |
