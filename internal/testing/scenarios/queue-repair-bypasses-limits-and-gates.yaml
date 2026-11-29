@@ -47,9 +47,12 @@ pre_configuration:
             annotations: { read_only_hint: true }
             input_schema:
               type: "object"
-              properties: { kind: { type: "string" }, focus: { type: "string" } }
+              required: ["kind", "fields"]
+              properties:
+                kind: { type: "string" }
+                fields: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } }
             responses:
-              - response: { available: true, reason: "runner r1 has a free slot for team:Bumblebee" }
+              - response: { available: true, reason: "", gate: "", runner: "r1", harness: "claude", subscription: "claude-1", provider: "claude" }
                 meta: { nextPollMs: 60000 }
     - name: "fixture"
       config:
@@ -100,7 +103,7 @@ steps:
           gates:
             - name: "capacity"
               tool: "beekeeper.capacity"
-              args: { kind: "implement", focus: "${ 'team:' + entry.fields.team }" }
+              args: { kind: "implement", fields: { Team: ["${ entry.fields.team }"] } }
               pass: "result.available"
               reason: "result.reason"
               maxAge: "2m"
@@ -207,7 +210,7 @@ steps:
       server: "beekeeper"
       tool: "capacity"
       responses:
-        - response: { available: false, reason: "no runner with focus team:Bumblebee has a free slot" }
+        - response: { available: false, gate: "slot", reason: "no runner with focus team:Bumblebee has a free slot: r1 1/1" }
           meta: { nextPollMs: 60000 }
     expected:
       success: true
@@ -244,7 +247,7 @@ steps:
       wait_for_state: "60s"
       json_path:
         status.state: "QUEUED"
-        status.admission.hold.reason: "gate capacity: no runner with focus team:Bumblebee has a free slot"
+        status.admission.hold.reason: "gate capacity: no runner with focus team:Bumblebee has a free slot: r1 1/1"
         status.admission.hold.gate: "capacity"
 
   - id: "repair-arrives"

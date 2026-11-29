@@ -74,6 +74,8 @@ pre_configuration:
       harnesses: ["claude"]
       subscriptions:
         - { name: "subscription-1", provider: "claude", week_used: 0.30, week_elapsed: 0.50, short_window_used: 0.20, read_at: "2026-11-23T09:00:00Z" }
+      pressure: { cpu_load: 0.2, free_memory_gb: 8, free_disk_gb: 50, github_budget: 4500, busy: false }
+      heartbeat: "10s"
       answer: "accept"
   mcp_servers:
     - name: "plans"
@@ -169,7 +171,7 @@ steps:
 
   - id: "poll-at-09-01"
     tool: "test_advance_clock"
-    args: { duration: "1m", step: "1m" }
+    args: { duration: "1m", step: "10s" }
     expected: { success: true }
 
   - id: "301-counts-for-its-assignee"
@@ -223,7 +225,7 @@ steps:
 
   - id: "poll-at-09-02"
     tool: "test_advance_clock"
-    args: { duration: "1m", step: "1m" }
+    args: { duration: "1m", step: "10s" }
     expected: { success: true }
 
   - id: "304-held-as-alices-second"

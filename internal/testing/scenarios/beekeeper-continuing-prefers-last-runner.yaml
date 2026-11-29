@@ -1,0 +1,195 @@
+name: "beekeeper-continuing-prefers-last-runner"
+description: "A continuing task is offered first to the runner of its subject's last session, even when another runner would otherwise win; while that runner is only full, the task waits for it up to the affinity wait, and then any matching runner gets it (giantswarm/beekeeper#4041)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "beekeeper", "placement", "affinity", "continuing", "learnings", "clock", "issue-4041"]
+timeout: "5m"
+pending: >-
+  giantswarm/beekeeper#4041: needs the component and fake harness described in giantswarm/muster#1932.
+  Principal forwarding landed in giantswarm/muster#1961.
+
+# Given: bumblebee's runners laptop-a and laptop-b, one slot each, alike
+#        except that laptop-a's subscription is further behind its pace, so
+#        it wins any task without affinity. The affinity wait is Beekeeper's
+#        default, five minutes. laptop-a is down at first.
+# When:  a starting task for acme/app#1 is offered; laptop-b takes it, and
+#        the session completes. laptop-a starts.
+# When:  a continuing task for acme/app#1, second, is offered at 09:00.
+# Then:  it goes to laptop-b, the runner of the subject's last session, and
+#        not to laptop-a.
+# When:  while second runs, a third task for acme/app#1, continuing too, is
+#        offered at 09:00.
+# Then:  it waits for laptop-b, which is only full: "waiting up to 5m0s for
+#        runner laptop-b, the runner of the subject's last session: no free
+#        slot (1/1)". laptop-a, idle, still has no offer at 09:04.
+# When:  the clock reaches 09:05.
+# Then:  the wait is over, and laptop-a gets the task and starts it.
+#
+# The previous coordinator queued work for one machine, and the work never
+# started while a gate held on that machine. Here affinity is a preference
+# with a deadline: the subject's last runner is asked first, so its context
+# can be reused, and only a runner that will soon be able to take the task
+# (full, under pressure, off pace or reconnecting) is waited for, and for
+# five minutes at most. An offer the last runner doesn't answer counts as a
+# decline after 30 seconds, so it doesn't hold the task either.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  clock: { start: "2026-11-23T09:00:00Z" }
+  organizations: [{ name: "bumblebee" }]
+  components:
+    beekeeper: {}
+  fake_runners:
+    - name: "laptop-a"
+      organization: "bumblebee"
+      host: "alice"
+      kind: "local"
+      started: false
+      slots: 1
+      focus: "team:Bumblebee"
+      purposes: ["implement"]
+      harnesses: ["claude"]
+      capabilities: []
+      subscriptions:
+        - { name: "claude-1", provider: "claude", week_used: 0.10, week_elapsed: 0.50, short_window_used: 0.20, read_at: "2026-11-23T08:55:00Z" }
+      pressure: { cpu_load: 0.2, free_memory_gb: 8, free_disk_gb: 50, github_budget: 4500, busy: false }
+      answer: "accept"
+      heartbeat: "10s"
+    - name: "laptop-b"
+      organization: "bumblebee"
+      host: "bob"
+      kind: "local"
+      slots: 1
+      focus: "team:Bumblebee"
+      purposes: ["implement"]
+      harnesses: ["claude"]
+      capabilities: []
+      subscriptions:
+        - { name: "claude-2", provider: "claude", week_used: 0.30, week_elapsed: 0.50, short_window_used: 0.20, read_at: "2026-11-23T08:55:00Z" }
+      pressure: { cpu_load: 0.2, free_memory_gb: 8, free_disk_gb: 50, github_budget: 4500, busy: false }
+      answer: "accept"
+      heartbeat: "10s"
+
+steps:
+  - id: "first"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_offer_task"
+    args: { key: "first", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
+    expected: { success: true }
+
+  - id: "first-runs-on-laptop-b"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_task"
+    args: { handle: "{{ .first.handle }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { state: "Started", runner: "laptop-b" }
+
+  - id: "first-completes"
+    tool: "test_runner_session"
+    args: { name: "laptop-b", task: "{{ .first.handle }}", state: "COMPLETED" }
+    expected: { success: true }
+
+  - id: "first-succeeded"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_task"
+    args: { handle: "{{ .first.handle }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { state: "Succeeded" }
+
+  - id: "start-laptop-a"
+    tool: "test_runner_start"
+    args: { name: "laptop-a" }
+    expected: { success: true }
+
+  - id: "laptop-a-online"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_list_runners"
+    args: {}
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { runners.name=laptop-a.connected: true }
+
+  - id: "second"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_offer_task"
+    args: { key: "second", kind: "implement", class: "continuing", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
+    expected: { success: true }
+
+  - id: "second-goes-to-the-last-runner"
+    description: "laptop-a is further behind its pace, yet the subject's last runner is asked first"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_task"
+    args: { handle: "{{ .second.handle }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { state: "Started", runner: "laptop-b", subscription: "claude-2" }
+
+  - id: "third"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_offer_task"
+    args: { key: "third", kind: "implement", class: "continuing", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
+    expected: { success: true }
+
+  - id: "third-waits-for-laptop-b"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_task"
+    args: { handle: "{{ .third.handle }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        state: "Queued"
+        reason: "waiting up to 5m0s for runner laptop-b, the runner of the subject's last session: no free slot (1/1)"
+
+  - id: "four-minutes"
+    tool: "test_advance_clock"
+    args: { duration: "4m", step: "10s" }
+    expected: { success: true }
+
+  - id: "settled-at-0904"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "laptop-a-still-has-nothing-at-0904"
+    tool: "test_runner_offers"
+    args: { name: "laptop-a" }
+    expected:
+      success: true
+      json_path: { count: 0 }
+
+  - id: "affinity-wait-ends"
+    tool: "test_advance_clock"
+    args: { duration: "1m", step: "10s" }
+    expected: { success: true }
+
+  - id: "laptop-a-gets-it-at-0905"
+    tool: "test_runner_offers"
+    args: { name: "laptop-a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { count: 1, offers.0.task: "{{ .third.handle }}", offers.0.answered: "accepted", offers.0.at: "2026-11-23T09:05:00Z" }
+
+  - id: "third-runs-on-laptop-a"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_task"
+    args: { handle: "{{ .third.handle }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { state: "Started", runner: "laptop-a", subscription: "claude-1", reason: "" }
+
+  - id: "laptop-b-was-offered-only-its-two"
+    tool: "test_runner_offers"
+    args: { name: "laptop-b" }
+    expected:
+      success: true
+      json_path: { count: 2, offers.1.task: "{{ .second.handle }}" }

@@ -1,0 +1,202 @@
+name: "pro-board-read-is-conditional"
+description: "pro's list_issues in App mode reads an unchanged board again with a conditional request that GitHub answers 304, costing the App installation's budget nothing; every answer carries nextPollMs and what the call cost; a changed item makes the next read a 200 with the new item (giantswarm/pro#269)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "pro", "github", "conditional-requests", "budget", "polling", "app-mode", "clock", "issue-269"]
+timeout: "5m"
+pending: >-
+  giantswarm/pro#269: needs the component and fake harness described in giantswarm/muster#1932.
+  Principal forwarding landed in giantswarm/muster#1961.
+
+# Given: pro serving bumblebee in App mode, the workspace App installed on
+#        account acme as installation 101, and the board "board" on acme
+#        with three items: acme/app#1 and #2 in Up Next, #3 in Backlog.
+# When:  bumblebee's principal calls list_issues for the Up Next items.
+# Then:  it gets #1 and #2 in pro's answer shape, with nextPollMs 10000 and
+#        a cost of 2 REST points: the field list and one items page, both
+#        200, each with the installation's token.
+# When:  it calls list_issues again, unchanged.
+# Then:  the same answer, costing 1 point: the field list is reused, and
+#        the items page went upstream with If-None-Match, the ETag of the
+#        first answer, and came back 304. The installation's REST budget is
+#        what it was.
+# When:  #3 moves to Up Next, and list_issues is called again.
+# Then:  the items page is a 200 with #3 in the answer, and the budget
+#        counts one more request.
+# When:  six minutes pass and list_issues is called again.
+# Then:  the field list and the items page are both read again
+#        conditionally, both 304, and the budget is unchanged.
+#
+# The previous coordinator made about 200,000 REST calls in a week on one
+# installation, and its GraphQL board reads hit their budget several times
+# a day and were then held for up to an hour. An unchanged board read
+# through REST with a conditional request costs no primary budget, so a
+# trigger can poll every board it needs.
+#
+# pro's lane follows the scenario's clock. A tool result's _meta is
+# read as _meta.<key>.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  clock: { start: "2026-11-23T09:00:00Z" }
+  organizations: [{ name: "bumblebee" }]
+  components:
+    pro: {}
+    devctl: {}
+  fake_github:
+    installations:
+      - { id: 101, app: "workspace", account: "acme" }
+    rate_limits:
+      - { installation: 101, rest_per_hour: 5000, graphql_points: 5000 }
+    repos:
+      - { name: "acme/app", private: true, default_branch: "main" }
+    boards:
+      - name: "board"
+        account: "acme"
+        fields:
+          Status: ["Backlog", "Up Next", "In Progress", "Blocked / Waiting", "Validation", "Done"]
+          Kind: ["Story", "Task", "Feature", "Bug", "Epic"]
+          Team: ["team-a"]
+          Priority: ["P1", "P2"]
+        items:
+          - { issue: "acme/app#1", title: "First", body: "One", assignee: "owner-a", fields: { Status: "Up Next", Kind: "Story", Team: "team-a", Priority: "P1" }, updatedAt: "2026-11-23T08:00:00Z" }
+          - { issue: "acme/app#2", title: "Second", body: "Two", assignee: "owner-a", fields: { Status: "Up Next", Kind: "Bug", Team: "team-a", Priority: "P2" }, updatedAt: "2026-11-23T08:10:00Z" }
+          - { issue: "acme/app#3", title: "Third", body: "Three", assignee: "owner-a", fields: { Status: "Backlog", Kind: "Task", Team: "team-a" }, updatedAt: "2026-11-23T08:20:00Z" }
+
+steps:
+  - id: "first-read"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_pro_list_issues"
+    args: { board: "board", filters: { Status: "Up Next" } }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        count: 2
+        truncated: false
+        issues.0.issue: "https://github.com/acme/app/issues/1"
+        issues.0.repo: "acme/app"
+        issues.0.status: "Up Next"
+        issues.0.fields.Team: "team-a"
+        issues.0.priority.name: "P1"
+        issues.0.priority.index: 0
+        issues.0.assignee: "owner-a"
+        issues.1.issue: "https://github.com/acme/app/issues/2"
+        _meta.nextPollMs: 10000
+        _meta.github.rest: 2
+        _meta.github.graphql: 0
+
+  - id: "first_reads"
+    tool: "test_github_requests"
+    args: { installation: 101 }
+    expected:
+      success: true
+      json_path:
+        count: 2
+        by_status.200: 2
+        writes: 0
+        requests.0.token_kind: "installation"
+        requests.1.token_kind: "installation"
+        requests.1.method: "GET"
+
+  - id: "budget-after-the-first-read"
+    tool: "test_github_rate_limit"
+    args: { installation: 101 }
+    expected:
+      success: true
+      json_path: { rest.used: 2 }
+
+  - id: "unchanged-read"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_pro_list_issues"
+    args: { board: "board", filters: { Status: "Up Next" } }
+    expected:
+      success: true
+      json_path:
+        count: 2
+        issues.0.issue: "https://github.com/acme/app/issues/1"
+        issues.1.issue: "https://github.com/acme/app/issues/2"
+        _meta.nextPollMs: 10000
+        _meta.github.rest: 1
+
+  - id: "unchanged-read-was-a-304"
+    tool: "test_github_requests"
+    args: { installation: 101, path_contains: "/items" }
+    expected:
+      success: true
+      json_path:
+        count: 2
+        by_status.304: 1
+        requests.1.status: 304
+        requests.1.etag_matched: true
+        requests.1.token_kind: "installation"
+
+  - id: "budget-unchanged"
+    tool: "test_github_rate_limit"
+    args: { installation: 101 }
+    expected:
+      success: true
+      json_path: { rest.used: 2 }
+
+  - id: "item-3-moves"
+    tool: "test_github_patch"
+    args: { issue: "acme/app#3", fields: { Status: "Up Next" } }
+    expected: { success: true }
+
+  - id: "changed-read"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_pro_list_issues"
+    args: { board: "board", filters: { Status: "Up Next" } }
+    expected:
+      success: true
+      json_path:
+        count: 3
+        issues.2.issue: "https://github.com/acme/app/issues/3"
+        issues.2.status: "Up Next"
+        _meta.github.rest: 1
+
+  - id: "changed-read-was-a-200"
+    tool: "test_github_requests"
+    args: { installation: 101, path_contains: "/items" }
+    expected:
+      success: true
+      json_path: { count: 3, by_status.200: 2, requests.2.status: 200, requests.2.etag_matched: false }
+
+  - id: "budget-counts-the-change"
+    tool: "test_github_rate_limit"
+    args: { installation: 101 }
+    expected:
+      success: true
+      json_path: { rest.used: 3 }
+
+  - id: "six-minutes"
+    description: "Past the five minutes the field list is reused for"
+    tool: "test_advance_clock"
+    args: { duration: "6m" }
+    expected: { success: true }
+
+  - id: "read-after-six-minutes"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_pro_list_issues"
+    args: { board: "board", filters: { Status: "Up Next" } }
+    expected:
+      success: true
+      json_path: { count: 3, _meta.github.rest: 2 }
+
+  - id: "fields-read-conditionally"
+    tool: "test_github_requests"
+    args: { installation: 101, path_contains: "/fields" }
+    expected: { success: true, json_path: { count: 2, requests.1.status: 304, requests.1.etag_matched: true } }
+
+  - id: "changed-items-etag-reused"
+    tool: "test_github_requests"
+    args: { installation: 101, path_contains: "/items" }
+    expected: { success: true, json_path: { count: 4, requests.3.status: 304, requests.3.etag_matched: true } }
+
+  - id: "budget-still-unchanged"
+    tool: "test_github_rate_limit"
+    args: { installation: 101 }
+    expected:
+      success: true
+      json_path: { rest.used: 3 }

@@ -77,6 +77,8 @@ pre_configuration:
       harnesses: ["claude"]
       subscriptions:
         - { name: "subscription-1", provider: "claude", week_used: 0.30, week_elapsed: 0.50, short_window_used: 0.20, read_at: "2026-11-23T09:00:00Z" }
+      pressure: { cpu_load: 0.2, free_memory_gb: 8, free_disk_gb: 50, github_budget: 4500, busy: false }
+      heartbeat: "10s"
       answer: "accept"
   # These fakes verify the principal's token for their own audience. The
   # organization-namespace entry for agent-manager uses its service audience.
@@ -221,7 +223,7 @@ steps:
       sql: >-
         SELECT state, step, tool, arguments->>'issue' AS issue, arguments->>'repo' AS repo,
                arguments->>'branch' AS branch, arguments->>'kind' AS kind, arguments->>'class' AS class,
-               arguments->>'subject' AS subject, arguments->>'context' AS context, arguments->'fields'->>'Team' AS team
+               arguments->>'subject' AS subject, arguments->>'context' AS context, arguments->'fields'->'Team' = '["team-a"]'::jsonb AS team_matches
         FROM procedure_run_history WHERE run_uid = $1 AND kind = 'held' ORDER BY seq
       params: ["{{ .change_run.metadata.uid }}"]
     expected:
@@ -242,7 +244,7 @@ steps:
         rows.1.repo: "example-org/service-a"
         rows.1.branch: "sdlc/101-session-expiry"
         rows.1.context: "dry-run"
-        rows.1.team: "team-a"
+        rows.1.team_matches: true
 
   - id: "item-read-for-real-as-the-principal"
     description: "The item's called and observed rows identify the principal that made the reads"
@@ -282,7 +284,7 @@ steps:
 
   - id: "next-poll"
     tool: "test_advance_clock"
-    args: { duration: "1m", step: "1m" }
+    args: { duration: "1m", step: "10s" }
     expected: { success: true }
 
   - id: "settled"
@@ -330,6 +332,7 @@ steps:
         writes: 0
         by_status.304: 1
         requests.0.status: 304
+        requests.0.etag_matched: true
         requests.0.token_kind: "installation"
 
   - id: "no-runner-got-an-offer"

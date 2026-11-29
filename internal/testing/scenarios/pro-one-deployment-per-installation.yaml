@@ -1,0 +1,176 @@
+name: "pro-one-deployment-per-installation"
+description: "pro and devctl serve once per platform installation, in their own namespace, as the workspace App, whose key never sits in an organization's namespace; each App installation's reads go through its own lane with its own budget, a rate limit on one installation doesn't slow the other, every request carries an installation token, a private repo the App isn't installed on is refused, and with writes off a write tool is listed as a write and refuses without a GitHub request (giantswarm/pro#269)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "pro", "devctl", "github", "installations", "separation", "lane", "budget", "writes-off", "app-mode", "kubernetes", "clock", "issue-269"]
+timeout: "5m"
+pending: >-
+  giantswarm/pro#269: needs the component and fake harness described in giantswarm/muster#1932.
+  Also uses giantswarm/devctl#3796.
+  Principal forwarding landed in giantswarm/muster#1961.
+
+# Given: organization bumblebee; pro and devctl serve in one pod in their
+#        own namespace, pro, as the workspace App, which is installed on
+#        acme (101) and acme-labs (102). other-co/tool is private, and the
+#        App isn't installed on other-co.
+# Then:  bumblebee's pro and devctl MCPServers live in org-bumblebee and
+#        point at the pro namespace, each with its own Dex audience; the
+#        App's key is a Secret in pro, not in org-bumblebee.
+# When:  bumblebee's principal reads its board on acme and a pull request
+#        on acme-labs.
+# Then:  the board reads use installation 101 only, the pull request 102
+#        only, all with an installation token and none with a person's.
+# When:  bumblebee reads other-co/tool, where the App isn't installed.
+# Then:  the read goes through the home lane with 101's token, and
+#        GitHub's 404 refuses it; installation 102 sees nothing of it.
+# When:  GitHub rate-limits installation 101 once.
+# Then:  the board read gets GitHub's rate limit, and the next one is
+#        refused by the paused lane without a request; the pull request
+#        read on acme-labs at the same moment goes to GitHub at once.
+# When:  bumblebee looks up and calls update_issue_field.
+# Then:  it is listed as a write (readOnlyHint false) and answers "Writes
+#        are off", with no request to GitHub.
+#
+# One deployment for the platform installation keeps the App key in one
+# namespace, pro's own, which no organization's principal can read. Each
+# installation of the App still gets its own lane: its own token, cache,
+# queue and budget, so one installation's rate limit doesn't hold up
+# another's reads.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  clock: { start: "2026-11-23T09:00:00Z" }
+  organizations: [{ name: "bumblebee" }]
+  components:
+    pro: { namespace: "pro", app_owner: "acme", writes: false }
+    devctl: { writes: false }
+  fake_github:
+    installations:
+      - { id: 101, app: "workspace", account: "acme" }
+      - { id: 102, app: "workspace", account: "acme-labs" }
+    rate_limits:
+      - { installation: 101, rest_per_hour: 5000, graphql_points: 5000 }
+      - { installation: 102, rest_per_hour: 5000, graphql_points: 5000 }
+    repos:
+      - { name: "acme/app", private: true, default_branch: "main" }
+      - { name: "acme-labs/lab", private: true, default_branch: "main", prs: [{ number: 3, head: "aaa333", base: "main", draft: false, checks: [] }] }
+      - name: "other-co/tool"
+        private: true
+        default_branch: "main"
+        prs:
+          - { number: 1, head: "fff111", base: "main", draft: false, checks: [{ name: "ci", state: "success" }] }
+    boards:
+      - name: "board"
+        account: "acme"
+        fields: { Status: ["Up Next", "Done"] }
+        items:
+          - { issue: "acme/app#1", title: "Ours", body: "One", assignee: "owner-a", fields: { Status: "Up Next" }, updatedAt: "2026-11-23T08:00:00Z" }
+
+steps:
+  - id: "pro-entry-points-at-the-pro-namespace"
+    tool: "test_get_cr"
+    args: { kind: "MCPServer", name: "pro", namespace: "org-bumblebee" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { spec.auth.principalAudience: "pro" }
+      contains: [".pro.svc"]
+  - id: "devctl-entry-points-at-the-pro-namespace"
+    tool: "test_get_cr"
+    args: { kind: "MCPServer", name: "devctl", namespace: "org-bumblebee" }
+    expected:
+      success: true
+      json_path: { spec.auth.principalAudience: "devctl" }
+      contains: [".pro.svc"]
+  - id: "key-in-the-pro-namespace"
+    tool: "test_list_crs"
+    args: { kind: "Secret", namespace: "pro" }
+    expected: { success: true, contains: ["private-key.pem"] }
+  - id: "no-key-in-the-organization-namespace"
+    tool: "test_list_crs"
+    args: { kind: "Secret", namespace: "org-bumblebee" }
+    expected: { success: true, not_contains: ["private-key.pem"] }
+
+  - id: "bumblebee-reads-its-board"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_pro_list_issues"
+    args: { board: "board" }
+    expected: { success: true, wait_for_state: "60s", json_path: { count: 1, issues.0.issue: "https://github.com/acme/app/issues/1" } }
+  - id: "bumblebee-reads-a-lab-pull-request"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_devctl_pr_get"
+    args: { repository: "acme-labs/lab", number: 3 }
+    expected: { success: true, wait_for_state: "60s", json_path: { headSha: "aaa333" } }
+  - id: "separate-installations-and-tokens"
+    tool: "test_github_requests"
+    args: {}
+    expected:
+      success: true
+      json_path: { by_installation.101: 2, by_installation.102: 3, by_token_kind.installation: 5, by_token_kind.person: 0, by_token_kind.none: 0 }
+
+  - id: "private-repo-not-installed"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_devctl_pr_get"
+    args: { repository: "other-co/tool", number: 1 }
+    expected: { success: true, json_path: { verdict: "not_applicable", exitCode: 3 } }
+  - id: "refused-by-github-on-the-home-lane"
+    tool: "test_github_requests"
+    args: { installation: 101 }
+    expected:
+      success: true
+      json_path: { count: 3, requests.2.status: 404, requests.2.token_kind: "installation" }
+  - id: "lab-installation-saw-nothing-of-it"
+    tool: "test_github_requests"
+    args: { installation: 102 }
+    expected: { success: true, json_path: { count: 3 } }
+
+  - id: "rate-limit-acme-once"
+    tool: "test_github_fault"
+    args: { installation: 101, fault: "rate_limit", times: 1 }
+    expected: { success: true }
+  - id: "board-read-meets-the-limit"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_pro_list_issues"
+    args: { board: "board" }
+    expected: { success: false, error_contains: ["rate limit"] }
+  - id: "acme-lane-paused"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_pro_list_issues"
+    args: { board: "board" }
+    expected: { success: false, error_contains: ["paused"] }
+  - id: "lab-not-slowed"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_devctl_pr_get"
+    args: { repository: "acme-labs/lab", number: 3 }
+    expected: { success: true, json_path: { headSha: "aaa333" } }
+  - id: "budgets-apart"
+    tool: "test_github_requests"
+    args: {}
+    expected:
+      success: true
+      json_path: { by_installation.101: 4, by_installation.102: 6 }
+
+  - id: "lab-pr-and-reviews-revalidated"
+    tool: "test_github_requests"
+    args: { installation: 102, path_contains: "/repos/acme-labs/lab/pulls/3" }
+    expected: { success: true, json_path: { count: 4, by_status.200: 2, by_status.304: 2 } }
+
+  - id: "write-listed-as-a-write"
+    as_principal: "bumblebee"
+    tool: "test_call_meta_tool"
+    args: { tool: "describe_tool", arguments: { name: "x_org-bumblebee_pro_update_issue_field" } }
+    expected: { success: true, json_path: { annotations.readOnlyHint: false } }
+  - id: "writes-are-off"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_pro_update_issue_field"
+    args: { issueUrl: "https://github.com/acme/app/issues/1", board: "board", fieldName: "Status", value: "Done" }
+    expected: { success: false, error_contains: ["Writes are off"] }
+  - id: "settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+  - id: "no-github-request-for-the-write"
+    tool: "test_github_requests"
+    args: {}
+    expected: { success: true, json_path: { count: 10, writes: 0 } }
