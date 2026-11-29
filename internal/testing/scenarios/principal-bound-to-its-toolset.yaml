@@ -4,7 +4,7 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "principal", "organizations", "toolset", "separation", "refusal", "kubernetes", "clock", "issue-1730"]
 timeout: "5m"
-pending: "giantswarm/muster#1730: the organization's principal and its bound toolset do not exist yet (the scenario also needs the run start tool, #1940, and refusals on calls, #1935)"
+pending: "giantswarm/muster#1730: a run must use its organization's bound toolset (the scenario also needs the run start tool, #1940, and refusals on calls, #1935)"
 
 # Open question this scenario settles: is a principal's toolset only a view,
 # as a person's toolset is today (it composes what a session lists, and a
@@ -24,9 +24,10 @@ pending: "giantswarm/muster#1730: the organization's principal and its bound too
 #        toolset" and the toolset's selectors. The run stays in DEPLOYING,
 #        shows the refusal, and calls deploy no more, through reconciles and
 #        a restart. The deploy server received nothing.
-# When:  the principal calls deploy directly, and then lists its tools.
-# Then:  the call is refused with the same reason, and the list holds the
-#        notes tools only.
+# When:  the principal calls deploy directly, repeats the call with a header
+#        requesting preset:full, then lists its tools.
+# Then:  both calls are refused with the same reason. The deploy server
+#        received nothing, and only the notes tools are listed.
 #
 # A namespace holds servers for people as well as for runs. A principal
 # that could call all of them would turn every server an organization
@@ -143,7 +144,7 @@ steps:
 
   - id: "an-hour-of-reconciles"
     tool: "test_advance_clock"
-    args: { duration: "1h" }
+    args: { duration: "1h", step: "5m" }
     expected: { success: true }
 
   - id: "settled"
@@ -182,6 +183,15 @@ steps:
 
   - id: "direct-call-refused"
     as_principal: "bumblebee"
+    tool: "x_org-bumblebee_deploy_deploy"
+    args: { version: "v1.2.3" }
+    expected:
+      success: false
+      error_contains: ["tool \"x_org-bumblebee_deploy_deploy\" is outside the toolset", "bound to the session"]
+
+  - id: "wider-header-still-refused"
+    as_principal: "bumblebee"
+    headers: { X-Muster-Toolset: "preset:full" }
     tool: "x_org-bumblebee_deploy_deploy"
     args: { version: "v1.2.3" }
     expected:

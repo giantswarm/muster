@@ -13,7 +13,7 @@ pending: "giantswarm/muster#1939: queues and decision gates do not exist yet"
 #        the other, an ancestor of the other, or the repo root.
 # When:  in alpha, Changes with footprints pkg, pkg/auth and pkg2 arrive.
 # Then:  pkg is admitted; pkg/auth is held with "gate parallel-safe: a
-#        Change with an overlapping footprint is open in giantswarm/alpha";
+#        Change that may overlap is open in giantswarm/alpha";
 #        pkg2 is admitted: it shares a prefix with pkg but not a directory.
 # When:  in beta, a Change with footprint cmd, then one without a
 #        footprint; in gamma, one without a footprint.
@@ -71,7 +71,7 @@ steps:
                     p == '' || q == '' || p == '.' || q == '.' || p == q ||
                     p.startsWith(q.endsWith('/') ? q : q + '/') ||
                     q.startsWith(p.endsWith('/') ? p : p + '/'))))
-              reason: "'a Change with an overlapping footprint is open in ' + entry.fields.repos.join(', ')"
+              reason: "'a Change that may overlap is open in ' + entry.fields.repos.join(', ')"
               appliesTo: ["starting"]
     expected:
       success: true
@@ -148,7 +148,7 @@ steps:
       json_path:
         status.state: "QUEUED"
         status.admission.admitted: false
-        status.admission.hold.reason: "gate parallel-safe: a Change with an overlapping footprint is open in giantswarm/alpha"
+        status.admission.hold.reason: "gate parallel-safe: a Change that may overlap is open in giantswarm/alpha"
         status.admission.hold.gate: "parallel-safe"
 
   - id: "lexical-sibling-admitted"
@@ -194,7 +194,7 @@ steps:
       wait_for_state: "60s"
       json_path:
         status.state: "QUEUED"
-        status.admission.hold.reason: "gate parallel-safe: a Change with an overlapping footprint is open in giantswarm/beta"
+        status.admission.hold.reason: "gate parallel-safe: a Change that may overlap is open in giantswarm/beta"
 
   - id: "missing-footprint-admitted-in-an-empty-repo"
     tool: "test_get_cr"
@@ -203,6 +203,11 @@ steps:
       success: true
       wait_for_state: "60s"
       json_path: { status.state: "WORKING", status.admission.admitted: true }
+
+  - id: "settled-before-pkg-finishes"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
 
   - id: "alpha-pkg-finishes"
     tool: "test_set_mock_tool_responses"

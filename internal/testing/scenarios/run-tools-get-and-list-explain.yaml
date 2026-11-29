@@ -1,17 +1,18 @@
 name: "run-tools-get-and-list-explain"
-description: "core_procedure_run_get shows a run's state, mode, pinned revision, its wait (on, since, deadline, party and the named conditions that don't hold) and its admission or hold; core_procedure_run_list filters by procedure and by state (#1940)"
+description: "core_procedure_run_get shows a run's state, mode, pinned revision, its wait (on, since, deadline, party and the named conditions that don't hold) and its admission or hold; core_procedure_run_list lists the oldest runs first and filters by procedure and by state"
 category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "run-tools", "get", "list", "explain", "queue", "kubernetes", "clock", "issue-1940"]
 timeout: "5m"
-pending: "giantswarm/muster#1940: the run tools get and list do not exist yet"
+pending: "giantswarm/muster#1940: proposed extension of the start, cancel and signal tools with get and list over run status (#1934) and admission (#1939)"
 
 # Given: a Queue with one slot per team; procedure "explained" is admitted,
 #        then waits for review: two named conditions, ci-green and approved,
 #        on a person, with a two-day deadline. CI is green, nobody approved.
 #        A second procedure, "other", waits on nothing in particular.
-# When:  a starts at 09:00; at 09:10 b starts; the procedure is edited to
-#        revision 2; c starts; a run of "other" starts.
+# When:  a (subject #3) starts at 09:00 and b (#2) at 09:10. After the
+#        procedure accepts revision 2, c (#1) starts at 09:11, followed
+#        by a run of "other".
 # Then:  get a: REVIEW, live, revision 1, admitted since 09:00, waiting on
 #        review since 09:00 until 2026-11-25T09:00:00Z, on a person, and
 #        only "approved" doesn't hold.
@@ -19,8 +20,8 @@ pending: "giantswarm/muster#1940: the run tools get and list do not exist yet"
 #        team=bumblebee 1/1" since 09:10.
 #        get c: QUEUED on revision 2: the edit applies to new runs only.
 # When:  runs are listed by procedure and by state.
-# Then:  explained has three runs, "other" one; two of explained are
-#        QUEUED, one is in REVIEW.
+# Then:  explained lists a, b, c, oldest first. Its QUEUED list holds b
+#        and c, its REVIEW list holds a, and "other" lists one run.
 #
 # The previous coordinator raised "no progress" alarms because nothing had
 # been observed, not because work had stalled. Here one call answers what a
@@ -83,8 +84,8 @@ steps:
               steps:
                 - id: "review"
                   waitUntil:
-                    ci-green: "pr.ci == 'green'"
-                    approved: "pr.approved"
+                    ci-green: "review.ci == 'green'"
+                    approved: "review.approved"
                   observe: "fixture.pr"
                   args: { subject: "${ subject }" }
                   party: "person"
@@ -126,7 +127,7 @@ steps:
 
   - id: "start_a"
     tool: "core_procedure_run_start"
-    args: { procedure: "explained", subject: "giantswarm/alpha#1" }
+    args: { procedure: "explained", subject: "giantswarm/alpha#3" }
     expected: { success: true }
 
   - id: "a-in-review"
@@ -135,7 +136,7 @@ steps:
     expected:
       success: true
       wait_for_state: "60s"
-      json_path: { status.state: "REVIEW" }
+      json_path: { status.state: "REVIEW", status.wait.on: "review", status.wait.since: "2026-11-23T09:00:00Z" }
 
   - id: "ten-minutes-pass"
     tool: "test_advance_clock"
@@ -163,9 +164,22 @@ steps:
       patch: { spec: { description: "Waits for review of one Change" } }
     expected: { success: true }
 
+  - id: "revision-2-current"
+    tool: "test_get_cr"
+    args: { kind: "Procedure", name: "explained" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.currentRevision: 2 }
+
+  - id: "minute-0911"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
   - id: "start_c"
     tool: "core_procedure_run_start"
-    args: { procedure: "explained", subject: "giantswarm/alpha#3" }
+    args: { procedure: "explained", subject: "giantswarm/alpha#1" }
     expected: { success: true }
 
   - id: "start_other"
@@ -185,7 +199,7 @@ steps:
       success: true
       json_path:
         procedure: "explained"
-        subject: "giantswarm/alpha#1"
+        subject: "giantswarm/alpha#3"
         state: "REVIEW"
         mode: "live"
         revision.generation: 1

@@ -11,8 +11,8 @@ pending: "giantswarm/muster#1939: queues and event-driven admission do not exist
 # When:  nothing changes for six hours on the clock.
 # Then:  admission was not evaluated once more (its counter reads as
 #        before), and neither the held run nor the Queue was written: their
-#        resourceVersions are as they were. a's observation went on being
-#        polled; an unchanged answer is not a reason to evaluate admission.
+#        resourceVersions are as they were. After the entry poll at 09:00,
+#        a's observation answered unchanged on each of six hourly polls.
 # When:  the Queue's limit is raised to 2, at 15:00, and the clock is not
 #        moved.
 # Then:  b is admitted, since 15:00. A timer on muster's clock could not
@@ -28,6 +28,10 @@ pre_configuration:
   intervals: production
   postgres: true
   clock: { start: "2026-11-23T09:00:00Z" }
+  main_config:
+    config:
+      observations:
+        interval: { min: "1h", max: "1h" }
   mcp_servers:
     - name: "fixture"
       config:
@@ -132,6 +136,13 @@ steps:
     expected:
       success: true
 
+  - id: "polled-on-entry"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "check" }
+    expected:
+      success: true
+      json_path: { count: 1, calls.0.arguments.subject: "board/a", calls.0.at: "2026-11-23T09:00:00Z" }
+
   - id: "evaluations_before"
     tool: "test_scrape_metrics"
     args: { filter: "muster_queue_admission_evaluations_total{" }
@@ -154,7 +165,7 @@ steps:
 
   - id: "six-quiet-hours"
     tool: "test_advance_clock"
-    args: { duration: "6h" }
+    args: { duration: "6h", step: "1h" }
     expected:
       success: true
 
@@ -164,6 +175,13 @@ steps:
     expected:
       success: true
 
+  - id: "six-more-hourly-polls"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "check" }
+    expected:
+      success: true
+      json_path: { count: 7, calls.6.arguments.subject: "board/a", calls.6.at: "2026-11-23T15:00:00Z" }
+
   - id: "no-evaluation-while-quiet"
     tool: "test_scrape_metrics"
     args: { filter: "muster_queue_admission_evaluations_total{" }
@@ -171,7 +189,7 @@ steps:
       success: true
       json_path:
         line_count: 1
-        metrics.0: "{{ .evaluations_before.metrics.0 }}"
+        metrics: "{{ .evaluations_before.metrics }}"
 
   - id: "held-run-untouched"
     tool: "test_get_cr"

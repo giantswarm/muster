@@ -10,16 +10,16 @@ pending: "giantswarm/muster#1939: queues and their order do not exist yet"
 #        starting), then the priority field (lower first), then age; no
 #        bypass. The procedure takes the priority from its item, which it
 #        observes. One run holds the slot.
-# When:  a minute apart: a (starting, priority 3), b (starting, 1), c
-#        (starting, 1), d (repair, 9).
-# Then:  the Queue lists them waiting as d, b, c, a: class beats priority,
-#        and b is older than c. Age is the time a run reached its admit
-#        step, on muster's clock.
+# When:  a (starting, priority 3), c (starting, 1), b (starting, 1) and
+#        d (repair, 9) reach admit a minute apart. b was created before c
+#        but waited for its item to be ready.
+# Then:  the Queue lists d, c, b, a. Class puts d first. Among the two
+#        priority-1 runs, c reached admit first on muster's clock.
 # When:  a's item changes to priority 0.
-# Then:  the next poll re-evaluates a's fields: waiting is d, a, b, c.
+# Then:  the next poll re-evaluates a's fields: waiting is d, a, c, b.
 # When:  the slot is freed three times in turn.
-# Then:  d is admitted, then a, then b, each at the minute its predecessor
-#        ended; c still waits.
+# Then:  d is admitted, then a, then c, each at the minute its predecessor
+#        ended. b still waits.
 #
 # A queue that ranks runs once, when they arrive, keeps a person's urgent
 # change behind work queued before it became urgent.
@@ -46,7 +46,7 @@ pre_configuration:
             responses:
               - { condition: { subject: "board/holder" }, response: { priority: 5, status: "running" }, meta: { nextPollMs: 60000 } }
               - { condition: { subject: "board/a" }, response: { priority: 3, status: "running" }, meta: { nextPollMs: 60000 } }
-              - { condition: { subject: "board/b" }, response: { priority: 1, status: "running" }, meta: { nextPollMs: 60000 } }
+              - { condition: { subject: "board/b" }, response: { priority: 1, status: "blocked" }, meta: { nextPollMs: 60000 } }
               - { condition: { subject: "board/c" }, response: { priority: 1, status: "running" }, meta: { nextPollMs: 60000 } }
               - { condition: { subject: "board/d" }, response: { priority: 9, status: "running" }, meta: { nextPollMs: 60000 } }
 
@@ -77,13 +77,21 @@ steps:
         metadata: { name: "ranked" }
         spec:
           mode: "live"
-          start: "QUEUED"
+          start: "PREPARING"
           escalate: "ESCALATED"
           observe:
             item:
               tool: "fixture.item"
               args: { subject: "${ subject }" }
           states:
+            PREPARING:
+              steps:
+                - id: "ready"
+                  waitUntil: "item.status == 'running'"
+                  deadline: "7d"
+                  atDeadline: "escalate"
+              transitions:
+                - to: "QUEUED"
             QUEUED:
               steps:
                 - admit: "starts"
@@ -95,7 +103,8 @@ steps:
                 - to: "WORKING"
             WORKING:
               steps:
-                - waitUntil: "item.status == 'done'"
+                - id: "work"
+                  waitUntil: "item.status == 'done'"
                   deadline: "7d"
                   atDeadline: "escalate"
               transitions:
@@ -135,23 +144,21 @@ steps:
       wait_for_state: "60s"
       json_path: { status.state: "QUEUED", status.admission.hold.since: "2026-11-23T09:01:00Z" }
 
-  - { id: "minute-0902", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
-
-  - id: "b-arrives"
+  - id: "b-created-before-c"
     tool: "test_apply"
     args:
       manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "b" }, spec: { procedure: "ranked", subject: "board/b", args: { class: "starting" } } }
     expected: { success: true }
 
-  - id: "b-queued-at-0902"
+  - id: "b-waits-before-admit"
     tool: "test_get_cr"
     args: { kind: "ProcedureRun", name: "b" }
     expected:
       success: true
       wait_for_state: "60s"
-      json_path: { status.state: "QUEUED", status.admission.hold.since: "2026-11-23T09:02:00Z" }
+      json_path: { status.state: "PREPARING", status.wait.on: "ready" }
 
-  - { id: "minute-0903", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
+  - { id: "minute-0902", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
 
   - id: "c-arrives"
     tool: "test_apply"
@@ -159,9 +166,37 @@ steps:
       manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "c" }, spec: { procedure: "ranked", subject: "board/c", args: { class: "starting" } } }
     expected: { success: true }
 
-  - id: "c-queued-at-0903"
+  - id: "c-queued-at-0902"
     tool: "test_get_cr"
     args: { kind: "ProcedureRun", name: "c" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "QUEUED", status.admission.hold.since: "2026-11-23T09:02:00Z" }
+
+  - id: "settled-before-b-is-ready"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "b-becomes-ready"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "fixture"
+      tool: "item"
+      responses:
+        - { condition: { subject: "board/holder" }, response: { priority: 5, status: "running" }, meta: { nextPollMs: 60000 } }
+        - { condition: { subject: "board/a" }, response: { priority: 3, status: "running" }, meta: { nextPollMs: 60000 } }
+        - { condition: { subject: "board/b" }, response: { priority: 1, status: "running" }, meta: { nextPollMs: 60000 } }
+        - { condition: { subject: "board/c" }, response: { priority: 1, status: "running" }, meta: { nextPollMs: 60000 } }
+        - { condition: { subject: "board/d" }, response: { priority: 9, status: "running" }, meta: { nextPollMs: 60000 } }
+    expected: { success: true }
+
+  - { id: "minute-0903", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
+
+  - id: "b-queued-at-0903"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "b" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -184,9 +219,14 @@ steps:
       json_path:
         status.held: 4
         status.waiting.0: "d"
-        status.waiting.1: "b"
-        status.waiting.2: "c"
+        status.waiting.1: "c"
+        status.waiting.2: "b"
         status.waiting.3: "a"
+
+  - id: "settled-before-priority-change"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
 
   - id: "a-becomes-urgent"
     tool: "test_set_mock_tool_responses"
@@ -213,8 +253,13 @@ steps:
       json_path:
         status.waiting.0: "d"
         status.waiting.1: "a"
-        status.waiting.2: "b"
-        status.waiting.3: "c"
+        status.waiting.2: "c"
+        status.waiting.3: "b"
+
+  - id: "settled-before-holder-finishes"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
 
   - id: "holder-finishes"
     tool: "test_set_mock_tool_responses"
@@ -239,6 +284,11 @@ steps:
       wait_for_state: "60s"
       json_path: { status.state: "WORKING", status.admission.since: "2026-11-23T09:06:00Z" }
 
+  - id: "settled-before-d-finishes"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
   - id: "d-finishes"
     tool: "test_set_mock_tool_responses"
     args:
@@ -261,6 +311,11 @@ steps:
       wait_for_state: "60s"
       json_path: { status.state: "WORKING", status.admission.since: "2026-11-23T09:07:00Z" }
 
+  - id: "settled-before-a-finishes"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
   - id: "a-finishes"
     tool: "test_set_mock_tool_responses"
     args:
@@ -274,15 +329,15 @@ steps:
 
   - { id: "minute-0908", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
 
-  - id: "older-b-before-c"
+  - id: "older-c-before-b"
     tool: "test_get_cr"
-    args: { kind: "ProcedureRun", name: "b" }
+    args: { kind: "ProcedureRun", name: "c" }
     expected:
       success: true
       wait_for_state: "60s"
       json_path: { status.state: "WORKING", status.admission.since: "2026-11-23T09:08:00Z" }
 
-  - id: "c-still-waits"
+  - id: "b-still-waits"
     tool: "test_get_cr"
     args: { kind: "Queue", name: "starts" }
     expected:
@@ -290,4 +345,4 @@ steps:
       json_path:
         status.leased: 1
         status.held: 1
-        status.waiting.0: "c"
+        status.waiting.0: "b"

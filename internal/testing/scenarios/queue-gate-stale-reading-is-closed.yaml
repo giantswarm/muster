@@ -16,16 +16,21 @@ pending: "giantswarm/muster#1939: queues and gates do not exist yet"
 #        runner with focus team:Bumblebee has a free slot", naming the
 #        reading it read (09:00). The maintenance run is admitted behind it:
 #        the gate does not apply to it.
-# When:  the gate answers open at 09:01.
-# Then:  the starting run is admitted on that reading, at 09:01.
-# When:  the gate's source fails from then on, a second starting run of the
-#        same owner is held by the limit, and at 09:04 the limit is raised.
+# When:  a second starting run of the same owner waits at the closed gate.
+#        The gate answers open at 09:01.
+# Then:  starting-1 is admitted and starting-2 is held by the limit.
+# When:  the gate's source fails on each minute's poll, and at 09:04 the
+#        limit is raised.
 # Then:  the second run is held by the gate: its last reading (09:01, open)
 #        is three minutes old, older than 2m, and counts as closed. The hold
 #        says so: "gate capacity: last reading at 2026-11-23T09:01:00Z is
 #        older than 2m".
 # When:  the source answers again at 09:05, open.
 # Then:  the second run is admitted at 09:05.
+#
+# A gate keeps its last good reading and polls for the same arguments while
+# any applicable run waits, including behind a limit. When the last such
+# waiter leaves, polling stops and the reading is dropped.
 #
 # The previous coordinator queued work for a specific machine that never
 # started while a capacity gate held, and nothing said why or let other work
@@ -184,6 +189,22 @@ steps:
         status.leased: 1
         status.waiting.0: "starting-1"
 
+  - id: "starting-2-arrives"
+    tool: "test_apply"
+    args:
+      manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "starting-2" }, spec: { procedure: "queued", subject: "board/starting-2", args: { owner: "dave", class: "starting" } } }
+    expected: { success: true }
+
+  - id: "second-waiter-at-the-same-gate"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "starting-2" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.admission.hold.gate: "capacity"
+        status.admission.hold.inputs.gates.capacity: "2026-11-23T09:00:00Z"
+
   - id: "capacity-opens"
     tool: "test_set_mock_tool_responses"
     args:
@@ -215,12 +236,6 @@ steps:
     expected:
       success: true
 
-  - id: "starting-2-arrives"
-    tool: "test_apply"
-    args:
-      manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "starting-2" }, spec: { procedure: "queued", subject: "board/starting-2", args: { owner: "dave", class: "starting" } } }
-    expected: { success: true }
-
   - id: "starting-2-held-by-the-limit"
     tool: "test_get_cr"
     args: { kind: "ProcedureRun", name: "starting-2" }
@@ -232,11 +247,24 @@ steps:
         status.admission.hold.reason: "limit items per person owner=dave 1/1"
         status.admission.hold.since: "2026-11-23T09:01:00Z"
 
-  - { id: "minute-0902", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
+  - id: "three-failed-minute-polls"
+    tool: "test_advance_clock"
+    args: { duration: "3m", step: "1m" }
+    expected: { success: true }
 
-  - { id: "minute-0903", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
-
-  - { id: "minute-0904", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
+  - id: "limit-held-waiter-kept-the-polls-alive"
+    tool: "test_get_mock_calls"
+    args: { server: "beekeeper", tool: "capacity" }
+    expected:
+      success: true
+      json_path:
+        count: 5
+        calls.2.at: "2026-11-23T09:02:00Z"
+        calls.2.answered: "transient"
+        calls.3.at: "2026-11-23T09:03:00Z"
+        calls.3.answered: "transient"
+        calls.4.at: "2026-11-23T09:04:00Z"
+        calls.4.answered: "transient"
 
   - id: "limit-raised"
     tool: "test_patch_cr"

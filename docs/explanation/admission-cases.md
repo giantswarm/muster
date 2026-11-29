@@ -7,13 +7,15 @@ Admission decides which runs waiting at a procedure's `admit` step take a lease 
 - A run is written `name class owner/epic/repos/footprint/priority, queued at`, with only the fields the case needs. Times are on 2026-11-23; `now` is 09:10 unless a row says otherwise.
 - Leases are the runs that hold one, with their fields. A reservation (last table) is part of the lease ledger and an input in the same way.
 - One call is one batch. Candidates are taken in order, and each admission counts for the candidates after it in the same batch.
-- Each candidate is checked in this order: limits in spec order (skipped for a bypass class), then the gates whose `appliesTo` includes its class, in spec order. The first check that fails is the hold's only reason.
+- Each candidate is checked in this order: limits in spec order (skipped for a bypass class), then the gates whose `appliesTo` is unset or includes its class, in spec order. The first check that fails is the hold's only reason.
 - Hold reasons:
   - a limit: `limit <name> <key>=<value> <count>/<max>`, where `<key>` is the last segment of the key expression and `<count>` is counted over the leases, without the candidate;
   - a closed gate: `gate <name>: <the gate's reason expression>`;
   - a stale gate: `gate <name>: last reading at <time> is older than <maxAge>`;
   - a gate with no reading for the candidate's arguments: `gate <name>: no reading yet`.
 - A hold's `since` is when the run began to be held by that limit or gate. It stays when only the numbers or the text change.
+
+A Queue keeps the last successful gate reading and polls its source while any waiting run of an applicable class uses the same arguments, even if a limit holds that run. A failed poll preserves the reading and its original time. When the last matching waiter leaves, polling stops and the Queue drops the reading.
 
 ## Order
 
@@ -89,7 +91,7 @@ Queue: items per person max 1, open Changes per repo max 1, capacity as above an
 
 ## Parallel-safe footprints
 
-Decision gate `parallel-safe?` with the rule in `queue-parallel-safe-decision-gate.yaml`; appliesTo [starting]; open Changes per repo max 3. Leases and candidate are in giantswarm/alpha unless a row says otherwise. Every hold reads `gate parallel-safe: a Change with an overlapping footprint is open in giantswarm/alpha`.
+Decision gate `parallel-safe?` with the rule in `queue-parallel-safe-decision-gate.yaml`; appliesTo [starting]; open Changes per repo max 3. Leases and candidate are in giantswarm/alpha unless a row says otherwise. Every hold reads `gate parallel-safe: a Change that may overlap is open in giantswarm/alpha`.
 
 | # | Lease footprint | Candidate footprint | Admitted | Held |
 |---|---|---|---|---|

@@ -99,19 +99,19 @@ steps:
                 - to: "WORKING"
             WORKING:
               steps:
-                - { waitUntil: "item.status in ['review', 'abandoned']", deadline: "7d", atDeadline: "escalate" }
+                - { id: "work", waitUntil: "item.status in ['review', 'abandoned']", deadline: "7d", atDeadline: "escalate" }
               transitions:
                 - { when: "item.status == 'abandoned'", end: "abandoned" }
                 - { to: "REVIEWING" }
             REVIEWING:
               steps:
-                - { waitUntil: "item.status == 'done'", deadline: "7d", atDeadline: "escalate" }
+                - { id: "review", waitUntil: "item.status == 'done'", deadline: "7d", atDeadline: "escalate" }
               transitions:
                 - { to: "DONE" }
             DONE:
               steps:
                 - release: "one-at-a-time"
-                - { waitUntil: "item.status == 'closed'", deadline: "7d", atDeadline: "pass" }
+                - { id: "closed", waitUntil: "item.status == 'closed'", deadline: "7d", atDeadline: "pass" }
               transitions:
                 - { end: "done" }
             ESCALATED:
@@ -158,6 +158,11 @@ steps:
       success: true
       wait_for_state: "60s"
       json_path: { status.leased: 1, status.held: 3, status.leases.0.run: "a" }
+
+  - id: "a-entry-poll-settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
 
   - id: "a-goes-to-review"
     tool: "test_set_mock_tool_responses"
@@ -253,6 +258,11 @@ steps:
       success: true
       json_path: { status.state: "DONE", status.ended: false }
 
+  - id: "b-entry-poll-settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
   - id: "b-is-withdrawn"
     tool: "test_set_mock_tool_responses"
     args:
@@ -281,6 +291,11 @@ steps:
       success: true
       wait_for_state: "60s"
       json_path: { status.state: "WORKING", status.admission.admitted: true, status.admission.since: "2026-11-23T09:03:00Z" }
+
+  - id: "c-entry-poll-settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
 
   - id: "c-is-abandoned"
     tool: "test_set_mock_tool_responses"

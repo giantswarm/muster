@@ -6,9 +6,7 @@ tags: ["procedure", "queue", "admission", "limits", "distinct", "reservation", "
 timeout: "5m"
 pending: "giantswarm/muster#1939: queues, distinct limits and reservations kept until a run ends do not exist yet"
 
-# Open question this scenario settles: is an epic ACTIVE until all its
-# items are done, also between leases, or only while one of its items holds
-# a lease? Answer encoded: until all are done. The distinct value is
+# When does an epic stop counting against its owner's limit? Its value is
 # reserved from the first item's admission until the run whose subject is
 # the epic (procedure "epic") has ended, and the Queue shows the
 # reservation. The alternative: "active" means "has a leased item", and
@@ -16,7 +14,7 @@ pending: "giantswarm/muster#1939: queues, distinct limits and reservations kept 
 #
 # Given: a Queue with "epics per person" (owner, distinct epic, at most 1),
 #        ordered by priority, reserving each epic until its run of
-#        procedure "epic" ends; epic 1's run, active.
+#        procedure "epic" ends. Both epics have an active run.
 # When:  epic 1's first item is admitted and finishes, and its second item
 #        is not ready yet (it waits on a dependency outside the queue).
 # Then:  no lease is left, and the Queue still reserves epic 1 for dave.
@@ -25,8 +23,11 @@ pending: "giantswarm/muster#1939: queues, distinct limits and reservations kept 
 # Then:  epic 2's item is held with "limit epics per person owner=dave
 #        1/1"; epic 1's second item is admitted into the kept slot although
 #        it has the lower priority and arrived later.
-# When:  that item finishes and epic 1's run ends.
-# Then:  the reservation goes, and epic 2's item is admitted at once.
+# When:  epic 1's last item ends at 09:03.
+# Then:  epic 2's item still waits. No item holds a lease, and dave's
+#        reservation is still the one epic 1 took at 09:00.
+# When:  epic 1's own run ends at 09:04.
+# Then:  epic 2's item is admitted and its reservation begins at 09:04.
 #
 # Without the reservation, a newer, higher-priority epic takes the only
 # epic slot the moment the older epic's item finishes, and the older
@@ -153,6 +154,13 @@ steps:
     expected:
       success: true
 
+  - id: "epic-2-runs"
+    tool: "test_apply"
+    args:
+      manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "epic-2" }, spec: { procedure: "epic", subject: "board/epic-2" } }
+    expected:
+      success: true
+
   - id: "epic-1-first-item-arrives"
     tool: "test_apply"
     args:
@@ -166,6 +174,11 @@ steps:
       success: true
       wait_for_state: "60s"
       json_path: { status.state: "WORKING", status.admission.admitted: true }
+
+  - id: "first-item-entry-poll-settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
 
   - id: "epic-1-first-finishes"
     tool: "test_set_mock_tool_responses"
@@ -254,8 +267,12 @@ steps:
         status.state: "QUEUED"
         status.admission.hold.reason: "limit epics per person owner=dave 1/1"
 
-  - id: "epic-1-finishes"
-    description: "Its last item is done, and so is the epic"
+  - id: "second-item-entry-poll-settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "last-item-finishes"
     tool: "test_set_mock_tool_responses"
     args:
       server: "fixture"
@@ -264,15 +281,52 @@ steps:
         - condition: { subject: "board/epic-1-second" }
           response: { status: "done" }
           meta: { nextPollMs: 60000 }
-        - condition: { subject: "board/epic-1" }
-          response: { status: "done" }
-          meta: { nextPollMs: 60000 }
         - response: { status: "running" }
           meta: { nextPollMs: 60000 }
     expected:
       success: true
 
   - { id: "minute-0903", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
+
+  - id: "last-item-ended"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "epic-1-second" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.ended: true, status.outcome: "done" }
+
+  - id: "settled-after-last-item"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "reservation-outlives-the-last-item"
+    tool: "test_get_cr"
+    args: { kind: "Queue", name: "starts" }
+    expected:
+      success: true
+      json_path:
+        status.leased: 0
+        status.held: 1
+        status.waiting.0: "epic-2-first"
+        status.reservations.0.value: "board/epic-1"
+        status.reservations.0.since: "2026-11-23T09:00:00Z"
+
+  - id: "epic-1-finishes"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "fixture"
+      tool: "check"
+      responses:
+        - condition: { subject: "board/epic-1" }
+          response: { status: "done" }
+          meta: { nextPollMs: 60000 }
+        - response: { status: "running" }
+          meta: { nextPollMs: 60000 }
+    expected: { success: true }
+
+  - { id: "minute-0904", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
 
   - id: "epic-1-ended"
     tool: "test_get_cr"
@@ -292,7 +346,7 @@ steps:
       json_path:
         status.state: "WORKING"
         status.admission.admitted: true
-        status.admission.since: "2026-11-23T09:03:00Z"
+        status.admission.since: "2026-11-23T09:04:00Z"
 
   - id: "epic-2-now-reserved"
     tool: "test_get_cr"
@@ -302,4 +356,4 @@ steps:
       json_path:
         status.leased: 1
         status.reservations.0.value: "board/epic-2"
-        status.reservations.0.since: "2026-11-23T09:03:00Z"
+        status.reservations.0.since: "2026-11-23T09:04:00Z"

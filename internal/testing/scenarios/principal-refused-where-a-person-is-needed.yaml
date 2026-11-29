@@ -4,7 +4,7 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "principal", "organizations", "identity", "person", "oauth", "postgres", "kubernetes", "clock", "issue-1730"]
 timeout: "5m"
-pending: "giantswarm/muster#1730: the organization's principal does not exist yet (the scenario also needs the run start tool, #1940, and principal tokens for a server's audience)"
+pending: "giantswarm/muster#1730: a person's run must call as the organization's principal (the scenario also needs the run start tool, #1940, and principal tokens for a server's audience)"
 
 # Given: organization bumblebee with its principal, the Dex client
 #        bumblebee-principal. In its namespace: a Beekeeper fake
@@ -96,6 +96,10 @@ pre_configuration:
     - name: "agent-manager"
       config:
         type: "streamable-http"
+        oauth:
+          required: true
+          mock_oauth_server_ref: "dex"
+          forward_token: true
         tools:
           - name: "start_session"
             description: "Starts an agent session as the caller"
@@ -157,7 +161,7 @@ steps:
     expected:
       success: true
       contains: ["x_org-bumblebee_beekeeper_offer_task"]
-      not_contains: ["x_org-bumblebee_notes_add_note", "x_agent-manager_start_session", "core_auth_login"]
+      not_contains: ["x_org-bumblebee_notes_add_note", "x_agent-manager_start_session", "core_auth_login", "core_mcpserver_create"]
 
   - id: "no-session-started"
     tool: "test_get_mock_calls"
@@ -170,12 +174,17 @@ steps:
     expected: { success: true, json_path: { count: 0 } }
 
   - id: "accepted-calls-carried-the-principal"
-    description: "The fake records the client of the verified token it received for its own audience"
+    description: "The fake records the verified token’s client and audiences"
     tool: "test_get_mock_calls"
     args: { server: "beekeeper" }
     expected:
       success: true
-      json_path: { count: 2, calls.0.principal: "bumblebee-principal", calls.1.principal: "bumblebee-principal" }
+      json_path:
+        count: 2
+        calls.0.principal: "bumblebee-principal"
+        calls.0.audience: ["beekeeper", "bumblebee-principal"]
+        calls.1.principal: "bumblebee-principal"
+        calls.1.audience: ["beekeeper", "bumblebee-principal"]
 
   # A run a person starts.
 
@@ -234,13 +243,18 @@ steps:
     args: { server: "beekeeper", tool: "offer_task" }
     expected:
       success: true
-      json_path: { count: 2, calls.1.arguments.subject: "board/1", calls.1.principal: "bumblebee-principal" }
+      json_path:
+        count: 2
+        calls.1.arguments.subject: "board/1"
+        calls.1.principal: "bumblebee-principal"
+        calls.1.audience: ["beekeeper", "bumblebee-principal"]
 
   - id: "history-names-who-started-and-who-called"
     tool: "test_query_postgres"
     args:
       sql: >-
-        SELECT (SELECT principal FROM procedure_run_history WHERE run_uid = $1 ORDER BY seq LIMIT 1) AS started_by,
+        SELECT (SELECT principal FROM procedure_run_history
+                WHERE run_uid = $1 AND kind = 'entered' ORDER BY seq LIMIT 1) AS started_by,
                count(*) FILTER (WHERE kind = 'called') AS calls,
                count(*) FILTER (WHERE kind = 'called' AND principal = 'client:bumblebee-principal') AS as_principal
         FROM procedure_run_history WHERE run_uid = $1
@@ -252,7 +266,9 @@ steps:
   - id: "no-token-in-history"
     tool: "test_query_postgres"
     args:
-      sql: "SELECT count(*) AS rows FROM procedure_run_history WHERE arguments::text LIKE '%eyJ%' OR arguments::text ILIKE '%bearer%'"
+      sql: >-
+        SELECT count(*) AS rows FROM procedure_run_history
+        WHERE procedure_run_history::text LIKE '%eyJ%' OR procedure_run_history::text ILIKE '%bearer%'
     expected:
       success: true
       json_path: { rows.0.rows: 0 }
