@@ -310,19 +310,22 @@ When `muster.procedures.enabled` is true (the default) and `rbac.create` is true
 the chart grants muster's ServiceAccount:
 
 * Through the `ClusterRole`: `get`, `list`, `watch` on `procedures`,
-  `procedureruns`, `triggers` and `queues`; `update` and `patch` on `procedures`
-  and `procedureruns` (for finalizers and child cancellation); and `get`,
-  `update`, `patch` on `procedures/status`, `procedureruns/status`,
-  `triggers/status` and `queues/status`. The `ClusterRole` grants no `create` on
-  `procedureruns`.
+  `procedureruns`, `triggers` and `queues`; `get` and `list` on `observations`
+  (a new term reads back the Observations it published); `update` and `patch`
+  on `procedures` and `procedureruns` (for finalizers, child cancellation and
+  the run cancel tool); and `get`, `update`, `patch` on `procedures/status`,
+  `procedureruns/status` (also the run signal tool), `triggers/status` and
+  `queues/status`. The `ClusterRole` grants no `create` on `procedureruns` and
+  no write on `observations`.
 * Through the `<fullname>-leader-election` `Role` and `RoleBinding` in
-  `muster.namespace`: `get`, `create`, `update` on `leases` (`coordination.k8s.io`)
-  and `create` on `procedureruns` for triggered and child runs in muster's own
-  namespace.
+  `muster.namespace`: `get`, `create`, `update` on `leases` (`coordination.k8s.io`),
+  `create` on `procedureruns` for triggered, child and tool-started runs,
+  `create` and `delete` on `observations` and `update` on `observations/status`
+  in muster's own namespace.
 * Through a `<fullname>-procedure-runs` `Role` and `RoleBinding` in each
   organization namespace configured in `muster.oauth.server.organizationPrincipals`
-  (other than `muster.namespace`): `create` on `procedureruns` for triggered and
-  child runs in that organization's namespace.
+  (other than `muster.namespace`): the same `procedureruns` and `observations`
+  writes in that organization's namespace.
 
 ## Rolling on credential rotation
 

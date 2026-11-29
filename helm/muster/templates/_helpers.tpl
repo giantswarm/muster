@@ -74,6 +74,25 @@ Create the namespace for muster resource discovery
 {{- end }}
 
 {{/*
+The durable-run writes the leader makes in a namespace it drives: muster's own
+and each configured organization principal's. A run step creates its
+children, a Trigger and the run start tool their runs, and the leader
+publishes one Observation per shared source read, removing it once its last
+reader has gone. Reads, updates and status writes are the ClusterRole's.
+*/}}
+{{- define "muster.durableNamespaceRules" -}}
+- apiGroups: ["muster.giantswarm.io"]
+  resources: ["procedureruns"]
+  verbs: ["create"]
+- apiGroups: ["muster.giantswarm.io"]
+  resources: ["observations"]
+  verbs: ["create", "delete"]
+- apiGroups: ["muster.giantswarm.io"]
+  resources: ["observations/status"]
+  verbs: ["update"]
+{{- end }}
+
+{{/*
 Effective metric exporter list: muster.observability.metrics.exporter,
 normalized (whitespace-trimmed, empty elements dropped), with "prometheus"
 appended when prometheus.serviceMonitor.enabled is set — asking for a

@@ -87,10 +87,17 @@ tests:
   # Durable Runs Tests
   # ==========================================
 
-  - it: reads Procedures, Triggers and Queues and checkpoints ProcedureRuns
+  - it: reads Procedures, Triggers, Queues and Observations and checkpoints ProcedureRuns
     set:
       muster.procedures.enabled: true
     asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["observations"]
+            verbs: ["get", "list"]
+        documentIndex: 0
       - contains:
           path: rules
           content:
@@ -141,7 +148,7 @@ tests:
               verbs: ["create"]
             - apiGroups: ["muster.giantswarm.io"]
               resources: ["observations"]
-              verbs: ["get", "list", "create", "delete"]
+              verbs: ["create", "delete"]
             - apiGroups: ["muster.giantswarm.io"]
               resources: ["observations/status"]
               verbs: ["update"]
@@ -178,6 +185,13 @@ tests:
           path: rules
           content:
             apiGroups: ["muster.giantswarm.io"]
+            resources: ["observations"]
+            verbs: ["get", "list"]
+        documentIndex: 0
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
             resources: ["procedures", "procedureruns"]
             verbs: ["get", "list", "watch", "update", "patch"]
         documentIndex: 0
@@ -203,7 +217,7 @@ tests:
             verbs: ["get", "update", "patch"]
         documentIndex: 0
 
-  - it: grants ProcedureRun creation in each configured organization principal namespace
+  - it: grants ProcedureRun and Observation writes in each configured organization principal namespace
     set:
       muster.namespace: muster
       muster.oauth.server.organizationPrincipals:
@@ -235,6 +249,12 @@ tests:
             - apiGroups: ["muster.giantswarm.io"]
               resources: ["procedureruns"]
               verbs: ["create"]
+            - apiGroups: ["muster.giantswarm.io"]
+              resources: ["observations"]
+              verbs: ["create", "delete"]
+            - apiGroups: ["muster.giantswarm.io"]
+              resources: ["observations/status"]
+              verbs: ["update"]
         documentIndex: 6
       - isKind:
           of: RoleBinding

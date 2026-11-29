@@ -9,10 +9,11 @@ Muster needs access to:
   - Its admission policy on MCPServer Secret references (to read no Secret
     for an MCPServer while it is not in force)
   - With durable runs (muster.procedures.enabled): Procedures, ProcedureRuns,
-    Triggers, Queues and their status, the Lease "muster" in muster's
-    namespace that elects the one replica driving them, and ProcedureRun
-    creation in muster's namespace and each configured organization
-    principal's namespace (muster.oauth.server.organizationPrincipals)
+    Triggers, Queues, Observations and their status, the Lease "muster" in
+    muster's namespace that elects the one replica driving them, and
+    ProcedureRun and Observation writes in muster's namespace and each
+    configured organization principal's namespace
+    (muster.oauth.server.organizationPrincipals)
 
 Secrets access is intentionally scoped to namespaced Roles, not a ClusterRole,
 to limit blast radius. By default a Role is created in the release namespace.
@@ -41,13 +42,18 @@ rules:
   {{- if .Values.muster.procedures.enabled }}
 
   # Durable runs - muster reads Procedures, Triggers and Queues, drives
-  # their ProcedureRuns (a finalizer on each run keeps its history) and
-  # keeps each Queue's lease ledger in its status. It creates runs only in
-  # its own namespace and each configured organization principal's namespace,
-  # through the Roles below.
+  # their ProcedureRuns (a finalizer on each run keeps its history, the run
+  # tools patch a cancellation and write a signal into the status) and keeps
+  # each Queue's lease ledger in its status. It reads back the Observations
+  # it published in any namespace when a new term starts. It creates runs and
+  # Observations only in its own namespace and each configured organization
+  # principal's namespace, through the Roles below.
   - apiGroups: ["muster.giantswarm.io"]
     resources: ["queues"]
     verbs: ["get", "list", "watch"]
+  - apiGroups: ["muster.giantswarm.io"]
+    resources: ["observations"]
+    verbs: ["get", "list"]
   - apiGroups: ["muster.giantswarm.io"]
     resources: ["procedures", "procedureruns"]
     verbs: ["get", "list", "watch", "update", "patch"]
@@ -148,19 +154,7 @@ metadata:
   labels:
     {{- include "muster.labels" . | nindent 4 }}
 rules:
-  # A run step creates its children, and a Trigger its runs, in the
-  # controller's namespace.
-  - apiGroups: ["muster.giantswarm.io"]
-    resources: ["procedureruns"]
-    verbs: ["create"]
-  # The leader publishes one Observation per shared source read, and
-  # removes it once its last reader has gone.
-  - apiGroups: ["muster.giantswarm.io"]
-    resources: ["observations"]
-    verbs: ["get", "list", "create", "delete"]
-  - apiGroups: ["muster.giantswarm.io"]
-    resources: ["observations/status"]
-    verbs: ["update"]
+  {{- include "muster.durableNamespaceRules" . | nindent 2 }}
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
     verbs: ["get", "create", "update"]
@@ -191,8 +185,7 @@ subjects:
 {{- range ($orgNamespaces | uniq) }}
 
 ---
-# A Trigger creates its runs, and a run step creates its children, in the
-# organization's namespace.
+# What the leader writes in an organization's namespace, as in its own.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -201,9 +194,7 @@ metadata:
   labels:
     {{- include "muster.labels" $ | nindent 4 }}
 rules:
-  - apiGroups: ["muster.giantswarm.io"]
-    resources: ["procedureruns"]
-    verbs: ["create"]
+  {{- include "muster.durableNamespaceRules" $ | nindent 2 }}
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
