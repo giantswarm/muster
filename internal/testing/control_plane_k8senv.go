@@ -43,6 +43,7 @@ const controlPlaneStartTimeout = 2 * time.Minute
 // with a build constraint so the release binary carries neither k8senv nor
 // its SQLite driver; make test-envtest builds with -tags k8senv.
 type controlPlane struct {
+	issuer   *serviceAccountDiscovery
 	once     sync.Once
 	manager  k8senv.Manager
 	instance k8senv.Instance
@@ -72,10 +73,19 @@ func (cp *controlPlane) startOnce(logger TestLogger, debug bool, dataDir string)
 	// k8senv logs its progress at info level; it belongs in the harness's
 	// debug output, not in every run's.
 	k8senv.SetLogger(slog.New(slog.NewTextHandler(testLoggerWriter{logger: logger, debug: debug}, nil)).With("component", "k8senv"))
+	issuer, launcher, err := prepareCallerIssuer(dataDir, binaries.kubeAPIServer)
+	if err != nil {
+		return fmt.Errorf("prepare ServiceAccount issuer: %w", err)
+	}
+	defer func() {
+		if cp.issuer == nil {
+			issuer.server.Close()
+		}
+	}()
 	manager := k8senv.NewManager(
 		k8senv.WithPoolSize(1),
 		k8senv.WithKineBinary(binaries.kine),
-		k8senv.WithKubeAPIServerBinary(binaries.kubeAPIServer),
+		k8senv.WithKubeAPIServerBinary(launcher),
 		k8senv.WithCRDDir(crdDir),
 		k8senv.WithBaseDataDir(filepath.Join(dataDir, "k8senv")),
 		k8senv.WithAcquireTimeout(controlPlaneStartTimeout),
@@ -104,6 +114,11 @@ func (cp *controlPlane) startOnce(logger TestLogger, debug bool, dataDir string)
 		_ = manager.Shutdown()
 		return fmt.Errorf("failed to create the k8senv client: %w", err)
 	}
+	if err := issuer.publish(ctx, cfg); err != nil {
+		_ = manager.Shutdown()
+		return fmt.Errorf("publish ServiceAccount signing keys: %w", err)
+	}
+	cp.issuer = issuer
 	cp.manager, cp.instance, cp.config, cp.client = manager, instance, cfg, c
 	if debug {
 		logger.Debug("☸️  Started the k8senv control plane at %s (kine %s, kube-apiserver %s) with CRDs from %s\n", cfg.Host, binaries.kine, binaries.kubeAPIServer, crdDir)
@@ -128,6 +143,7 @@ func (cp *controlPlane) stop() error {
 	// Released first, so the manager does not stop an instance it believes
 	// in use; the purge this does is cheap on a database about to go.
 	_ = cp.instance.Release()
+	cp.issuer.server.Close()
 	err := cp.manager.Shutdown()
 	cp.manager, cp.instance = nil, nil
 	return err

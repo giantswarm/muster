@@ -422,7 +422,7 @@ type MusterInstance struct {
 	// MockOAuthServers contains references to mock OAuth servers started for this instance
 	MockOAuthServers map[string]*MockOAuthServerInfo
 	// MusterOAuthAccessToken is the access token for authenticating with muster's OAuth server.
-	// This is set when a mock OAuth server is configured with UseAsMusterOAuthServer=true.
+	// Kubernetes scenarios use their ServiceAccount token unless muster uses a mock OAuth server.
 	// The test framework uses this token to authenticate with muster without a browser flow.
 	MusterOAuthAccessToken string
 	MusterOAuthSubject     string

@@ -335,7 +335,7 @@ func (s *OAuthServer) Start(ctx context.Context) (int, error) {
 
 	// Generate self-signed certificate for TLS mode
 	if s.config.UseTLS {
-		cert, caPEM, err := generateSelfSignedCert()
+		cert, caPEM, err := NewLocalhostCertificate()
 		if err != nil {
 			_ = s.socket.release()
 			return 0, fmt.Errorf("failed to generate self-signed certificate: %w", err)
@@ -523,9 +523,9 @@ func (s *OAuthServer) IsTLS() bool {
 	return s.config.UseTLS
 }
 
-// generateSelfSignedCert generates a self-signed TLS certificate for testing.
+// NewLocalhostCertificate generates a self-signed TLS certificate for testing.
 // It returns the TLS certificate and the PEM-encoded CA certificate.
-func generateSelfSignedCert() (*tls.Certificate, []byte, error) {
+func NewLocalhostCertificate() (*tls.Certificate, []byte, error) {
 	// Generate ECDSA private key (P-256 curve)
 	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

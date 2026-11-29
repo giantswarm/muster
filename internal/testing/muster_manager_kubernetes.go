@@ -219,6 +219,7 @@ func instanceNamespace(instanceID string) string {
 // control plane: its namespace, the kubeconfig muster serve was given and the
 // proxy that kubeconfig points at.
 type instanceKubernetes struct {
+	callerIssuer   *callerIssuer
 	namespace      string
 	kubeconfigPath string
 	proxy          *tcpRelay
@@ -260,6 +261,9 @@ func (m *musterInstanceManager) startKubernetes(ctx context.Context, instanceID,
 		kubeconfigPath: filepath.Join(configPath, "kubeconfig"),
 		proxy:          proxy,
 		proxyPort:      port,
+	}
+	if usesScenarioCaller(config) {
+		ik.callerIssuer = m.controlPlane.scenarioIssuer()
 	}
 	m.mu.Lock()
 	m.kubernetes[instanceID] = ik
@@ -335,6 +339,7 @@ func (m *musterInstanceManager) applyModeConfig(mainConfig map[string]interface{
 	}
 	mainConfig["kubernetes"] = true
 	mainConfig[keyNamespace] = ik.namespace
+	mainConfig["writesAsCaller"] = map[string]any{"kubernetesAudience": kubernetesAPIAudience}
 	if len(ik.organizationNamespaces) > 0 {
 		// Scope this instance to exactly the organizations its scenario owns.
 		mainConfig["mcpServerNamespaceSelector"] = map[string]interface{}{
@@ -413,6 +418,14 @@ func (m *musterInstanceManager) stopKubernetes(instanceID string, logger TestLog
 	m.deleteAppliedElsewhere(ctx, instanceID, ik, logger)
 	for _, ns := range ik.organizationNamespaces {
 		m.releaseNamespace(ctx, ns, logger)
+	}
+	if ik.callerIssuer != nil {
+		account, role, binding := callerObjects(ik.namespace)
+		for _, obj := range []client.Object{binding, role, account} {
+			if err := m.controlPlane.client.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
+				logger.Debug("Failed to delete scenario caller %T in namespace %s: %v", obj, ik.namespace, err)
+			}
+		}
 	}
 	inNamespace := client.InNamespace(ik.namespace)
 	for _, obj := range []client.Object{&musterv1alpha1.MCPServer{}, &musterv1alpha1.Workflow{}} {

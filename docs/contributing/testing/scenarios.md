@@ -550,10 +550,23 @@ a kube-apiserver that restarted together with the muster pod.
 
 Mock servers must be remote (`type: streamable-http` or `sse`): muster in
 Kubernetes mode refuses stdio definitions, and the loader rejects such a
-scenario. `core_mcpserver_update` writes with the caller's identity in
-Kubernetes mode and fails for the harness's anonymous session; drive the
-reconciler with `test_patch_cr` instead. `core_events` returns the Kubernetes
-Events of the instance's namespace.
+scenario. Use `test_patch_cr` to drive the reconciler directly. `core_events`
+returns the Kubernetes Events of the instance's namespace.
+
+The default session connects to muster with a short-lived TokenRequest JWT for
+the `scenario-caller` ServiceAccount in the instance's namespace. Its audiences
+are the instance's muster URL and the Kubernetes API. Muster verifies the
+signature against the API server's public keys and uses that same token for
+caller-authorized Kubernetes operations. The namespace Role and RoleBinding
+grant `create`, `get`, `list` and `patch` on `procedureruns.muster.giantswarm.io`.
+The k8senv API server authenticates the ServiceAccount and uses the
+`AlwaysAllow` authorizer, so the Role documents the intended permissions and
+the control plane permits other authenticated operations too.
+
+Scenarios using a mock as muster's OAuth server (`use_as_muster_oauth_server`,
+including the Dex added for organizations) keep their mock-issued default
+bearer. It authenticates to muster as a resource access token. A run tool
+requiring a caller ID token reports that the session carries no token.
 
 The control plane needs two binaries:
 

@@ -458,6 +458,12 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 		return nil, err
 	}
 
+	musterOAuthToken, err := m.defaultClientBearer(ctx, instanceID, port, mockOAuthServerInfo)
+	if err != nil {
+		cleanupSetup()
+		return nil, err
+	}
+
 	// Postgres: the instance's database on the run's server and the relay
 	// its DSN points at, before the process that reads the DSN.
 	if err := m.startPostgres(ctx, instanceID, configPath, config, logger); err != nil {
@@ -513,19 +519,6 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 	// Extract expected resources from configuration
 	expectedTools, expectedFamilyMembers := m.extractExpectedToolsWithHTTPMocks(config, mockHTTPServerInfo)
 	expectedMCPServers := m.extractExpectedMCPServers(config)
-
-	// Extract muster OAuth access token if any mock OAuth server is used as muster's OAuth server
-	var musterOAuthToken string
-	for name, oauthInfo := range mockOAuthServerInfo {
-		if oauthInfo.UseAsMusterOAuthServer {
-			musterOAuthToken, err = m.testResourceBearer(instanceID, name, port)
-			if err != nil {
-				cleanupSetup()
-				return nil, err
-			}
-			break
-		}
-	}
 
 	instance := &MusterInstance{
 		ID:                     instanceID,
@@ -1738,7 +1731,10 @@ func (m *musterInstanceManager) configureOAuthForInstance(
 	// CAs. This is needed for token exchange to work, where muster needs
 	// to call remote OAuth servers (e.g., cluster-b-idp) that use
 	// self-signed certs.
-	combinedCAFile := m.collectAndWriteCACertificates(instanceID, musterConfigPath, config, logger)
+	combinedCAFile, err := m.collectAndWriteCACertificates(instanceID, musterConfigPath, logger)
+	if err != nil {
+		return err
+	}
 	if combinedCAFile != "" && m.debug {
 		logger.Debug("🔒 Combined CA certificate written to %s\n", combinedCAFile)
 	}
@@ -1772,6 +1768,10 @@ func (m *musterInstanceManager) configureOAuthForInstance(
 		}
 	}
 
+	if ik := m.kubernetesFor(instanceID); ik != nil && ik.callerIssuer != nil {
+		oauthConfig["server"] = ik.callerIssuer.oauthConfig(fmt.Sprintf("http://localhost:%d", port))
+	}
+
 	aggregatorConfig["oauth"] = oauthConfig
 
 	if len(config.ProviderApps) > 0 {
@@ -1784,26 +1784,24 @@ func (m *musterInstanceManager) configureOAuthForInstance(
 	return nil
 }
 
-// collectAndWriteCACertificates collects CA certificates from all TLS-enabled OAuth servers
+// collectAndWriteCACertificates collects CA certificates from the caller issuer and TLS-enabled mock OAuth servers
 // and writes them to a combined CA file that muster can trust.
 // This is essential for token exchange scenarios where muster needs to call remote OAuth
 // servers (like cluster-b-idp) that use self-signed certificates.
 func (m *musterInstanceManager) collectAndWriteCACertificates(
 	instanceID string,
 	musterConfigPath string,
-	config *MusterPreConfiguration,
 	logger TestLogger,
-) string {
+) (string, error) {
 	m.mu.RLock()
 	oauthServers := m.mockOAuthServers[instanceID]
 	m.mu.RUnlock()
 
-	if len(oauthServers) == 0 {
-		return ""
-	}
-
 	// Collect all CA certificates
 	var combinedCAPEM []byte
+	if ik := m.kubernetesFor(instanceID); ik != nil && ik.callerIssuer != nil {
+		combinedCAPEM = append(combinedCAPEM, ik.callerIssuer.ca...)
+	}
 	for serverName, server := range oauthServers {
 		if server.IsTLS() {
 			caPEM := server.GetCACertPEM()
@@ -1817,19 +1815,16 @@ func (m *musterInstanceManager) collectAndWriteCACertificates(
 	}
 
 	if len(combinedCAPEM) == 0 {
-		return ""
+		return "", nil
 	}
 
 	// Write combined CA file
 	caFile := filepath.Join(musterConfigPath, "mock-oauth-ca.pem")
 	if err := os.WriteFile(caFile, combinedCAPEM, 0644); err != nil { //nolint:gosec
-		if m.debug {
-			logger.Debug("⚠️  Failed to write combined CA file: %v\n", err)
-		}
-		return ""
+		return "", fmt.Errorf("write issuer CA bundle: %w", err)
 	}
 
-	return caFile
+	return caFile, nil
 }
 
 // buildMusterOAuthServerConfig builds the OAuth server configuration for muster
@@ -1926,8 +1921,8 @@ func (m *musterInstanceManager) generateConfigFilesWithMocks(configPath string, 
 		keyEnabled:  true,
 	}
 
-	// Configure OAuth if mock OAuth servers are defined
-	if config != nil && len(config.MockOAuthServers) > 0 {
+	// Kubernetes callers and scenarios with mock providers authenticate through OAuth.
+	if config != nil && (len(config.MockOAuthServers) > 0 || usesScenarioCaller(config)) {
 		if err := m.configureOAuthForInstance(aggregatorConfig, config, port, instanceID, musterConfigPath, logger); err != nil {
 			return err
 		}
