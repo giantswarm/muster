@@ -1357,6 +1357,8 @@ A revision can contain up to 256 states. Each list of steps, transitions, interr
 
 Select one operation per step. Give each long step an `id` so later steps can read its result.
 
+The API server refuses a step that sets more than one of `call`, `ask`, `decide`, `start` and `run`. `waitUntil`, `deadline` and `atDeadline` take a string or an object, which the API server's CEL rules can't read, so muster checks the rest when it compiles the generation: a step with no operation or with `waitUntil` beside another, and a `waitUntil` step without an `id`, `deadline` and `atDeadline`, are refused as `DefinitionRefused` (reason `Invalid`).
+
 | Field | Type | Description |
 |-------|------|-------------|
 | `id` | string | Names the step; later expressions read its answer by it. Letters, digits and `_`, not starting with a digit. Required for a wait |

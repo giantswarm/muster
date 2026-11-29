@@ -109,10 +109,16 @@ type ProcedureState struct {
 	Transitions []ProcedureTransition `json:"transitions,omitempty"`
 }
 
+// waitUntil, deadline and atDeadline take a string or an object, so they have
+// no schema type, and an API server's CEL rules can't read a field without
+// one. Admission therefore checks only that the typed operations are not
+// combined; muster's compiler refuses a step without exactly one operation,
+// and a waitUntil step without an id, deadline and atDeadline, as
+// DefinitionRefused.
+
 // ProcedureStep describes one operation and the expressions that select its inputs.
 //
-// +kubebuilder:validation:ExactlyOneOf=call;waitUntil;ask;decide;start;run
-// +kubebuilder:validation:XValidation:rule="!has(self.waitUntil) || (has(self.id) && has(self.deadline) && has(self.atDeadline))",message="a waitUntil step needs an id, deadline and atDeadline"
+// +kubebuilder:validation:AtMostOneOf=call;ask;decide;start;run
 type ProcedureStep struct {
 	If       string                        `json:"if,omitempty"`
 	ForEach  string                        `json:"forEach,omitempty"`

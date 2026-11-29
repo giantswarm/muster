@@ -216,13 +216,10 @@ spec:
                       x-kubernetes-preserve-unknown-fields: true
                   type: object
                   x-kubernetes-validations:
-                  - message: a waitUntil step needs an id, deadline and atDeadline
-                    rule: '!has(self.waitUntil) || (has(self.id) && has(self.deadline)
-                      && has(self.atDeadline))'
-                  - message: exactly one of the fields in [call waitUntil ask decide
-                      start run] must be set
-                    rule: '[has(self.call),has(self.waitUntil),has(self.ask),has(self.decide),has(self.start),has(self.run)].filter(x,x==true).size()
-                      == 1'
+                  - message: at most one of the fields in [call ask decide start run]
+                      may be set
+                    rule: '[has(self.call),has(self.ask),has(self.decide),has(self.start),has(self.run)].filter(x,x==true).size()
+                      <= 1'
                 maxItems: 256
                 type: array
               escalate:
@@ -409,13 +406,10 @@ spec:
                       x-kubernetes-preserve-unknown-fields: true
                   type: object
                   x-kubernetes-validations:
-                  - message: a waitUntil step needs an id, deadline and atDeadline
-                    rule: '!has(self.waitUntil) || (has(self.id) && has(self.deadline)
-                      && has(self.atDeadline))'
-                  - message: exactly one of the fields in [call waitUntil ask decide
-                      start run] must be set
-                    rule: '[has(self.call),has(self.waitUntil),has(self.ask),has(self.decide),has(self.start),has(self.run)].filter(x,x==true).size()
-                      == 1'
+                  - message: at most one of the fields in [call ask decide start run]
+                      may be set
+                    rule: '[has(self.call),has(self.ask),has(self.decide),has(self.start),has(self.run)].filter(x,x==true).size()
+                      <= 1'
                 maxItems: 256
                 type: array
               start:
@@ -588,13 +582,10 @@ spec:
                             x-kubernetes-preserve-unknown-fields: true
                         type: object
                         x-kubernetes-validations:
-                        - message: a waitUntil step needs an id, deadline and atDeadline
-                          rule: '!has(self.waitUntil) || (has(self.id) && has(self.deadline)
-                            && has(self.atDeadline))'
-                        - message: exactly one of the fields in [call waitUntil ask
-                            decide start run] must be set
-                          rule: '[has(self.call),has(self.waitUntil),has(self.ask),has(self.decide),has(self.start),has(self.run)].filter(x,x==true).size()
-                            == 1'
+                        - message: at most one of the fields in [call ask decide start
+                            run] may be set
+                          rule: '[has(self.call),has(self.ask),has(self.decide),has(self.start),has(self.run)].filter(x,x==true).size()
+                            <= 1'
                       maxItems: 256
                       type: array
                     steps:
@@ -725,13 +716,10 @@ spec:
                             x-kubernetes-preserve-unknown-fields: true
                         type: object
                         x-kubernetes-validations:
-                        - message: a waitUntil step needs an id, deadline and atDeadline
-                          rule: '!has(self.waitUntil) || (has(self.id) && has(self.deadline)
-                            && has(self.atDeadline))'
-                        - message: exactly one of the fields in [call waitUntil ask
-                            decide start run] must be set
-                          rule: '[has(self.call),has(self.waitUntil),has(self.ask),has(self.decide),has(self.start),has(self.run)].filter(x,x==true).size()
-                            == 1'
+                        - message: at most one of the fields in [call ask decide start
+                            run] may be set
+                          rule: '[has(self.call),has(self.ask),has(self.decide),has(self.start),has(self.run)].filter(x,x==true).size()
+                            <= 1'
                       maxItems: 256
                       type: array
                     transitions:
