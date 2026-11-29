@@ -1,5 +1,5 @@
 name: "long-step-stall-alarm-only-on-heartbeat-or-deadline"
-description: "A followed task whose source can't be observed for hours shows unobserved since T and raises no stall; once the source answers, a heartbeat older than maxSilence raises one, and it clears when the task ends; a wait past its deadline is the other stall (#1937)"
+description: "A followed task whose source can't be observed for hours shows unobserved since T and raises no stall; once the source answers, a heartbeat older than maxSilence raises one, and it clears when the task ends (#1937)"
 category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "long-steps", "stall", "heartbeat", "maxSilence", "unobserved", "metrics", "faults", "beekeeper", "clock", "kubernetes", "learnings", "issue-1937"]
@@ -11,14 +11,12 @@ pending: "giantswarm/muster#1937: stall detection for long steps (heartbeat age)
 #        polled every minute. Run f1 follows task-1: Running, heartbeat
 #        09:00.
 # When:  from 09:01 every poll of the task fails, for four hours.
-# Then:  at 13:00 f1 shows observed at 09:00, unobserved since 09:01. No
-#        stall: nothing is known to be silent, only unobserved. A stall
-#        isn't the last heartbeat plus the time since; it is a heartbeat
-#        age that a fresh answer reports.
-# When:  the source answers again: Running, last heartbeat 12:35.
-# Then:  that heartbeat is more than 20 minutes old when a poll reads it:
+# Then:  at 13:00 f1 is unobserved since its Observation last answered
+#        at 09:00. The stall gauge stays at zero while the source is down.
+# When:  the 13:01 poll answers Running, last heartbeat 12:35.
+# Then:  the heartbeat is 26 minutes old, beyond maxSilence:
 #        f1 is Stalled (HeartbeatSilent) and the stall metric counts it.
-# When:  the task succeeds.
+# When:  the 13:02 poll sees the task succeed.
 # Then:  f1 ends done and the stall clears.
 #
 # The other stall, a wait past its deadline, is in
@@ -28,9 +26,6 @@ pending: "giantswarm/muster#1937: stall detection for long steps (heartbeat age)
 # been observed, not because work had stalled, and its dead workers stayed
 # "working" for 2 to 24 hours. Only a silent heartbeat or a missed deadline
 # is a stall here.
-#
-# After hours of failed polls the first poll after the source recovers may
-# be a few minutes away; the scenario gives it ten and asserts no time.
 
 pre_configuration:
   mode: kubernetes
@@ -110,7 +105,7 @@ steps:
     expected:
       success: true
 
-  - id: "f1-follows-a-running-task"
+  - id: "f1_follows_task"
     tool: "test_get_cr"
     args: { kind: "ProcedureRun", name: "stall-follow-f1" }
     expected:
@@ -119,8 +114,16 @@ steps:
       json_path:
         status.results.impl.state: "Running"
         status.wait.on: "finished"
-        status.wait.observedAt: "2026-11-23T09:00:00Z"
         status.wait.deadline: "2026-11-23T17:00:00Z"
+
+  - id: "task-answered-on-entry"
+    tool: "test_get_cr"
+    args: { kind: "Observation", name: "{{ .f1_follows_task.status.wait.ref }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.lastAnswerAt: "2026-11-23T09:00:00Z"
 
   - id: "task-source-fails"
     tool: "test_set_mock_tool_fault"
@@ -130,7 +133,7 @@ steps:
 
   - id: "four-hours-unobserved"
     tool: "test_advance_clock"
-    args: { duration: "4h" }
+    args: { duration: "4h", step: "1m" }
     expected:
       success: true
 
@@ -140,20 +143,29 @@ steps:
     expected:
       success: true
 
-  - id: "f1-unobserved-not-stalled"
+  - id: "f1_unobserved"
     tool: "test_get_cr"
     args: { kind: "ProcedureRun", name: "stall-follow-f1" }
     expected:
       success: true
       json_path:
         status.state: "IMPLEMENTING"
-        status.wait.observedAt: "2026-11-23T09:00:00Z"
-        status.wait.unobservedSince: "2026-11-23T09:01:00Z"
+        status.wait.unobservedSince: "2026-11-23T09:00:00Z"
       not_contains: ["Stalled"]
+
+  - id: "last-good-task-answer"
+    tool: "test_get_cr"
+    args: { kind: "Observation", name: "{{ .f1_unobserved.status.wait.ref }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.lastAnswerAt: "2026-11-23T09:00:00Z"
+        status.lastAttemptAt: "2026-11-23T13:00:00Z"
 
   - id: "no-stall-after-four-hours-unobserved"
     tool: "test_scrape_metrics"
-    args: { filter: "muster_procedure_stalls" }
+    args: { filter: "muster_procedure_runs_stalled" }
     expected:
       success: true
       contains: ["} 0"]
@@ -176,9 +188,9 @@ steps:
     expected:
       success: true
 
-  - id: "next-task-polls"
+  - id: "poll-at-1301"
     tool: "test_advance_clock"
-    args: { duration: "10m" }
+    args: { duration: "1m" }
     expected:
       success: true
 
@@ -197,7 +209,7 @@ steps:
 
   - id: "heartbeat-stall-counted"
     tool: "test_scrape_metrics"
-    args: { filter: "muster_procedure_stalls" }
+    args: { filter: "muster_procedure_runs_stalled" }
     expected:
       success: true
       contains: ["} 1"]
@@ -231,7 +243,7 @@ steps:
 
   - id: "stall-cleared"
     tool: "test_scrape_metrics"
-    args: { filter: "muster_procedure_stalls" }
+    args: { filter: "muster_procedure_runs_stalled" }
     expected:
       success: true
       wait_for_state: "30s"

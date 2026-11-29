@@ -10,12 +10,12 @@ pending: "giantswarm/muster#1937: atDeadline actions of long waits do not exist 
 #        atDeadline pass: a quiet window proves the rollout, an alert is an
 #        incident. A procedure with atDeadline {to: STUCK}, and one with
 #        atDeadline {end: not-ready}, each waiting one hour for a check.
-#        Every source asks to be polled every 30 minutes. Four runs at
+#        Every source asks to be polled every 25 minutes. Four runs at
 #        09:00: two watches (quiet, late), goto and end.
-# When:  the clock reaches 09:59; then an alert fires for late, after its
-#        09:30 poll.
+# When:  the clock reaches 09:59. An alert has fired for late at 09:58,
+#        after its 09:50 poll. The next regular poll is due at 10:15.
 # Then:  at 09:59 all four still wait.
-# When:  the clock passes 10:00.
+# When:  the clock reaches 10:00.
 # Then:  each run polls once at 10:00, then acts. quiet's window stayed
 #        quiet: it passes and ends proven. late's re-observation sees the
 #        alert: its wait holds, and it ends incident, not proven. goto
@@ -23,36 +23,40 @@ pending: "giantswarm/muster#1937: atDeadline actions of long waits do not exist 
 #        state.
 #
 # A pass that didn't look once more would call a window quiet that had an
-# alert in its last half hour, and promote a change that broke something.
+# alert after its last poll, and promote a change that broke something.
 
 pre_configuration:
   mode: kubernetes
   intervals: production
   postgres: true
   clock: { start: "2026-11-23T09:00:00Z" }
+  main_config:
+    config:
+      observations:
+        interval: { min: "1m", max: "30m" }
   mcp_servers:
     - name: "fixture"
       config:
         type: "streamable-http"
         tools:
           - name: "alerts"
-            description: "Reads the alerts firing for a subject; asks to be polled every 30 minutes"
+            description: "Reads the alerts firing for a subject; asks to be polled every 25 minutes"
             annotations: { read_only_hint: true }
             input_schema:
               type: "object"
               properties: { subject: { type: "string" } }
             responses:
               - response: { firing: [] }
-                meta: { nextPollMs: 1800000 }
+                meta: { nextPollMs: 1500000 }
           - name: "check"
-            description: "Reads a subject's status; asks to be polled every 30 minutes"
+            description: "Reads a subject's status; asks to be polled every 25 minutes"
             annotations: { read_only_hint: true }
             input_schema:
               type: "object"
               properties: { subject: { type: "string" } }
             responses:
               - response: { status: "running" }
-                meta: { nextPollMs: 1800000 }
+                meta: { nextPollMs: 1500000 }
 
 steps:
   - id: "apply-pass"
@@ -203,7 +207,7 @@ steps:
 
   - id: "to-0959"
     tool: "test_advance_clock"
-    args: { duration: "59m" }
+    args: { duration: "59m", step: "1m" }
     expected:
       success: true
 
@@ -232,15 +236,15 @@ steps:
       responses:
         - condition: { subject: "fixture/late" }
           response: { firing: [{ name: "ErrorBudgetBurn", since: "2026-11-23T09:58:00Z" }] }
-          meta: { nextPollMs: 1800000 }
+          meta: { nextPollMs: 1500000 }
         - response: { firing: [] }
-          meta: { nextPollMs: 1800000 }
+          meta: { nextPollMs: 1500000 }
     expected:
       success: true
 
-  - id: "past-the-deadline"
+  - id: "at-the-deadline"
     tool: "test_advance_clock"
-    args: { duration: "2m" }
+    args: { duration: "1m" }
     expected:
       success: true
 
@@ -298,9 +302,9 @@ steps:
     expected:
       success: true
       json_path:
-        count: 6
-        calls.4.at: "2026-11-23T10:00:00Z"
-        calls.5.at: "2026-11-23T10:00:00Z"
+        count: 8
+        calls.6.at: "2026-11-23T10:00:00Z"
+        calls.7.at: "2026-11-23T10:00:00Z"
 
   - id: "checks-re-observed-once-each-at-ten"
     tool: "test_get_mock_calls"
@@ -308,9 +312,9 @@ steps:
     expected:
       success: true
       json_path:
-        count: 6
-        calls.4.at: "2026-11-23T10:00:00Z"
-        calls.5.at: "2026-11-23T10:00:00Z"
+        count: 8
+        calls.6.at: "2026-11-23T10:00:00Z"
+        calls.7.at: "2026-11-23T10:00:00Z"
 
   - id: "nothing-past-its-deadline"
     tool: "test_scrape_metrics"

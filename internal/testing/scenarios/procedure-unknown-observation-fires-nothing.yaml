@@ -122,7 +122,7 @@ steps:
 
   - id: "ten-minutes-unobserved"
     tool: "test_advance_clock"
-    args: { duration: "10m" }
+    args: { duration: "10m", step: "1m" }
     expected:
       success: true
 
@@ -150,6 +150,7 @@ steps:
     expected:
       success: true
       json_path: { calls.0.answered: "transient" }
+      not_contains: ["answered:ok"]
 
   - id: "issue-of-s1-closes"
     tool: "test_set_mock_tool_responses"

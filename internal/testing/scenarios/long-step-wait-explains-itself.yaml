@@ -1,5 +1,5 @@
 name: "long-step-wait-explains-itself"
-description: "A waitUntil with a map of named conditions shows in status.wait.unmet exactly the conditions that don't hold, with its party, since, deadline and the time of its last observation; a condition that comes true leaves unmet at the next poll, one that stops holding comes back, and the wait passes when unmet is empty (#1937)"
+description: "A waitUntil with a map of named conditions shows in status.wait.unmet exactly the conditions that don't hold, with its party, since and deadline. Its Observation records when the source last answered; a condition that comes true leaves unmet at the next poll, one that stops holding comes back, and the wait passes when unmet is empty (#1937)"
 category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "long-steps", "wait", "named-conditions", "party", "kubernetes", "clock", "issue-1937"]
@@ -13,11 +13,11 @@ pending: "giantswarm/muster#1937: waits with named conditions and party do not e
 # When:  the run starts at 09:00.
 # Then:  status.wait shows on eligible, unmet [assignee-set,
 #        no-open-blocker], party alice, since 09:00, deadline 7 December
-#        09:00, observed at 09:00.
+#        09:00. The issue Observation last answered at 09:00.
 # When:  bob is assigned; the 09:01 poll sees it.
-# Then:  unmet is [no-open-blocker]; since stays 09:00; observed at 09:01.
+# Then:  unmet is [no-open-blocker]; since stays 09:00. The issue last answered at 09:01.
 # When:  another installation claims the item.
-# Then:  unmet is [no-open-blocker, not-claimed-elsewhere].
+# Then:  unmet is [no-open-blocker, not-claimed-elsewhere] on the 09:02 answer.
 # When:  the claim goes and the blocker is closed.
 # Then:  unmet is empty, the wait passes, the run ends eligible.
 #
@@ -97,7 +97,7 @@ steps:
     expected:
       success: true
 
-  - id: "wait-explains-itself"
+  - id: "wait_on_entry"
     tool: "test_get_cr"
     args: { kind: "ProcedureRun", name: "eligible-51" }
     expected:
@@ -111,7 +111,15 @@ steps:
         status.wait.since: "2026-11-23T09:00:00Z"
         status.wait.deadline: "2026-12-07T09:00:00Z"
         status.wait.atDeadline: "escalate"
-        status.wait.observedAt: "2026-11-23T09:00:00Z"
+
+  - id: "issue-answered-on-entry"
+    tool: "test_get_cr"
+    args: { kind: "Observation", name: "{{ .wait_on_entry.status.wait.ref }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.lastAnswerAt: "2026-11-23T09:00:00Z"
 
   - id: "bob-assigned"
     tool: "test_set_mock_tool_responses"
@@ -134,7 +142,7 @@ steps:
     expected:
       success: true
 
-  - id: "assignee-set-leaves-unmet"
+  - id: "wait_after_assignment"
     tool: "test_get_cr"
     args: { kind: "ProcedureRun", name: "eligible-51" }
     expected:
@@ -143,8 +151,16 @@ steps:
       json_path:
         status.wait.unmet: ["no-open-blocker"]
         status.wait.since: "2026-11-23T09:00:00Z"
-        status.wait.observedAt: "2026-11-23T09:01:00Z"
         status.wait.party: "alice"
+
+  - id: "issue-answered-at-0901"
+    tool: "test_get_cr"
+    args: { kind: "Observation", name: "{{ .wait_after_assignment.status.wait.ref }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.lastAnswerAt: "2026-11-23T09:01:00Z"
 
   - id: "claimed-elsewhere"
     tool: "test_set_mock_tool_responses"
@@ -167,7 +183,7 @@ steps:
     expected:
       success: true
 
-  - id: "a-condition-that-stops-holding-comes-back"
+  - id: "wait_after_claim"
     tool: "test_get_cr"
     args: { kind: "ProcedureRun", name: "eligible-51" }
     expected:
@@ -176,7 +192,15 @@ steps:
       json_path:
         status.state: "ELIGIBLE"
         status.wait.unmet: ["no-open-blocker", "not-claimed-elsewhere"]
-        status.wait.observedAt: "2026-11-23T09:02:00Z"
+
+  - id: "issue-answered-at-0902"
+    tool: "test_get_cr"
+    args: { kind: "Observation", name: "{{ .wait_after_claim.status.wait.ref }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.lastAnswerAt: "2026-11-23T09:02:00Z"
 
   - id: "claim-gone-and-blocker-closed"
     tool: "test_set_mock_tool_responses"

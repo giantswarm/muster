@@ -199,7 +199,7 @@ steps:
 
   - id: "thirty-polls-pass"
     tool: "test_advance_clock"
-    args: { duration: "30m" }
+    args: { duration: "30m", step: "1m" }
     expected:
       success: true
 

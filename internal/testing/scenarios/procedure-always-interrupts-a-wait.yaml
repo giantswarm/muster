@@ -4,7 +4,7 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "definition-language", "always", "cancel", "onCancel", "long-steps", "kubernetes", "issue-1935"]
 timeout: "5m"
-pending: "giantswarm/muster#1935: always transitions, cancel and onCancel in procedures do not exist yet"
+pending: "giantswarm/muster#1935 and giantswarm/muster#1937: always transitions and long steps with start, follow, cancel and onCancel do not exist yet"
 
 # Given: a procedure observing its board item. always: in QUEUED, a status
 #        other than "Up Next" ends the run withdrawn; outside QUEUED,
@@ -12,7 +12,7 @@ pending: "giantswarm/muster#1935: always transitions, cancel and onCancel in pro
 #        the item. QUEUED goes on to WORKING, which offers an implement
 #        task (start, follow, cancel) and waits up to 4 hours for it.
 # When:  the item is in "Up Next"; the run reaches WORKING and waits, the
-#        task running. Thirty minutes pass.
+#        task running. Thirty one-minute polls pass.
 # Then:  nothing fires; nothing is cancelled.
 # When:  a person moves the item to "Backlog" at 09:30; the next poll sees
 #        it at 09:31.
@@ -155,7 +155,7 @@ steps:
 
   - id: "thirty-minutes-of-work"
     tool: "test_advance_clock"
-    args: { duration: "30m" }
+    args: { duration: "30m", step: "1m" }
     expected:
       success: true
 

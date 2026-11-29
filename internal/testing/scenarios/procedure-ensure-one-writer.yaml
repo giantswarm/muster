@@ -13,7 +13,7 @@ pending: "giantswarm/muster#1935: ensure calls in procedures do not exist yet"
 # When:  the run starts in WORKING.
 # Then:  one Status write, "In Progress"; no comment, no post.
 # When:  the item changes without touching what the ensure reads, and
-#        thirty more polls pass.
+#        thirty-one more polls pass.
 # Then:  still one Status write.
 # When:  a person comments, and a bot; then another person comments.
 # Then:  one post per person's comment, two in all; the first isn't posted
@@ -141,7 +141,7 @@ steps:
         calls.0.arguments.value: "In Progress"
 
   - id: "item-edited"
-    description: "Its title changed: the observation changes, the ensure's arguments don't"
+    description: "Only updatedAt changes. The ensure reads the same arguments."
     tool: "test_set_mock_tool_responses"
     args:
       server: "pro"
@@ -160,7 +160,7 @@ steps:
 
   - id: "thirty-one-polls"
     tool: "test_advance_clock"
-    args: { duration: "31m" }
+    args: { duration: "31m", step: "1m" }
     expected:
       success: true
 

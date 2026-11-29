@@ -1,10 +1,10 @@
 name: "procedure-child-runs-per-element"
-description: "A run step with forEach starts one child run per element and one more when an element appears, never a second for the same element; the parent reads its children's state, outcome and visited states; cancelling the parent cancels its children, and a parent that ends lets its children finish (#1935)"
+description: "A run step with forEach starts one child run per element and one more when an element appears, never a second for the same element; the parent reads its children's state, outcome and visited states; cancelling the parent cancels its children, and a parent that ends lets its children finish (#1937)"
 category: "behavioral"
 concept: "procedure"
-tags: ["procedure", "definition-language", "child-runs", "forEach", "cancel", "kubernetes", "issue-1935"]
+tags: ["procedure", "long-steps", "child-runs", "forEach", "cancel", "kubernetes", "issue-1937"]
 timeout: "5m"
-pending: "giantswarm/muster#1935: child runs (run with forEach) in procedures do not exist yet"
+pending: "giantswarm/muster#1937: child runs (run with forEach) in procedures do not exist yet"
 
 # Given: a parent procedure that reads its item's repos and starts one
 #        fan-out-change run per repo, then waits until one child has ended.
@@ -29,8 +29,10 @@ pending: "giantswarm/muster#1935: child runs (run with forEach) in procedures do
 # item's Changes still follow after the item is done.
 #
 # The parent's view of each child in status.results (name, state, ended,
-# outcome, visited) and the parent label on children are this scenario's
-# proposal.
+# outcome, visited) names each child <procedure>-<subject>-<ordinal>, with
+# the subject normalized as in #1945. muster sets muster.giantswarm.io/parent
+# when it creates the child. The observation fixtures in #1945 set their
+# own parent label by hand.
 
 pre_configuration:
   mode: kubernetes
@@ -163,7 +165,16 @@ steps:
       success: true
       wait_for_state: "60s"
       json_path: { count: 2 }
-      contains: ["fixture/p1/a", "fixture/p1/b"]
+      contains: ["name:fan-out-change-fixture-p1-a-1", "subject:fixture/p1/a", "name:fan-out-change-fixture-p1-b-1", "subject:fixture/p1/b"]
+
+  - id: "p2-has-a-child-per-repo"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun", labels: { "muster.giantswarm.io/parent": "fan-out-p2" } }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { count: 2 }
+      contains: ["name:fan-out-change-fixture-p2-x-1", "subject:fixture/p2/x", "name:fan-out-change-fixture-p2-y-1", "subject:fixture/p2/y"]
 
   - id: "p1-gains-repo-c"
     tool: "test_set_mock_tool_responses"
@@ -193,7 +204,7 @@ steps:
       success: true
       wait_for_state: "60s"
       json_path: { count: 3 }
-      contains: ["fixture/p1/c"]
+      contains: ["name:fan-out-change-fixture-p1-c-1", "subject:fixture/p1/c"]
 
   - id: "settled-after-c"
     tool: "test_wait_idle"
@@ -238,15 +249,17 @@ steps:
       json_path:
         status.ended: true
         status.outcome: "first-change-done"
+        status.results.changes.0.name: "fan-out-change-fixture-p2-x-1"
         status.results.changes.0.ended: true
         status.results.changes.0.outcome: "done"
         status.results.changes.0.visited: ["CHECKING"]
+        status.results.changes.1.name: "fan-out-change-fixture-p2-y-1"
         status.results.changes.1.state: "CHECKING"
         status.results.changes.1.ended: false
 
   - id: "y-keeps-running-after-its-parent-ended"
     tool: "test_get_cr"
-    args: { kind: "ProcedureRun", name: "{{ .p2_ended.status.results.changes.1.name }}" }
+    args: { kind: "ProcedureRun", name: "fan-out-change-fixture-p2-y-1" }
     expected:
       success: true
       json_path:
@@ -278,7 +291,7 @@ steps:
 
   - id: "y-finished"
     tool: "test_get_cr"
-    args: { kind: "ProcedureRun", name: "{{ .p2_ended.status.results.changes.1.name }}" }
+    args: { kind: "ProcedureRun", name: "fan-out-change-fixture-p2-y-1" }
     expected:
       success: true
       wait_for_state: "60s"

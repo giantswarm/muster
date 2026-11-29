@@ -9,14 +9,11 @@ pending: "giantswarm/muster#1935: attempts, back-edges, the escalate state and t
 # Open question this scenario settles: an attempt's count starts again after
 # an escalation, so "attempt 1" happens twice in one run. Which key does
 # its call carry the second time?
-# The answer encoded here: a new one. The default key is derived from the
-# run, the state's visit and the attempt, never from the attempt number
-# alone, so no key is used by two attempts. The alternative, a key of run,
-# state and attempt number only, would give the retried
-# attempt 1 the first attempt's key: a tool that honours keys answers it
-# with the old result and makes no new effect, so the retry the person
-# asked for does nothing. The same holds for the second visit of ESCALATED,
-# whose ask gets a new key and a new decision.
+# A retry of the same call keeps its key. A new attempt, another state
+# visit, changed arguments or two distinct calls of one tool in a state
+# must each get distinct keys. The slice chooses how to compose them.
+# A repeated attempt number after escalation must actually make a new fix,
+# and a second visit to ESCALATED must create a new decision.
 #
 # A second point it encodes: exhaustion is found when VERIFYING's transition
 # would enter FIXING a third time. The run goes to ESCALATED from VERIFYING
@@ -31,7 +28,7 @@ pending: "giantswarm/muster#1935: attempts, back-edges, the escalate state and t
 # Then:  VERIFYING, FIXING (fix fails, is retried with the same key),
 #        VERIFYING, FIXING (fix with a new key), VERIFYING, and the third
 #        entry into FIXING is refused: ESCALATED, from VERIFYING, reason
-#        naming FIXING and 2/2. It asks alice: retry or cancel.
+#        containing "FIXING: 2 of 2 attempts". It asks alice: retry or cancel.
 # When:  alice answers retry (klaus.decision says so at the next poll).
 # Then:  to: previous: VERIFYING, then FIXING twice more, the count started
 #        again, each fix with a key of its own; the third entry is refused
@@ -166,8 +163,8 @@ steps:
         status.escalation.from: "VERIFYING"
         status.wait.on: "escalation"
         status.wait.party: "alice"
-        status.wait.ref: "d-1"
-      contains: ["FIXING", "2/2"]
+        status.wait.decision: "d-1"
+      contains: ["FIXING: 2 of 2 attempts"]
 
   - id: "fix_calls_round_one"
     description: "Attempt 1: the 503 and its retry; attempt 2: one call"
@@ -252,7 +249,7 @@ steps:
       json_path:
         status.state: "ESCALATED"
         status.attempts.FIXING: 2
-        status.wait.ref: "d-2"
+        status.wait.decision: "d-2"
 
   - id: "settled"
     tool: "test_wait_idle"

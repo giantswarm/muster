@@ -18,12 +18,13 @@ pending: "giantswarm/muster#1937: atDeadline actions of long waits do not exist 
 # under another name), and defaults only on asks.
 #
 # Given: three procedures, each waiting one hour for a check the source asks
-#        to poll every 30 minutes, with atDeadline re-observe, a default of
+#        to poll every 25 minutes, with atDeadline re-observe, a default of
 #        {status: assumed-done}, and escalate. One run of each, at 09:00.
 #        The check stays "running".
 # When:  the clock reaches 09:59.
-# Then:  all three still wait; each was polled at 09:00 and 09:30.
-# When:  the clock passes 10:00.
+# Then:  all three still wait; each was polled at 09:00, 09:25 and 09:50.
+#        The next regular poll is due at 10:15.
+# When:  the clock reaches 10:00.
 # Then:  each run polls once at 10:00, then acts. The re-observe run waits
 #        on, since 09:00, until 11:00. The default run's check is
 #        {status: assumed-done}, and it ends assumed-done. The escalate run
@@ -39,20 +40,24 @@ pre_configuration:
   intervals: production
   postgres: true
   clock: { start: "2026-11-23T09:00:00Z" }
+  main_config:
+    config:
+      observations:
+        interval: { min: "1m", max: "30m" }
   mcp_servers:
     - name: "fixture"
       config:
         type: "streamable-http"
         tools:
           - name: "check"
-            description: "Reads a subject's status; asks to be polled every 30 minutes"
+            description: "Reads a subject's status; asks to be polled every 25 minutes"
             annotations: { read_only_hint: true }
             input_schema:
               type: "object"
               properties: { subject: { type: "string" } }
             responses:
               - response: { status: "running" }
-                meta: { nextPollMs: 1800000 }
+                meta: { nextPollMs: 1500000 }
 
 steps:
   - id: "apply-reobserve"
@@ -188,7 +193,7 @@ steps:
 
   - id: "to-0959"
     tool: "test_advance_clock"
-    args: { duration: "59m" }
+    args: { duration: "59m", step: "1m" }
     expected:
       success: true
 
@@ -208,20 +213,26 @@ steps:
         items.1.status.state: "WAITING"
         items.2.status.state: "WAITING"
 
-  - id: "polled-at-0900-and-0930"
+  - id: "three-polls-per-run-before-ten"
     tool: "test_get_mock_calls"
     args: { server: "fixture", tool: "check" }
     expected:
       success: true
-      json_path: { count: 6 }
+      json_path:
+        count: 9
+        calls.2.at: "2026-11-23T09:00:00Z"
+        calls.3.at: "2026-11-23T09:25:00Z"
+        calls.5.at: "2026-11-23T09:25:00Z"
+        calls.6.at: "2026-11-23T09:50:00Z"
+        calls.8.at: "2026-11-23T09:50:00Z"
 
-  - id: "past-the-deadline"
+  - id: "at-the-deadline"
     tool: "test_advance_clock"
-    args: { duration: "2m" }
+    args: { duration: "1m" }
     expected:
       success: true
 
-  - id: "reobserve-waits-on-until-eleven"
+  - id: "reobserve_waits_until_eleven"
     tool: "test_get_cr"
     args: { kind: "ProcedureRun", name: "deadline-reobserve-1" }
     expected:
@@ -231,8 +242,16 @@ steps:
         status.state: "WAITING"
         status.wait.since: "2026-11-23T09:00:00Z"
         status.wait.deadline: "2026-11-23T11:00:00Z"
-        status.wait.observedAt: "2026-11-23T10:00:00Z"
         status.wait.atDeadline: "re-observe"
+
+  - id: "check-answered-at-the-deadline"
+    tool: "test_get_cr"
+    args: { kind: "Observation", name: "{{ .reobserve_waits_until_eleven.status.wait.ref }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.lastAnswerAt: "2026-11-23T10:00:00Z"
 
   - id: "default-proceeds-on-its-default"
     tool: "test_get_cr"
@@ -269,10 +288,10 @@ steps:
     expected:
       success: true
       json_path:
-        count: 9
-        calls.6.at: "2026-11-23T10:00:00Z"
-        calls.7.at: "2026-11-23T10:00:00Z"
-        calls.8.at: "2026-11-23T10:00:00Z"
+        count: 12
+        calls.9.at: "2026-11-23T10:00:00Z"
+        calls.10.at: "2026-11-23T10:00:00Z"
+        calls.11.at: "2026-11-23T10:00:00Z"
 
   - id: "nothing-past-its-deadline"
     tool: "test_scrape_metrics"

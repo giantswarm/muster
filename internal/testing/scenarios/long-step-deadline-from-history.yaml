@@ -125,7 +125,7 @@ steps:
 
   - id: "to-0924"
     tool: "test_advance_clock"
-    args: { duration: "24m" }
+    args: { duration: "24m", step: "1m" }
     expected:
       success: true
 

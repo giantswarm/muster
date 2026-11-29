@@ -1,10 +1,10 @@
 name: "procedure-ask-default-at-deadline"
-description: "An ask with a default (a reversible choice) applies the default at its deadline after one more read of the decision; an ask without one waits visibly with the person as its party and is addressed to escalateTo at its deadline, never defaulted; an ask with a key is one decision for every run that asks it; each answer and default is recorded in the run's history as an input (#1935)"
+description: "An ask with a default (a reversible choice) applies the default at its deadline after one more read of the decision; an ask without one waits visibly with the person as its party and is addressed to escalateTo at its deadline, never defaulted; an ask with a key is one decision for every run that asks it; each answer and default is recorded in the run's history as an input (#1937)"
 category: "behavioral"
 concept: "procedure"
-tags: ["procedure", "definition-language", "ask", "decisions", "deadline", "default", "escalateTo", "postgres", "kubernetes", "clock", "learnings", "issue-1935"]
+tags: ["procedure", "long-steps", "ask", "decisions", "deadline", "default", "escalateTo", "postgres", "kubernetes", "clock", "learnings", "issue-1937"]
 timeout: "5m"
-pending: "giantswarm/muster#1935: ask steps (klaus decisions as observations, defaults, escalateTo, keys) do not exist yet"
+pending: "giantswarm/muster#1937: ask steps (klaus decisions as observations, defaults, escalateTo, keys) do not exist yet"
 
 # Open question this scenario settles: does a person's answer reach the run
 # as a signal, or only as a hint to observe early?
@@ -18,25 +18,26 @@ pending: "giantswarm/muster#1935: ask steps (klaus decisions as observations, de
 # drop, and the run's history would hold an input no poll can read again.
 #
 # Given: file-actions asks bob whether to file a meeting's action items, a
-#        reversible choice: default file-all, deadline 1h, atDeadline
-#        default. repo-ci asks alice whether to hold merges in a repo
-#        whose CI is unpredictable: no default, deadline 2h, atDeadline
+#        reversible choice with a one-hour deadline and default file-all.
+#        repo-ci asks alice whether to hold merges in a repo whose CI is
+#        unpredictable: no default, deadline 2h, atDeadline
 #        escalate, escalateTo team:bumblebee, key per repo. klaus asks to
-#        be polled every 5 minutes.
+#        be polled every 7 minutes.
 # When:  one file-actions run and two repo-ci runs for the same repo start.
 # Then:  bob's run waits with party bob until 10:00. Both repo-ci runs wait
 #        on one decision, with party alice, until 11:00: their creates carry
 #        one key, so klaus asks alice once.
-# When:  nobody answers and the clock passes 10:00.
-# Then:  bob's run reads the decision once more, then takes file-all and
-#        ends filed; its history records the default as its input.
-# When:  nobody answers and the clock passes 11:00.
-# Then:  the repo-ci runs read once more, then ask team:bumblebee (one
-#        decision again, by key), party team:bumblebee, until 13:00. Neither
-#        takes a default or leaves ASKING.
-# When:  carol answers hold-merges for the team at 11:01.
-# Then:  the 11:05 poll reads it; both runs end held, and each history
-#        records carol's answer, read at 11:05.
+# When:  nobody answers and the clock reaches 10:00.
+# Then:  after its regular 09:56 poll, bob's run reads the decision at 10:00,
+#        takes file-all and ends filed. Its history records the default.
+# When:  nobody answers and the clock reaches 11:00.
+# Then:  after the regular 10:59 poll, one read of the shared decision at
+#        11:00 serves both runs. They ask team:bumblebee under a new key.
+#        Reusing alice's key would return her old decision. Both stay in
+#        ASKING with the team as their party and a 13:00 deadline.
+# When:  carol answers hold-merges after the team's first poll at 11:00.
+# Then:  the 11:07 poll reads it; both runs end held, and each history
+#        records carol's answer, read at 11:07.
 #
 # What worked for the previous coordinator: a decision with a default and a
 # deadline, asked once, the default applied when nobody answers. Nothing
@@ -48,6 +49,10 @@ pre_configuration:
   intervals: production
   postgres: true
   clock: { start: "2026-11-23T09:00:00Z" }
+  main_config:
+    config:
+      observations:
+        interval: { min: "1m", max: "10m" }
   mcp_servers:
     - name: "klaus"
       config:
@@ -71,14 +76,14 @@ pre_configuration:
               - condition: { to: "team:bumblebee" }
                 response: { decision: "d-3" }
           - name: "decision"
-            description: "Reads a decision's state and answer; asks to be polled every 5 minutes"
+            description: "Reads a decision's state and answer; asks to be polled every 7 minutes"
             annotations: { read_only_hint: true }
             input_schema:
               type: "object"
               properties: { decision: { type: "string" } }
             responses:
               - response: { state: "open" }
-                meta: { nextPollMs: 300000 }
+                meta: { nextPollMs: 420000 }
 
 steps:
   - id: "apply-file-actions"
@@ -99,9 +104,8 @@ steps:
                   ask: "bob"
                   question: "File the 3 action items of the weekly meeting in Backlog?"
                   options: ["file-all", "file-none"]
-                  default: "file-all"
                   deadline: "1h"
-                  atDeadline: "default"
+                  atDeadline: { default: "'file-all'" }
               transitions:
                 - when: "confirm.answer == 'file-none'"
                   end: "discarded"
@@ -166,7 +170,7 @@ steps:
     expected:
       success: true
 
-  - id: "start-pr42"
+  - id: "start_pr42"
     tool: "test_apply"
     args:
       manifest:
@@ -186,11 +190,11 @@ steps:
       json_path:
         status.state: "CONFIRMING"
         status.wait.on: "confirm"
-        status.wait.ref: "d-1"
+        status.wait.decision: "d-1"
         status.wait.party: "bob"
         status.wait.since: "2026-11-23T09:00:00Z"
         status.wait.deadline: "2026-11-23T10:00:00Z"
-        status.wait.atDeadline: "default"
+        status.wait.atDeadline.default: "'file-all'"
 
   - id: "pr41-waits-visibly-on-alice"
     tool: "test_get_cr"
@@ -201,7 +205,7 @@ steps:
       json_path:
         status.state: "ASKING"
         status.wait.on: "predictable"
-        status.wait.ref: "d-2"
+        status.wait.decision: "d-2"
         status.wait.party: "alice"
         status.wait.deadline: "2026-11-23T11:00:00Z"
         status.wait.atDeadline: "escalate"
@@ -213,7 +217,7 @@ steps:
       success: true
       wait_for_state: "60s"
       json_path:
-        status.wait.ref: "d-2"
+        status.wait.decision: "d-2"
         status.wait.party: "alice"
 
   - id: "settled-after-asking"
@@ -223,20 +227,30 @@ steps:
       success: true
 
   - id: "alice-asked-under-one-key"
-    description: "bob's ask, and the two repo-ci creates under one key: klaus asks alice once"
+    description: "Both repo-ci creates address alice under the same key"
     tool: "test_get_mock_calls"
-    args: { server: "klaus", tool: "create_decision" }
+    args: { server: "klaus", tool: "create_decision", arguments: { to: "alice" } }
     expected:
       success: true
       json_path:
-        count: 3
+        count: 2
         max_per_key: 2
 
-  - id: "past-ten"
+  - id: "at-ten"
     tool: "test_advance_clock"
-    args: { duration: "61m" }
+    args: { duration: "60m", step: "1m" }
     expected:
       success: true
+
+  - id: "bobs-decision-read-at-ten"
+    tool: "test_get_mock_calls"
+    args: { server: "klaus", tool: "decision", arguments: { decision: "d-1" } }
+    expected:
+      success: true
+      json_path:
+        count: 10
+        calls.8.at: "2026-11-23T09:56:00Z"
+        calls.9.at: "2026-11-23T10:00:00Z"
 
   - id: "bob-defaulted-to-file-all"
     tool: "test_get_cr"
@@ -266,11 +280,21 @@ steps:
         "rows.0.outcome": "default"
         "rows.0.answer": "file-all"
 
-  - id: "past-eleven"
+  - id: "at-eleven"
     tool: "test_advance_clock"
-    args: { duration: "60m" }
+    args: { duration: "60m", step: "1m" }
     expected:
       success: true
+
+  - id: "shared-decision-read-at-eleven"
+    tool: "test_get_mock_calls"
+    args: { server: "klaus", tool: "decision", arguments: { decision: "d-2" } }
+    expected:
+      success: true
+      json_path:
+        count: 19
+        calls.17.at: "2026-11-23T10:59:00Z"
+        calls.18.at: "2026-11-23T11:00:00Z"
 
   - id: "pr41-addressed-to-the-team"
     description: "Re-read at 11:00, still open: asked of escalateTo, no default, still ASKING"
@@ -282,20 +306,46 @@ steps:
       json_path:
         status.state: "ASKING"
         status.visited: ["ASKING"]
-        status.wait.ref: "d-3"
+        status.wait.decision: "d-3"
+        status.wait.party: "team:bumblebee"
+        status.wait.deadline: "2026-11-23T13:00:00Z"
+
+  - id: "pr42-addressed-to-the-same-team"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "repo-ci-42" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "ASKING"
+        status.visited: ["ASKING"]
+        status.wait.decision: "d-3"
         status.wait.party: "team:bumblebee"
         status.wait.deadline: "2026-11-23T13:00:00Z"
 
   - id: "team-asked-under-one-key"
     tool: "test_get_mock_calls"
-    args: { server: "klaus", tool: "create_decision" }
+    args: { server: "klaus", tool: "create_decision", arguments: { to: "team:bumblebee" } }
     expected:
       success: true
       json_path:
-        count: 5
+        count: 2
         max_per_key: 2
-        calls.3.arguments.to: "team:bumblebee"
-        calls.4.arguments.to: "team:bumblebee"
+
+  - id: "team-creates-used-a-new-key"
+    description: "Two creates each for alice and the team, one for bob. A reused key would occur at least three times."
+    tool: "test_get_mock_calls"
+    args: { server: "klaus", tool: "create_decision" }
+    expected:
+      success: true
+      json_path: { count: 5, max_per_key: 2 }
+
+  - id: "team-decision-open-at-eleven"
+    tool: "test_get_mock_calls"
+    args: { server: "klaus", tool: "decision", arguments: { decision: "d-3" } }
+    expected:
+      success: true
+      json_path: { count: 1, calls.0.at: "2026-11-23T11:00:00Z" }
 
   - id: "carol-answers-for-the-team"
     tool: "test_set_mock_tool_responses"
@@ -305,15 +355,15 @@ steps:
       responses:
         - condition: { decision: "d-3" }
           response: { state: "answered", answer: "hold-merges", by: "carol" }
-          meta: { nextPollMs: 300000 }
+          meta: { nextPollMs: 420000 }
         - response: { state: "open" }
-          meta: { nextPollMs: 300000 }
+          meta: { nextPollMs: 420000 }
     expected:
       success: true
 
   - id: "to-the-next-poll"
     tool: "test_advance_clock"
-    args: { duration: "4m" }
+    args: { duration: "7m" }
     expected:
       success: true
 
@@ -328,6 +378,7 @@ steps:
         status.outcome: "held"
         status.results.predictable.answer: "hold-merges"
         status.results.predictable.by: "carol"
+        status.results.predictable.defaulted: false
 
   - id: "pr42-held-by-the-same-answer"
     tool: "test_get_cr"
@@ -338,19 +389,26 @@ steps:
       json_path:
         status.ended: true
         status.outcome: "held"
+        status.results.predictable.answer: "hold-merges"
+        status.results.predictable.by: "carol"
+        status.results.predictable.defaulted: false
 
   - id: "carols-answer-recorded-when-polled"
     tool: "test_query_postgres"
     args:
       sql: >-
-        SELECT at = '2026-11-23T11:05:00Z'::timestamptz AS at_poll,
+        SELECT count(*) AS answers, count(DISTINCT run_uid) AS runs,
+               at = '2026-11-23T11:07:00Z'::timestamptz AS at_poll,
                outcome, arguments->>'answer' AS answer, arguments->>'by' AS by
-        FROM procedure_run_history WHERE run_uid = $1 AND kind = 'answered'
-      params: ["{{ .start_pr41.metadata.uid }}"]
+        FROM procedure_run_history WHERE run_uid IN ($1, $2) AND kind = 'answered'
+        GROUP BY at, outcome, arguments->>'answer', arguments->>'by'
+      params: ["{{ .start_pr41.metadata.uid }}", "{{ .start_pr42.metadata.uid }}"]
     expected:
       success: true
       json_path:
         count: 1
+        "rows.0.answers": 2
+        "rows.0.runs": 2
         "rows.0.at_poll": true
         "rows.0.outcome": "answered"
         "rows.0.answer": "hold-merges"
