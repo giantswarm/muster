@@ -20,15 +20,15 @@ pre_configuration:
   postgres: true
   replicas: 2
   organizations:
-    - name: bumblebee
-      client_id: bumblebee-principal
-      toolset: ["tool:x_org-bumblebee_notes_list_notes", "preset:full"]
+    - name: team-a
+      client_id: team-a-principal
+      toolset: ["tool:x_org-team-a_notes_list_notes", "preset:full"]
   mcp_servers:
     - name: pro
-      namespace: bumblebee
+      namespace: team-a
       config: {type: streamable-http}
   resources:
-    - namespace: org-bumblebee
+    - namespace: org-team-a
       manifest: {apiVersion: v1, kind: ConfigMap, metadata: {name: x}}
   clock:
     start: "2026-11-23T09:00:00Z"
@@ -47,7 +47,7 @@ steps:
     tool: "core_workflow_run_start"
     args: {workflow: sdlc}
     replica: 1
-    as_principal: bumblebee
+    as_principal: team-a
     expected:
       success: true
 `
@@ -75,8 +75,8 @@ func TestPendingScenarioLoadsWithTheDurableEnvironment(t *testing.T) {
 	if !pre.Postgres || pre.Replicas != 2 || pre.UpgradeFrom != UpgradeFromSelf {
 		t.Errorf("durable environment not decoded: %+v", pre.DurableEnvironment)
 	}
-	if len(pre.Organizations) != 1 || pre.Organizations[0].Name != "bumblebee" ||
-		pre.Organizations[0].ClientID != "bumblebee-principal" || len(pre.Organizations[0].Toolset) != 2 {
+	if len(pre.Organizations) != 1 || pre.Organizations[0].Name != "team-a" ||
+		pre.Organizations[0].ClientID != "team-a-principal" || len(pre.Organizations[0].Toolset) != 2 {
 		t.Errorf("organizations not decoded: %+v", pre.Organizations)
 	}
 	if len(pre.Resources) != 1 || pre.Resources[0].Manifest["kind"] != "ConfigMap" {
@@ -86,13 +86,13 @@ func TestPendingScenarioLoadsWithTheDurableEnvironment(t *testing.T) {
 	if pre.Clock == nil || !pre.Clock.Start.Equal(want) {
 		t.Errorf("clock.start = %v, want %v", pre.Clock, want)
 	}
-	if len(pre.MCPServers) != 1 || pre.MCPServers[0].Namespace != "bumblebee" {
+	if len(pre.MCPServers) != 1 || pre.MCPServers[0].Namespace != "team-a" {
 		t.Errorf("mcp server namespace not decoded: %+v", pre.MCPServers)
 	}
 	if pre.Components["beekeeper"] == nil || pre.FakeGitHub["installations"] == nil || len(pre.FakeRunners) != 1 {
 		t.Errorf("components, fake_github or fake_runners not decoded: %+v", pre.DurableEnvironment)
 	}
-	if step := scenario.Steps[0]; step.Replica == nil || *step.Replica != 1 || step.AsPrincipal != "bumblebee" {
+	if step := scenario.Steps[0]; step.Replica == nil || *step.Replica != 1 || step.AsPrincipal != "team-a" {
 		t.Errorf("step fields not decoded: replica %v, as_principal %q", step.Replica, step.AsPrincipal)
 	}
 }
@@ -104,13 +104,13 @@ func TestPendingScenarioIsDecodedStrictly(t *testing.T) {
 	}
 	// A scenario that is not pending keeps today's lenient decoding.
 	lenient := strings.Replace(strings.Replace(typo, "pending: ", "description2: ", 1), "durable-run-waits", "lenient", 1)
-	lenient = strings.NewReplacer("  replicas: 2\n", "", "  organizations:\n    - name: bumblebee\n      client_id: bumblebee-principal\n      toolset: [\"tool:x_org-bumblebee_notes_list_notes\", \"preset:full\"]\n", "",
-		"  resources:\n    - namespace: org-bumblebee\n      manifest: {apiVersion: v1, kind: ConfigMap, metadata: {name: x}}\n", "",
+	lenient = strings.NewReplacer("  replicas: 2\n", "", "  organizations:\n    - name: team-a\n      client_id: team-a-principal\n      toolset: [\"tool:x_org-team-a_notes_list_notes\", \"preset:full\"]\n", "",
+		"  resources:\n    - namespace: org-team-a\n      manifest: {apiVersion: v1, kind: ConfigMap, metadata: {name: x}}\n", "",
 		"  clock:\n    start: \"2026-11-23T09:00:00Z\"\n", "", "  upgrade_from: self\n", "",
 		"  components:\n    beekeeper: {}\n    pro: {}\n    devctl: {}\n", "",
 		"  fake_github:\n    installations:\n      - {id: 101, account: giantswarm}\n", "",
 		"  fake_runners:\n    - {name: laptop-a, slots: 2}\n", "",
-		"    replica: 1\n", "", "    as_principal: bumblebee\n", "", "      namespace: bumblebee\n", "").Replace(lenient)
+		"    replica: 1\n", "", "    as_principal: team-a\n", "", "      namespace: team-a\n", "").Replace(lenient)
 	if _, err := loadScenarioText(t, lenient); err != nil {
 		t.Fatalf("unknown key in a scenario that is not pending: %v", err)
 	}
@@ -139,17 +139,17 @@ func TestRunningScenarioRefusesUnbuiltDurableFeatures(t *testing.T) {
 // principals, all naming organizations it declares.
 func TestRunningScenarioOrganizationsAreChecked(t *testing.T) {
 	base := "name: x\ncategory: behavioral\nconcept: workflow\npre_configuration:\n"
-	orgs := "  mode: kubernetes\n  organizations:\n    - name: bumblebee\n"
+	orgs := "  mode: kubernetes\n  organizations:\n    - name: team-a\n"
 	server := "  mcp_servers:\n    - name: pro\n      namespace: %s\n      config: {type: streamable-http}\n"
 	step := "steps:\n  - id: s\n    tool: %s\n%s    expected: {success: true}\n"
 	for name, tc := range map[string]struct{ content, wantErr string }{
-		"accepted":             {base + orgs + fmt.Sprintf(server, "bumblebee") + fmt.Sprintf(step, "x_org-bumblebee_pro_x", "    as_principal: bumblebee\n"), ""},
-		"filesystem mode":      {base + "  organizations:\n    - name: bumblebee\n" + fmt.Sprintf(step, "core_service_list", ""), "organizations needs mode: kubernetes"},
-		"twice":                {base + orgs + "    - name: bumblebee\n" + fmt.Sprintf(step, "core_service_list", ""), "names \"bumblebee\" twice"},
+		"accepted":             {base + orgs + fmt.Sprintf(server, "team-a") + fmt.Sprintf(step, "x_org-team-a_pro_x", "    as_principal: team-a\n"), ""},
+		"filesystem mode":      {base + "  organizations:\n    - name: team-a\n" + fmt.Sprintf(step, "core_service_list", ""), "organizations needs mode: kubernetes"},
+		"twice":                {base + orgs + "    - name: team-a\n" + fmt.Sprintf(step, "core_service_list", ""), "names \"team-a\" twice"},
 		"unknown namespace":    {base + orgs + fmt.Sprintf(server, "unknown") + fmt.Sprintf(step, "core_service_list", ""), "namespace \"unknown\" names no organization"},
 		"unknown principal":    {base + orgs + fmt.Sprintf(step, "core_service_list", "    as_principal: unknown\n"), "as_principal \"unknown\" names no organization"},
-		"principal test tool":  {base + orgs + fmt.Sprintf(step, "test_wait_idle", "    as_principal: bumblebee\n"), "is a test tool"},
-		"principal and a user": {base + orgs + fmt.Sprintf(step, "core_service_list", "    as_principal: bumblebee\n    as_user: alice\n"), "set one"},
+		"principal test tool":  {base + orgs + fmt.Sprintf(step, "test_wait_idle", "    as_principal: team-a\n"), "is a test tool"},
+		"principal and a user": {base + orgs + fmt.Sprintf(step, "core_service_list", "    as_principal: team-a\n    as_user: alice\n"), "set one"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := loadScenarioText(t, tc.content)
@@ -259,7 +259,7 @@ func TestPendingScenarioSchemaValidation(t *testing.T) {
 	}
 	steps := []TestStep{
 		{ID: "unbuilt-core", Tool: "core_workflow_run_start", Args: map[string]interface{}{"workflow": "sdlc"}},
-		{ID: "new-arg", Tool: "core_service_list", Args: map[string]interface{}{"organization": "bumblebee"}},
+		{ID: "new-arg", Tool: "core_service_list", Args: map[string]interface{}{"organization": "team-a"}},
 		{ID: "unbuilt-test", Tool: "test_github_requests"},
 	}
 	pending := ValidateScenariosAgainstSchema([]TestScenario{{Name: "later", Pending: "giantswarm/muster#1934: later", Steps: steps}}, schemaWithTools(schemas), false, false)

@@ -25,7 +25,7 @@ const GrantTypeClientCredentials = "client_credentials"
 const crossClientScopePrefix = "audience:server:client_id:"
 
 // principalTokenSkew is the clock skew a server verifying a principal's
-// token allows on its exp, as the forge and Beekeeper do.
+// token allows on its exp, as pro, devctl and Beekeeper do.
 const principalTokenSkew = 30 * time.Second
 
 // AddPrincipalClient registers a confidential client that may use the

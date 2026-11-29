@@ -21,11 +21,11 @@ func orgConfig() *MusterPreConfiguration {
 	return &MusterPreConfiguration{
 		Mode: ModeKubernetes,
 		DurableEnvironment: DurableEnvironment{Organizations: []OrganizationConfig{
-			{Name: "bumblebee"},
+			{Name: "team-a"},
 			{Name: "other", ClientID: "other-client", Toolset: []string{"tool:x_org-other_notes_add_note"}},
 		}},
 		MCPServers: []MCPServerConfig{
-			{Name: "bee-notes", Namespace: "bumblebee", Config: map[string]interface{}{"type": "streamable-http", "oauth": map[string]interface{}{"principal_audience": "bee-notes"}}},
+			{Name: "bee-notes", Namespace: "team-a", Config: map[string]interface{}{"type": "streamable-http", "oauth": map[string]interface{}{"principal_audience": "bee-notes"}}},
 			{Name: "shared", Config: map[string]interface{}{"type": "streamable-http", "oauth": map[string]interface{}{"principal_audience": "shared"}}},
 			{Name: "plain", Config: map[string]interface{}{"type": "streamable-http"}},
 		},
@@ -34,16 +34,16 @@ func orgConfig() *MusterPreConfiguration {
 
 func TestOrganizationDefaultsAndRendering(t *testing.T) {
 	cfg := orgConfig()
-	require.Equal(t, "bumblebee-principal", organizationClientID(cfg.Organizations[0]))
+	require.Equal(t, "team-a-principal", organizationClientID(cfg.Organizations[0]))
 	require.Equal(t, "other-client", organizationClientID(cfg.Organizations[1]))
 	require.Equal(t, []string{"preset:full"}, organizationToolset(cfg.Organizations[0]))
-	require.Equal(t, "org-bumblebee", organizationNamespace("bumblebee"))
-	require.True(t, isOrganizationNamespace("org-bumblebee"))
+	require.Equal(t, "org-team-a", organizationNamespace("team-a"))
+	require.True(t, isOrganizationNamespace("org-team-a"))
 	require.False(t, isOrganizationNamespace("default"))
 	require.Equal(t, []interface{}{
 		map[string]interface{}{
-			"organization": "bumblebee", "namespace": "org-bumblebee", "clientId": "bumblebee-principal",
-			"toolset": []interface{}{"preset:full"}, "clientSecret": map[string]interface{}{"name": "bumblebee-principal"},
+			"organization": "team-a", "namespace": "org-team-a", "clientId": "team-a-principal",
+			"toolset": []interface{}{"preset:full"}, "clientSecret": map[string]interface{}{"name": "team-a-principal"},
 		},
 		map[string]interface{}{
 			"organization": "other", "namespace": "org-other", "clientId": "other-client",
@@ -52,7 +52,7 @@ func TestOrganizationDefaultsAndRendering(t *testing.T) {
 	}, organizationPrincipalsConfig(cfg))
 	require.Equal(t, "bee-notes", principalAudienceOf(cfg.MCPServers[0].Config))
 	require.Empty(t, principalAudienceOf(cfg.MCPServers[2].Config))
-	require.Equal(t, "org-bumblebee", mcpServerMetadata(cfg.MCPServers[0])["namespace"])
+	require.Equal(t, "org-team-a", mcpServerMetadata(cfg.MCPServers[0])["namespace"])
 	require.Equal(t, "default", mcpServerMetadata(cfg.MCPServers[1])["namespace"])
 	require.False(t, serverExpectsReadiness(cfg.MCPServers[0]), "the harness's session never sees an organization's server")
 	require.True(t, serverExpectsReadiness(cfg.MCPServers[2]))
@@ -111,30 +111,30 @@ func TestPrincipalsSignInAtMustersDexAndServersVerifyThem(t *testing.T) {
 	require.NoError(t, m.registerPrincipals("i", cfg))
 	require.NoError(t, m.verifyPrincipalsOnMocks("i", cfg))
 
-	token, exp, err := m.PrincipalToken("i", "bumblebee")
+	token, exp, err := m.PrincipalToken("i", "team-a")
 	require.NoError(t, err)
 	require.Equal(t, time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC).Unix(), exp)
 	claims := claimsOfJWT(t, token)
-	require.Equal(t, "bumblebee-principal", claims["aud"])
-	require.Equal(t, pkgoauth.DexClientSubject("bumblebee-principal"), claims["sub"])
+	require.Equal(t, "team-a-principal", claims["aud"])
+	require.Equal(t, pkgoauth.DexClientSubject("team-a-principal"), claims["sub"])
 	now, ok := m.dexNow("i")
 	require.True(t, ok)
 	require.Equal(t, time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC), now)
 
-	secret := m.organizationsFor("i").secrets["bumblebee"]
-	forServer, err := dex.ClientCredentialsToken("bumblebee-principal", secret, "openid audience:server:client_id:bee-notes")
+	secret := m.organizationsFor("i").secrets["team-a"]
+	forServer, err := dex.ClientCredentialsToken("team-a-principal", secret, "openid audience:server:client_id:bee-notes")
 	require.NoError(t, err, "bee-notes trusts the principal of its namespace")
 	_, err = dex.ClientCredentialsToken("other-client", m.organizationsFor("i").secrets["other"], "openid audience:server:client_id:bee-notes")
 	require.ErrorContains(t, err, "not trusted", "and no other organization's")
 	_, err = dex.ClientCredentialsToken("other-client", m.organizationsFor("i").secrets["other"], "openid audience:server:client_id:shared")
 	require.NoError(t, err, "a server outside the organizations' namespaces trusts every principal")
-	azp, err := dex.VerifyPrincipalToken(forServer.IDToken, "bee-notes", map[string]bool{"bumblebee-principal": true})
+	azp, err := dex.VerifyPrincipalToken(forServer.IDToken, "bee-notes", map[string]bool{"team-a-principal": true})
 	require.NoError(t, err)
-	require.Equal(t, "bumblebee-principal", azp)
+	require.Equal(t, "team-a-principal", azp)
 
 	_, _, err = m.PrincipalToken("i", "unknown")
 	require.ErrorContains(t, err, "names no organization")
-	_, _, err = m.PrincipalToken("j", "bumblebee")
+	_, _, err = m.PrincipalToken("j", "team-a")
 	require.ErrorContains(t, err, "declares no pre_configuration.organizations")
 
 	require.ErrorContains(t, (&musterInstanceManager{logger: m.logger}).registerPrincipals("i", cfg), "is not running")
@@ -154,18 +154,18 @@ func TestClientForPrincipalNeedsAnOrganization(t *testing.T) {
 	cfg := withOrganizationDex(orgConfig())
 	m, _, _ := principalTestManager(t, cfg)
 	h := NewTestToolsHandler(m, &MusterInstance{ID: "i", Endpoint: "http://127.0.0.1:1/mcp"}, false, m.logger)
-	_, err := h.ClientForPrincipal(context.Background(), "bumblebee", 0)
+	_, err := h.ClientForPrincipal(context.Background(), "team-a", 0)
 	require.ErrorContains(t, err, "declares no pre_configuration.organizations")
-	_, err = h.ClientForPrincipal(context.Background(), "bumblebee", 1)
+	_, err = h.ClientForPrincipal(context.Background(), "team-a", 1)
 	require.ErrorContains(t, err, "out of range")
 	require.NoError(t, m.registerPrincipals("i", cfg))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, err = h.ClientForPrincipal(ctx, "bumblebee", 0)
-	require.ErrorContains(t, err, "connecting to muster as the principal of bumblebee")
+	_, err = h.ClientForPrincipal(ctx, "team-a", 0)
+	require.ErrorContains(t, err, "connecting to muster as the principal of team-a")
 	_, ok := m.dexNow("nobody")
 	require.False(t, ok)
-	_, err = (&TestToolsHandler{}).ClientForPrincipal(context.Background(), "bumblebee", 0)
+	_, err = (&TestToolsHandler{}).ClientForPrincipal(context.Background(), "team-a", 0)
 	require.ErrorContains(t, err, "not available")
 }
 

@@ -116,7 +116,7 @@ func TestDurableHarnessK8senv(t *testing.T) {
 
 	t.Run("organizations", func(t *testing.T) {
 		const orgInstance = "test-durable-harness-orgs-1"
-		cfg := withOrganizationDex(&MusterPreConfiguration{Mode: ModeKubernetes, DurableEnvironment: DurableEnvironment{Organizations: []OrganizationConfig{{Name: "bumblebee"}}}})
+		cfg := withOrganizationDex(&MusterPreConfiguration{Mode: ModeKubernetes, DurableEnvironment: DurableEnvironment{Organizations: []OrganizationConfig{{Name: "team-a"}}}})
 		m.mu.Lock()
 		m.mockOAuthServers[orgInstance] = map[string]*mock.OAuthServer{organizationDexName: mock.NewOAuthServer(mock.OAuthServerConfig{Issuer: "https://dex.example.com", SignTokens: true})}
 		m.mu.Unlock()
@@ -129,31 +129,31 @@ func TestDurableHarnessK8senv(t *testing.T) {
 			}
 		})
 		ik := m.kubernetesFor(orgInstance)
-		require.Equal(t, []string{"org-bumblebee"}, ik.organizationNamespaces)
+		require.Equal(t, []string{"org-team-a"}, ik.organizationNamespaces)
 
 		var secret corev1.Secret
-		require.NoError(t, m.controlPlane.client.Get(ctx, client.ObjectKey{Namespace: ik.namespace, Name: "bumblebee-principal"}, &secret), "the client Secret is in muster's namespace")
-		require.Equal(t, "bumblebee-principal", string(secret.Data["client-id"]))
-		require.Equal(t, m.organizationsFor(orgInstance).secrets["bumblebee"], string(secret.Data["client-secret"]))
+		require.NoError(t, m.controlPlane.client.Get(ctx, client.ObjectKey{Namespace: ik.namespace, Name: "team-a-principal"}, &secret), "the client Secret is in muster's namespace")
+		require.Equal(t, "team-a-principal", string(secret.Data["client-id"]))
+		require.Equal(t, m.organizationsFor(orgInstance).secrets["team-a"], string(secret.Data["client-secret"]))
 		var ns corev1.Namespace
-		require.NoError(t, m.controlPlane.client.Get(ctx, client.ObjectKey{Name: "org-bumblebee"}, &ns))
+		require.NoError(t, m.controlPlane.client.Get(ctx, client.ObjectKey{Name: "org-team-a"}, &ns))
 
 		heldCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 		defer cancel()
-		require.ErrorContains(t, m.acquireNamespace(heldCtx, "org-bumblebee"), "waiting for another scenario to release namespace org-bumblebee")
+		require.ErrorContains(t, m.acquireNamespace(heldCtx, "org-team-a"), "waiting for another scenario to release namespace org-team-a")
 
-		leftover := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "left", Namespace: "org-bumblebee", Finalizers: []string{"muster.giantswarm.io/test"}}}
+		leftover := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "left", Namespace: "org-team-a", Finalizers: []string{"muster.giantswarm.io/test"}}}
 		require.NoError(t, m.controlPlane.client.Create(ctx, leftover))
 		m.stopKubernetes(orgInstance, m.logger)
 		released = true
 		err := m.controlPlane.client.Get(ctx, client.ObjectKeyFromObject(leftover), &corev1.ConfigMap{})
 		require.True(t, apierrors.IsNotFound(err), "the organization's namespace is emptied, finalizers too: %v", err)
-		require.NoError(t, m.controlPlane.client.Get(ctx, client.ObjectKey{Name: "org-bumblebee"}, &ns), "the namespace stays for the next scenario")
+		require.NoError(t, m.controlPlane.client.Get(ctx, client.ObjectKey{Name: "org-team-a"}, &ns), "the namespace stays for the next scenario")
 		require.Nil(t, ns.DeletionTimestamp)
 		againCtx, cancelAgain := context.WithTimeout(ctx, 2*time.Second)
 		defer cancelAgain()
-		require.NoError(t, m.acquireNamespace(againCtx, "org-bumblebee"), "and is free again")
-		m.releaseNamespace(ctx, "org-bumblebee", m.logger)
+		require.NoError(t, m.acquireNamespace(againCtx, "org-team-a"), "and is free again")
+		m.releaseNamespace(ctx, "org-team-a", m.logger)
 	})
 
 	t.Run("objects", func(t *testing.T) {
