@@ -162,7 +162,7 @@ func (p *RunTools) startRun(ctx context.Context, ns string, args map[string]any)
 		}
 		spec.Args = &apiextensionsv1.JSON{Raw: raw}
 	}
-	r, created, err := triggers.StartRun(ctx, p.kube, ns, spec)
+	r, created, err := triggers.StartRun(ctx, p.kube, ns, spec, p.clock.Now())
 	if err != nil {
 		return nil, err
 	}

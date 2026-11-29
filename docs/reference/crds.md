@@ -1477,7 +1477,8 @@ the procedure and the subject. Its status says where the run is. The chart's adm
 lets muster's ServiceAccount and `procedures.admissionPolicy.runWriters` write the run. Only
 muster's ServiceAccount may write its status. The spec is immutable. A finalizer,
 `muster.giantswarm.io/history`, holds a deleted run until its last history rows are written; the
-rows outlive the run.
+rows outlive the run. A run muster creates carries `muster.giantswarm.io/started-at`, its start
+on muster's clock to the nanosecond, which orders runs created within the same second.
 
 ### Resource Definition
 

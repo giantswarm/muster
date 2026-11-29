@@ -19,11 +19,16 @@ import (
 	v1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
 
+// apiServerSecond is the creation timestamp the API server stamps: whole
+// seconds of its own clock, which muster's clock does not move. Runs a
+// scenario starts in quick succession share one.
+var apiServerSecond = metav1.NewTime(time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC))
+
 // Supply the UID and creation time that a Kubernetes API server assigns.
 func runToolProvider(h *harness, allowed bool) *RunTools {
 	kube := interceptor.NewClient(h.client, interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 		obj.SetUID(types.UID("uid-" + obj.GetName()))
-		obj.SetCreationTimestamp(metav1.NewTime(h.clock.Now()))
+		obj.SetCreationTimestamp(apiServerSecond)
 		return c.Create(ctx, obj, opts...)
 	}})
 	caller := interceptor.NewClient(h.client, interceptor.Funcs{Create: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.CreateOption) error {
@@ -128,13 +133,16 @@ func TestRunToolsStartCancelSignal(t *testing.T) {
 func TestRunToolsGetAndListExplain(t *testing.T) {
 	s := scenario(t, "explained", "reviews")
 	s.serve("fixture.pr", true, text(`{"ci":"green","approved":false}`))
-	a := s.start("explained", "board/a")
+	// The subjects sort against the start order, so a list by name or
+	// subject fails, as does one by the shared creation second.
+	a := s.start("explained", "board/3")
 	s.admit("reviews", a)
 	s.clock.Step(10 * time.Minute)
-	b := s.start("explained", "board/b")
+	b := s.start("explained", "board/2")
 	s.admit("reviews", b)
 	s.definition("explained", 2)
-	c := s.start("explained", "board/c")
+	s.clock.Step(time.Minute)
+	c := s.start("explained", "board/1")
 	s.admit("reviews", c)
 	s.definition("other", 1)
 	other := s.start("other", "board/a")
@@ -154,15 +162,24 @@ func TestRunToolsGetAndListExplain(t *testing.T) {
 	require.Equal(t, float64(1), held["revision"].(map[string]any)["generation"])
 	hold := held["admission"].(map[string]any)["hold"].(map[string]any)
 	require.Equal(t, "limit runs per team team=org-a 1/1", hold["reason"])
-	require.Equal(t, s.clock.Now().Format(time.RFC3339), hold["since"])
+	require.Equal(t, t0.Add(10*time.Minute).Format(time.RFC3339), hold["since"])
 	require.Equal(t, float64(2), get(c)["revision"].(map[string]any)["generation"])
-	list := s.call(api.ProcedureRunList, map[string]any{"procedure": "explained", "state": "QUEUED"})
-	require.Equal(t, float64(2), list["count"])
-	require.Equal(t, b, list["runs"].([]any)[0].(map[string]any)["name"])
-	require.Equal(t, float64(3), s.call(api.ProcedureRunList, map[string]any{"procedure": "explained"})["count"])
-	require.Equal(t, float64(1), s.call(api.ProcedureRunList, map[string]any{"procedure": "other"})["count"])
-	deps := s.call(api.ProcedureRunList, map[string]any{"workflow": "explained", "subjects": []any{"board/a"}})
-	require.Equal(t, []any{map[string]any{"name": a, "subject": "board/a", "visited": []any{"QUEUED", "REVIEW"}}}, deps["items"])
+	names := func(args map[string]any) []any {
+		list := s.call(api.ProcedureRunList, args)
+		var out []any
+		for _, r := range list["runs"].([]any) {
+			out = append(out, r.(map[string]any)["name"])
+		}
+		require.Equal(t, float64(len(out)), list["count"])
+		return out
+	}
+	require.Equal(t, []any{a, b, c}, names(map[string]any{"procedure": "explained"}))
+	require.Equal(t, []any{b, c}, names(map[string]any{"procedure": "explained", "state": "QUEUED"}))
+	require.Equal(t, []any{a}, names(map[string]any{"procedure": "explained", "state": "REVIEW"}))
+	require.Equal(t, []any{other}, names(map[string]any{"procedure": "other"}))
+	require.Len(t, names(map[string]any{}), 4)
+	deps := s.call(api.ProcedureRunList, map[string]any{"workflow": "explained", "subjects": []any{"board/3"}})
+	require.Equal(t, []any{map[string]any{"name": a, "subject": "board/3", "visited": []any{"QUEUED", "REVIEW"}}}, deps["items"])
 	require.Equal(t, float64(3), s.call(api.ProcedureRunList, map[string]any{"workflow": "explained", "subjects": ""})["count"])
 }
 

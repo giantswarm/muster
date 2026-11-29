@@ -1,7 +1,6 @@
 package runs
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -10,6 +9,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/giantswarm/muster/v5/internal/durable/triggers"
 	v1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
 
@@ -94,12 +94,7 @@ func (p *RunTools) listRuns(ctx context.Context, ns string, args map[string]any)
 	if err := p.kube.List(ctx, &list, opts...); err != nil {
 		return nil, err
 	}
-	slices.SortFunc(list.Items, func(a, b v1.ProcedureRun) int {
-		if c := a.CreationTimestamp.Compare(b.CreationTimestamp.Time); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.Name, b.Name)
-	})
+	slices.SortFunc(list.Items, func(a, b v1.ProcedureRun) int { return triggers.CompareRunAge(&a, &b) })
 	missing := maps.Clone(requested)
 	runs := []runView{}
 	for i := range list.Items {

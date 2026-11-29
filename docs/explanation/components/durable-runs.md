@@ -79,7 +79,11 @@ waits and deadlines, is muster's clock; retries after errors run on the process'
 Start a run by Procedure and subject. A retry returns the open run in that namespace and
 preserves the first caller's inputs. A start after it ends uses the next ordinal. Manual
 starts and Triggers share the same conditional Kubernetes create, including the collision
-check for subjects whose names normalize alike.
+check for subjects whose names normalize alike. Every run muster creates, a child run
+included, carries `muster.giantswarm.io/started-at`: its start on muster's clock, to the
+nanosecond. A list orders runs oldest first by their creation second, then by that start,
+then by ordinal, so runs started within one second, and a subject's successors, keep their
+order.
 
 A signal writes its latest value to `status.signals` and a `signalled` history entry to the
 same checkpoint. The run watch wakes the leader, including when another replica accepted
