@@ -144,7 +144,7 @@ the MCP server as its own workload and register it with `streamable-http` or
 | `family.name` | `string` | Yes (in `family`) | Family identifier | Pattern: `^[a-zA-Z][a-zA-Z0-9_-]*$` |
 | `family.instanceArg` | `string` | Yes (in `family`) | Name of the required parameter the LLM uses to select an instance (e.g. `management_cluster`, `country`, `model`) | Pattern: `^[a-zA-Z][a-zA-Z0-9_]*$` |
 | `description` | `string` | No | Human-readable description | Max 500 characters |
-| `autoStart` | `boolean` | No | Auto-start when system initializes | Default: `false`, only for stdio servers |
+| `autoStart` | `boolean` | No | Auto-start when system initializes | Default: `false`, for every server type: without it muster does not start the server when it starts, and the server reads `Disconnected` |
 | `command` | `string` | Yes* | Executable path for stdio servers | Required when `type` is `stdio` |
 | `args` | `[]string` | No | Command line arguments for stdio servers | Only for stdio servers |
 | `url` | `string` | Yes* | Endpoint URL for remote servers | Required when `type` is `streamable-http` or `sse`; max 2048 characters; a user name or password in it is refused |
@@ -563,6 +563,7 @@ metadata:
 spec:
   type: streamable-http
   url: "https://beekeeper.example.com/mcp"
+  autoStart: true                 # else it stays Disconnected and shows no refusal
   auth:
     principalAudience: beekeeper  # the server's client ID at muster's Dex
 ```
