@@ -370,13 +370,13 @@ func TestAuthStatusLeavesPrincipalOnlyServersOutForPeople(t *testing.T) {
 // refused to the principal as well, with the reason, on every path: the call,
 // the listing's connect and the session client. Nothing reaches the server and
 // no token is asked for: neither an audience off the list (a namespace writer
-// naming forge-pro for their own URL) nor a listed audience at another URL.
+// naming pro for their own URL) nor a listed audience at another URL.
 func TestAPrincipalAudienceOffTheListIsRefusedToThePrincipal(t *testing.T) {
 	tests := map[string]struct {
 		audience string
 		listed   func(backendURL string) []config.PrincipalAudienceConfig
 	}{
-		"an unlisted audience": {audience: "forge-pro", listed: listing},
+		"an unlisted audience": {audience: "pro", listed: listing},
 		"a listed audience with another URL": {audience: "beekeeper", listed: func(string) []config.PrincipalAudienceConfig {
 			return listing(beekeeperURL)
 		}},

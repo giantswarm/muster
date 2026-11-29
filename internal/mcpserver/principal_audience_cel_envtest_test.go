@@ -50,7 +50,7 @@ func TestPrincipalAudienceCELEnvtest(t *testing.T) {
 		rejected   string
 	}{
 		{name: "principal-only", auth: &musterv1alpha1.MCPServerAuth{PrincipalAudience: "beekeeper"}},
-		{name: "type-none", auth: &musterv1alpha1.MCPServerAuth{Type: "none", PrincipalAudience: "forge-pro"}},
+		{name: "type-none", auth: &musterv1alpha1.MCPServerAuth{Type: "none", PrincipalAudience: "pro"}},
 		{name: "sse", serverType: "sse", auth: &musterv1alpha1.MCPServerAuth{PrincipalAudience: "beekeeper"},
 			rejected: "auth.principalAudience is only allowed when type is streamable-http"},
 		{name: "a-second-scope", auth: &musterv1alpha1.MCPServerAuth{PrincipalAudience: "beekeeper openid"}, rejected: "spec.auth.principalAudience"},

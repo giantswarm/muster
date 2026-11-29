@@ -48,14 +48,14 @@ tests:
           clientId: bumblebee-principal
           toolset: ["server:org-bumblebee/beekeeper"]
       muster.oauth.server.principalAudiences:
-        - audience: forge-pro
-          urls: ["https://forge.example.com/mcp"]
+        - audience: pro
+          urls: ["https://pro.example.com/mcp"]
         - audience: beekeeper
           urls: ["https://beekeeper.example.com/mcp", "https://beekeeper-eu.example.com/mcp"]
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          pattern: 'principalAudiences:\n\s+- audience: forge-pro\n\s+urls:\n\s+- https://forge.example.com/mcp\n\s+- audience: beekeeper\n\s+urls:\n\s+- https://beekeeper.example.com/mcp\n\s+- https://beekeeper-eu.example.com/mcp'
+          pattern: 'principalAudiences:\n\s+- audience: pro\n\s+urls:\n\s+- https://pro.example.com/mcp\n\s+- audience: beekeeper\n\s+urls:\n\s+- https://beekeeper.example.com/mcp\n\s+- https://beekeeper-eu.example.com/mcp'
 
   - it: renders no principal audiences by default
     set:

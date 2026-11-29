@@ -1020,10 +1020,10 @@ muster:
       # and a trailing slash trimmed. An audience is neither dex.clientId nor
       # a principal's clientId. Needs organizationPrincipals.
       # Example:
-      #   - audience: forge-pro
-      #     urls: ["https://forge.example.com/mcp"]
-      #   - audience: forge-devctl
-      #     urls: ["https://forge.example.com/devctl/mcp"]
+      #   - audience: pro
+      #     urls: ["https://pro.example.com/mcp"]
+      #   - audience: devctl
+      #     urls: ["https://devctl.example.com/mcp"]
       #   - audience: beekeeper
       #     urls: ["https://beekeeper.example.com/mcp"]
       principalAudiences: []

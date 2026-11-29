@@ -106,8 +106,8 @@ func TestTokenForFails(t *testing.T) {
 // asked, even for an audience whose client trusts the principal.
 func TestTokenForRefusesAnUnlistedAudienceOrURL(t *testing.T) {
 	tests := map[string]struct{ audience, url, want string }{
-		"an unlisted audience": {audience: "forge-pro", url: beekeeperURL,
-			want: `principalAudience "forge-pro" may not be sent to https://beekeeper.example.com/mcp: not in aggregator.oauth.server.principalAudiences`},
+		"an unlisted audience": {audience: "pro", url: beekeeperURL,
+			want: `principalAudience "pro" may not be sent to https://beekeeper.example.com/mcp: not in aggregator.oauth.server.principalAudiences`},
 		"a listed audience to another URL": {audience: "beekeeper", url: "https://attacker.example.com/mcp",
 			want: `principalAudience "beekeeper" may not be sent to https://attacker.example.com/mcp: not in aggregator.oauth.server.principalAudiences`},
 	}
@@ -115,7 +115,7 @@ func TestTokenForRefusesAnUnlistedAudienceOrURL(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dex := newFakeDex(t)
 			dex.trust("beekeeper", "bumblebee-principal")
-			dex.trust("forge-pro", "bumblebee-principal")
+			dex.trust("pro", "bumblebee-principal")
 			r := tokenForRegistry(t, dex, &clock{now: time.Now()})
 
 			token, err := r.TokenFor(context.Background(), "org-bumblebee", tt.audience, tt.url)

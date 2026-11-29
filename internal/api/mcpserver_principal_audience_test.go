@@ -26,7 +26,7 @@ func TestValidatePrincipalAudience(t *testing.T) {
 		"no auth":                  {serverType: remote},
 		"no principalAudience":     {serverType: remote, auth: &MCPServerAuth{ForwardToken: true}},
 		"principalAudience":        {serverType: remote, auth: &MCPServerAuth{PrincipalAudience: "beekeeper"}},
-		"with type none":           {serverType: remote, auth: &MCPServerAuth{Type: "none", PrincipalAudience: "forge-pro"}},
+		"with type none":           {serverType: remote, auth: &MCPServerAuth{Type: "none", PrincipalAudience: "pro"}},
 		"a second scope":           {serverType: remote, auth: &MCPServerAuth{PrincipalAudience: "beekeeper openid"}, want: `auth.principalAudience "beekeeper openid" is no Dex client ID`},
 		"sse":                      {serverType: string(MCPServerTypeSSE), auth: &MCPServerAuth{PrincipalAudience: "beekeeper"}, want: `only allowed when type is "streamable-http", not "sse"`},
 		"stdio":                    {serverType: string(MCPServerTypeStdio), auth: &MCPServerAuth{PrincipalAudience: "beekeeper"}, want: `not "stdio"`},

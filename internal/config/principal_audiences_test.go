@@ -10,31 +10,31 @@ func TestNormalizeServerURL(t *testing.T) {
 		raw, want string
 		fails     bool
 	}{
-		{raw: "https://forge.example.com/mcp", want: "https://forge.example.com/mcp"},
-		{raw: "HTTPS://Forge.Example.COM/mcp", want: "https://forge.example.com/mcp"},
-		{raw: "https://forge.example.com:443/mcp", want: "https://forge.example.com/mcp"},
+		{raw: "https://pro.example.com/mcp", want: "https://pro.example.com/mcp"},
+		{raw: "HTTPS://Pro.Example.COM/mcp", want: "https://pro.example.com/mcp"},
+		{raw: "https://pro.example.com:443/mcp", want: "https://pro.example.com/mcp"},
 		{raw: "http://127.0.0.1:80/mcp", want: "http://127.0.0.1/mcp"},
-		{raw: "https://forge.example.com:8443/mcp", want: "https://forge.example.com:8443/mcp"},
-		{raw: "http://forge.example.com:443/mcp", want: "http://forge.example.com:443/mcp"},
-		{raw: "https://forge.example.com/mcp/", want: "https://forge.example.com/mcp"},
-		{raw: "https://forge.example.com/", want: "https://forge.example.com"},
-		{raw: "https://forge.example.com", want: "https://forge.example.com"},
-		{raw: "https://forge.example.com/MCP", want: "https://forge.example.com/MCP"},
-		{raw: "https://forge.example.com/a%2Fb", want: "https://forge.example.com/a%2Fb"},
+		{raw: "https://pro.example.com:8443/mcp", want: "https://pro.example.com:8443/mcp"},
+		{raw: "http://pro.example.com:443/mcp", want: "http://pro.example.com:443/mcp"},
+		{raw: "https://pro.example.com/mcp/", want: "https://pro.example.com/mcp"},
+		{raw: "https://pro.example.com/", want: "https://pro.example.com"},
+		{raw: "https://pro.example.com", want: "https://pro.example.com"},
+		{raw: "https://pro.example.com/MCP", want: "https://pro.example.com/MCP"},
+		{raw: "https://pro.example.com/a%2Fb", want: "https://pro.example.com/a%2Fb"},
 		{raw: "https://[::1]:443/mcp", want: "https://[::1]/mcp"},
 		{raw: "http://[::1]:8080/mcp", want: "http://[::1]:8080/mcp"},
-		{raw: "https://forge.example.com/mcp?org=bumblebee", fails: true},
-		{raw: "https://forge.example.com/mcp?", fails: true},
-		{raw: "https://forge.example.com/mcp#tools", fails: true},
-		{raw: "https://forge.example.com/mcp#", fails: true},
-		{raw: "https://forge.example.com@attacker.example.com/mcp", fails: true},
-		{raw: "https://user:pass@forge.example.com/mcp", fails: true},
-		{raw: "ftp://forge.example.com/mcp", fails: true},
-		{raw: "forge.example.com/mcp", fails: true},
+		{raw: "https://pro.example.com/mcp?org=bumblebee", fails: true},
+		{raw: "https://pro.example.com/mcp?", fails: true},
+		{raw: "https://pro.example.com/mcp#tools", fails: true},
+		{raw: "https://pro.example.com/mcp#", fails: true},
+		{raw: "https://pro.example.com@attacker.example.com/mcp", fails: true},
+		{raw: "https://user:pass@pro.example.com/mcp", fails: true},
+		{raw: "ftp://pro.example.com/mcp", fails: true},
+		{raw: "pro.example.com/mcp", fails: true},
 		{raw: "/mcp", fails: true},
 		{raw: "https:///mcp", fails: true},
 		{raw: "https://:443/mcp", fails: true},
-		{raw: "mailto:forge@example.com", fails: true},
+		{raw: "mailto:pro@example.com", fails: true},
 		{raw: "", fails: true},
 	}
 	for _, tt := range tests {
@@ -55,36 +55,36 @@ func TestNormalizeServerURL(t *testing.T) {
 
 func TestPrincipalAudienceListed(t *testing.T) {
 	audiences := []PrincipalAudienceConfig{
-		{Audience: "forge-pro", URLs: []string{"https://forge.example.com/mcp/", "https://forge-eu.example.com/mcp"}},
+		{Audience: "pro", URLs: []string{"https://pro.example.com/mcp/", "https://pro-eu.example.com/mcp"}},
 		{Audience: "beekeeper", URLs: []string{"https://beekeeper.example.com/mcp"}},
 	}
 	tests := []struct {
 		audience, url string
 		listed        bool
 	}{
-		{audience: "forge-pro", url: "https://forge.example.com/mcp", listed: true},
-		{audience: "forge-pro", url: "https://FORGE.example.com:443/mcp/", listed: true},
-		{audience: "forge-pro", url: "https://forge-eu.example.com/mcp", listed: true},
+		{audience: "pro", url: "https://pro.example.com/mcp", listed: true},
+		{audience: "pro", url: "https://PRO.example.com:443/mcp/", listed: true},
+		{audience: "pro", url: "https://pro-eu.example.com/mcp", listed: true},
 		{audience: "beekeeper", url: "https://beekeeper.example.com/mcp", listed: true},
-		{audience: "forge-pro", url: "https://attacker.example.com/mcp"},
-		{audience: "forge-pro", url: "https://beekeeper.example.com/mcp"},
-		{audience: "beekeeper", url: "https://forge.example.com/mcp"},
-		{audience: "forge-pro", url: "https://forge.example.com/mcp/other"},
-		{audience: "forge-pro", url: "https://forge.example.com"},
-		{audience: "forge-pro", url: "http://forge.example.com/mcp"},
-		{audience: "forge-pro", url: "https://forge.example.com:8443/mcp"},
-		{audience: "forge-pro", url: "https://forge.example.com/mcp?redirect=https://attacker.example.com"},
-		{audience: "forge-pro", url: "https://forge.example.com@attacker.example.com/mcp"},
-		{audience: "forge-pro", url: "https://forge.example.com.attacker.example.com/mcp"},
-		{audience: "forge-devctl", url: "https://forge.example.com/mcp"},
-		{audience: "", url: "https://forge.example.com/mcp"},
+		{audience: "pro", url: "https://attacker.example.com/mcp"},
+		{audience: "pro", url: "https://beekeeper.example.com/mcp"},
+		{audience: "beekeeper", url: "https://pro.example.com/mcp"},
+		{audience: "pro", url: "https://pro.example.com/mcp/other"},
+		{audience: "pro", url: "https://pro.example.com"},
+		{audience: "pro", url: "http://pro.example.com/mcp"},
+		{audience: "pro", url: "https://pro.example.com:8443/mcp"},
+		{audience: "pro", url: "https://pro.example.com/mcp?redirect=https://attacker.example.com"},
+		{audience: "pro", url: "https://pro.example.com@attacker.example.com/mcp"},
+		{audience: "pro", url: "https://pro.example.com.attacker.example.com/mcp"},
+		{audience: "devctl", url: "https://pro.example.com/mcp"},
+		{audience: "", url: "https://pro.example.com/mcp"},
 	}
 	for _, tt := range tests {
 		if got := PrincipalAudienceListed(audiences, tt.audience, tt.url); got != tt.listed {
 			t.Errorf("PrincipalAudienceListed(%q, %q) = %t, want %t", tt.audience, tt.url, got, tt.listed)
 		}
 	}
-	if PrincipalAudienceListed(nil, "forge-pro", "https://forge.example.com/mcp") {
+	if PrincipalAudienceListed(nil, "pro", "https://pro.example.com/mcp") {
 		t.Error("an empty list lists nothing")
 	}
 }
@@ -101,8 +101,8 @@ func TestValidatePrincipalAudiences(t *testing.T) {
 	}{
 		"none": {},
 		"three": {audiences: []PrincipalAudienceConfig{
-			entry("forge-pro", "https://forge.example.com/mcp"),
-			entry("forge-devctl", "https://forge.example.com/devctl/mcp"),
+			entry("pro", "https://pro.example.com/mcp"),
+			entry("devctl", "https://devctl.example.com/mcp"),
 			entry("beekeeper", "https://beekeeper.example.com/mcp", "https://beekeeper-eu.example.com/mcp"),
 		}},
 		"http on a loopback host":   {audiences: []PrincipalAudienceConfig{entry("beekeeper", "http://127.0.0.1:8080/mcp", "http://localhost/mcp", "http://[::1]:8080/mcp")}},

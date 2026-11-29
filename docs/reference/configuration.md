@@ -601,10 +601,10 @@ aggregator:
   oauth:
     server:
       principalAudiences:
-        - audience: forge-pro
-          urls: ["https://forge.example.com/mcp"]
-        - audience: forge-devctl
-          urls: ["https://forge.example.com/devctl/mcp"]
+        - audience: pro
+          urls: ["https://pro.example.com/mcp"]
+        - audience: devctl
+          urls: ["https://devctl.example.com/mcp"]
         - audience: beekeeper
           urls: ["https://beekeeper.example.com/mcp", "https://beekeeper-eu.example.com/mcp"]
 ```
@@ -619,7 +619,7 @@ A server's URL matches a listed one when the two are equal after normalising bot
 An MCPServer with a `principalAudience` the list does not name, or a URL the list does not name for its audience, gets no token:
 
 - muster asks Dex for nothing and connects to it for no one.
-- The server is `Failed`, and not retried. The `Ready` condition's reason is `PrincipalAudienceNotAllowed`. Its message reads, for example: `principalAudience "forge-pro" may not be sent to https://attacker.example.com/mcp: not in aggregator.oauth.server.principalAudiences`.
+- The server is `Failed`, and not retried. The `Ready` condition's reason is `PrincipalAudienceNotAllowed`. Its message reads, for example: `principalAudience "pro" may not be sent to https://attacker.example.com/mcp: not in aggregator.oauth.server.principalAudiences`.
 - The principal's calls to the server's tools fail with the same message.
 
 The list needs `organizationPrincipals`, and muster refuses to start with an entry that does not validate. Without the list, no principal's token goes to any tool server. The Helm chart exposes it as `muster.oauth.server.principalAudiences`.

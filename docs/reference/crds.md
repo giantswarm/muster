@@ -586,7 +586,7 @@ The token's claims are Dex's:
 
 The token names no organization. The server maps `azp` to the organization in its own configuration, and checks the signature against Dex's keys, `iss`, that `aud` contains its own client ID, that `azp` is a principal client it knows, and that `sub` is the encoding of `azp` (the client's own token, not a person signed in through that client).
 
-On Dex, the server's client lists every principal client it serves in `trustedPeers`; otherwise Dex refuses the scope (`invalid_scope`) and muster connects nothing. `client_credentials` must be in Dex's `oauth2.grantTypes`. Example client IDs: `forge-pro`, `forge-devctl`, `beekeeper`.
+On Dex, the server's client lists every principal client it serves in `trustedPeers`; otherwise Dex refuses the scope (`invalid_scope`) and muster connects nothing. `client_credentials` must be in Dex's `oauth2.grantTypes`. Example client IDs: `pro`, `devctl`, `beekeeper`.
 
 ```yaml
 # Dex staticClients
@@ -610,7 +610,7 @@ aggregator:
 The comparison normalises both URLs: scheme and host lower-case, no default port, no trailing slash. A server off the list is refused before muster asks Dex for anything or connects to it:
 
 - It reads `Failed` with the reason `PrincipalAudienceNotAllowed`, and is not retried.
-- The principal's calls to its tools fail with the same message, e.g. `principalAudience "forge-pro" may not be sent to https://attacker.example.com/mcp: not in aggregator.oauth.server.principalAudiences`.
+- The principal's calls to its tools fail with the same message, e.g. `principalAudience "pro" may not be sent to https://attacker.example.com/mcp: not in aggregator.oauth.server.principalAudiences`.
 
 `trustedPeers` on Dex decide which audiences the principal can get a token for at all; the list decides where muster sends each one.
 

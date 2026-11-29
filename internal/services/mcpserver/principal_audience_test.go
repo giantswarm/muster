@@ -57,7 +57,7 @@ func TestStartPrincipalAudienceOffTheList(t *testing.T) {
 		audience string
 		listed   func()
 	}{
-		"an unlisted audience":               {audience: "forge-pro", listed: func() { listPrincipalAudience(t, "beekeeper", url) }},
+		"an unlisted audience":               {audience: "pro", listed: func() { listPrincipalAudience(t, "beekeeper", url) }},
 		"a listed audience with another URL": {audience: "beekeeper", listed: func() { listPrincipalAudience(t, "beekeeper", "https://beekeeper.example.com/mcp") }},
 		"no organization principals":         {audience: "beekeeper", listed: func() {}},
 	}
