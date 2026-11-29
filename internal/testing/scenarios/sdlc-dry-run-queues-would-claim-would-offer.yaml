@@ -2,13 +2,13 @@ name: "sdlc-dry-run-queues-would-claim-would-offer"
 description: "A dry run of the SDLC on one ready board item makes its reads for real as the organization's principal, is admitted with Beekeeper's capacity gate open, holds the claim (a tool the catalogue doesn't list) and goes on as if it had won, starts its Change for real and holds the board Status; the Change decides its proof plan, holds the context bundle and the implement offer and ends dryRun there, the item ends dryRun and gives its lease back, GitHub sees no write and no runner an offer (#1941)"
 category: "behavioral"
 concept: "procedure"
-tags: ["procedure", "dry-run", "sdlc", "held-writes", "queue", "child-runs", "principal", "forge", "beekeeper", "open-question", "postgres", "kubernetes", "clock", "issue-1941"]
+tags: ["procedure", "dry-run", "sdlc", "held-writes", "queue", "child-runs", "principal", "github", "beekeeper", "open-question", "postgres", "kubernetes", "clock", "issue-1941"]
 timeout: "5m"
-pending: "giantswarm/muster#1941: the SDLC dry run, on durable runs, the language, observations, triggers, queues, run tools and the principal (#1934–#1940, #1730), Beekeeper (giantswarm/beekeeper#4041) and the forge reads (giantswarm/pro#269, giantswarm/devctl#3796)"
+pending: "giantswarm/muster#1941: the SDLC dry run, on durable runs, the language, observations, triggers, queues, run tools and the principal (#1934–#1940, #1730), Beekeeper (giantswarm/beekeeper#4041) and pro and devctl reading as the workspace App (giantswarm/pro#269, giantswarm/devctl#3796)"
 
 # Open question this scenario settles: what does a dry run do with a step
-# whose tool the organization's catalogue doesn't list? The forge doesn't
-# serve pro.claim_issue yet.
+# whose tool the organization's catalogue doesn't list? pro doesn't serve
+# pro.claim_issue yet.
 # The answer encoded here: the step is held like a write, because a missing
 # readOnlyHint counts as a write, and its held row says listed: false. The
 # alternative: the run stops there as a bug, as a live run would. Every dry
@@ -52,7 +52,7 @@ pre_configuration:
       procedures:
         dryRun:
           trustedServers: ["pro", "devctl", "beekeeper", "klaus", "plans", "repos", "agent-manager", "holds"]
-  components: { beekeeper: {}, forge: { pro: {}, devctl: {} } }
+  components: { beekeeper: {}, pro: {}, devctl: {} }
   fake_github:
     installations: [{ id: 4201, app: "team-a", account: "example-org" }]
     repos: [{ name: "example-org/items" }, { name: "example-org/service-a" }]
@@ -81,7 +81,7 @@ pre_configuration:
       subscriptions:
         - { name: "subscription-1", provider: "claude", week_used: 0.30, week_elapsed: 0.50, short_window_used: 0.20, read_at: "2026-11-23T09:00:00Z" }
       answer: "accept"
-  # Recording fakes for every server that is neither the forge nor
+  # Recording fakes for every server other than pro, devctl and
   # Beekeeper, in team-a's namespace, each verifying the principal's token
   # for its own audience. agent-manager is one of them here; in a real
   # installation it sits in muster's own namespace, which the

@@ -4,7 +4,7 @@ category: "behavioral"
 concept: "procedure"
 tags: ["procedure", "dry-run", "sdlc", "always", "withdrawn", "queue", "hold", "open-question", "postgres", "kubernetes", "clock", "issue-1941"]
 timeout: "5m"
-pending: "giantswarm/muster#1941: the SDLC dry run, on durable runs, the language, observations, triggers, queues, run tools and the principal (#1934–#1940, #1730), Beekeeper (giantswarm/beekeeper#4041) and the forge reads (giantswarm/pro#269, giantswarm/devctl#3796)"
+pending: "giantswarm/muster#1941: the SDLC dry run, on durable runs, the language, observations, triggers, queues, run tools and the principal (#1934–#1940, #1730), Beekeeper (giantswarm/beekeeper#4041) and pro and devctl reading as the workspace App (giantswarm/pro#269, giantswarm/devctl#3796)"
 
 # Open question this scenario settles: which outcome does a dry run have
 # when it ends without having held a write?
@@ -47,7 +47,7 @@ pre_configuration:
       procedures:
         dryRun:
           trustedServers: ["pro", "devctl", "beekeeper", "klaus", "plans", "repos", "agent-manager", "holds"]
-  components: { beekeeper: {}, forge: { pro: {}, devctl: {} } }
+  components: { beekeeper: {}, pro: {}, devctl: {} }
   fake_github:
     installations: [{ id: 4201, app: "team-a", account: "example-org" }]
     repos: [{ name: "example-org/items" }, { name: "example-org/service-a" }, { name: "example-org/service-b" }, { name: "example-org/service-c" }]
