@@ -36,12 +36,17 @@ spec:
         operations: ["CREATE", "UPDATE", "DELETE"]
         resources: ["procedures", "procedures/status", "procedureruns", "procedureruns/status"]
   variables:
+    # A request without a subresource has no subResource key (the admission
+    # request's field is omitempty), and reading a missing key is an
+    # evaluation error, which failurePolicy Fail turns into a denial.
+    - name: subResource
+      expression: "has(request.subResource) ? request.subResource : ''"
     - name: user
       expression: "string(request.userInfo.username)"
     - name: definition
-      expression: "request.resource.resource == 'procedures' && request.subResource == ''"
+      expression: "request.resource.resource == 'procedures' && variables.subResource == ''"
     - name: definitionStatus
-      expression: "request.resource.resource == 'procedures' && request.subResource == 'status'"
+      expression: "request.resource.resource == 'procedures' && variables.subResource == 'status'"
     - name: collector
       expression: >-
         request.operation == 'DELETE' &&
@@ -63,12 +68,12 @@ spec:
         'only muster writes the status of Procedures: its currentRevision decides the revision new runs get (writer: ' +
         variables.muster + '; refused: ' + variables.user + ')'
       reason: Forbidden
-    - expression: "request.resource.resource != 'procedureruns' || request.subResource != '' || variables.collector || variables.user in variables.runWriters"
+    - expression: "request.resource.resource != 'procedureruns' || variables.subResource != '' || variables.collector || variables.user in variables.runWriters"
       messageExpression: >-
         'only configured run writers may write ProcedureRuns (writers: ' +
         variables.runWriters.join(', ') + '; refused: ' + variables.user + ')'
       reason: Forbidden
-    - expression: "request.resource.resource != 'procedureruns' || request.subResource != 'status' || variables.user == variables.muster"
+    - expression: "request.resource.resource != 'procedureruns' || variables.subResource != 'status' || variables.user == variables.muster"
       message: "only muster writes the status of ProcedureRuns"
       reason: Forbidden
 ---
