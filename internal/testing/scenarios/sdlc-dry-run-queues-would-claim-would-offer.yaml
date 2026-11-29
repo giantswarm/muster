@@ -167,7 +167,11 @@ steps:
   - id: "change_run"
     description: "A real child run, which runs dry; it planned its proofs and stops at the task it would follow"
     tool: "test_get_cr"
-    args: { kind: "ProcedureRun", name: "sdlc-change-https-github-com-example-org-items-issues-101-example-org-service-a-1", namespace: "org-team-a" }
+    # Its readable name, sdlc-change-https-github-com-example-org-items-issues-101-example-org-service-a-1,
+    # has 81 characters, over the 63 muster allows a run name, so it is cut
+    # and carries the digest of its procedure and subject (the rule in
+    # trigger-one-run-per-subject).
+    args: { kind: "ProcedureRun", name: "sdlc-change-https-github-com-da1c6583740b9fefa5cd81c47ea62111-1", namespace: "org-team-a" }
     expected:
       success: true
       wait_for_state: "60s"

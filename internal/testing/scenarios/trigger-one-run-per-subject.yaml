@@ -30,8 +30,13 @@ pending: "giantswarm/muster#1938: triggers do not exist yet"
 # a repeated poll can only find the run that is already there.
 #
 # Run names here are the procedure, the subject lowercased and then with
-# every run of characters outside [a-z0-9] turned into "-", and the
-# ordinal; that format and the Trigger's status names (status.seen,
+# every run of characters outside [a-z0-9] turned into "-" (none at either
+# end), and the ordinal. muster names no run longer than 63 characters: a
+# longer name becomes <start>-<digest>-<ordinal>, where <start> is as much
+# of the procedure-and-subject part as fits, without a trailing "-", and
+# <digest> is the first 32 hex digits of SHA-256(procedure, NUL, subject),
+# with the subject as given. A run whose readable name a run of another
+# subject already holds is named the same way. That format and the Trigger's status names (status.seen,
 # status.condition) are this scenario's proposal. That the name is derived
 # and stable is not. Jitter is zero.
 
