@@ -339,7 +339,18 @@ func (m *musterInstanceManager) applyModeConfig(mainConfig map[string]interface{
 	}
 	mainConfig["kubernetes"] = true
 	mainConfig[keyNamespace] = ik.namespace
-	mainConfig["writesAsCaller"] = map[string]any{"kubernetesAudience": kubernetesAPIAudience}
+	if ik.callerIssuer != nil {
+		// The ServiceAccount caller's token carries the API server's audience.
+		// A scenario's own writesAsCaller settings stay, an audience included.
+		writes, _ := mainConfig["writesAsCaller"].(map[string]interface{})
+		if writes == nil {
+			writes = map[string]interface{}{}
+		}
+		if _, set := writes["kubernetesAudience"]; !set {
+			writes["kubernetesAudience"] = kubernetesAPIAudience
+		}
+		mainConfig["writesAsCaller"] = writes
+	}
 	if len(ik.organizationNamespaces) > 0 {
 		// Scope this instance to exactly the organizations its scenario owns.
 		mainConfig["mcpServerNamespaceSelector"] = map[string]interface{}{
@@ -423,7 +434,7 @@ func (m *musterInstanceManager) stopKubernetes(instanceID string, logger TestLog
 		account, role, binding := callerObjects(ik.namespace)
 		for _, obj := range []client.Object{binding, role, account} {
 			if err := m.controlPlane.client.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
-				logger.Debug("Failed to delete scenario caller %T in namespace %s: %v", obj, ik.namespace, err)
+				logger.Debug("⚠️  Failed to delete scenario caller %T in namespace %s: %v\n", obj, ik.namespace, err)
 			}
 		}
 	}

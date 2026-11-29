@@ -56,8 +56,10 @@ func prepareCallerIssuer(dir, binary string) (*serviceAccountDiscovery, string, 
 
 const serviceAccountJWKSPath = "/openid/v1/jwks"
 
-// publish fetches the public keys once with the admin client. k8senv keeps
-// the same signing key for the control plane's lifetime. No request to this
+// publish fetches the public keys once with the admin client. The copy holds
+// because the pool has one k8senv instance and its kube-apiserver is started
+// once: k8senv makes a new signing key on every start, so a restarted or
+// second API server would sign tokens these keys refuse. No request to this
 // listener can select the upstream path, change its query, or access its credentials.
 func (i *serviceAccountDiscovery) publish(ctx context.Context, cfg *rest.Config) error {
 	c, err := discovery.NewDiscoveryClientForConfig(cfg)

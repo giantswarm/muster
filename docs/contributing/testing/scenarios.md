@@ -555,9 +555,13 @@ returns the Kubernetes Events of the instance's namespace.
 
 The default session connects to muster with a short-lived TokenRequest JWT for
 the `scenario-caller` ServiceAccount in the instance's namespace. Its audiences
-are the instance's muster URL and the Kubernetes API. Muster verifies the
-signature against the API server's public keys and uses that same token for
-caller-authorized Kubernetes operations. The namespace Role and RoleBinding
+are the instance's muster URL and the Kubernetes API. The harness starts
+kube-apiserver through a launcher that puts a loopback issuer first, so the
+token's `iss` is `https://127.0.0.1:<port>`, where the harness serves the
+issuer's discovery and a copy of the API server's public keys. Muster verifies
+the signature against those keys and uses that same token for the writes it
+makes with the caller's identity, so `core_mcpserver_update` and the run tools
+succeed as this caller. The namespace Role and RoleBinding
 grant `create`, `get`, `list` and `patch` on `procedureruns.muster.giantswarm.io`.
 The k8senv API server authenticates the ServiceAccount and uses the
 `AlwaysAllow` authorizer, so the Role documents the intended permissions and
