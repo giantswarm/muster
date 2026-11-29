@@ -31,13 +31,15 @@ func ChildViews(rev *Revision, run Run, id string, views []any, now time.Time) v
 	old := decodeResults(run.Status.Results)[id]
 	// Nested CRD values marshal in Go field order, while a status read from
 	// Kubernetes uses JSON object order. Compare the decoded representation.
-	viewsValue := normalise(views)
-	if digest(old) != digest(viewsValue) {
-		if raw := encodeJSON(viewsValue); raw == nil || len(raw.Raw) > maxResultBytes {
+	// Compare what the run would keep, so views kept as too large are the
+	// same note on every sync.
+	k := r.keptWithin(id, normalise(views), maxResultsBytes)
+	if digest(old) != digest(normalise(k.value)) {
+		if k.limit == "step" {
 			r.bug("ExpressionError", "child views exceed the result size limit")
 			return r.run.Status
 		}
-		r.keepResult(id, views)
+		r.keep(id, k)
 		r.record(v1.ProcedureRunHistoryEntry{Kind: "childUpdated", Step: id, State: run.Status.State})
 	}
 	return r.run.Status

@@ -26,7 +26,10 @@ A run moves like this:
   (`status.revision`, `status.mode`) and enters the `start` state.
 - **Steps.** Entering a state starts a new attempt of it and runs its steps in order. A call step
   calls `<MCPServer>.<tool>` once per attempt, as a [keyed call](#keyed-calls). Its answer is
-  kept in `status.results` by the step's id, where later expressions read it. A run calls the
+  kept in `status.results` by the step's id, where later expressions read it. An answer is kept
+  up to 64 KiB of encoded JSON, and a run keeps at most 512 KiB of answers in all. An answer past
+  either bound is kept as `{"tooLarge": true, "bytes": <its size>}`, and a `resultTooLarge`
+  history row names the step, the size and the bound (`step` or `run`). A run calls the
   servers of its own namespace, so the server is named without a namespace: a Procedure that
   names one as `<namespace>/<name>` is refused (`DefinitionRefused`, naming the step).
 - **A tool not served.** When no server serves a step's tool now, the run holds with the
@@ -328,7 +331,7 @@ history in memory, which is enough for a local trial and lost on restart.
 | `seq` | The row's position in its run's history, from 1, without gaps. |
 | `at` | When the event happened, on muster's clock. |
 | `namespace`, `run_name`, `procedure`, `revision`, `mode` | The run, its definition, the revision of the definition it is pinned to, and whether it runs live or dry. |
-| `kind` | `entered`, `called`, `held`, `observed`, `decided`, `answered`, `signalled`, `migrated`, `waitPassed`, `child`, `childUpdated`, `childrenCancelled` or `ended`. An `observed` row is a tool's answer; a wait that holds or reaches its deadline is `decided`, and a change in a parent's view of its children is `childUpdated`. |
+| `kind` | `entered`, `called`, `held`, `observed`, `decided`, `answered`, `signalled`, `migrated`, `waitPassed`, `child`, `childUpdated`, `childrenCancelled`, `resultTooLarge` or `ended`. An `observed` row is a tool's answer; a wait that holds or reaches its deadline is `decided`, and a change in a parent's view of its children is `childUpdated`. |
 | `state`, `step`, `attempt` | Where in the definition the event happened; `NULL` when it belongs to none. |
 | `tool`, `server`, `listed`, `destructive_hint`, `idempotent_hint`, `idempotency_key`, `principal` | For a call or held write: the tool, MCP server name, whether the tool was listed in the catalogue, its MCP hints (defaulting to destructive and non-idempotent when unannotated), the key that makes a retry a no-op, and the subject it was (or, held, would have been) made as. An `observed` row names its tool and the subject that read it. The `principal` of a call or read is the organization principal's Dex subject (`client:<id>`), empty when muster made it as itself. |
 | `outcome` | The result in one word: `ok`, `refusal`, `transient`, `not-read-only`, `hint-not-trusted`, `not-listed`, `default`, or the end a run reached. |
