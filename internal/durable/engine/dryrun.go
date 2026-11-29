@@ -133,7 +133,7 @@ func (r *runner) applyHeldAsk(s *step, action Action) {
 	choice, err := r.askDefault(s, values)
 	if err != nil {
 		if errors.Is(err, expr.ErrUnknown) {
-			r.stopIfHeldUnknown(err)
+			r.unknownAssumption(s, action, err)
 			return
 		}
 		r.bug("ExpressionError", err.Error())
@@ -164,13 +164,25 @@ func (r *runner) applyAssumedCall(s *step, action Action) {
 	assumed, err := s.dryRun.Render(values)
 	if err != nil {
 		if errors.Is(err, expr.ErrUnknown) {
-			r.stopIfHeldUnknown(err)
+			r.unknownAssumption(s, action, err)
 			return
 		}
 		r.bug("ExpressionError", fmt.Sprintf("%s.dryRun: %v", s.name, err))
 		return
 	}
 	r.finishElement(s, assumed)
+	r.settle()
+}
+
+// unknownAssumption settles a held step whose assumed result or default
+// reads something unknown: the run stops when that is another held write's
+// result, and otherwise the step's own result is unknown, as if it had no
+// assumption. Either way the held call is not planned, and held, again.
+func (r *runner) unknownAssumption(s *step, action Action, err error) {
+	if r.stopIfHeldUnknown(err) {
+		return
+	}
+	r.finishHeldUnknown(s, action.State, action.Step)
 	r.settle()
 }
 
