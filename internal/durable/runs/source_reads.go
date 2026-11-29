@@ -14,28 +14,13 @@ import (
 	"github.com/giantswarm/muster/v5/internal/durable/triggers"
 )
 
-func principalContext(ctx context.Context, ns string) (context.Context, api.OrganizationPrincipal, error) {
-	h := api.GetOrganizationPrincipals()
-	if h == nil {
-		return nil, api.OrganizationPrincipal{}, errors.New("organization principal is unavailable")
-	}
-	ctx, err := h.ActAs(ctx, ns)
-	if err != nil {
-		return nil, api.OrganizationPrincipal{}, err
-	}
-	p, ok := api.OrganizationPrincipalFromContext(ctx)
-	if !ok || p.Namespace != ns {
-		return nil, p, errors.New("source needs the namespace's organization principal")
-	}
-	return ctx, p, nil
-}
-
+// Observe reads a shared source as the namespace's organization principal.
+// A failed ActAs still keys the reading by the configured principal, so the
+// failure shows on the same Observation its successful reads use.
 func (s *sourceReads) Observe(ctx context.Context, src triggers.Source) (triggers.Reading, error) {
-	principalCtx, p, err := principalContext(ctx, src.Namespace)
+	asPrincipal, p, err := s.c.cfg.Tools.ActAs(ctx, src.Namespace)
 	if err == nil {
-		ctx = principalCtx
-	} else if h := api.GetOrganizationPrincipals(); h != nil {
-		p, _ = h.PrincipalOf(src.Namespace)
+		ctx = asPrincipal
 	}
 	r, err := s.observe(ctx, src, p, err)
 	if src.Reader != "" {
@@ -46,7 +31,7 @@ func (s *sourceReads) Observe(ctx context.Context, src triggers.Source) (trigger
 
 func (s *sourceReads) read(ctx context.Context, src triggers.Source) (triggers.Reading, error) {
 	if src.Event == "" {
-		return s.c.readTool(ctx, src.Tool, src.Arguments)
+		return s.c.readTool(ctx, src.Namespace, src.Tool, src.Arguments)
 	}
 	var r triggers.Reading
 	if err := s.c.cfg.Fence.Check(); err != nil {
@@ -79,31 +64,30 @@ func (s *sourceReads) read(ctx context.Context, src triggers.Source) (triggers.R
 func (c *Controller) read(ctx context.Context, ns string, a engine.Action, deadline time.Time) (triggers.Reading, error) {
 	if a.Shared() {
 		src := triggers.Source{Namespace: ns, Tool: a.Tool, Arguments: a.Args, NotBefore: deadline}
-		if h := api.GetOrganizationPrincipals(); h != nil {
-			if _, ok := h.PrincipalOf(ns); ok {
-				return c.sources.Observe(ctx, src)
-			}
+		if _, ok := c.cfg.Tools.Principal(ns); ok {
+			return c.sources.Observe(ctx, src)
 		}
 		return c.sources.observe(ctx, src, api.OrganizationPrincipal{}, nil)
 	}
-	return c.readTool(ctx, a.Tool, a.Args)
+	return c.readTool(ctx, ns, a.Tool, a.Args)
 }
 
 // readTool calls a served, read-only source tool once. A read that fails
 // before the call is tried again after the default interval.
-func (c *Controller) readTool(ctx context.Context, ref string, args map[string]any) (triggers.Reading, error) {
+func (c *Controller) readTool(ctx context.Context, ns, ref string, args map[string]any) (triggers.Reading, error) {
 	r := triggers.Reading{At: c.now(), Interval: DefaultPollInterval}
 	if err := c.cfg.Fence.Check(); err != nil {
 		return r, err
 	}
-	tool, readOnly, ok := c.cfg.Tools.Resolve(splitTool(ref))
+	server, toolName := splitTool(ref)
+	tool, readOnly, ok := c.cfg.Tools.Resolve(ns, server, toolName)
 	if !ok {
 		return r, fmt.Errorf("%s: source tool is unavailable", ref)
 	}
 	if !readOnly {
 		return r, fmt.Errorf("%s: source requires readOnlyHint", ref)
 	}
-	res, err := trackedTools{c}.CallTool(ctx, tool, args)
+	res, err := (&trackedTools{c: c}).CallTool(ctx, tool, args)
 	r.At, r.Interval = c.now(), pollInterval(res)
 	switch {
 	case err != nil:
@@ -118,11 +102,12 @@ func (c *Controller) readTool(ctx context.Context, ref string, args map[string]a
 }
 
 func (s *sourceReads) Notify(ctx context.Context, ns, ref string, args map[string]any, key string) error {
-	ctx, _, err := principalContext(ctx, ns)
+	ctx, _, err := s.c.cfg.Tools.ActAs(ctx, ns)
 	if err != nil {
 		return err
 	}
-	tool, _, ok := s.c.cfg.Tools.Resolve(splitTool(ref))
+	server, toolName := splitTool(ref)
+	tool, _, ok := s.c.cfg.Tools.Resolve(ns, server, toolName)
 	if !ok {
 		return fmt.Errorf("gap notification tool %s is unavailable", ref)
 	}

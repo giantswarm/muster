@@ -14,14 +14,16 @@ import (
 	"github.com/giantswarm/muster/v5/internal/durable/engine"
 )
 
-// Gate observations are shared by the Queues of this controller's
-// namespace. Only source reads have a clock wake, on the injected clock; a
+// Gate observations are shared by the Queues of one namespace, never across
+// namespaces. Only source reads have a clock wake, on the injected clock; a
 // successful read wakes admission.
 type gateObservations struct {
 	mu      sync.Mutex
 	sources map[gateKey]*gateSource
 }
 
+// gateKey isolates gate readings by namespace, so organizations never share
+// a gate's answer.
 type gateKey struct {
 	ns string
 	admission.Source

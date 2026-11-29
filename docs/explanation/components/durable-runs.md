@@ -11,8 +11,10 @@ exists today.
 A [`Procedure`](../../reference/crds.md#procedure) is the definition: the states a process moves
 through, the steps each state runs and the transitions between them. A
 [`ProcedureRun`](../../reference/crds.md#procedurerun) is one run of it for one subject. muster
-drives the Procedures and runs of its own namespace, on the replica that leads (see
-[Leadership](#leadership)) when `procedures.enabled` turns it on; the chart leaves it off
+drives the Procedures, Triggers, Queues and runs of its own namespace and of every namespace with
+a configured [organization principal](../../reference/configuration.md#organization-principals-organizationprincipals),
+on the replica that leads (see [Leadership](#leadership)) when `procedures.enabled` turns it on;
+the chart leaves it off
 ([configuration](../../reference/configuration.md#durable-runs)). Who writes them is the chart's
 admission policy: Flux writes Procedures, because a Procedure acts as the organization, and only
 muster writes runs and the status of both. [ADR 012](../decisions/012-durable-runs-are-a-new-kind.md)
@@ -110,9 +112,12 @@ arguments. Inline waits subscribe while active. A Trigger can read the same answ
 key has one poll schedule. A poll wakes its readers, and the last reader leaving removes the
 Observation. A new leadership term reads active sources again before making a deadline decision.
 
-The namespace's organization principal authorizes shared reads when present. In its absence,
-runs share reads as muster in its namespace. Task follows and decision responses keep their
-existing caller identity. A change of principal or toolset starts a separate reading.
+An Observation belongs to one namespace: runs, Triggers and Queue gates share a reading only
+with readers of their own namespace, so one organization's answer never reaches another's
+runs. The namespace's organization principal authorizes shared reads when present; a principal
+that cannot act shows on its Observation as `Unobserved`. In muster's own namespace without a
+principal, runs share reads as muster. Task follows and decision responses read as muster
+calling as itself. A change of principal or toolset starts a separate reading.
 
 Tools default to one minute between polls and event streams to 15 seconds. The source can
 suggest a different interval with `_meta.nextPollMs`. Configuration bounds the suggestion
@@ -126,6 +131,42 @@ answers. A failed poll makes it `Unobserved` since the last answer, or since its
 attempt if it has never answered. An unanswered named source is unknown in CEL. A named
 wait lists its unmet conditions and their inputs' last answer times in `status.wait.readings`.
 For an inline wait, `status.wait.ref` names the Observation with its live freshness.
+
+## Organization namespaces and identity
+
+Runs in an organization's namespace act as that organization's configured
+[principal](../../reference/configuration.md#organization-principals-organizationprincipals):
+
+- **Effectful calls.** Before every effectful call (`call`, `start`, `ensure`, `ask` delivery,
+  task `cancel` and `onCancel`), muster obtains the namespace's principal context via `ActAs` and
+  calls the tool in that namespace (`<MCPServer>.<tool>` resolves only MCP servers of the run's
+  own namespace). The principal's subject (`client:<clientId>`) is recorded in the history row's
+  `principal` column. No person's token is used, stored or logged even when a person started the
+  run.
+- **Reads.** Trigger sources, Queue gates, a run's named observations and a wait's own `observe`
+  read as the organization's principal, in the run's namespace, through that namespace's
+  [shared observations](#shared-observations). A task's `follow` and an `ask`'s answer
+  (`klaus.decision`) stay as muster calling as itself: when muster serves MCPServers of several
+  namespaces, they see the servers of muster's own namespace only, so a follow or an answer
+  tool served from the organization's namespace is refused as not visible. The run records that
+  refusal in `status.refusals` with its reason, as it does a call's, and does not read it again
+  until its arguments change; it neither polls on nor takes the question's default.
+- **Transient vs. permanent failures.** A transient Dex failure (`ErrOrganizationPrincipalUnavailable`)
+  retries with backoff on the process's own clock. Any other `ActAs` failure (such as a missing
+  client Secret or a Dex client refusal), any call refusal enforced for the principal
+  (`outside-toolset` or `needs-person`) and a tool on a server the caller may not see are
+  permanent: they are handled by the run's existing
+  refusal path, recorded in `status.refusals` with the reason and in the history with the
+  principal's subject, and not retried until the step's evaluated arguments change. A Procedure's
+  `classify` rules cannot override a principal refusal or Dex unavailability.
+- **Namespaces without a principal.** Runs in muster's own namespace act as muster itself when no
+  organization principal is configured for it (history rows record an empty `principal`). Any
+  other namespace without a configured organization principal is not watched nor reconciled:
+  muster reads and writes the runs of its own namespace and of its organizations' only, so two
+  muster installations on one API server leave each other's runs alone. A run in such a namespace
+  gets no status from this muster; if one ever reaches it untouched (no finalizer, empty status),
+  it is marked `Blocked` (`Reason: NoOrganizationPrincipal`), and a run that any writer has
+  started is never written.
 
 ## Writing a definition
 
@@ -357,10 +398,13 @@ repeat after a crash between the call and the checkpoint that records its answer
 honours the key does the effect once. A run that loops back into a state starts a new attempt
 and makes a new call with a new key.
 
-muster makes a run's calls as itself. When it serves MCPServers of several namespaces
-(`mcpServerNamespaceSelector`), a call as muster sees the servers of muster's own namespace and
-no other; it carries no person's token, so it never asks the API server what a person may see.
-A tool on a server of another namespace answers as a refusal that names why.
+A run in a namespace with an organization principal makes its calls as that principal, which
+sees the servers of its organization's namespace. Every other call of a run is muster calling as
+itself, and so are the follow of a task and the answer to a question, which muster started: when
+muster serves MCPServers of several namespaces (`mcpServerNamespaceSelector`), such a call sees
+the servers of muster's own namespace and no other; it carries no person's token, so it never
+asks the API server what a person may see. A tool on a server the caller may not see is a
+refusal that names why, not a transient failure.
 
 Delivery is at least once. muster records each answer in the run's status before it makes the
 next call, so a call whose answer was recorded is never made again; only the call in flight
@@ -370,7 +414,7 @@ leader's fence (see [Leadership](#leadership)) and makes none once it is closed.
 | Outcome | When | What muster does |
 |---|---|---|
 | `ok` | The tool answered. | The run continues with the answer. |
-| `refusal` | The tool answered with `isError`, a refusal rule matched, or its server is one muster may not see. | Records the reason and holds the step until its evaluated arguments change. |
+| `refusal` | The tool answered with `isError`, a refusal rule matched, the organization principal may not make the call, or its server is one the caller may not see. | Records the reason and holds the step until its evaluated arguments change. |
 | `transient` | The tool could not be reached, answered HTTP 429 or 5xx, or timed out. | Up to five requests in all, 100 ms apart and doubling, on the process's own clock; then the run tries again later. |
 | `bug` | A protocol error or a bug rule matched. | Sets the run’s `Bug` condition and increments `muster_procedure_bugs_total`. |
 
@@ -385,7 +429,7 @@ answered from its [history](#history). The elector's metrics are under [Leadersh
 | `muster_procedure_run_state_age_seconds{namespace,procedure,state,mode}` | How long the oldest open run in that state has been in it, on muster's clock. |
 | `muster_procedure_state_duration_seconds{procedure,state,mode}` | Histogram of the time runs spent in a state, recorded as they leave it; buckets from a second to a week. |
 | `muster_procedure_bugs_total{procedure}` | New bug conditions committed by this controller. |
-| `muster_procedure_reconcile_errors_total{kind,reason}` | Errors reconciling a `run` or a `procedure`: `get`, `list`, `history` (an append failed), `status` and `conflict` (a status write), `finalizer`, `revision`, `unresolved` (a tool muster cannot resolve), `transient` (a call to retry), `poll`, `blocked`. |
+| `muster_procedure_reconcile_errors_total{kind,reason}` | Errors reconciling a `run` or a `procedure`: `get`, `list`, `history` (an append failed), `status` and `conflict` (a status write), `finalizer`, `revision`, `unresolved` (a tool muster cannot resolve), `transient` (a call to retry), `poll`, `refused` (a follow or an answer refused), `blocked`. |
 | `muster_procedure_waits_past_deadline{namespace,procedure}` | Open waits whose deadline has passed. Every Procedure muster knows reports, 0 included, so "nothing is late" is told apart from "nothing reports". |
 | `muster_procedure_stalls{namespace,procedure}` | Open runs with a true `Stalled` condition: a followed task's heartbeat is older than its `maxSilence`, or a wait is past its deadline and can't be re-observed. Every Procedure muster knows reports, 0 included. |
 | `muster_queue_admission_evaluations_total{namespace,queue}` | Admission evaluations. |
@@ -409,11 +453,5 @@ Schedule triggers use the controller clock and need no external source.
 
 ## What is not built yet
 
-- **Organization namespaces and the principal.** muster drives runs and Triggers in its own
-  namespace only, and makes their calls as itself (history rows record no principal). When that
-  namespace has an organization principal, a Trigger's source, a run's named observations and a
-  wait's own `observe` read as it; the follow of a task and the answer to a question read as
-  muster, which started them. Runs in an organization's namespace, with calls made as the
-  organization's principal, come later.
 - **Dry-run continuation.** Continuing a dry run after a held write requires an assumed
   answer.

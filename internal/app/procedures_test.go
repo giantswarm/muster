@@ -331,7 +331,7 @@ current-context: c
 	t.Setenv(envRetryPeriod, "")
 	client := ctrlfake.NewClientBuilder().WithScheme(testScheme(t)).Build()
 
-	t.Run("a replica named after its pod, with a cache of muster's namespace", func(t *testing.T) {
+	t.Run("a replica named after its pod, with a cache covering muster and organization namespaces", func(t *testing.T) {
 		d, err := NewDurableRuns(config.MusterConfig{}, client, testNamespace)
 		require.NoError(t, err)
 		assert.Equal(t, "muster-5c6d-xyz12", d.elector.Identity())

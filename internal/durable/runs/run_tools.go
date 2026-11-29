@@ -33,13 +33,12 @@ func NewRunTools(kube client.Client, namespace string, caller func(context.Conte
 	return &RunTools{kube: kube, namespace: namespace, caller: caller, clock: clk}
 }
 
+// authorize admits an organization principal for its own namespace's runs:
+// the principal the controller acts as there (isOrganizationPrincipal).
 func (p *RunTools) authorize(ctx context.Context, verb, ns, name string) error {
 	if principal, ok := api.OrganizationPrincipalFromContext(ctx); ok {
-		if h := api.GetOrganizationPrincipals(); h != nil {
-			bound, found := h.PrincipalOf(ns)
-			if found && principal.Namespace == ns && bound.Namespace == ns && principal.ClientID == bound.ClientID && principal.Issuer == bound.Issuer {
-				return nil
-			}
+		if isOrganizationPrincipal(principal, ns) {
+			return nil
 		}
 		return fmt.Errorf("principal may not %s procedure runs in namespace %q", verb, ns)
 	}
@@ -90,6 +89,10 @@ func (p *RunTools) execute(ctx context.Context, tool string, args map[string]any
 		return nil, err
 	}
 	if ns == "" {
+		// A principal lists and starts runs in its organization's
+		// namespace. muster calling as itself, whose runs act as muster
+		// only in its own namespace, and a person's call default to
+		// muster's.
 		ns = p.namespace
 		if principal, ok := api.OrganizationPrincipalFromContext(ctx); ok {
 			ns = principal.Namespace

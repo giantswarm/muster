@@ -134,9 +134,14 @@ The Helm values are `muster.observations.interval.min` (default `1s`) and
 read even inside the minimum interval.
 
 In Kubernetes mode muster drives the [durable runs](../explanation/components/durable-runs.md)
-of its namespace: `Procedure` and `ProcedureRun` objects, on the one replica that holds the
-Lease `muster` there. Their history and every accepted revision of a Procedure are kept in
-Postgres.
+of its own namespace and of every namespace configured in
+[`aggregator.oauth.server.organizationPrincipals`](#organization-principals-organizationprincipals):
+`Procedure`, `ProcedureRun`, `Trigger` and `Queue` objects, on the one replica that holds the
+Lease `muster` in muster's namespace. Runs in an organization namespace act as that
+organization's principal; runs in muster's own namespace act as muster itself when no principal is
+configured for it; muster watches no other namespace, so a run in a namespace without a principal
+is left to whoever drives it (another muster on the same API server, for example). Their history and every accepted revision of a
+Procedure are kept in Postgres.
 
 ```yaml
 procedures:

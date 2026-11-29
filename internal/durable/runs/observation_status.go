@@ -128,15 +128,21 @@ func (s *sourceReads) reconcile(ctx context.Context, key types.NamespacedName) e
 	return s.c.cfg.Client.Status().Update(ctx, &obj)
 }
 
-// Reconcile orphaned resources too, e.g. a last reader deleted between terms.
+// Reconcile orphaned resources too, e.g. a last reader deleted between terms,
+// in muster's namespace and every organization namespace the controller
+// drives. An Observation stays in its namespace: no other namespace's reader
+// ever subscribes to it.
 func (s *sourceReads) restore(ctx context.Context) error {
 	var old v1.ObservationList
-	if err := s.c.cfg.Client.List(ctx, &old, client.InNamespace(s.c.cfg.Namespace), client.MatchingLabels{observerLabel: "true"}); err != nil {
+	if err := s.c.cfg.Client.List(ctx, &old, client.MatchingLabels{observerLabel: "true"}); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, o := range old.Items {
+		if !s.c.reconcilesNamespace(o.Namespace) {
+			continue
+		}
 		s.previous[keyOf(&o)] = o.Status
 		s.c.enqueue(item{kindObservation, keyOf(&o)})
 	}

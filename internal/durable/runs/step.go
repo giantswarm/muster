@@ -8,11 +8,19 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/equality"
 
+	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/durable/call"
 	"github.com/giantswarm/muster/v5/internal/durable/engine"
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 	"github.com/giantswarm/muster/v5/pkg/logging"
 )
+
+// isPrincipalError reports an error produced by muster's organization
+// principal boundary (a permanent refusal or Dex unavailability) that a
+// Procedure's own classify rules must not override.
+func isPrincipalError(err error) bool {
+	return err != nil && (call.IsRefusal(err) || errors.Is(err, api.ErrOrganizationPrincipalUnavailable))
+}
 
 // call makes the action's call, or holds it in a dry run, and checkpoints
 // the outcome. A transient failure changes nothing and is retried with the
@@ -20,7 +28,8 @@ import (
 func (c *Controller) call(ctx context.Context, run *musterv1alpha1.ProcedureRun, m *runMemory,
 	rev *engine.Revision, action engine.Action,
 ) (bool, Requeue, error) {
-	exposed, readOnly, ok := c.cfg.Tools.Resolve(splitTool(action.Tool))
+	server, toolName := splitTool(action.Tool)
+	exposed, readOnly, ok := c.cfg.Tools.Resolve(run.Namespace, server, toolName)
 	if !ok {
 		return c.unresolved(ctx, run, m, action, "step")
 	}
@@ -30,7 +39,12 @@ func (c *Controller) call(ctx context.Context, run *musterv1alpha1.ProcedureRun,
 	if run.Status.Mode == musterv1alpha1.ProcedureModeDryRun && !readOnly {
 		return c.checkpoint(ctx, run, m, engine.ApplyHeld(rev, engineRun(run), action, c.now()))
 	}
-	caller := call.Caller{Tool: trackedTools{c}, Fence: c.cfg.Fence, Pause: c.callPause}
+	principal, hasPrincipal := c.cfg.Tools.Principal(run.Namespace)
+	if !hasPrincipal && run.Namespace != c.cfg.Namespace {
+		return false, RequeueNone, fmt.Errorf("namespace %s has no organization principal configured", run.Namespace)
+	}
+	tt := &trackedTools{c: c, namespace: run.Namespace, asPrincipal: hasPrincipal}
+	caller := call.Caller{Tool: tt, Fence: c.cfg.Fence, Pause: c.callPause}
 	if action.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, action.Timeout)
@@ -38,6 +52,10 @@ func (c *Controller) call(ctx context.Context, run *musterv1alpha1.ProcedureRun,
 	}
 	message := ""
 	res, err := caller.Call(ctx, call.Request{Tool: exposed, Args: action.Args, Key: action.Key, Classify: func(result call.Result) call.Result {
+		if isPrincipalError(result.Err) {
+			message = messageOf(result)
+			return result
+		}
 		result.Class, message = action.Classify(result.Class, answerOf(result.Answer), messageOf(result))
 		return result
 	}})
@@ -53,9 +71,12 @@ func (c *Controller) call(ctx context.Context, run *musterv1alpha1.ProcedureRun,
 			fmt.Errorf("the call %s of step %s failed %d times: %s", action.Tool, action.Step, res.Tries, message))
 		return false, RequeueBackoff, nil
 	}
+	if tt.principal != "" {
+		principal = tt.principal
+	}
 	out := engine.CallOutcome{
 		Class: res.Class, Answer: answerOf(res.Answer), Message: message,
-		Principal: c.cfg.Tools.Principal(), Args: action.Args,
+		Principal: principal, Args: action.Args,
 	}
 	return c.checkpoint(ctx, run, m, engine.ApplyCall(rev, engineRun(run), action, out, c.now()))
 }
@@ -67,7 +88,8 @@ func (c *Controller) call(ctx context.Context, run *musterv1alpha1.ProcedureRun,
 func (c *Controller) unresolved(ctx context.Context, run *musterv1alpha1.ProcedureRun, m *runMemory,
 	action engine.Action, kind string,
 ) (bool, Requeue, error) {
-	msg := fmt.Sprintf("tool %s of %s %s is not served; the run tries again until it is", action.Tool, kind, action.Step)
+	msg := fmt.Sprintf("tool %s of %s %s is not served in namespace %s; the run tries again until it is",
+		action.Tool, kind, action.Step, run.Namespace)
 	c.failed(kindRun, keyOf(run), errUnresolved, errors.New(msg))
 	req, err := c.block(ctx, run, m, ReasonToolNotServed, msg)
 	if err != nil || req == RequeueNow {
@@ -101,7 +123,8 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 		// The read checks the tool's readOnlyHint; a tool no server serves
 		// holds the run, as a call's does, and like every reader it tries
 		// again on the shared clock.
-		if _, _, ok := c.cfg.Tools.Resolve(splitTool(action.Tool)); !ok {
+		server, toolName := splitTool(action.Tool)
+		if _, _, ok := c.cfg.Tools.Resolve(run.Namespace, server, toolName); !ok {
 			wrote, req, err := c.unresolved(ctx, run, m, action, "wait")
 			if err == nil && req == RequeueBackoff {
 				m.nextAt, req = now.Add(DefaultPollInterval), RequeueNone
@@ -134,6 +157,13 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 		c.wakeAt(key, m, m.sourceWake)
 	}
 	if err != nil {
+		if !action.Shared() && call.IsRefusal(err) {
+			// The answer to the run's own question is refused, for example
+			// as not visible to muster: a refusal the run records, as a
+			// call's, not a poll it tries again.
+			c.failed(kindRun, key, errRefused, fmt.Errorf("the poll %s of wait %s was refused: %w", action.Tool, action.Step, err))
+			return c.checkpoint(ctx, run, m, engine.RefuseRead(rev, engineRun(run), action, err.Error(), now))
+		}
 		if !action.Shared() && ctx.Err() == nil {
 			c.failed(kindRun, key, errPoll, fmt.Errorf("the poll %s of wait %s failed: %w", action.Tool, action.Step, err))
 		}

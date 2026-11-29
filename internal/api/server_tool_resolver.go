@@ -10,15 +10,23 @@ type ServerTool struct {
 	// ReadOnly is the tool's readOnlyHint annotation: true only when the
 	// server declares that the tool does not modify its environment.
 	ReadOnly bool
+	// SessionAuth is true when the server requires per-session
+	// authentication (such as a person's sign-in), so muster lists no
+	// shared tools for it. ResolveServerTool returns ok=false alongside
+	// SessionAuth=true and Exposed set to the server's exposed tool name,
+	// so an organization principal's call can reach CallToolInternal and
+	// receive the permanent needs-person refusal.
+	SessionAuth bool
 }
 
-// ServerToolResolver finds a tool by its server's name and its own, as a
-// definition names it (<MCPServer>.<tool>), for callers that act as muster
-// itself rather than for a session: the durable-run controller.
+// ServerToolResolver finds a tool by its namespace, server name and tool name,
+// as a definition names it (<MCPServer>.<tool>), for callers that act outside
+// a user session: the durable-run controller.
 type ServerToolResolver interface {
-	// ResolveServerTool returns the server's tool, and whether muster
-	// currently serves it.
-	ResolveServerTool(server, tool string) (ServerTool, bool)
+	// ResolveServerTool returns the server's tool in namespace, and whether
+	// muster currently serves it. An empty namespace names muster's own
+	// namespace.
+	ResolveServerTool(namespace, server, tool string) (ServerTool, bool)
 }
 
 var (

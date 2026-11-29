@@ -87,10 +87,31 @@ tests:
   # Durable Runs Tests
   # ==========================================
 
-  - it: reads Procedures, Triggers and Queues and checkpoints ProcedureRuns
+  - it: reads Procedures, Triggers, Queues and Observations, checkpoints ProcedureRuns, and creates runs and Observations through its ClusterRole
     set:
       muster.procedures.enabled: true
     asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["observations"]
+            verbs: ["get", "list", "create", "delete"]
+        documentIndex: 0
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["observations/status"]
+            verbs: ["update"]
+        documentIndex: 0
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["procedureruns"]
+            verbs: ["create"]
+        documentIndex: 0
       - contains:
           path: rules
           content:
@@ -136,15 +157,6 @@ tests:
       - equal:
           path: rules
           value:
-            - apiGroups: ["muster.giantswarm.io"]
-              resources: ["procedureruns"]
-              verbs: ["create"]
-            - apiGroups: ["muster.giantswarm.io"]
-              resources: ["observations"]
-              verbs: ["get", "list", "create", "delete"]
-            - apiGroups: ["muster.giantswarm.io"]
-              resources: ["observations/status"]
-              verbs: ["update"]
             - apiGroups: ["coordination.k8s.io"]
               resources: ["leases"]
               verbs: ["get", "create", "update"]
@@ -178,6 +190,20 @@ tests:
           path: rules
           content:
             apiGroups: ["muster.giantswarm.io"]
+            resources: ["observations"]
+            verbs: ["get", "list", "create", "delete"]
+        documentIndex: 0
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["procedureruns"]
+            verbs: ["create"]
+        documentIndex: 0
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
             resources: ["procedures", "procedureruns"]
             verbs: ["get", "list", "watch", "update", "patch"]
         documentIndex: 0
@@ -201,6 +227,60 @@ tests:
             apiGroups: ["muster.giantswarm.io"]
             resources: ["procedures/status", "procedureruns/status", "triggers/status", "queues/status"]
             verbs: ["get", "update", "patch"]
+        documentIndex: 0
+
+  - it: binds muster's ServiceAccount in no organization namespace, its ClusterRole grants the writes there
+    set:
+      muster.procedures.enabled: true
+      muster.namespace: muster
+      muster.oauth.server.organizationPrincipals:
+        - organization: org-a
+          namespace: org-a
+          clientId: org-a-principal
+          toolset: ["server:org-a/notes"]
+        - organization: org-b
+          namespace: org-b
+          clientId: org-b-principal
+          toolset: ["server:org-b/notes"]
+    asserts:
+      - hasDocuments:
+          count: 6
+      - isKind:
+          of: ClusterRole
+        documentIndex: 0
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["procedureruns"]
+            verbs: ["create"]
+        documentIndex: 0
+      - equal:
+          path: metadata.namespace
+          value: muster
+        documentIndex: 4
+      - equal:
+          path: metadata.namespace
+          value: muster
+        documentIndex: 5
+
+  - it: grants no durable writes for organization namespaces while durable runs are disabled
+    set:
+      muster.procedures.enabled: false
+      muster.oauth.server.organizationPrincipals:
+        - organization: org-a
+          namespace: org-a
+          clientId: org-a-principal
+          toolset: ["server:org-a/notes"]
+    asserts:
+      - hasDocuments:
+          count: 4
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["procedureruns"]
+            verbs: ["create"]
         documentIndex: 0
 
   # ==========================================

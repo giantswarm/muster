@@ -28,6 +28,9 @@ func (c *Controller) admissionEvent(old, run *api.ProcedureRun) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		for key, rs := range c.reservations {
+			if key.Namespace != run.Namespace {
+				continue
+			}
 			for _, r := range rs {
 				if r.Procedure == run.Spec.Procedure && r.Value == run.Spec.Subject {
 					c.enqueue(item{kindQueue, key})
@@ -51,7 +54,7 @@ func (c *Controller) queueEvent(oldObj, obj any) {
 		q = old
 		old = nil
 	}
-	if q.Namespace != c.cfg.Namespace {
+	if !c.reconcilesNamespace(q.Namespace) {
 		return
 	}
 	if old != nil && old.ResourceVersion == q.ResourceVersion {

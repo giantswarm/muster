@@ -69,10 +69,11 @@ type postgresStore interface {
 	Close()
 }
 
-// DurableRuns drives the Procedures and ProcedureRuns of muster's namespace
-// on the replica that holds the Lease. It opens the history first, waiting
-// for a configured database for as long as it takes, then campaigns for the
-// Lease; each term watches the runs through a cache of its own and stops,
+// DurableRuns drives the Procedures, ProcedureRuns, Triggers and Queues of
+// muster's namespace and each configured organization principal's namespace on
+// the replica that holds the Lease. It opens the history first, waiting for a
+// configured database for as long as it takes, then campaigns for the Lease;
+// each term watches those resources through a cache of its own and stops,
 // cache included, before the Lease is released.
 type DurableRuns struct {
 	namespace    string
@@ -125,10 +126,12 @@ func NewDurableRuns(cfg config.MusterConfig, client ctrlclient.Client, namespace
 	d := newDurableRuns(cfg.Procedures.Postgres, client, namespace, elector)
 	d.observations = cfg.Observations
 	d.newCache = func() (ctrlcache.Cache, error) {
+		// Watch muster's own namespace and every configured organization
+		// principal's, and no other: another muster's runs stay its own.
 		return ctrlcache.New(restConfig, ctrlcache.Options{
 			Scheme:            client.Scheme(),
 			Mapper:            client.RESTMapper(),
-			DefaultNamespaces: map[string]ctrlcache.Config{namespace: {}},
+			DefaultNamespaces: durableNamespaces(namespace, cfg.Aggregator.OAuth.Server.OrganizationPrincipals),
 		})
 	}
 	return d, nil

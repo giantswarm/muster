@@ -64,6 +64,16 @@ func TestKey(t *testing.T) {
 }
 
 func TestClassify(t *testing.T) {
+	outsideToolset := &api.OrganizationPrincipalCallRefusal{
+		Tool: "x_org-a_deploy_deploy", Reason: "outside the toolset", Kind: api.OrganizationPrincipalCallOutsideToolset,
+	}
+	needsPerson := &api.OrganizationPrincipalCallRefusal{
+		Tool: "x_org-a_notes_add", Reason: "needs a person", Kind: api.OrganizationPrincipalCallNeedsPerson,
+	}
+	dexDown := fmt.Errorf("act as org-a: %w", api.ErrOrganizationPrincipalUnavailable)
+	actAsRefusal := Refuse(errors.New("organizationPrincipals org-a names no clientSecret"))
+	hidden := fmt.Errorf("call: %w", api.NotVisible(errors.New("tool not found: x_org-b_notes_add")))
+
 	for name, tc := range map[string]struct {
 		res  *mcp.CallToolResult
 		err  error
@@ -72,10 +82,15 @@ func TestClassify(t *testing.T) {
 		"answer":              {res: ok.res, want: OK},
 		"no content":          {want: OK},
 		"isError":             {res: refused.res, want: Refusal},
+		"outside toolset":     {err: outsideToolset, want: Refusal},
+		"needs person":        {err: needsPerson, want: Refusal},
+		"permanent ActAs":     {err: actAsRefusal, want: Refusal},
+		"server not visible":  {err: hidden, want: Refusal},
 		"unknown method":      {err: fmt.Errorf("call: %w", mcp.ErrMethodNotFound), want: Bug},
 		"invalid params":      {err: fmt.Errorf("call: %w", mcp.ErrInvalidParams), want: Bug},
 		"internal error":      {err: mcp.ErrInternalError, want: Bug},
 		"HTTP 503":            {err: unavailable.err, want: Transient},
+		"Dex unavailable":     {err: dexDown, want: Transient},
 		"timeout":             {err: context.DeadlineExceeded, want: Transient},
 		"interrupted request": {err: mcp.ErrRequestInterrupted, want: Transient},
 	} {
@@ -83,6 +98,14 @@ func TestClassify(t *testing.T) {
 			assert.Equal(t, tc.want, Classify(tc.res, tc.err))
 		})
 	}
+	assert.Nil(t, Refuse(nil))
+	assert.True(t, IsRefusal(outsideToolset))
+	assert.True(t, IsRefusal(actAsRefusal))
+	assert.True(t, IsRefusal(hidden))
+	assert.False(t, IsRefusal(dexDown))
+	assert.False(t, IsRefusal(nil))
+	assert.EqualError(t, actAsRefusal, "organizationPrincipals org-a names no clientSecret")
+	assert.ErrorIs(t, actAsRefusal, errors.Unwrap(actAsRefusal))
 }
 
 func TestTransientFailuresAreRetriedWithTheSameKey(t *testing.T) {
@@ -102,12 +125,24 @@ func TestTransientFailuresAreRetriedWithTheSameKey(t *testing.T) {
 }
 
 func TestRefusalsAndBugsAreNotRetried(t *testing.T) {
-	for name, a := range map[string]answer{"refusal": refused, "bug": {err: mcp.ErrInvalidParams}} {
+	principalRefusal := &api.OrganizationPrincipalCallRefusal{
+		Tool: "x_org-a_deploy_deploy", Reason: "outside the toolset", Kind: api.OrganizationPrincipalCallOutsideToolset,
+	}
+	for name, tc := range map[string]struct {
+		ans  answer
+		want Class
+	}{
+		"refusal":           {ans: refused, want: Refusal},
+		"principal refusal": {ans: answer{err: principalRefusal}, want: Refusal},
+		"actAs refusal":     {ans: answer{err: Refuse(errors.New("no clientSecret"))}, want: Refusal},
+		"hidden server":     {ans: answer{err: api.NotVisible(errors.New("tool not found: t"))}, want: Refusal},
+		"bug":               {ans: answer{err: mcp.ErrInvalidParams}, want: Bug},
+	} {
 		t.Run(name, func(t *testing.T) {
-			tool := &scripted{answers: []answer{a, ok}}
+			tool := &scripted{answers: []answer{tc.ans, ok}}
 			res, err := caller(tool, &fence{}).Call(context.Background(), Request{Tool: "t", Key: "k"})
 			require.NoError(t, err)
-			assert.Equal(t, Class(name), res.Class)
+			assert.Equal(t, tc.want, res.Class)
 			assert.Equal(t, 1, res.Tries)
 			assert.Len(t, tool.keys, 1)
 		})

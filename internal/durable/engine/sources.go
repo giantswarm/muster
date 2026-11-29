@@ -81,7 +81,10 @@ func Sources(rev *Revision, run Run) ([]Action, error) {
 	r := runner{rev: rev, run: run}
 	for _, id := range slices.Sorted(maps.Keys(run.Status.Tasks)) {
 		task := run.Status.Tasks[id]
-		actions = append(actions, Action{Step: id, Tool: task.Follow, Args: map[string]any{"handle": task.Handle}, task: id, operation: r.stepByID(task.ResultID)})
+		a := Action{Step: id, Tool: task.Follow, Args: map[string]any{"handle": task.Handle}, task: id, operation: r.stepByID(task.ResultID)}
+		if !readRefused(&run.Status, a) {
+			actions = append(actions, a)
+		}
 	}
 	return actions, nil
 }
@@ -108,6 +111,7 @@ func SourceReading(rev *Revision, run Run, a Action, answer map[string]any, now 
 	st := &r.run.Status
 	observed := decodeResults(st.Observations)
 	if a.task != "" {
+		readAnswered(st, a)
 		task := st.Tasks[a.task]
 		resultID := task.ResultID
 		if resultID == "" {

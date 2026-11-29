@@ -84,8 +84,15 @@ func TestWakeTime(t *testing.T) {
 
 type stubResolver map[string]api.ServerTool
 
-func (s stubResolver) ResolveServerTool(server, tool string) (api.ServerTool, bool) {
-	t, ok := s[server+"."+tool]
+func (s stubResolver) ResolveServerTool(namespace, server, tool string) (api.ServerTool, bool) {
+	key := server + "." + tool
+	if namespace != "" {
+		key = namespace + "/" + key
+	}
+	t, ok := s[key]
+	if ok && t.SessionAuth {
+		return t, false
+	}
 	return t, ok
 }
 
@@ -108,42 +115,102 @@ func (s *stubAggregator) CallToolInternal(ctx context.Context, name string, _ ma
 }
 
 func TestAPITools(t *testing.T) {
-	previousResolver, previousAggregator := api.GetServerToolResolver(), api.GetAggregator()
+	previousResolver, previousAggregator, previousPrincipals := api.GetServerToolResolver(), api.GetAggregator(), api.GetOrganizationPrincipals()
 	t.Cleanup(func() {
 		api.RegisterServerToolResolver(previousResolver)
 		api.RegisterAggregator(previousAggregator)
+		api.RegisterOrganizationPrincipals(previousPrincipals)
 	})
-	var tools APITools
+	tools := APITools{}
 	api.RegisterServerToolResolver(nil)
 	api.RegisterAggregator(nil)
-	_, _, ok := tools.Resolve("fixture", "check")
+	api.RegisterOrganizationPrincipals(nil)
+	_, _, ok := tools.Resolve(ns, "fixture", "check")
 	assert.False(t, ok, "nothing resolves without an aggregator")
 	_, err := tools.CallTool(t.Context(), "x_fixture_check", nil)
 	assert.Equal(t, call.Transient, call.Classify(nil, err), "a call before the aggregator is up is retried")
+	subject, hasPrincipal := tools.Principal("org-a")
+	assert.False(t, hasPrincipal)
+	assert.Empty(t, subject)
+	_, _, err = tools.ActAs(t.Context(), "org-a")
+	assert.ErrorContains(t, err, "unavailable")
 
-	api.RegisterServerToolResolver(stubResolver{"fixture.check": {Exposed: "x_fixture_check", ReadOnly: true}})
+	api.RegisterServerToolResolver(stubResolver{
+		ns + "/fixture.check": {Exposed: "x_fixture_check", ReadOnly: true},
+		ns + "/signin.op":     {Exposed: "x_signin_op", SessionAuth: true},
+		"org-a/notes.add":     {Exposed: "x_org-a_notes_add", ReadOnly: false},
+		"org-a/signin.add":    {Exposed: "x_org-a_signin_add", SessionAuth: true},
+	})
 	agg := &stubAggregator{}
 	api.RegisterAggregator(agg)
-	exposed, readOnly, ok := tools.Resolve("fixture", "check")
+	exposed, readOnly, ok := tools.Resolve(ns, "fixture", "check")
 	assert.True(t, ok)
 	assert.True(t, readOnly)
 	assert.Equal(t, "x_fixture_check", exposed)
-	_, _, ok = tools.Resolve("fixture", "missing")
+	_, _, ok = tools.Resolve(ns, "fixture", "missing")
 	assert.False(t, ok)
+	_, _, ok = tools.Resolve(ns, "signin", "op")
+	assert.False(t, ok, "muster itself does not resolve session-auth servers")
 	res, err := tools.CallTool(t.Context(), exposed, nil)
 	require.NoError(t, err)
 	assert.False(t, res.IsError)
 	assert.Equal(t, "x_fixture_check", agg.called)
 	assert.True(t, agg.asMuster, "muster calls as itself")
-	assert.Empty(t, tools.Principal())
+	subject, hasPrincipal = tools.Principal(ns)
+	assert.False(t, hasPrincipal)
+	assert.Empty(t, subject)
+
+	orgAPrincipal := api.OrganizationPrincipal{Organization: "org-a", Namespace: "org-a", ClientID: "org-a-principal", MusterNamespace: ns}
+	ph := &testPrincipals{p: orgAPrincipal}
+	api.RegisterOrganizationPrincipals(ph)
+
+	subject, hasPrincipal = tools.Principal("org-a")
+	assert.True(t, hasPrincipal)
+	assert.Equal(t, "client:org-a-principal", subject)
+	subject, hasPrincipal = tools.Principal("org-b")
+	assert.False(t, hasPrincipal)
+	assert.Empty(t, subject)
+
+	exposed, readOnly, ok = tools.Resolve("org-a", "notes", "add")
+	assert.True(t, ok)
+	assert.False(t, readOnly)
+	assert.Equal(t, "x_org-a_notes_add", exposed)
+	// A session-auth server in an organization namespace resolves with
+	// readOnly=false so a live call reaches CallToolInternal's needs-person refusal.
+	exposed, readOnly, ok = tools.Resolve("org-a", "signin", "add")
+	assert.True(t, ok)
+	assert.False(t, readOnly)
+	assert.Equal(t, "x_org-a_signin_add", exposed)
+
+	asCtx, gotPrincipal, err := tools.ActAs(t.Context(), "org-a")
+	require.NoError(t, err)
+	assert.Equal(t, orgAPrincipal, gotPrincipal)
+	fromCtx, ok := api.OrganizationPrincipalFromContext(asCtx)
+	assert.True(t, ok)
+	assert.Equal(t, orgAPrincipal, fromCtx)
+
+	ph.err = api.ErrOrganizationPrincipalUnavailable
+	_, _, err = tools.ActAs(t.Context(), "org-a")
+	assert.ErrorIs(t, err, api.ErrOrganizationPrincipalUnavailable)
+
+	ph.err = nil
+	ph.p.Namespace = "org-b"
+	_, _, err = tools.ActAs(t.Context(), "org-a")
+	assert.ErrorContains(t, err, "namespace")
+
+	// A call acting as the organization principal is the principal's, not
+	// muster's own.
+	_, err = tools.CallTool(asCtx, exposed, nil)
+	require.NoError(t, err)
+	assert.False(t, agg.asMuster, "a principal's call is not muster calling as itself")
 
 	// A tool whose server muster may not see is refused, not retried.
 	agg.err = api.NotVisible(errors.New("tool not found: x_fixture_check"))
 	res, err = tools.CallTool(t.Context(), exposed, nil)
-	require.NoError(t, err)
-	assert.True(t, res.IsError)
+	assert.Nil(t, res)
+	assert.ErrorIs(t, err, api.ErrNotVisible)
+	assert.ErrorContains(t, err, "tool not found: x_fixture_check")
 	assert.Equal(t, call.Refusal, call.Classify(res, err))
-	assert.Contains(t, textOf(res), "tool not found: x_fixture_check")
 	// Any other failure keeps its error and its class.
 	agg.err = errors.New("connection refused")
 	_, err = tools.CallTool(t.Context(), exposed, nil)

@@ -37,10 +37,12 @@ var t0 = time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
 
 // toolCall is one request a fake tool got.
 type toolCall struct {
-	ref  string
-	args map[string]any
-	key  any
-	at   time.Time
+	namespace string
+	exposed   string
+	ref       string
+	args      map[string]any
+	key       any
+	at        time.Time
 	// as is the organization principal the call was made as; empty for
 	// muster itself.
 	as string
@@ -51,15 +53,22 @@ type answerFunc func(n int, args map[string]any) (*mcp.CallToolResult, error)
 
 // fakeTools serves fixture.mark, fixture.start, fixture.check (read-only)
 // and fixture.notify, records every request and answers it with the tool's
-// answer function.
+// answer function. Tests can also register per-namespace tools and fake
+// organization principals behind runs.Tools without global state.
 type fakeTools struct {
 	clock clock.PassiveClock
 
-	mu        sync.Mutex
-	readOnly  map[string]bool
-	answers   map[string]answerFunc
-	calls     []toolCall
-	principal string
+	mu           sync.Mutex
+	readOnly     map[string]bool
+	answers      map[string]answerFunc
+	scoped       map[string]map[string]bool
+	scopedAnswer map[string]map[string]answerFunc
+	exposedToNS  map[string][2]string // exposed -> [namespace, ref]
+	principals   map[string]api.OrganizationPrincipal
+	actAsHook    func(ctx context.Context, namespace string, n int) (context.Context, api.OrganizationPrincipal, error)
+	actAsCalls   map[string]int
+	calls        []toolCall
+	principal    string
 	// onCall, when set, runs before each answer.
 	onCall func(ref string)
 	// called, when set, is sent each tool's ref after it answered.
@@ -81,31 +90,40 @@ func newFakeTools(clk clock.PassiveClock) *fakeTools {
 			"fixture.check":  text(`{"status":"running"}`),
 			"fixture.notify": text(`{"posted":true}`),
 		},
+		scoped:       map[string]map[string]bool{},
+		scopedAnswer: map[string]map[string]answerFunc{},
+		exposedToNS:  map[string][2]string{},
+		principals:   map[string]api.OrganizationPrincipal{},
+		actAsCalls:   map[string]int{},
 	}
 }
 
-func (f *fakeTools) Resolve(server, tool string) (string, bool, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	ro, ok := f.readOnly[server+"."+tool]
-	return "x_" + server + "_" + tool, ro, ok
-}
-
 func (f *fakeTools) CallTool(ctx context.Context, exposed string, args map[string]any) (*mcp.CallToolResult, error) {
-	ref := strings.Replace(strings.TrimPrefix(exposed, "x_"), "_", ".", 1)
 	f.mu.Lock()
+	var (
+		callNS string
+		ref    string
+		answer answerFunc
+	)
+	if meta, ok := f.exposedToNS[exposed]; ok {
+		callNS, ref = meta[0], meta[1]
+		answer = f.scopedAnswer[callNS][ref]
+	} else {
+		ref = strings.Replace(strings.TrimPrefix(exposed, "x_"), "_", ".", 1)
+		answer = f.answers[ref]
+	}
 	as := ""
 	if p, ok := api.OrganizationPrincipalFromContext(ctx); ok {
 		as = p.Subject()
 	}
-	f.calls = append(f.calls, toolCall{ref: ref, args: args, key: api.CallerMeta(ctx)[call.MetaKey], at: f.clock.Now(), as: as})
+	f.calls = append(f.calls, toolCall{namespace: callNS, exposed: exposed, ref: ref, args: args, key: api.CallerMeta(ctx)[call.MetaKey], at: f.clock.Now(), as: as})
 	n := 0
 	for _, c := range f.calls {
-		if c.ref == ref {
+		if c.namespace == callNS && c.ref == ref {
 			n++
 		}
 	}
-	answer, onCall, called := f.answers[ref], f.onCall, f.called
+	onCall, called := f.onCall, f.called
 	f.mu.Unlock()
 	if onCall != nil {
 		onCall(ref)
@@ -119,8 +137,6 @@ func (f *fakeTools) CallTool(ctx context.Context, exposed string, args map[strin
 	}
 	return res, err
 }
-
-func (f *fakeTools) Principal() string { return f.principal }
 
 func (f *fakeTools) answer(ref string, a answerFunc) {
 	f.mu.Lock()

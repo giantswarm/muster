@@ -97,7 +97,7 @@ func (c *Controller) Run(ctx context.Context, cache ctrlcache.Cache) error {
 	}
 	defer func() { _ = trigs.RemoveEventHandler(trigReg) }()
 
-	logging.Info(logSubsystem, "reconciling durable runs in namespace %s", c.cfg.Namespace)
+	logging.Info(logSubsystem, "reconciling durable runs (muster namespace %s)", c.cfg.Namespace)
 	if err := c.sources.restore(ctx); err != nil {
 		return fmt.Errorf("failed to list observations: %w", err)
 	}
@@ -172,14 +172,19 @@ func object(obj any) metav1.Object {
 }
 
 // runEvent enqueues the run, and its Procedure when the run's revision or
-// end changed, so the Procedure's counts follow.
+// end changed, so the Procedure's counts follow. Runs in namespaces without an
+// organization principal are still enqueued so ReconcileRun can report
+// Blocked (NoOrganizationPrincipal), without waking Procedures or Queues.
 func (c *Controller) runEvent(oldObj, obj any) {
 	o := object(obj)
 	run, ok := o.(*musterv1alpha1.ProcedureRun)
-	if !ok || run.Namespace != c.cfg.Namespace {
+	if !ok || run.Namespace == "" {
 		return
 	}
 	c.enqueue(item{kind: kindRun, key: keyOf(run)})
+	if !c.reconcilesNamespace(run.Namespace) {
+		return
+	}
 	if owner := metav1.GetControllerOf(run); owner != nil && owner.Kind == musterv1alpha1.KindProcedureRun && owner.APIVersion == musterv1alpha1.GroupVersion.String() {
 		c.enqueue(item{kind: kindRun, key: types.NamespacedName{Namespace: run.Namespace, Name: owner.Name}})
 	}
@@ -206,10 +211,10 @@ func (c *Controller) triggerEvent(obj any) {
 	c.objectEvent(kindTrigger, obj)
 }
 
-// objectEvent enqueues an object of the controller's namespace as kind.
+// objectEvent enqueues an object of a reconciled namespace as kind.
 func (c *Controller) objectEvent(kind itemKind, obj any) {
 	o := object(obj)
-	if o == nil || o.GetNamespace() != c.cfg.Namespace {
+	if o == nil || !c.reconcilesNamespace(o.GetNamespace()) {
 		return
 	}
 	c.enqueue(item{kind: kind, key: keyOf(o)})

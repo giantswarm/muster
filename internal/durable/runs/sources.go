@@ -9,6 +9,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/giantswarm/muster/v5/internal/durable/call"
 	"github.com/giantswarm/muster/v5/internal/durable/engine"
 	"github.com/giantswarm/muster/v5/internal/durable/triggers"
 	v1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
@@ -67,6 +68,15 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 				return false, RequeueNone, nil
 			}
 			r, err := c.read(ctx, run.Namespace, a, limit)
+			if !a.Shared() && call.IsRefusal(err) {
+				// The follow of the run's own task is refused, for example
+				// as not visible to muster: recorded, as a call's refusal,
+				// and not read again until its arguments change.
+				c.failed(kindRun, keyOf(run), errRefused, err)
+				current.Status = engine.RefuseRead(rev, current, a, err.Error(), now)
+				delete(m.sources, a.Step)
+				continue
+			}
 			lastAnswer := q.reading.LastAnswer
 			if !a.Shared() {
 				if err == nil {

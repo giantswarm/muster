@@ -48,7 +48,9 @@ type Config struct {
 	MinPollInterval, MaxPollInterval time.Duration
 	// Client reads and writes Procedures, ProcedureRuns and their status.
 	Client ctrlclient.Client
-	// Namespace is muster's namespace, the only one reconciled.
+	// Namespace is muster's own namespace, where runs act as muster when no
+	// organization principal is configured for it. Other namespaces are
+	// reconciled when they have a configured organization principal.
 	Namespace string
 	// History is where the runs' history rows are appended.
 	History history.Store
@@ -163,6 +165,7 @@ type Controller struct {
 	callPause func(int) time.Duration
 
 	mu           sync.Mutex
+	triggersByNS map[string]*triggers.Controller
 	reservations map[types.NamespacedName][]api.QueueReservation
 	policies     map[types.NamespacedName]compiledQueue
 	runs         map[types.NamespacedName]*runMemory
@@ -312,11 +315,55 @@ func (c *Controller) wake(it item, at time.Time) clock.Timer {
 	return c.cfg.Clock.AfterFunc(d, func() { c.enqueue(it) })
 }
 
+// reconcilesNamespace reports whether the controller drives resources in ns:
+// muster's own namespace always (acting as muster when no organization
+// principal is configured for it), and any other namespace that has an
+// organization principal configured.
+func (c *Controller) reconcilesNamespace(ns string) bool {
+	if ns == "" {
+		return false
+	}
+	if ns == c.cfg.Namespace {
+		return true
+	}
+	_, ok := c.cfg.Tools.Principal(ns)
+	return ok
+}
+
+// triggerController returns the triggers.Controller scoped to ns, creating one
+// on demand for organization namespaces without changing the triggers package.
+func (c *Controller) triggerController(ns string) (*triggers.Controller, error) {
+	if ns == c.cfg.Namespace {
+		return c.triggers, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if tc := c.triggersByNS[ns]; tc != nil {
+		return tc, nil
+	}
+	tc, err := triggers.New(c.cfg.Client, ns, c.cfg.Fence, c.cfg.Clock, c.sources, c.cfg.Meter)
+	if err != nil {
+		return nil, err
+	}
+	if c.triggersByNS == nil {
+		c.triggersByNS = map[string]*triggers.Controller{}
+	}
+	c.triggersByNS[ns] = tc
+	return tc, nil
+}
+
 // reconcileTrigger reconciles a Trigger and wakes it when its next poll or
 // due time comes, replacing its earlier wake.
 func (c *Controller) reconcileTrigger(ctx context.Context, it item) error {
 	defer c.cfg.Track(TrackTrigger)()
-	at, err := c.triggers.ReconcileSource(ctx, it.key, c.sources.consumeWake(it))
+	if !c.reconcilesNamespace(it.key.Namespace) {
+		return nil
+	}
+	tc, err := c.triggerController(it.key.Namespace)
+	if err != nil {
+		return err
+	}
+	at, err := tc.ReconcileSource(ctx, it.key, c.sources.consumeWake(it))
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if t := c.triggerTimers[it.key]; t != nil {

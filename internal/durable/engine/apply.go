@@ -100,6 +100,7 @@ func ApplyObservation(rev *Revision, run Run, action Action, answer map[string]a
 	s := rev.states[st.State].steps[st.Step]
 	r.reobserved()
 	if s.def.Ask != "" {
+		readAnswered(st, action)
 		r.answer(s, answer)
 		r.settle()
 		return r.run.Status, !reflect.DeepEqual(run.Status, r.run.Status)

@@ -41,6 +41,31 @@ const (
 	Bug Class = "bug"
 )
 
+// refusalError marks a permanent refusal produced before or during a call
+// (such as a permanent organization-principal ActAs failure) so Classify
+// returns Refusal and Caller does not retry it.
+type refusalError struct{ err error }
+
+func (e *refusalError) Error() string { return e.err.Error() }
+func (e *refusalError) Unwrap() error { return e.err }
+
+// Refuse wraps err as a permanent refusal.
+func Refuse(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &refusalError{err: err}
+}
+
+// IsRefusal reports whether err is a permanent refusal error: an
+// *api.OrganizationPrincipalCallRefusal, a tool whose server the caller may
+// not see (api.ErrNotVisible), or an error wrapped with Refuse.
+func IsRefusal(err error) bool {
+	var principalRefusal *api.OrganizationPrincipalCallRefusal
+	var permanentRefusal *refusalError
+	return errors.As(err, &principalRefusal) || errors.As(err, &permanentRefusal) || errors.Is(err, api.ErrNotVisible)
+}
+
 // Classify returns the class of a call's result and error.
 func Classify(res *mcp.CallToolResult, err error) Class {
 	switch {
@@ -48,13 +73,16 @@ func Classify(res *mcp.CallToolResult, err error) Class {
 		return Refusal
 	case err == nil:
 		return OK
+	case IsRefusal(err):
+		return Refusal
 	case errors.Is(err, mcp.ErrParseError), errors.Is(err, mcp.ErrInvalidRequest),
 		errors.Is(err, mcp.ErrMethodNotFound), errors.Is(err, mcp.ErrInvalidParams),
 		errors.Is(err, mcp.ErrInternalError), errors.Is(err, mcp.ErrResourceNotFound):
 		return Bug
 	default:
 		// The network, a gateway, a timeout, an interrupted request, a
-		// server muster can't reach right now.
+		// server muster can't reach right now, or an unavailable Dex
+		// (api.ErrOrganizationPrincipalUnavailable).
 		return Transient
 	}
 }
