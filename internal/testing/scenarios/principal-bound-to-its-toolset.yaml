@@ -173,7 +173,7 @@ steps:
     args:
       sql: >-
         SELECT count(*) AS refused, max(principal) AS principal FROM procedure_run_history
-        WHERE run_uid = $1 AND kind = 'called' AND tool = 'deploy.deploy' AND outcome = 'refused'
+        WHERE run_uid = $1 AND kind = 'called' AND tool = 'deploy.deploy' AND outcome = 'refusal'
       params: ["{{ .start_run.uid }}"]
     expected:
       success: true

@@ -13,7 +13,8 @@ pending: "giantswarm/muster#1934: durable runs, their history in Postgres and re
 #        the same wait: on the task's check, since 09:00, until 10:00, escalate
 #        at the deadline. Neither write is made again. The deadline did not
 #        move: a wait's deadline is a point in time, not a timer.
-# When:  ten minutes pass, the task finishes and the next poll sees it.
+# When:  ten minutes pass, a minute at a time, the task finishes and the
+#        next poll sees it.
 # Then:  the run ends with outcome done, and its history is one gapless
 #        sequence of rows, the rows from before the crash included.
 #
@@ -163,7 +164,7 @@ steps:
 
   - id: "ten-minutes-pass"
     tool: "test_advance_clock"
-    args: { duration: "10m" }
+    args: { duration: "10m", step: "1m" }
     expected:
       success: true
 
