@@ -7,7 +7,8 @@ timeout: "5m"
 pending: "giantswarm/muster#1934: durable runs do not exist yet"
 
 # Given: one run waiting on a check the source asks to poll every minute.
-# When:  thirty minutes pass and the answer never changes.
+# When:  thirty minutes pass, a minute at a time, and the answer never
+#        changes.
 # Then:  the check was polled once on entering the wait and once a minute
 #        after: 31 polls. The run's resourceVersion is what it was when it
 #        started waiting: no freshness write, no heartbeat write, no
@@ -100,7 +101,7 @@ steps:
 
   - id: "thirty-minutes-pass"
     tool: "test_advance_clock"
-    args: { duration: "30m" }
+    args: { duration: "30m", step: "1m" }
     expected:
       success: true
 

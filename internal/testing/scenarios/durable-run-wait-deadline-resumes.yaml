@@ -6,13 +6,15 @@ tags: ["procedure", "durable-runs", "wait", "deadline", "clock", "learnings", "k
 timeout: "5m"
 pending: "giantswarm/muster#1934: durable runs and waits with deadlines do not exist yet"
 
-# Given: two runs waiting on checks polled every 30 minutes (the source asks
+# Given: two runs waiting on checks polled every 25 minutes (the source asks
 #        for it), each with a one-hour deadline at 10:00 and atDeadline:
-#        escalate; ESCALATED writes a notice.
-# When:  the clock reaches 09:59.
+#        escalate; ESCALATED writes a notice. The pace doesn't divide the
+#        deadline: the polls are at 09:00, 09:25 and 09:50, the next one
+#        due at 10:15, so a read at 10:00 can only be the re-observation.
+# When:  the clock reaches 09:59, a minute at a time.
 # Then:  both still wait, and no wait is reported past its deadline.
 # When:  stuck's check stays "running"; late's check turns "done" at 09:59,
-#        after its last poll (09:30), and the clock passes 10:00.
+#        after its last poll (09:50), and the clock reaches 10:00.
 # Then:  at 10:00 each run re-observes once before acting. late sees "done"
 #        and ends done. stuck sees "running" and escalates, with a reason
 #        that names the deadline and the re-observation; one notice.
@@ -39,14 +41,14 @@ pre_configuration:
             responses:
               - response: { posted: true }
           - name: "check"
-            description: "Reads a subject's status; asks to be polled every 30 minutes"
+            description: "Reads a subject's status; asks to be polled every 25 minutes"
             annotations: { read_only_hint: true }
             input_schema:
               type: "object"
               properties: { subject: { type: "string" } }
             responses:
               - response: { status: "running" }
-                meta: { nextPollMs: 1800000 }
+                meta: { nextPollMs: 1500000 }
 
 steps:
   - id: "apply-definition"
@@ -115,7 +117,7 @@ steps:
 
   - id: "to-0959"
     tool: "test_advance_clock"
-    args: { duration: "59m" }
+    args: { duration: "59m", step: "1m" }
     expected:
       success: true
 
@@ -132,13 +134,19 @@ steps:
       success: true
       contains: ["} 0"]
 
-  - id: "polled-at-0900-and-0930-only"
-    description: "The source asked for 30 minutes; nothing polled it in between"
+  - id: "polled-at-0900-0925-and-0950-only"
+    description: "The source asked for 25 minutes; nothing polled it in between"
     tool: "test_get_mock_calls"
     args: { server: "fixture", tool: "check" }
     expected:
       success: true
-      json_path: { count: 4 }
+      json_path:
+        count: 6
+        calls.1.at: "2026-11-23T09:00:00Z"
+        calls.2.at: "2026-11-23T09:25:00Z"
+        calls.3.at: "2026-11-23T09:25:00Z"
+        calls.4.at: "2026-11-23T09:50:00Z"
+        calls.5.at: "2026-11-23T09:50:00Z"
 
   - id: "late-is-done-after-its-last-poll"
     tool: "test_set_mock_tool_responses"
@@ -148,15 +156,15 @@ steps:
       responses:
         - condition: { subject: "fixture/late" }
           response: { status: "done" }
-          meta: { nextPollMs: 1800000 }
+          meta: { nextPollMs: 1500000 }
         - response: { status: "running" }
-          meta: { nextPollMs: 1800000 }
+          meta: { nextPollMs: 1500000 }
     expected:
       success: true
 
-  - id: "past-the-deadline"
+  - id: "at-the-deadline"
     tool: "test_advance_clock"
-    args: { duration: "2m" }
+    args: { duration: "1m" }
     expected:
       success: true
 
@@ -184,15 +192,15 @@ steps:
       contains: ["deadline 2026-11-23T10:00:00Z", "re-observed"]
 
   - id: "re-observed-once-each-at-the-deadline"
-    description: "Two polls at 09:00, two at 09:30, two re-observations at 10:00"
+    description: "Two polls each at 09:00, 09:25 and 09:50, two re-observations at 10:00"
     tool: "test_get_mock_calls"
     args: { server: "fixture", tool: "check" }
     expected:
       success: true
       json_path:
-        count: 6
-        calls.4.at: "2026-11-23T10:00:00Z"
-        calls.5.at: "2026-11-23T10:00:00Z"
+        count: 8
+        calls.6.at: "2026-11-23T10:00:00Z"
+        calls.7.at: "2026-11-23T10:00:00Z"
 
   - id: "one-notice-for-stuck"
     tool: "test_get_mock_calls"
