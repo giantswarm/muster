@@ -185,7 +185,7 @@ steps:
 
   - id: "to-0904"
     tool: "test_advance_clock"
-    args: { duration: "3m" }
+    args: { duration: "3m", step: "1m" }
     expected:
       success: true
 
@@ -251,7 +251,7 @@ steps:
 
   - id: "five-intervals-pass"
     tool: "test_advance_clock"
-    args: { duration: "5m" }
+    args: { duration: "5m", step: "1m" }
     expected:
       success: true
 

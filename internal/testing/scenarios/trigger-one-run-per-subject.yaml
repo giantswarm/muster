@@ -172,7 +172,7 @@ steps:
 
   - id: "five-more-polls"
     tool: "test_advance_clock"
-    args: { duration: "5m" }
+    args: { duration: "5m", step: "1m" }
     expected:
       success: true
 

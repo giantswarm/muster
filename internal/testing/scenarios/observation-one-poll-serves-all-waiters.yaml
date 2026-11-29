@@ -246,7 +246,7 @@ steps:
 
   - id: "three-intervals-pass"
     tool: "test_advance_clock"
-    args: { duration: "3m" }
+    args: { duration: "3m", step: "1m" }
     expected:
       success: true
 

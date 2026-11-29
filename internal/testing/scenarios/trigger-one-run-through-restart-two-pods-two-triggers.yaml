@@ -295,7 +295,7 @@ steps:
 
   - id: "two-more-polls"
     tool: "test_advance_clock"
-    args: { duration: "2m" }
+    args: { duration: "2m", step: "1m" }
     expected: { success: true }
 
   - id: "settled-after-the-rollout"

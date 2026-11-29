@@ -223,9 +223,9 @@ steps:
         status.wait.unobservedSince: "2026-11-23T09:01:00Z"
 
   - id: "blind-until-1030"
-    description: "89 minutes since the last good answer, well past an hour"
+    description: "89 minutes since the last good answer, well past an hour, polled every minute"
     tool: "test_advance_clock"
-    args: { duration: "87m" }
+    args: { duration: "87m", step: "1m" }
     expected:
       success: true
 
@@ -235,9 +235,29 @@ steps:
     expected:
       success: true
 
-  - id: "ninety-minutes-blind-and-still-waiting"
+  - id: "still-unobserved-at-1030"
+    description: "Polled at its last pace through the failure, without a backoff"
+    tool: "test_get_cr"
+    args: { kind: "Observation", name: "{{ .item_1.status.wait.ref }}" }
+    expected:
+      success: true
+      json_path:
+        status.condition.type: "Unobserved"
+        status.condition.since: "2026-11-23T09:01:00Z"
+        status.lastAnswerAt: "2026-11-23T09:01:00Z"
+        status.lastAttemptAt: "2026-11-23T10:30:00Z"
+
+  - id: "item-1-blind-and-still-waiting"
     tool: "test_get_cr"
     args: { kind: "ProcedureRun", name: "item-1" }
+    expected:
+      success: true
+      json_path: { status.state: "WAITING", status.wait.unobservedSince: "2026-11-23T09:01:00Z" }
+      not_contains: ["Stalled", "escalation"]
+
+  - id: "item-2-blind-and-still-waiting"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-2" }
     expected:
       success: true
       json_path: { status.state: "WAITING", status.wait.unobservedSince: "2026-11-23T09:01:00Z" }

@@ -16,7 +16,7 @@ pending: "giantswarm/muster#1936: observations keyed by namespace and polled as 
 # Then:  there are two Observations, one per namespace: bumblebee's read by
 #        both of its runs, other's by its one run. Each organization's pro
 #        was polled once on entry, as that organization's principal.
-# When:  two minutes pass.
+# When:  two minutes pass, one poll interval at a time.
 # Then:  each organization's pro was polled three times, all as its own
 #        principal: six calls, never one answer serving both.
 #
@@ -172,7 +172,7 @@ steps:
 
   - id: "two-intervals-pass"
     tool: "test_advance_clock"
-    args: { duration: "2m" }
+    args: { duration: "2m", step: "1m" }
     expected:
       success: true
 
@@ -192,6 +192,7 @@ steps:
         count: 3
         calls.0.at: "2026-11-23T09:00:00Z"
         calls.0.principal: "bumblebee-principal"
+        calls.1.at: "2026-11-23T09:01:00Z"
         calls.1.principal: "bumblebee-principal"
         calls.2.at: "2026-11-23T09:02:00Z"
         calls.2.principal: "bumblebee-principal"
@@ -207,6 +208,7 @@ steps:
         count: 3
         calls.0.at: "2026-11-23T09:00:00Z"
         calls.0.principal: "other-principal"
+        calls.1.at: "2026-11-23T09:01:00Z"
         calls.1.principal: "other-principal"
         calls.2.at: "2026-11-23T09:02:00Z"
         calls.2.principal: "other-principal"

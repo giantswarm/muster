@@ -96,6 +96,7 @@ steps:
       json_path:
         spec.procedure: "report"
         spec.subject: "2026-11-24T08:00:00Z"
+        spec.version: "2026-11-24T08:00:00Z"
         status.outcome: "done"
 
   - id: "crash-at-the-due-time"
@@ -130,7 +131,7 @@ steps:
     expected:
       success: true
       wait_for_state: "60s"
-      json_path: { spec.subject: "2026-11-25T08:00:00Z", status.outcome: "done" }
+      json_path: { spec.subject: "2026-11-25T08:00:00Z", spec.version: "2026-11-25T08:00:00Z", status.outcome: "done" }
 
   - id: "an-hour-later"
     tool: "test_advance_clock"
