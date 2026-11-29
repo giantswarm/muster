@@ -15,11 +15,11 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	coordinationv1 "k8s.io/client-go/kubernetes/typed/coordination/v1"
 	"k8s.io/client-go/rest"
-	k8sclock "k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	ctrlcache "sigs.k8s.io/controller-runtime/pkg/cache"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/giantswarm/muster/v5/internal/clock"
 	"github.com/giantswarm/muster/v5/internal/config"
 	"github.com/giantswarm/muster/v5/internal/durable/history"
 	"github.com/giantswarm/muster/v5/internal/durable/leader"
@@ -55,11 +55,6 @@ const (
 	historyInitialBackoff = time.Second
 	historyMaxBackoff     = 8 * time.Second
 )
-
-// procedureClock is what "now" is for durable runs: when their waits began,
-// when their deadlines pass, when they poll next. The process's real clock;
-// swapping in a clock the test harness controls is this one line.
-var procedureClock k8sclock.WithTickerAndDelayedExecution = k8sclock.RealClock{}
 
 // historyStore keeps the runs' history and the Procedures' accepted
 // revisions.
@@ -262,7 +257,14 @@ func (d *DurableRuns) run(ctx context.Context) {
 		Revisions: runs.HistoryRevisions{Store: store},
 		Tools:     runs.APITools{},
 		Fence:     d.elector.Fence(),
-		Clock:     procedureClock,
+		// The process clock is what "now" is for runs: when their waits
+		// began, when their deadlines pass, when they poll next. A test
+		// harness freezes and advances it, and its idle verb waits on the
+		// work Track and the busy probe report. Leader election, the fence
+		// and error backoff stay on wall time.
+		Clock:     clock.Process(),
+		Track:     clock.Track,
+		BusyProbe: clock.RegisterBusyProbe,
 		Meter:     d.meter,
 	})
 	if err != nil {
