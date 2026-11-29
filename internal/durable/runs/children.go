@@ -52,7 +52,15 @@ func (c *Controller) child(ctx context.Context, parent *v1.ProcedureRun, m *runM
 		Args: &ext.JSON{Raw: raw}, DryRun: parent.Status.Mode == v1.ProcedureModeDryRun,
 	}
 	child, err := triggers.StartChild(ctx, c.cfg.Client, parent, spec, a.ChildKey, c.now(), c.cfg.Fence.Check)
-	if err != nil {
+	switch {
+	case err == nil:
+	case c.cfg.Fence.Check() != nil:
+		// A replica that lost the lead stops quietly, like every other write.
+		return false, RequeueNone, nil
+	case apierrors.IsAlreadyExists(err):
+		// Another creator took the ordinal: list again and take the next one.
+		return false, RequeueNow, nil
+	default:
 		return false, RequeueNone, err
 	}
 	return c.checkpoint(ctx, parent, m, engine.ChildCreated(rev, engineRun(parent), a, child.Name, c.now()))
