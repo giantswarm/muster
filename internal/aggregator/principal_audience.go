@@ -165,25 +165,29 @@ func EstablishConnectionAsPrincipal(ctx context.Context, a *AggregatorServer, in
 // no connection to for the session, so the listing shows their tools. A
 // server whose connect failed for the principal is left to its backoff.
 func (a *AggregatorServer) connectPrincipalServers(ctx context.Context, p api.OrganizationPrincipal) {
-	if a.connPool == nil {
+	for name, info := range a.registry.GetAllServers() {
+		a.connectPrincipalServer(ctx, p, name, info)
+	}
+}
+
+// connectPrincipalServer connects the principal's session to the server name
+// when it serves the principal, is up, is of the principal's namespace and
+// this replica holds no connection to it for the session. A server whose
+// connect failed for the principal is left to its backoff.
+func (a *AggregatorServer) connectPrincipalServer(ctx context.Context, p api.OrganizationPrincipal, name string, info *ServerInfo) {
+	if a.connPool == nil || !ShouldUsePrincipalToken(info) || info.IsDown() || !p.Visibility().Sees(name) {
 		return
 	}
-	view := p.Visibility()
-	for name, info := range a.registry.GetAllServers() {
-		if !ShouldUsePrincipalToken(info) || info.IsDown() || !view.Sees(name) {
-			continue
-		}
-		if principalAudienceRefusal(info) != nil {
-			continue // its service is Failed with the refusal
-		}
-		if _, pooled := a.connPool.Get(p.SessionID(), name); pooled {
-			continue
-		}
-		if a.ssoTracker != nil {
-			if _, failing := a.ssoTracker.activeFailure(p.Subject(), name); failing {
-				continue
-			}
-		}
-		a.connectSSOServer(ctx, info, a.getMusterIssuer())
+	if principalAudienceRefusal(info) != nil {
+		return // its service is Failed with the refusal
 	}
+	if _, pooled := a.connPool.Get(p.SessionID(), name); pooled {
+		return
+	}
+	if a.ssoTracker != nil {
+		if _, failing := a.ssoTracker.activeFailure(p.Subject(), name); failing {
+			return
+		}
+	}
+	a.connectSSOServer(ctx, info, a.getMusterIssuer())
 }

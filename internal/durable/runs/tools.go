@@ -19,8 +19,10 @@ type Tools interface {
 	// Resolve returns the tool of server in namespace as muster exposes it,
 	// with its annotations (readOnlyHint, destructiveHint, idempotentHint),
 	// and whether muster serves it: a definition names the servers of its
-	// run's own namespace only.
-	Resolve(namespace, server, tool string) (api.ServerTool, bool)
+	// run's own namespace only. A server that serves the namespace's
+	// organization principal is resolved as the principal lists it, which
+	// may connect the principal to the server within ctx.
+	Resolve(ctx context.Context, namespace, server, tool string) (api.ServerTool, bool)
 	// CallTool calls an exposed tool through the aggregator. ctx carries a
 	// call's idempotency key in its caller metadata (call.Caller adds it),
 	// and the organization principal when ActAs returned it.

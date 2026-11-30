@@ -18,7 +18,7 @@ import (
 // A failed ActAs still keys the reading by the configured principal, so the
 // failure shows on the same Observation its successful reads use.
 func (s *sourceReads) Observe(ctx context.Context, src triggers.Source) (triggers.Reading, error) {
-	if err := s.c.checkSource(src.Namespace, src.Tool, src.RequireTrusted); err != nil {
+	if err := s.c.checkSource(ctx, src.Namespace, src.Tool, src.RequireTrusted); err != nil {
 		return triggers.Reading{At: s.c.now(), Interval: DefaultPollInterval}, err
 	}
 	asPrincipal, p, err := s.c.cfg.Tools.ActAs(ctx, src.Namespace)
@@ -65,7 +65,7 @@ func (s *sourceReads) read(ctx context.Context, src triggers.Source) (triggers.R
 // always for the follow of a task or the answer to a question, which muster
 // started, it reads as muster.
 func (c *Controller) read(ctx context.Context, ns string, a engine.Action, deadline time.Time, requireTrusted bool) (triggers.Reading, error) {
-	if err := c.checkSource(ns, a.Tool, requireTrusted); err != nil {
+	if err := c.checkSource(ctx, ns, a.Tool, requireTrusted); err != nil {
 		return triggers.Reading{At: c.now(), Interval: DefaultPollInterval}, err
 	}
 	if a.Shared() {
@@ -86,7 +86,7 @@ func (c *Controller) readTool(ctx context.Context, ns, ref string, args map[stri
 		return r, err
 	}
 	server, toolName := splitTool(ref)
-	tool, ok := c.cfg.Tools.Resolve(ns, server, toolName)
+	tool, ok := c.cfg.Tools.Resolve(ctx, ns, server, toolName)
 	if !ok {
 		return r, fmt.Errorf("%s: source tool is unavailable", ref)
 	}
@@ -113,7 +113,7 @@ func (s *sourceReads) Notify(ctx context.Context, ns, ref string, args map[strin
 		return err
 	}
 	server, toolName := splitTool(ref)
-	tool, ok := s.c.cfg.Tools.Resolve(ns, server, toolName)
+	tool, ok := s.c.cfg.Tools.Resolve(ctx, ns, server, toolName)
 	if !ok {
 		return fmt.Errorf("gap notification tool %s is unavailable", ref)
 	}

@@ -289,6 +289,23 @@ func (a *APIAdapter) ResolveServerTool(namespace, server, tool string) (api.Serv
 	return aggregatorServer.ResolveServerTool(namespace, server, tool)
 }
 
+// ResolvePrincipalServerTool implements api.PrincipalServerToolResolver.
+func (a *APIAdapter) ResolvePrincipalServerTool(ctx context.Context, server, tool string) (api.ServerTool, bool) {
+	if a.service == nil || a.service.GetManager() == nil {
+		return api.ServerTool{}, false
+	}
+	aggregatorServer := a.service.GetManager().GetAggregatorServer()
+	if aggregatorServer == nil {
+		return api.ServerTool{}, false
+	}
+	return aggregatorServer.ResolvePrincipalServerTool(ctx, server, tool)
+}
+
+var (
+	_ api.ServerToolResolver          = (*APIAdapter)(nil)
+	_ api.PrincipalServerToolResolver = (*APIAdapter)(nil)
+)
+
 // AuthorizationServerConflict implements api.AuthorizationServerConflictChecker.
 func (a *APIAdapter) AuthorizationServerConflict(serverName string) error {
 	if a.service == nil {

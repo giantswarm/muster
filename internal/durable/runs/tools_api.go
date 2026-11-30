@@ -21,7 +21,7 @@ var errNoAggregator = errors.New("the aggregator is not available")
 type APITools struct{}
 
 // Resolve implements Tools.
-func (t APITools) Resolve(namespace, server, tool string) (api.ServerTool, bool) {
+func (t APITools) Resolve(ctx context.Context, namespace, server, tool string) (api.ServerTool, bool) {
 	r := api.GetServerToolResolver()
 	if r == nil {
 		return api.ServerTool{}, false
@@ -31,16 +31,41 @@ func (t APITools) Resolve(namespace, server, tool string) (api.ServerTool, bool)
 		return resolved, true
 	}
 	// A server requiring per-session auth has no shared tools, so muster
-	// itself cannot resolve it. When the namespace has an organization
-	// principal, return its exposed name, not read-only, so live effectful
-	// calls reach CallToolInternal and receive the permanent needs-person
-	// refusal instead of retrying as unresolved.
-	if resolved.SessionAuth {
-		if _, hasPrincipal := t.Principal(namespace); hasPrincipal {
-			return api.ServerTool{Exposed: resolved.Exposed, SessionAuth: true}, true
-		}
+	// itself cannot resolve it. Only the namespace's organization principal
+	// acts on such a server.
+	if !resolved.SessionAuth {
+		return api.ServerTool{}, false
 	}
-	return api.ServerTool{}, false
+	if _, hasPrincipal := t.Principal(namespace); !hasPrincipal {
+		return api.ServerTool{}, false
+	}
+	// A server that serves the principal lists its tools, with their
+	// annotations, to the principal: resolve the tool as it lists it.
+	if listed, ok := t.resolveAsPrincipal(ctx, r, namespace, server, tool); ok {
+		return listed, true
+	}
+	// Any other (a server that needs a person's sign-in, a listing that cannot
+	// be had or lacks the tool) resolves by its exposed name, not read-only,
+	// so live effectful calls reach CallToolInternal and receive its answer,
+	// the permanent needs-person refusal for a sign-in, instead of retrying
+	// as unresolved.
+	return api.ServerTool{Exposed: resolved.Exposed, SessionAuth: true}, true
+}
+
+// resolveAsPrincipal resolves the tool as namespace's organization principal
+// lists it, through the same principal context its calls are made with
+// (ActAs). False when the resolver lists no principal's tools, the principal
+// cannot act, or its listing does not name the tool.
+func (t APITools) resolveAsPrincipal(ctx context.Context, r api.ServerToolResolver, namespace, server, tool string) (api.ServerTool, bool) {
+	pr, ok := r.(api.PrincipalServerToolResolver)
+	if !ok {
+		return api.ServerTool{}, false
+	}
+	asPrincipal, _, err := t.ActAs(ctx, namespace)
+	if err != nil {
+		return api.ServerTool{}, false
+	}
+	return pr.ResolvePrincipalServerTool(asPrincipal, server, tool)
 }
 
 // CallTool implements Tools. A call whose ctx acts as the namespace's

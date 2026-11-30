@@ -65,7 +65,7 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 	var sourceRefused *triggers.SourceRefusedError
 	notServed := ""
 	for _, a := range actions {
-		if notServed == "" && a.Tool != "" && !c.served(run.Namespace, a.Tool) {
+		if notServed == "" && a.Tool != "" && !c.served(ctx, run.Namespace, a.Tool) {
 			notServed = fmt.Sprintf("tool %s of source %s is not served in namespace %s; the run reads it again until it is",
 				a.Tool, a.Step, run.Namespace)
 		}
@@ -191,9 +191,9 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 }
 
 // served reports whether a server of the namespace serves the tool now.
-func (c *Controller) served(ns, ref string) bool {
+func (c *Controller) served(ctx context.Context, ns, ref string) bool {
 	server, name := splitTool(ref)
-	_, ok := c.cfg.Tools.Resolve(ns, server, name)
+	_, ok := c.cfg.Tools.Resolve(ctx, ns, server, name)
 	return ok
 }
 
