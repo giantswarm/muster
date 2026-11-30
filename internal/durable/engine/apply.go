@@ -24,8 +24,9 @@ const maxSettleSteps = 64
 // answers, such as CI verdicts with many checks, run to several KiB.
 const maxResultBytes = 64 << 10
 
-// maxResultsBytes bounds all the answers a run keeps, so its status stays
-// well below the API server's object size limit.
+// maxResultsBytes bounds all the answers a run keeps, its steps' results and
+// its named observations together, so its status stays well below the API
+// server's object size limit. The results come first; see keptObservation.
 const maxResultsBytes = 512 << 10
 
 // OutcomeDryRun is the outcome of a dry run that stopped at a call it held.
@@ -306,14 +307,51 @@ func (r *runner) keptWithin(id string, answer any, bound int) keptResult {
 	default:
 		results := decodeResults(r.run.Status.Results)
 		results[id] = answer
-		if all := encodeJSON(results); all == nil || len(all.Raw) > maxResultsBytes {
+		if sizeOf(results) > maxResultsBytes {
 			k.limit = "run"
 		}
 	}
+	return k.noted()
+}
+
+// keptObservation is what the run would keep of answer as the reading of
+// its named source name: up to maxResultBytes, within what the run's results
+// leave of maxResultsBytes. The results come first: a step's answer is kept
+// once, while a source is read again, so a reading kept as too large for the
+// budget is kept whole once the results leave room for it.
+func (r *runner) keptObservation(name string, answer any) keptResult {
+	raw, err := json.Marshal(answer)
+	k := keptResult{value: answer, bytes: len(raw)}
+	switch {
+	case err != nil || len(raw) > maxResultBytes:
+		k.limit = "step"
+	default:
+		observed := decodeResults(r.run.Status.Observations)
+		observed[name] = answer
+		if sizeOf(decodeResults(r.run.Status.Results))+sizeOf(observed) > maxResultsBytes {
+			k.limit = "run"
+		}
+	}
+	return k.noted()
+}
+
+// noted replaces the value of a kept result past a bound with the note of
+// its size.
+func (k keptResult) noted() keptResult {
 	if k.limit != "" {
 		k.value = map[string]any{"tooLarge": true, "bytes": k.bytes}
 	}
 	return k
+}
+
+// sizeOf is m's encoded size; one that cannot be encoded is past any
+// bound.
+func sizeOf(m map[string]any) int {
+	all := encodeJSON(m)
+	if all == nil {
+		return maxResultsBytes + 1
+	}
+	return len(all.Raw)
 }
 
 // keepResult keeps a step's answer by its id. An answer past maxResultBytes,
@@ -330,14 +368,22 @@ func (r *runner) keep(id string, k keptResult) {
 	}
 	st := &r.run.Status
 	results := decodeResults(st.Results)
-	if k.limit != "" && !reflect.DeepEqual(normalise(results[id]), normalise(k.value)) {
-		r.record(musterv1alpha1.ProcedureRunHistoryEntry{
-			Kind: "resultTooLarge", State: st.State, Step: id,
-			Arguments: encodeJSON(map[string]any{"bytes": k.bytes, "limit": k.limit}),
-		})
-	}
+	r.recordTooLarge(id, results[id], k)
 	results[id] = k.value
 	st.Results = encodeJSON(results)
+}
+
+// recordTooLarge records a resultTooLarge row for id when k is the note that
+// its answer was too large and old, what the run kept before, is not that
+// same note.
+func (r *runner) recordTooLarge(id string, old any, k keptResult) {
+	if k.limit == "" || reflect.DeepEqual(normalise(old), normalise(k.value)) {
+		return
+	}
+	r.record(musterv1alpha1.ProcedureRunHistoryEntry{
+		Kind: "resultTooLarge", State: r.run.Status.State, Step: id,
+		Arguments: encodeJSON(map[string]any{"bytes": k.bytes, "limit": k.limit}),
+	})
 }
 
 // normalise round-trips a value through JSON so an answer compares equal to

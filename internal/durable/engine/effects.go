@@ -189,7 +189,7 @@ func (r *runner) decide(s *step, values map[string]any) error {
 	}
 	record := encodeJSON(data)
 	if record == nil || len(record.Raw) > history.MaxArgumentsBytes {
-		return fmt.Errorf("%s: decision inputs exceed the history record limit or cannot be stored", s.name)
+		return fmt.Errorf("%s: the decision's record (its inputs and the values its rule and shadow read) exceeds the history record limit of %d bytes or cannot be stored", s.name, history.MaxArgumentsBytes)
 	}
 	r.record(v1.ProcedureRunHistoryEntry{Kind: string(history.KindDecided), State: r.run.Status.State, Step: s.name, Outcome: fmt.Sprint(answer), Arguments: record})
 	r.finishElement(s, map[string]any{"answer": answer})

@@ -27,9 +27,12 @@ A run moves like this:
 - **Steps.** Entering a state starts a new attempt of it and runs its steps in order. A call step
   calls `<MCPServer>.<tool>` once per attempt, as a [keyed call](#keyed-calls). Its answer is
   kept in `status.results` by the step's id, where later expressions read it. An answer is kept
-  up to 64 KiB of encoded JSON, and a run keeps at most 512 KiB of answers in all. An answer past
-  either bound is kept as `{"tooLarge": true, "bytes": <its size>}`, and a `resultTooLarge`
-  history row names the step, the size and the bound (`step` or `run`). A run calls the
+  up to 64 KiB of encoded JSON, and a run keeps at most 512 KiB of answers in all. A named
+  observation's reading is bounded the same way, within what the results leave of the 512 KiB:
+  a source is read again, so its reading comes back whole once there is room. An answer or
+  reading past either bound is kept as `{"tooLarge": true, "bytes": <its size>}`, and a
+  `resultTooLarge` history row names the step or source, the size and the bound (`step` or
+  `run`). A run calls the
   servers of its own namespace, so the server is named without a namespace: a Procedure that
   names one as `<namespace>/<name>` is refused (`DefinitionRefused`, naming the step).
 - **A tool not served.** When no server serves a step's tool now, the run holds with the
@@ -267,9 +270,13 @@ A `cancel` transition also executes the Procedure’s `onCancel` calls and reque
 cancellation of its children. An ordinary end lets children finish.
 
 A rule-mode `decide` step records its answer, rule, evaluated inputs and other free
-variables in a `decided` history row. An `ask` creates a decision with
-`klaus.create_decision` and polls `klaus.decision`. At the deadline it polls again
-before applying a declared default or addressing the question to `escalateTo`.
+variables in a `decided` history row. That row holds at most 16 KiB, less than a step's answer
+may take, so a rule or `shadow` that reads a large answer whole stops the run with the condition
+`Bug`, reason `ExpressionError`, naming the step. Its `inputs` can pick the keys the rule needs
+(`inputs: {verdict: "${ ci.verdict }"}`, read as `inputs.verdict`), which keeps the row small.
+An `ask` creates a decision with `klaus.create_decision` and polls `klaus.decision`. At the
+deadline it polls again before applying a declared default or addressing the question to
+`escalateTo`.
 A shared `key` lets the decision service deduplicate identical questions across runs
 of the same Procedure. Each run records its answer in its own history.
 
@@ -335,7 +342,7 @@ history in memory, which is enough for a local trial and lost on restart.
 | `state`, `step`, `attempt` | Where in the definition the event happened; `NULL` when it belongs to none. |
 | `tool`, `server`, `listed`, `destructive_hint`, `idempotent_hint`, `idempotency_key`, `principal` | For a call or held write: the tool, MCP server name, whether the tool was listed in the catalogue, its MCP hints (defaulting to destructive and non-idempotent when unannotated), the key that makes a retry a no-op, and the subject it was (or, held, would have been) made as. An `observed` row names its tool and the subject that read it. The `principal` of a call or read is the organization principal's Dex subject (`client:<id>`), empty when muster made it as itself. |
 | `outcome` | The result in one word: `ok`, `refusal`, `transient`, `not-read-only`, `hint-not-trusted`, `not-listed`, `default`, or the end a run reached. |
-| `arguments`, `observation_versions` | The event's data as JSON, kept small: a call's arguments, the values an observation changed to, a decision's inputs; and for a held write, the digests of the named observations it depended on. |
+| `arguments`, `observation_versions` | The event's data as JSON, at most 16 KiB each: a call's arguments, the values an observation changed to, a decision's inputs; and for a held write, the digests of the named observations it depended on. Arguments past 16 KiB are kept as `{"tooLarge": true, "bytes": <their size>}`, so an answer of 16 to 64 KiB is whole in the run's status but only its size in the history; a decision whose record passes the bound is not taken (see [Writing a definition](#writing-a-definition)). |
 
 ### Ordered without gaps, retried without duplicates
 
