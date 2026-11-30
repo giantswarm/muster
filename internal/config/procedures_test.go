@@ -132,3 +132,9 @@ func TestObservationIntervals(t *testing.T) {
 	require.Equal(t, time.Minute, cfg.Observations.Interval.Min)
 	require.Equal(t, 2*time.Hour, cfg.Observations.Interval.Max)
 }
+
+func TestProceduresDryRunTrustedServers(t *testing.T) {
+	cfg, err := loadProceduresConfig(t, "procedures:\n  dryRun:\n    trustedServers: [pro, beekeeper, klaus]\n")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"pro", "beekeeper", "klaus"}, cfg.Procedures.DryRun.TrustedServers)
+}

@@ -216,10 +216,21 @@ func TestADryRunStopsAtItsFirstHeldCall(t *testing.T) {
 	run := Run{UID: "uid-d", Subject: "fixture/1"}
 	run.Status = Start(rev, run, t0)
 	assert.Equal(t, musterv1alpha1.ProcedureModeDryRun, run.Status.Mode)
-	held := ApplyHeld(rev, run, next(t, rev, run), t0)
-	assert.True(t, held.Ended)
-	assert.Equal(t, OutcomeDryRun, held.Outcome)
-	assert.Equal(t, "entered:STARTING:,held:STARTING:#1,ended:STARTING:", kinds(held))
+	held := HeldCall{Server: "fixture", Listed: true, Destructive: true, Reason: HeldNotReadOnly}
+	run.Status = ApplyHeld(rev, run, next(t, rev, run), held, t0)
+	assert.False(t, run.Status.Ended, "an unused held step lets the dry run continue")
+	assert.Equal(t, 1, run.Status.HeldWrites)
+	run.Status = ApplyHeld(rev, run, next(t, rev, run), held, t0)
+	assert.True(t, run.Status.Ended, "reading the unassumed task result ends the dry run")
+	assert.Equal(t, OutcomeDryRun, run.Status.Outcome)
+	assert.Equal(t, 2, run.Status.HeldWrites)
+	require.NotNil(t, run.Status.DryRun)
+	require.NotNil(t, run.Status.DryRun.StoppedAt)
+	assert.Equal(t, "STARTING", run.Status.DryRun.StoppedAt.State)
+	assert.Equal(t, "task", run.Status.DryRun.StoppedAt.Step)
+	assert.Equal(t, DryRunWhyUnknownResult, run.Status.DryRun.StoppedAt.Why)
+	assert.Equal(t, []string{"task"}, run.Status.DryRun.StoppedAt.Unknown)
+	assert.Equal(t, "entered:STARTING:,held:STARTING:#1,held:STARTING:task,entered:WAITING:,ended:WAITING:", kinds(run.Status))
 }
 
 func TestTheModeDefaultsToDryRun(t *testing.T) {

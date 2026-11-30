@@ -67,29 +67,6 @@ func ApplyCall(rev *Revision, run Run, action Action, out CallOutcome, now time.
 	return *st
 }
 
-// ApplyHeld folds a call a dry run held into the run: the call is recorded as
-// held and the run ends with outcome dryRun, since nothing after it can rely
-// on an answer it never got. A run that is leaving its state holds its
-// cleanup the same way and goes on leaving.
-func ApplyHeld(rev *Revision, run Run, action Action, now time.Time) musterv1alpha1.ProcedureRunStatus {
-	r := &runner{rev: rev, run: copyRun(run), now: now}
-	st := &r.run.Status
-	r.record(musterv1alpha1.ProcedureRunHistoryEntry{
-		Kind: string(history.KindHeld), State: action.State, Step: action.Step, Attempt: action.Attempt,
-		Tool: action.Tool, IdempotencyKey: action.Key, Outcome: "held", Arguments: encodeJSON(action.Args),
-	})
-	st.PendingCall = nil
-	if st.Leaving == nil {
-		r.end(OutcomeDryRun)
-		return *st
-	}
-	if action.task != "" || action.background {
-		r.succeeded(action, nil)
-	}
-	r.settle()
-	return *st
-}
-
 // ApplyObservation folds an answer to action, an Observe, made at now, into
 // the run. It reports whether the status changed: an answer equal to the
 // last one, before the deadline and without the condition holding, changes
@@ -242,13 +219,28 @@ func (r *runner) enter(name string) {
 		delete(results, s.id)
 		// A wait without an id keeps its last answer by its path.
 		delete(results, s.name)
+		delete(st.HeldUnknowns, s.id)
+	}
+	if len(st.HeldUnknowns) == 0 {
+		st.HeldUnknowns = nil
 	}
 	st.Results = encodeJSON(results)
 	r.record(musterv1alpha1.ProcedureRunHistoryEntry{Kind: string(history.KindEntered), State: name, Attempt: st.Attempts[name]})
 }
 
-// end ends the run with an outcome.
+// end ends the run with an outcome. A dry run that held at least one write
+// records OutcomeDryRun and keeps the transition's outcome in status.dryRun.wouldEnd.
 func (r *runner) end(outcome string) {
+	st := &r.run.Status
+	if st.Mode == musterv1alpha1.ProcedureModeDryRun && st.HeldWrites > 0 &&
+		outcome != OutcomeDryRun && st.CancelReason == "" && outcome != "blocked" {
+		st.DryRun = &musterv1alpha1.ProcedureRunDryRun{WouldEnd: outcome}
+		outcome = OutcomeDryRun
+	}
+	r.endRaw(outcome)
+}
+
+func (r *runner) endRaw(outcome string) {
 	st := &r.run.Status
 	st.Ended, st.Outcome, st.Wait = true, outcome, nil
 	r.unstall()

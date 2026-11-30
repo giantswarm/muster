@@ -62,12 +62,13 @@ func (p *Postgres) Ping(ctx context.Context) error { return p.pool.Ping(ctx) }
 
 // columns are the columns Append writes and List reads, in this order.
 const columns = `run_uid, seq, at, namespace, run_name, procedure, revision, mode,
-	kind, state, step, attempt, tool, idempotency_key, principal, outcome, arguments`
+	kind, state, step, attempt, tool, server, listed, destructive_hint, idempotent_hint,
+	idempotency_key, principal, outcome, arguments, observation_versions`
 
 // appendSQL inserts one entry unless its run already has one at its
 // sequence number. DO NOTHING needs no UPDATE privilege.
 const appendSQL = `INSERT INTO ` + TableName + ` (` + columns + `)
-	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
 	ON CONFLICT (run_uid, seq) DO NOTHING`
 
 // Append implements Store.
@@ -85,7 +86,8 @@ func (p *Postgres) Append(ctx context.Context, entries ...Entry) error {
 		batch.Queue(appendSQL,
 			e.RunUID, e.Seq, e.At, e.Namespace, e.Run, e.Procedure, e.Revision, e.Mode,
 			string(e.Kind), null(e.State), null(e.Step), nullInt(e.Attempt), null(e.Tool),
-			null(e.IdempotencyKey), null(e.Principal), null(e.Outcome), nullJSON(e.Arguments))
+			null(e.Server), e.Listed, e.Destructive, e.Idempotent,
+			null(e.IdempotencyKey), null(e.Principal), null(e.Outcome), nullJSON(e.Arguments), nullJSON(e.ObservationVersions))
 	}
 	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		return tx.SendBatch(ctx, batch).Close()
@@ -112,23 +114,29 @@ func (p *Postgres) List(ctx context.Context, runUID string) ([]Entry, error) {
 // scanEntry reads one row of columns.
 func scanEntry(row pgx.CollectableRow) (Entry, error) {
 	var (
-		e                                                     Entry
-		kind                                                  string
-		state, step, tool, key, principal, outcome, arguments *string
-		attempt                                               *int
+		e                                                                         Entry
+		kind                                                                      string
+		state, step, tool, server, key, principal, outcome, arguments, obsVersion *string
+		listed, destructive, idempotent                                           *bool
+		attempt                                                                   *int
 	)
 	if err := row.Scan(&e.RunUID, &e.Seq, &e.At, &e.Namespace, &e.Run, &e.Procedure, &e.Revision, &e.Mode,
-		&kind, &state, &step, &attempt, &tool, &key, &principal, &outcome, &arguments); err != nil {
+		&kind, &state, &step, &attempt, &tool, &server, &listed, &destructive, &idempotent,
+		&key, &principal, &outcome, &arguments, &obsVersion); err != nil {
 		return Entry{}, err
 	}
 	e.Kind = Kind(kind)
-	e.State, e.Step, e.Tool = deref(state), deref(step), deref(tool)
+	e.State, e.Step, e.Tool, e.Server = deref(state), deref(step), deref(tool), deref(server)
+	e.Listed, e.Destructive, e.Idempotent = listed, destructive, idempotent
 	e.IdempotencyKey, e.Principal, e.Outcome = deref(key), deref(principal), deref(outcome)
 	if attempt != nil {
 		e.Attempt = *attempt
 	}
 	if arguments != nil {
 		e.Arguments = []byte(*arguments)
+	}
+	if obsVersion != nil {
+		e.ObservationVersions = []byte(*obsVersion)
 	}
 	e.At = e.At.UTC()
 	return e, nil

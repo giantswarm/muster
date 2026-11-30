@@ -395,6 +395,11 @@ muster:
     # Role and procedures.admissionPolicy. Off by default; muster renders
     # procedures.enabled false into its config, so the engine stays off.
     enabled: false
+    # Dry-run behaviour for durable Procedures.
+    dryRun:
+      # MCPServer names whose readOnlyHint annotation a dry run trusts.
+      # Tools on any other server count as writes during a dry run.
+      trustedServers: []  # @schema item: string
     # The Postgres database that keeps the runs' history and every accepted
     # revision of a Procedure. Without existingSecret, muster keeps both in
     # memory and loses them when it restarts: a trial, not production. A

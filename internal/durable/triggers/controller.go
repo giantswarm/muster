@@ -19,7 +19,25 @@ const (
 	observing    = "Observing"
 	unobserved   = "Unobserved"
 	gapCondition = "Gap"
+
+	// ConditionSourceRefused is set on a Trigger whose source tool is not
+	// read-only or is untrusted during a dry run.
+	ConditionSourceRefused = "SourceRefused"
+	// ReasonNotReadOnly says a source tool does not declare readOnlyHint: true.
+	ReasonNotReadOnly = "NotReadOnly"
+	// ReasonHintNotTrusted says a source tool's server is not trusted for dry runs.
+	ReasonHintNotTrusted = "HintNotTrusted"
 )
+
+// SourceRefusedError reports that a source tool may not be polled because its
+// readOnlyHint is false or its server is not trusted for dry runs.
+type SourceRefusedError struct {
+	Reason  string
+	Tool    string
+	Message string
+}
+
+func (e *SourceRefusedError) Error() string { return e.Message }
 
 // Source identifies the observation in an organization's namespace. Event
 // cursors are protocol parameters. A list tool's cursor is in its arguments.
@@ -30,6 +48,9 @@ type Source struct {
 	MinInterval, MaxInterval               time.Duration
 	// NotBefore schedules a fresh read at a wait's deadline.
 	NotBefore time.Time
+	// RequireTrusted requires the tool's server to be in the installation's
+	// dry-run trusted server list before trusting readOnlyHint.
+	RequireTrusted bool
 }
 
 // Bounds clamps the source's pacing to this reader's interval.
@@ -68,7 +89,31 @@ type Controller struct {
 	fence                leader.Fence
 	clock                clock.PassiveClock
 	sources              Sources
+	procMode             func(ctx context.Context, namespace, name string) v1.ProcedureMode
 	polls, gaps, started metric.Int64Counter
+}
+
+// SetProcedureMode overrides how the trigger controller resolves a target
+// Procedure's effective mode (for example from its accepted current revision).
+func (c *Controller) SetProcedureMode(fn func(ctx context.Context, namespace, name string) v1.ProcedureMode) {
+	c.procMode = fn
+}
+
+func (c *Controller) procedureMode(ctx context.Context, ns, name string) v1.ProcedureMode {
+	if c.procMode != nil {
+		return c.procMode(ctx, ns, name)
+	}
+	var proc v1.Procedure
+	if err := c.client.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &proc); err != nil {
+		return ""
+	}
+	if proc.Status.CurrentRevision > 0 && proc.Status.CurrentRevision != proc.Generation {
+		return ""
+	}
+	if proc.Spec.Mode == "" {
+		return v1.ProcedureModeDryRun
+	}
+	return proc.Spec.Mode
 }
 
 func New(kube client.Client, namespace string, fence leader.Fence, clk clock.PassiveClock, sources Sources, meter metric.Meter) (*Controller, error) {
@@ -195,7 +240,11 @@ func (c *Controller) scheduled(ctx context.Context, t *v1.Trigger, d *definition
 func (c *Controller) poll(ctx context.Context, t *v1.Trigger, d *definition) (time.Time, error) {
 	src := t.Spec.Source
 	st := &t.Status
-	s := Source{Reader: t.Name, Namespace: t.Namespace, Tool: src.Tool, MinInterval: d.min, MaxInterval: d.max}
+	s := Source{
+		Reader: t.Name, Namespace: t.Namespace, Tool: src.Tool,
+		MinInterval: d.min, MaxInterval: d.max,
+		RequireTrusted: src.Tool != "" && c.procedureMode(ctx, t.Namespace, t.Spec.Procedure) != v1.ProcedureModeLive,
+	}
 	if src.Events != nil {
 		s.Server, s.Event, s.Cursor = src.Events.Server, src.Events.Name, st.Cursor
 	}
@@ -233,7 +282,13 @@ func (c *Controller) poll(ctx context.Context, t *v1.Trigger, d *definition) (ti
 	}
 	st.NextPollAt = stamp(nextPoll)
 	if err != nil {
-		condition(st, unobserved, err.Error(), now)
+		var refused *SourceRefusedError
+		if errors.As(err, &refused) {
+			c.sources.Release(t.Namespace, t.Name)
+			condition(st, ConditionSourceRefused, refused.Error(), now)
+		} else {
+			condition(st, unobserved, err.Error(), now)
+		}
 		return c.checkpoint(ctx, t)
 	}
 	if r.More && b.cursor != "" && st.Cursor != b.cursor {

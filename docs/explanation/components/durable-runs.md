@@ -56,14 +56,42 @@ A run moves like this:
   run is, the run keeps its place, attempt and wait, so no call is made again; otherwise it
   starts the new state afresh. A mapping that leaves out a state an open run is in is refused as
   a whole (`MigrationRefused`, naming each run and state): no run moves, and none is stranded.
-- **Observation tools.** Before each poll, muster checks that the tool lists
-  `readOnlyHint: true`. If no server serves the tool, the run holds (`ToolNotServed`, above); if
-  the tool lacks that hint, the run waits and retries on the shared poll schedule. This applies
-  in both live and dry runs.
-- **Dry runs.** A run of a `dryRun` revision makes the calls to read-only tools (those whose
-  `readOnlyHint` is true) and holds every other call: it is recorded as a `held` row with its
-  arguments, not made. For now a dry run stops at its first held write and ends with outcome
-  `dryRun`, since nothing after it could rely on an answer it never got.
+- **Observation tools.** Before each poll, muster checks that the tool declares
+  `readOnlyHint: true` from its MCP server. If no server serves the tool, the run holds
+  (`ToolNotServed`, above) and tries again on the shared poll schedule. A tool with
+  `readOnlyHint: false` (or without the hint) is refused in both live and dry runs
+  (`SourceRefused`, reason `NotReadOnly`), and never called. In a dry run, a tool declaring
+  `readOnlyHint: true` on a server outside `procedures.dryRun.trustedServers` is also refused
+  (`SourceRefused`, reason `HintNotTrusted`) while its wait deadline is held. muster's own
+  `muster.list_runs` is always trusted; an MCPServer that happens to be named `muster` is not.
+- **Dry runs.** A run starts in `dryRun` mode when its Procedure's revision has `mode: dryRun`
+  (the default), or when its parent run is dry (`spec.dryRun: true`). Switching a Procedure from
+  `dryRun` to `live` affects only runs started afterwards; Triggers start one live run for each
+  subject whose last run ended `dryRun` without waiting for a version change. In a dry run:
+  - Reads of read-only tools on trusted servers (`procedures.dryRun.trustedServers`, by server
+    name in the run's namespace) and of `muster.list_runs`, observations, `decide` rules, and
+    queue admissions run for real.
+  - Every other `call`, `start`, `ensure` and `ask` is recorded as a `held` history row with its
+    server, catalogue status, MCP hints (`destructive_hint`, `idempotent_hint`), evaluated
+    arguments, idempotency key, observation versions, the principal a live run would have called
+    as, and outcome (`not-read-only`, `hint-not-trusted`, or `not-listed`), and is never called. A
+    step tool no server serves is held as `not-listed` rather than blocking the run
+    (`ToolNotServed`). A tool without `readOnlyHint: true` counts as a write; a step declaring
+    `readOnly` is refused at compile time (`DefinitionRefused`, reason `ReadOnlyDeclared`).
+  - A `call` step with a `dryRun` CEL expression continues with that assumed result; one without
+    leaves its result unknown and ends the run `dryRun` (`status.dryRun.stoppedAt` naming the held
+    step with `why: unknown-result`) as soon as a later expression needs it.
+  - An `ensure` records a held write only when its evaluated arguments change, persisting its
+    digest across polls and restarts.
+  - An `ask` with a default records `held` and `answered` (`outcome: default`) immediately and
+    continues; one without a default ends `dryRun` (`why: ask-without-default`).
+  - A `start` step the run would follow is held and ends `dryRun` (`why: start-would-follow`).
+  - When a child run ends `dryRun`, its parent (dry or live) stops `dryRun` at its `run` step
+    (`why: unknown-result`).
+  - Reaching an `end` transition after holding writes ends with `outcome: dryRun` and records the
+    transition's outcome in `status.dryRun.wouldEnd`; reaching an `end` transition with zero held
+    writes (for example `withdrawn` before any write) keeps that transition's outcome. Ending a dry
+    run releases its queue lease.
 - **The outbox.** A step's outcome and the history rows it commits are written together, in the
   run's status (`status.pendingHistory`), with the object's `resourceVersion`, so a concurrent
   writer conflicts instead of being overwritten. muster appends the rows to the history right
@@ -218,7 +246,9 @@ only produce another write when the arguments change. With `forEach` and `as`, e
 element gets its own checkpoint. An object’s `id` identifies it across edits.
 
 A `start` step keeps the returned handle and polls its read-only `follow` tool. On
-leaving the state it calls the configured `cancel` tool for each outstanding handle.
+leaving the state it calls the configured `cancel` tool for each outstanding handle; when
+`cancel` is omitted, the task is left to finish and its handle is listed in
+`status.leaving.leftToFinish` and the `leaving` history row.
 A `cancel` transition also executes the Procedure’s `onCancel` calls and requests
 cancellation of its children. An ordinary end lets children finish.
 
@@ -285,9 +315,9 @@ history in memory, which is enough for a local trial and lost on restart.
 | `namespace`, `run_name`, `procedure`, `revision`, `mode` | The run, its definition, the revision of the definition it is pinned to, and whether it runs live or dry. |
 | `kind` | `entered`, `called`, `held`, `observed`, `decided`, `answered`, `signalled`, `migrated` or `ended`. |
 | `state`, `step`, `attempt` | Where in the definition the event happened; `NULL` when it belongs to none. |
-| `tool`, `idempotency_key`, `principal` | For a call: the tool, the key that makes a retry of it a no-op, the subject it was made as. |
-| `outcome` | The result in one word: `ok`, `refusal`, `transient`, `held`, the end a run reached. |
-| `arguments` | The event's data as JSON, kept small: a call's arguments, the values an observation changed to, a decision's inputs. |
+| `tool`, `server`, `listed`, `destructive_hint`, `idempotent_hint`, `idempotency_key`, `principal` | For a call or held write: the tool, MCP server name, whether the tool was listed in the catalogue, its MCP hints (defaulting to destructive and non-idempotent when unannotated), the key that makes a retry a no-op, and the subject it was (or, held, would have been) made as. |
+| `outcome` | The result in one word: `ok`, `refusal`, `transient`, `not-read-only`, `hint-not-trusted`, `not-listed`, `default`, or the end a run reached. |
+| `arguments`, `observation_versions` | The event's data as JSON, kept small: a call's arguments, the values an observation changed to, a decision's inputs; and for a held write, the digests of the named observations it depended on. |
 
 ### Ordered without gaps, retried without duplicates
 
@@ -428,6 +458,7 @@ answered from its [history](#history). The elector's metrics are under [Leadersh
 | `muster_procedure_runs{namespace,procedure,state,mode}` | Open runs in each state. |
 | `muster_procedure_run_state_age_seconds{namespace,procedure,state,mode}` | How long the oldest open run in that state has been in it, on muster's clock. |
 | `muster_procedure_state_duration_seconds{procedure,state,mode}` | Histogram of the time runs spent in a state, recorded as they leave it; buckets from a second to a week. |
+| `muster_procedure_held_writes_total{namespace,procedure,mode}` | Writes held instead of executed during dry runs. |
 | `muster_procedure_bugs_total{procedure}` | New bug conditions committed by this controller. |
 | `muster_procedure_reconcile_errors_total{kind,reason}` | Errors reconciling a `run` or a `procedure`: `get`, `list`, `history` (an append failed), `status` and `conflict` (a status write), `finalizer`, `revision`, `unresolved` (a tool muster cannot resolve), `transient` (a call to retry), `poll`, `refused` (a follow or an answer refused), `blocked`. |
 | `muster_procedure_waits_past_deadline{namespace,procedure}` | Open waits whose deadline has passed. Every Procedure muster knows reports, 0 included, so "nothing is late" is told apart from "nothing reports". |
@@ -450,8 +481,3 @@ The controller exports `muster_trigger_polls_total`, `muster_trigger_gaps_total`
 gaps and successful creates, respectively. Tool and event sources require an organization
 principal for their namespace. A missing principal leaves the trigger Unobserved.
 Schedule triggers use the controller clock and need no external source.
-
-## What is not built yet
-
-- **Dry-run continuation.** Continuing a dry run after a held write requires an assumed
-  answer.

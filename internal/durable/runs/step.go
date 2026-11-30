@@ -11,6 +11,7 @@ import (
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/durable/call"
 	"github.com/giantswarm/muster/v5/internal/durable/engine"
+	"github.com/giantswarm/muster/v5/internal/durable/triggers"
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 	"github.com/giantswarm/muster/v5/pkg/logging"
 )
@@ -29,22 +30,37 @@ func (c *Controller) call(ctx context.Context, run *musterv1alpha1.ProcedureRun,
 	rev *engine.Revision, action engine.Action,
 ) (bool, Requeue, error) {
 	server, toolName := splitTool(action.Tool)
-	exposed, readOnly, ok := c.cfg.Tools.Resolve(run.Namespace, server, toolName)
-	if !ok {
+	info, listed := c.cfg.Tools.Resolve(run.Namespace, server, toolName)
+	dryRun := run.Status.Mode == musterv1alpha1.ProcedureModeDryRun
+	if !listed && !dryRun {
 		return c.unresolved(ctx, run, m, action, "step")
 	}
 	if req, ok, err := c.unblock(ctx, run, m, ReasonToolNotServed); !ok {
 		return false, req, err
 	}
-	if run.Status.Mode == musterv1alpha1.ProcedureModeDryRun && !readOnly {
-		return c.checkpoint(ctx, run, m, engine.ApplyHeld(rev, engineRun(run), action, c.now()))
-	}
 	principal, hasPrincipal := c.cfg.Tools.Principal(run.Namespace)
+	if dryRun {
+		// A dry run holds what it cannot prove is a read, an unlisted tool
+		// included, rather than waiting for a server to serve it.
+		trusted := c.trusts(server, info)
+		if !listed || !info.ReadOnly || !trusted || action.IsAsk() || action.IsStart() {
+			held := engine.HeldCall{
+				Server:      server,
+				Listed:      listed,
+				Destructive: info.IsDestructive(),
+				Idempotent:  info.IsIdempotent(),
+				Reason:      holdReason(listed, info.ReadOnly, trusted),
+				Principal:   principal,
+			}
+			return c.checkpoint(ctx, run, m, engine.ApplyHeld(rev, engineRun(run), action, held, c.now()))
+		}
+	}
 	if !hasPrincipal && run.Namespace != c.cfg.Namespace {
 		return false, RequeueNone, fmt.Errorf("namespace %s has no organization principal configured", run.Namespace)
 	}
 	tt := &trackedTools{c: c, namespace: run.Namespace, asPrincipal: hasPrincipal}
 	caller := call.Caller{Tool: tt, Fence: c.cfg.Fence, Pause: c.callPause}
+	exposed := info.Exposed
 	if action.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, action.Timeout)
@@ -124,7 +140,7 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 		// holds the run, as a call's does, and like every reader it tries
 		// again on the shared clock.
 		server, toolName := splitTool(action.Tool)
-		if _, _, ok := c.cfg.Tools.Resolve(run.Namespace, server, toolName); !ok {
+		if _, ok := c.cfg.Tools.Resolve(run.Namespace, server, toolName); !ok {
 			wrote, req, err := c.unresolved(ctx, run, m, action, "wait")
 			if err == nil && req == RequeueBackoff {
 				m.nextAt, req = now.Add(DefaultPollInterval), RequeueNone
@@ -140,7 +156,7 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 		logging.Debug(logSubsystem, "run %s not polled: %v", key, err)
 		return false, RequeueNone, nil
 	}
-	reading, err := c.read(ctx, run.Namespace, action, action.Deadline)
+	reading, err := c.read(ctx, run.Namespace, action, action.Deadline, run.Status.Mode == musterv1alpha1.ProcedureModeDryRun)
 	now = c.now()
 	if !reading.Started.IsZero() && reading.Started.Before(action.Deadline) && !now.Before(action.Deadline) {
 		return false, RequeueNow, nil
@@ -151,7 +167,10 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 	if !m.nextAt.After(now) {
 		m.nextAt = now.Add(DefaultPollInterval)
 	}
-	if !action.Shared() {
+	var refused *triggers.SourceRefusedError
+	if errors.As(err, &refused) {
+		c.wakeAt(key, m, wakeTime(now, m.nextAt, action.Deadline))
+	} else if !action.Shared() {
 		c.wakeAt(key, m, wakeTime(now, m.nextAt, action.Deadline))
 	} else if !m.sourceWake.IsZero() {
 		c.wakeAt(key, m, m.sourceWake)
@@ -162,7 +181,9 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 			// as not visible to muster: a refusal the run records, as a
 			// call's, not a poll it tries again.
 			c.failed(kindRun, key, errRefused, fmt.Errorf("the poll %s of wait %s was refused: %w", action.Tool, action.Step, err))
-			return c.checkpoint(ctx, run, m, engine.RefuseRead(rev, engineRun(run), action, err.Error(), now))
+			st := engine.RefuseRead(rev, engineRun(run), action, err.Error(), now)
+			sourceRefusedCondition(&st, nil, m.sourceRefused, run.Generation, now)
+			return c.checkpoint(ctx, run, m, st)
 		}
 		if !action.Shared() && ctx.Err() == nil {
 			c.failed(kindRun, key, errPoll, fmt.Errorf("the poll %s of wait %s failed: %w", action.Tool, action.Step, err))
@@ -171,6 +192,7 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 		// The first failure marks the wait unobserved, a later one past
 		// the deadline stalls it; others change nothing.
 		st := engine.FailedObservation(rev, engineRun(run), action, reading.LastAnswer.IsZero(), now)
+		sourceRefusedCondition(&st, refused, m.sourceRefused, run.Generation, now)
 		if reading.Ref != "" {
 			st.Wait.Ref = reading.Ref
 			markFailure(st.Wait, reading)
@@ -182,6 +204,9 @@ func (c *Controller) observe(ctx context.Context, run *musterv1alpha1.ProcedureR
 	}
 	action.HoldDeadline = !m.waitSourcesHealthy
 	st, changed := engine.ApplyObservation(rev, engineRun(run), action, reading.Result, now)
+	if sourceRefusedCondition(&st, nil, m.sourceRefused, run.Generation, now) {
+		changed = true
+	}
 	if w := st.Wait; w != nil && w.Since.Equal(&run.Status.Wait.Since) && w.On == action.Step && reading.Ref != "" {
 		w.Ref = reading.Ref
 		deps, _ := engine.WaitDependencies(rev, engineRun(run))

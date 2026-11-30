@@ -102,11 +102,47 @@ type ProcedureRunHistoryEntry struct {
 	Step           string      `json:"step,omitempty"`
 	Attempt        int         `json:"attempt,omitempty"`
 	Tool           string      `json:"tool,omitempty"`
+	Server         string      `json:"server,omitempty"`
+	Listed         *bool       `json:"listed,omitempty"`
+	Destructive    *bool       `json:"destructiveHint,omitempty"`
+	Idempotent     *bool       `json:"idempotentHint,omitempty"`
 	IdempotencyKey string      `json:"idempotencyKey,omitempty"`
 	Principal      string      `json:"principal,omitempty"`
 	Outcome        string      `json:"outcome,omitempty"`
 	// +kubebuilder:validation:XPreserveUnknownFields
 	Arguments *apiextensionsv1.JSON `json:"arguments,omitempty"`
+	// +kubebuilder:validation:XPreserveUnknownFields
+	ObservationVersions *apiextensionsv1.JSON `json:"observationVersions,omitempty"`
+}
+
+// ProcedureRunDryRunStopped says where and why a run ended dryRun before
+// reaching an end transition.
+type ProcedureRunDryRunStopped struct {
+	// State is the state in which the run stopped.
+	State string `json:"state"`
+	// Step is the step id (or path) at which the run stopped.
+	Step string `json:"step"`
+	// Why explains why the run stopped: unknown-result, start-would-follow,
+	// or ask-without-default.
+	Why string `json:"why"`
+	// Unknown lists the names whose results were unknown, when applicable.
+	Unknown []string `json:"unknown,omitempty"`
+}
+
+// ProcedureRunDryRun summarises a dry-run end of a run.
+type ProcedureRunDryRun struct {
+	// StoppedAt says where and why the run stopped before reaching an end.
+	StoppedAt *ProcedureRunDryRunStopped `json:"stoppedAt,omitempty"`
+	// WouldEnd is the end outcome the run would have reached had its held
+	// writes taken effect.
+	WouldEnd string `json:"wouldEnd,omitempty"`
+}
+
+// ProcedureDryRunOrigin records the state and step whose held write left a
+// step result unknown during a dry run.
+type ProcedureDryRunOrigin struct {
+	State string `json:"state"`
+	Step  string `json:"step"`
 }
 
 // ProcedureRefusal holds a call until its evaluated arguments change.
@@ -149,6 +185,9 @@ type ProcedurePendingCall struct {
 type ProcedureExit struct {
 	To      string `json:"to,omitempty"`
 	Outcome string `json:"outcome,omitempty"`
+	// LeftToFinish lists handles of started tasks without a cancel tool that
+	// were left to finish when the run left.
+	LeftToFinish []string `json:"leftToFinish,omitempty"`
 }
 
 // ProcedureIteration holds the ordered input and completed answers of a forEach step.
@@ -217,6 +256,15 @@ type ProcedureRunStatus struct {
 	Outcome string       `json:"outcome,omitempty"`
 	EndedAt *metav1.Time `json:"endedAt,omitempty"`
 
+	// HeldWrites counts the writes this dry run recorded without making.
+	// +optional
+	HeldWrites int `json:"heldWrites"`
+	// DryRun says where a dry run stopped or what outcome it would have reached.
+	DryRun *ProcedureRunDryRun `json:"dryRun,omitempty"`
+	// HeldUnknowns tracks step ids whose writes were held without an assumed
+	// result, mapped to the state and step that produced them.
+	HeldUnknowns map[string]ProcedureDryRunOrigin `json:"heldUnknowns,omitempty"`
+
 	// HistorySeq is the sequence number of the last history row the run
 	// committed.
 	HistorySeq int64 `json:"historySeq,omitempty"`
@@ -225,8 +273,10 @@ type ProcedureRunStatus struct {
 	PendingHistory []ProcedureRunHistoryEntry `json:"pendingHistory,omitempty"`
 
 	// Conditions: Blocked (the run can't proceed and says why), Bug (a
-	// classified bug parks the run) and Stalled (a silent heartbeat, or a
-	// wait past its deadline that can't be re-observed).
+	// classified bug parks the run), SourceRefused (an observation source's
+	// tool is not read-only or its hint is not trusted in a dry run), and
+	// Stalled (a silent heartbeat, or a wait past its deadline that can't be
+	// re-observed).
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`

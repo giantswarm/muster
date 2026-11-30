@@ -168,3 +168,23 @@ func revisionCounts(current int64, open []engine.OpenRun) []musterv1alpha1.Proce
 	}
 	return out
 }
+
+// procedureMode returns the effective mode of the Procedure's accepted
+// current revision, or empty when none is accepted yet.
+func (c *Controller) procedureMode(ctx context.Context, ns, name string) musterv1alpha1.ProcedureMode {
+	proc := &musterv1alpha1.Procedure{}
+	if err := c.cfg.Client.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, proc); err != nil {
+		return ""
+	}
+	if proc.Status.CurrentRevision == 0 {
+		return ""
+	}
+	rev, ok, err := c.revision(ctx, string(proc.UID), proc.Status.CurrentRevision)
+	if err != nil || !ok {
+		return ""
+	}
+	if rev.Spec.Mode == "" {
+		return musterv1alpha1.ProcedureModeDryRun
+	}
+	return rev.Spec.Mode
+}

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -27,9 +26,11 @@ func (r *runner) plan() Action {
 		before := st.HistorySeq
 		a, err := r.planState()
 		if err != nil {
-			if !errors.Is(err, expr.ErrUnknown) {
-				r.bug("ExpressionError", err.Error())
+			if errors.Is(err, expr.ErrUnknown) {
+				r.stopIfHeldUnknown(err)
+				return Action{}
 			}
+			r.bug("ExpressionError", err.Error())
 			return Action{}
 		}
 		if a.Kind != None || before == st.HistorySeq || len(r.rev.sources) > 0 {
@@ -55,9 +56,12 @@ func (r *runner) planState() (Action, error) {
 		return r.leave(a)
 	}
 	for _, rules := range [][]*transition{r.rev.always, s.always} {
-		fired, _, err := r.transitions(rules, a)
+		fired, unknownErr, err := r.transitions(rules, a, false)
 		if fired || err != nil {
 			return Action{}, err
+		}
+		if unknownErr != nil && r.hasHeldUnknown(unknownErr) {
+			return Action{}, unknownErr
 		}
 	}
 	for _, steps := range [][]*step{r.rev.ensure, s.ensure} {
@@ -75,19 +79,31 @@ func (r *runner) planState() (Action, error) {
 			}
 		}
 	}
+	// Once a child ends dryRun, its outcome is not real work done: end the
+	// parent dryRun too at its run step rather than acting on it.
+	if id, ok := r.hasDryRunChild(s); ok {
+		r.endDryRun(st.State, id, DryRunWhyUnknownResult, []string{id})
+		return Action{}, nil
+	}
 	if st.Step < len(s.steps) {
 		return r.stepAction(s.steps[st.Step], a, false)
 	}
-	fired, unknown, err := r.transitions(s.transitions, a)
-	if !fired && !unknown && err == nil {
+	fired, unknownErr, err := r.transitions(s.transitions, a, true)
+	if err != nil {
+		return Action{}, err
+	}
+	if !fired {
+		if unknownErr != nil {
+			return Action{}, unknownErr
+		}
 		r.escalate(fmt.Sprintf("no transition of state %s holds", s.name))
 	}
-	return Action{}, err
+	return Action{}, nil
 }
 
-func (r *runner) transitions(rules []*transition, values map[string]any) (bool, bool, error) {
+func (r *runner) transitions(rules []*transition, values map[string]any, ordered bool) (bool, error, error) {
 	st := &r.run.Status
-	unknown := false
+	var unknownErr error
 	for _, rule := range rules {
 		if !rule.applies(st.State) {
 			continue
@@ -95,11 +111,16 @@ func (r *runner) transitions(rules []*transition, values map[string]any) (bool, 
 		if rule.when != nil {
 			holds, err := rule.when.Holds(values)
 			if errors.Is(err, expr.ErrUnknown) {
-				unknown = true
+				if ordered {
+					// The first transition that holds fires; an unknown one may
+					// be that transition, so none after it can fire.
+					return false, err, nil
+				}
+				unknownErr = err
 				continue
 			}
 			if err != nil {
-				return false, false, err
+				return false, nil, err
 			}
 			if !holds {
 				continue
@@ -113,9 +134,9 @@ func (r *runner) transitions(rules []*transition, values map[string]any) (bool, 
 		default:
 			r.move(rule.to)
 		}
-		return true, false, nil
+		return true, nil, nil
 	}
-	return false, unknown, nil
+	return false, unknownErr, nil
 }
 
 func (r *runner) move(target string) {
@@ -145,72 +166,33 @@ func (r *runner) move(target string) {
 	r.beginExit(target, "", "")
 }
 
-func (r *runner) beginExit(to, outcome, reason string) {
-	st := &r.run.Status
-	st.CancelReason = reason
-	// A frozen start may have begun a task whose handle the run has yet to
-	// learn: replay it before leaving, so the task can be cancelled.
-	if len(st.Tasks) > 0 || st.PendingCall != nil || reason != "" && (len(r.rev.onCancel) > 0 || len(st.Children) > 0) {
-		st.Leaving = &v1.ProcedureExit{To: to, Outcome: outcome}
-		r.record(v1.ProcedureRunHistoryEntry{Kind: "leaving", State: st.State, Outcome: outcome})
-		return
-	}
-	if to != "" {
-		r.enter(to)
-	} else {
-		r.end(outcome)
-	}
-}
-
-func (r *runner) leave(values map[string]any) (Action, error) {
-	st := &r.run.Status
-	if a, ok := r.replayOnExit(values); ok {
-		return a, nil
-	}
-	for _, id := range slices.Sorted(maps.Keys(st.Tasks)) {
-		task := st.Tasks[id]
-		if task.Cancel != "" {
-			a := r.newAction(&step{name: "cancel:" + id, call: task.Cancel}, values, map[string]any{"handle": task.Handle}, "cancel:"+id)
-			a.task = id
-			return r.unlessRefused(a), nil
-		}
-		delete(st.Tasks, id)
-	}
-	if st.CancelReason != "" {
-		if len(st.Children) > 0 {
-			return Action{Kind: CancelChildren}, nil
-		}
-		a, err := r.background(r.rev.onCancel, values)
-		if a.Kind != None || err != nil {
-			return a, err
-		}
-	}
-	exit := st.Leaving
-	st.Leaving = nil
-	if exit.To != "" {
-		r.enter(exit.To)
-	} else {
-		r.end(exit.Outcome)
-	}
-	return Action{}, nil
-}
-
-// Cancel starts a durable cancellation, including child and tool cleanup.
-func Cancel(rev *Revision, run Run, reason string, now time.Time) v1.ProcedureRunStatus {
-	r := runner{rev: rev, run: copyRun(run), now: now}
-	if !run.Status.Ended && run.Status.CancelReason == "" {
-		meta.RemoveStatusCondition(&r.run.Status.Conditions, "Bug")
-		r.beginExit("", "cancelled", reason)
-	}
-	return r.run.Status
-}
-
 func (r *runner) stepAction(s *step, values map[string]any, background bool) (Action, error) {
 	st := &r.run.Status
 	ordered := s.each != nil && !background && s.def.Run == ""
-	items, offset, err := r.items(s, values, ordered)
-	if err != nil {
-		return Action{}, err
+	stepGuard := s.guard != nil && (s.each == nil || !slices.Contains(s.guard.Reads(), s.def.As))
+	var (
+		items  []any
+		offset int
+		err    error
+	)
+	runLoop := true
+	if stepGuard {
+		ok, err := s.guard.Holds(values)
+		if err != nil {
+			return Action{}, err
+		}
+		if !ok {
+			if !background && st.Wait != nil && st.Wait.On == s.name {
+				st.Wait = nil
+			}
+			runLoop = false
+		}
+	}
+	if runLoop {
+		items, offset, err = r.items(s, values, ordered)
+		if err != nil {
+			return Action{}, err
+		}
 	}
 	for i, item := range items {
 		i += offset
@@ -219,7 +201,7 @@ func (r *runner) stepAction(s *step, values map[string]any, background bool) (Ac
 			local = maps.Clone(values)
 			local[s.def.As] = item
 		}
-		if s.guard != nil {
+		if s.guard != nil && !stepGuard {
 			ok, err := s.guard.Holds(local)
 			if err != nil {
 				return Action{}, err
@@ -237,9 +219,9 @@ func (r *runner) stepAction(s *step, values map[string]any, background bool) (Ac
 			}
 		}
 		if s.def.Admit != "" || s.def.Release != "" {
-			return r.admission(s, local), nil
+			return r.admission(s, local)
 		}
-		slot := s.name
+		slot := s.slotBase()
 		if s.each != nil {
 			slot += "/" + elementKey(item)
 			if ordered {

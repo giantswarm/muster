@@ -170,3 +170,16 @@ tests:
       - notMatchRegex:
           path: data["config.yaml"]
           pattern: "(?m)^observations:"
+
+  - it: renders dryRun trustedServers when configured
+    template: templates/configmap.yaml
+    set:
+      muster.procedures.enabled: true
+      muster.procedures.dryRun.trustedServers:
+        - pro
+        - beekeeper
+        - klaus
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^procedures:\\n  enabled: true\\n  dryRun:\\n    trustedServers:\\n      - pro\\n      - beekeeper\\n      - klaus\\n"

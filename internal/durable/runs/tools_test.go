@@ -122,10 +122,11 @@ func TestAPITools(t *testing.T) {
 		api.RegisterOrganizationPrincipals(previousPrincipals)
 	})
 	tools := APITools{}
+	yes, no := true, false
 	api.RegisterServerToolResolver(nil)
 	api.RegisterAggregator(nil)
 	api.RegisterOrganizationPrincipals(nil)
-	_, _, ok := tools.Resolve(ns, "fixture", "check")
+	_, ok := tools.Resolve(ns, "fixture", "check")
 	assert.False(t, ok, "nothing resolves without an aggregator")
 	_, err := tools.CallTool(t.Context(), "x_fixture_check", nil)
 	assert.Equal(t, call.Transient, call.Classify(nil, err), "a call before the aggregator is up is retried")
@@ -136,22 +137,24 @@ func TestAPITools(t *testing.T) {
 	assert.ErrorContains(t, err, "unavailable")
 
 	api.RegisterServerToolResolver(stubResolver{
-		ns + "/fixture.check": {Exposed: "x_fixture_check", ReadOnly: true},
+		ns + "/fixture.check": {Exposed: "x_fixture_check", ReadOnly: true, DestructiveHint: &no, IdempotentHint: &yes},
 		ns + "/signin.op":     {Exposed: "x_signin_op", SessionAuth: true},
 		"org-a/notes.add":     {Exposed: "x_org-a_notes_add", ReadOnly: false},
 		"org-a/signin.add":    {Exposed: "x_org-a_signin_add", SessionAuth: true},
 	})
 	agg := &stubAggregator{}
 	api.RegisterAggregator(agg)
-	exposed, readOnly, ok := tools.Resolve(ns, "fixture", "check")
+	tool, ok := tools.Resolve(ns, "fixture", "check")
 	assert.True(t, ok)
-	assert.True(t, readOnly)
-	assert.Equal(t, "x_fixture_check", exposed)
-	_, _, ok = tools.Resolve(ns, "fixture", "missing")
+	assert.True(t, tool.ReadOnly)
+	assert.False(t, tool.IsDestructive(), "the tool's annotations come along")
+	assert.True(t, tool.IsIdempotent())
+	assert.Equal(t, "x_fixture_check", tool.Exposed)
+	_, ok = tools.Resolve(ns, "fixture", "missing")
 	assert.False(t, ok)
-	_, _, ok = tools.Resolve(ns, "signin", "op")
+	_, ok = tools.Resolve(ns, "signin", "op")
 	assert.False(t, ok, "muster itself does not resolve session-auth servers")
-	res, err := tools.CallTool(t.Context(), exposed, nil)
+	res, err := tools.CallTool(t.Context(), tool.Exposed, nil)
 	require.NoError(t, err)
 	assert.False(t, res.IsError)
 	assert.Equal(t, "x_fixture_check", agg.called)
@@ -171,16 +174,16 @@ func TestAPITools(t *testing.T) {
 	assert.False(t, hasPrincipal)
 	assert.Empty(t, subject)
 
-	exposed, readOnly, ok = tools.Resolve("org-a", "notes", "add")
+	tool, ok = tools.Resolve("org-a", "notes", "add")
 	assert.True(t, ok)
-	assert.False(t, readOnly)
-	assert.Equal(t, "x_org-a_notes_add", exposed)
-	// A session-auth server in an organization namespace resolves with
-	// readOnly=false so a live call reaches CallToolInternal's needs-person refusal.
-	exposed, readOnly, ok = tools.Resolve("org-a", "signin", "add")
+	assert.False(t, tool.ReadOnly)
+	assert.Equal(t, "x_org-a_notes_add", tool.Exposed)
+	// A session-auth server in an organization namespace resolves, not
+	// read-only, so a live call reaches CallToolInternal's needs-person refusal.
+	tool, ok = tools.Resolve("org-a", "signin", "add")
 	assert.True(t, ok)
-	assert.False(t, readOnly)
-	assert.Equal(t, "x_org-a_signin_add", exposed)
+	assert.False(t, tool.ReadOnly)
+	assert.Equal(t, "x_org-a_signin_add", tool.Exposed)
 
 	asCtx, gotPrincipal, err := tools.ActAs(t.Context(), "org-a")
 	require.NoError(t, err)
@@ -200,20 +203,20 @@ func TestAPITools(t *testing.T) {
 
 	// A call acting as the organization principal is the principal's, not
 	// muster's own.
-	_, err = tools.CallTool(asCtx, exposed, nil)
+	_, err = tools.CallTool(asCtx, tool.Exposed, nil)
 	require.NoError(t, err)
 	assert.False(t, agg.asMuster, "a principal's call is not muster calling as itself")
 
 	// A tool whose server muster may not see is refused, not retried.
 	agg.err = api.NotVisible(errors.New("tool not found: x_fixture_check"))
-	res, err = tools.CallTool(t.Context(), exposed, nil)
+	res, err = tools.CallTool(t.Context(), tool.Exposed, nil)
 	assert.Nil(t, res)
 	assert.ErrorIs(t, err, api.ErrNotVisible)
 	assert.ErrorContains(t, err, "tool not found: x_fixture_check")
 	assert.Equal(t, call.Refusal, call.Classify(res, err))
 	// Any other failure keeps its error and its class.
 	agg.err = errors.New("connection refused")
-	_, err = tools.CallTool(t.Context(), exposed, nil)
+	_, err = tools.CallTool(t.Context(), tool.Exposed, nil)
 	assert.Equal(t, call.Transient, call.Classify(nil, err))
 }
 

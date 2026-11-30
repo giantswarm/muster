@@ -23,6 +23,9 @@ import (
 const (
 	// ConditionBlocked: the run can't proceed and says why.
 	ConditionBlocked = "Blocked"
+	// ConditionSourceRefused: an observation source's tool is not read-only
+	// or its readOnlyHint is not trusted in a dry run.
+	ConditionSourceRefused = "SourceRefused"
 	// ConditionAccepted: the Procedure's currentRevision is accepted.
 	ConditionAccepted = "Accepted"
 	// ConditionDefinitionRefused: the Procedure's generation doesn't compile.
@@ -115,6 +118,13 @@ func (c *Controller) checkpoint(ctx context.Context, run *musterv1alpha1.Procedu
 	}
 	if !meta.IsStatusConditionTrue(run.Status.Conditions, "Bug") && meta.IsStatusConditionTrue(next.Status.Conditions, "Bug") {
 		c.metrics.bugs.Add(ctx, 1, metric.WithAttributes(attribute.String("procedure", run.Spec.Procedure)))
+	}
+	if delta := next.Status.HeldWrites - run.Status.HeldWrites; delta > 0 {
+		c.metrics.heldWrites.Add(ctx, int64(delta), metric.WithAttributes(
+			attribute.String("namespace", run.Namespace),
+			attribute.String("procedure", run.Spec.Procedure),
+			attribute.String("mode", string(next.Status.Mode)),
+		))
 	}
 	c.metrics.left(run, &next.Status)
 	*run = *next

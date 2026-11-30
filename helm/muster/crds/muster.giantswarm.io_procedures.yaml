@@ -153,6 +153,11 @@ spec:
                       type: string
                     default:
                       type: string
+                    dryRun:
+                      description: |-
+                        DryRun is a CEL expression giving the result a dry run assumes when this
+                        step's write is held. Without it, the result is unknown.
+                      type: string
                     escalateTo:
                       type: string
                     fields:
@@ -199,6 +204,11 @@ spec:
                       type: string
                     question:
                       type: string
+                    readOnly:
+                      description: |-
+                        ReadOnly is forbidden in definitions: readOnlyHint comes from the tool's
+                        server. The field stays in the schema so muster can explain the refusal.
+                      type: boolean
                     release:
                       type: string
                     reversible:
@@ -357,6 +367,11 @@ spec:
                       type: string
                     default:
                       type: string
+                    dryRun:
+                      description: |-
+                        DryRun is a CEL expression giving the result a dry run assumes when this
+                        step's write is held. Without it, the result is unknown.
+                      type: string
                     escalateTo:
                       type: string
                     fields:
@@ -403,6 +418,11 @@ spec:
                       type: string
                     question:
                       type: string
+                    readOnly:
+                      description: |-
+                        ReadOnly is forbidden in definitions: readOnlyHint comes from the tool's
+                        server. The field stays in the schema so muster can explain the refusal.
+                      type: boolean
                     release:
                       type: string
                     reversible:
@@ -546,6 +566,11 @@ spec:
                             type: string
                           default:
                             type: string
+                          dryRun:
+                            description: |-
+                              DryRun is a CEL expression giving the result a dry run assumes when this
+                              step's write is held. Without it, the result is unknown.
+                            type: string
                           escalateTo:
                             type: string
                           fields:
@@ -593,6 +618,11 @@ spec:
                             type: string
                           question:
                             type: string
+                          readOnly:
+                            description: |-
+                              ReadOnly is forbidden in definitions: readOnlyHint comes from the tool's
+                              server. The field stays in the schema so muster can explain the refusal.
+                            type: boolean
                           release:
                             type: string
                           reversible:
@@ -694,6 +724,11 @@ spec:
                             type: string
                           default:
                             type: string
+                          dryRun:
+                            description: |-
+                              DryRun is a CEL expression giving the result a dry run assumes when this
+                              step's write is held. Without it, the result is unknown.
+                            type: string
                           escalateTo:
                             type: string
                           fields:
@@ -741,6 +776,11 @@ spec:
                             type: string
                           question:
                             type: string
+                          readOnly:
+                            description: |-
+                              ReadOnly is forbidden in definitions: readOnlyHint comes from the tool's
+                              server. The field stays in the schema so muster can explain the refusal.
+                            type: boolean
                           release:
                             type: string
                           reversible:

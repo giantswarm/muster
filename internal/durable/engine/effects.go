@@ -234,7 +234,7 @@ func (r *runner) answer(s *step, reading map[string]any) {
 		if r.now.Before(w.Deadline.Time) {
 			return
 		}
-		if s.def.Default == "" {
+		if !s.hasDefault() {
 			if s.def.EscalateTo != "" && w.Party != s.def.EscalateTo {
 				w.Party = s.def.EscalateTo
 				w.Ref = ""
@@ -242,8 +242,13 @@ func (r *runner) answer(s *step, reading map[string]any) {
 			}
 			return
 		}
+		choice, err := r.askDefault(s, activation(r.rev, r.run))
+		if err != nil {
+			r.bug("ExpressionError", err.Error())
+			return
+		}
 		outcome = "default"
-		result = map[string]any{"answer": s.def.Default, "defaulted": true}
+		result = map[string]any{"answer": choice, "defaulted": true}
 	}
 	choice, ok := result["answer"].(string)
 	if !ok || !slices.Contains(s.def.Options, choice) {

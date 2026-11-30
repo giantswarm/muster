@@ -64,6 +64,7 @@ type metrics struct {
 	duration   metric.Float64Histogram
 	errors     metric.Int64Counter
 	bugs       metric.Int64Counter
+	heldWrites metric.Int64Counter
 }
 
 func newMetrics(meter metric.Meter, clk clock.PassiveClock) (*metrics, error) {
@@ -92,6 +93,10 @@ func newMetrics(meter metric.Meter, clk clock.PassiveClock) (*metrics, error) {
 	}
 	if m.bugs, err = meter.Int64Counter("muster.procedure_bugs", metric.WithDescription("New ProcedureRun bug conditions.")); err != nil {
 		return nil, err
+	}
+	if m.heldWrites, err = meter.Int64Counter("muster.procedure_held_writes",
+		metric.WithDescription("Writes held by dry runs without being executed, by namespace, Procedure and mode.")); err != nil {
+		return nil, fmt.Errorf("failed to create the procedure held writes counter: %w", err)
 	}
 	if m.errors, err = meter.Int64Counter("muster.procedure_reconcile_errors",
 		metric.WithDescription("Errors reconciling Procedures and ProcedureRuns, by kind and reason."), metric.WithUnit("{error}")); err != nil {

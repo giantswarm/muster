@@ -46,6 +46,9 @@ const workers = 2
 // Config configures a Controller.
 type Config struct {
 	MinPollInterval, MaxPollInterval time.Duration
+	// DryRunTrustedServers lists the MCPServer names whose readOnlyHint a dry
+	// run trusts. Every other server's tools count as writes in a dry run.
+	DryRunTrustedServers []string
 	// Client reads and writes Procedures, ProcedureRuns and their status.
 	Client ctrlclient.Client
 	// Namespace is muster's own namespace, where runs act as muster when no
@@ -149,18 +152,22 @@ type runMemory struct {
 	waitReadings       map[string]sourceSchedule
 	sources            map[string]sourceSchedule
 	sourceWake         time.Time
+	// sourceRefused is the first refused source refreshSources found this
+	// reconcile; an inline wait's observe writes it into SourceRefused.
+	sourceRefused *triggers.SourceRefusedError
 }
 
 // Controller reconciles Procedures and ProcedureRuns.
 type Controller struct {
-	gateReads     gateObservations
-	cfg           Config
-	metrics       *metrics
-	revs          *revisionCache
-	triggers      *triggers.Controller
-	sources       *sourceReads
-	triggerTimers map[types.NamespacedName]clock.Timer
-	queue         atomic.Pointer[queueHolder]
+	gateReads      gateObservations
+	cfg            Config
+	trustedServers map[string]bool
+	metrics        *metrics
+	revs           *revisionCache
+	triggers       *triggers.Controller
+	sources        *sourceReads
+	triggerTimers  map[types.NamespacedName]clock.Timer
+	queue          atomic.Pointer[queueHolder]
 	// callPause overrides call.Caller's pause between retries; tests set it.
 	callPause func(int) time.Duration
 
@@ -208,7 +215,7 @@ func New(cfg Config) (*Controller, error) {
 	if cfg.MinPollInterval < time.Second || cfg.MaxPollInterval < cfg.MinPollInterval {
 		return nil, errors.New("observations.interval requires 1s <= min <= max")
 	}
-	c := &Controller{cfg: cfg, revs: newRevisionCache(), runs: map[types.NamespacedName]*runMemory{}}
+	c := &Controller{cfg: cfg, trustedServers: trustedSet(cfg.DryRunTrustedServers), revs: newRevisionCache(), runs: map[types.NamespacedName]*runMemory{}}
 	m, err := newMetrics(cfg.Meter, cfg.Clock)
 	if err != nil {
 		return nil, err
@@ -222,6 +229,7 @@ func New(cfg Config) (*Controller, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.triggers.SetProcedureMode(c.procedureMode)
 	c.triggerTimers = map[types.NamespacedName]clock.Timer{}
 	c.queue.Store(&queueHolder{q: newQueue()})
 	return c, nil

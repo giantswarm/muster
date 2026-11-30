@@ -18,6 +18,9 @@ import (
 // A failed ActAs still keys the reading by the configured principal, so the
 // failure shows on the same Observation its successful reads use.
 func (s *sourceReads) Observe(ctx context.Context, src triggers.Source) (triggers.Reading, error) {
+	if err := s.c.checkSource(src.Namespace, src.Tool, src.RequireTrusted); err != nil {
+		return triggers.Reading{At: s.c.now(), Interval: DefaultPollInterval}, err
+	}
 	asPrincipal, p, err := s.c.cfg.Tools.ActAs(ctx, src.Namespace)
 	if err == nil {
 		ctx = asPrincipal
@@ -61,9 +64,12 @@ func (s *sourceReads) read(ctx context.Context, src triggers.Source) (triggers.R
 // past deadline, only an answer read at or after it will do. Otherwise, and
 // always for the follow of a task or the answer to a question, which muster
 // started, it reads as muster.
-func (c *Controller) read(ctx context.Context, ns string, a engine.Action, deadline time.Time) (triggers.Reading, error) {
+func (c *Controller) read(ctx context.Context, ns string, a engine.Action, deadline time.Time, requireTrusted bool) (triggers.Reading, error) {
+	if err := c.checkSource(ns, a.Tool, requireTrusted); err != nil {
+		return triggers.Reading{At: c.now(), Interval: DefaultPollInterval}, err
+	}
 	if a.Shared() {
-		src := triggers.Source{Namespace: ns, Tool: a.Tool, Arguments: a.Args, NotBefore: deadline}
+		src := triggers.Source{Namespace: ns, Tool: a.Tool, Arguments: a.Args, NotBefore: deadline, RequireTrusted: requireTrusted}
 		if _, ok := c.cfg.Tools.Principal(ns); ok {
 			return c.sources.Observe(ctx, src)
 		}
@@ -80,14 +86,14 @@ func (c *Controller) readTool(ctx context.Context, ns, ref string, args map[stri
 		return r, err
 	}
 	server, toolName := splitTool(ref)
-	tool, readOnly, ok := c.cfg.Tools.Resolve(ns, server, toolName)
+	tool, ok := c.cfg.Tools.Resolve(ns, server, toolName)
 	if !ok {
 		return r, fmt.Errorf("%s: source tool is unavailable", ref)
 	}
-	if !readOnly {
-		return r, fmt.Errorf("%s: source requires readOnlyHint", ref)
+	if !tool.ReadOnly {
+		return r, notReadOnly(ref)
 	}
-	res, err := (&trackedTools{c: c}).CallTool(ctx, tool, args)
+	res, err := (&trackedTools{c: c}).CallTool(ctx, tool.Exposed, args)
 	r.At, r.Interval = c.now(), pollInterval(res)
 	switch {
 	case err != nil:
@@ -107,12 +113,12 @@ func (s *sourceReads) Notify(ctx context.Context, ns, ref string, args map[strin
 		return err
 	}
 	server, toolName := splitTool(ref)
-	tool, _, ok := s.c.cfg.Tools.Resolve(ns, server, toolName)
+	tool, ok := s.c.cfg.Tools.Resolve(ns, server, toolName)
 	if !ok {
 		return fmt.Errorf("gap notification tool %s is unavailable", ref)
 	}
 	caller := call.Caller{Tool: s.c.cfg.Tools, Fence: s.c.cfg.Fence, Tries: 1}
-	out, err := caller.Call(ctx, call.Request{Tool: tool, Args: args, Key: key})
+	out, err := caller.Call(ctx, call.Request{Tool: tool.Exposed, Args: args, Key: key})
 	if err != nil {
 		return err
 	}

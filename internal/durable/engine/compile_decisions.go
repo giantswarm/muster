@@ -16,7 +16,8 @@ const (
 
 // compileAsk compiles an ask: a question with options to a person or team,
 // created with klaus.create_decision, with a default or an escalation at
-// its deadline.
+// its deadline. Both {default: "x", atDeadline: "default"} and
+// {atDeadline: {default: "'x'"}} are accepted.
 func compileAsk(env *expr.Env, s *step, p string) error {
 	d := s.def
 	switch {
@@ -27,24 +28,57 @@ func compileAsk(env *expr.Env, s *step, p string) error {
 	case d.ID == "" || d.Question == "" || len(d.Options) == 0 || d.Deadline == nil:
 		return fmt.Errorf("%s: ask requires id, question, options and deadline", p)
 	}
-	at, _ := jsonText(d.AtDeadline)
-	if at != atDeadlineDefault && at != AtDeadlineEscalate {
-		return fmt.Errorf("%s.atDeadline: expected default or escalate", p)
+	var defaultArg any
+	if at, ok := jsonText(d.AtDeadline); ok {
+		if at != atDeadlineDefault && at != AtDeadlineEscalate {
+			return fmt.Errorf("%s.atDeadline: expected default or escalate", p)
+		}
+		if at == atDeadlineDefault && d.Default == "" {
+			return fmt.Errorf("%s.default: atDeadline: default needs a default", p)
+		}
+		if at == AtDeadlineEscalate && d.Default != "" {
+			return fmt.Errorf("%s.default: a default requires atDeadline: default", p)
+		}
+		s.atDeadline = at
+		if d.Default != "" {
+			defaultArg = d.Default
+		}
+	} else {
+		var forms map[string]string
+		if err := decodeStrict(d.AtDeadline, &forms); err != nil || len(forms) != 1 || forms[atDeadlineDefault] == "" {
+			return fmt.Errorf("%s.atDeadline: expected default, escalate or {default: …}", p)
+		}
+		if d.Default != "" {
+			return fmt.Errorf("%s.default: set default either on the step or under atDeadline, not both", p)
+		}
+		if d.Reversible != nil && !*d.Reversible {
+			return fmt.Errorf("%s.atDeadline.default: an irreversible ask cannot have a default", p)
+		}
+		fallbackExpr := forms[atDeadlineDefault]
+		fallback, err := env.Value(fallbackExpr)
+		if err != nil {
+			return fmt.Errorf("%s.atDeadline.default: %w", p, err)
+		}
+		if len(fallback.Reads()) == 0 {
+			v, err := fallback.Render(map[string]any{})
+			if err != nil {
+				return fmt.Errorf("%s.atDeadline.default: %w", p, err)
+			}
+			choice, ok := v.(string)
+			if !ok || !slices.Contains(d.Options, choice) {
+				return fmt.Errorf("%s.atDeadline.default: expected one of the options", p)
+			}
+		}
+		s.atDeadline, s.fallback = atDeadlineDefault, fallback
+		defaultArg = "${ " + fallbackExpr + " }"
 	}
-	if at == atDeadlineDefault && d.Default == "" {
-		return fmt.Errorf("%s.default: atDeadline: default needs a default", p)
-	}
-	if at == AtDeadlineEscalate && d.Default != "" {
-		return fmt.Errorf("%s.default: a default requires atDeadline: default", p)
-	}
-	s.atDeadline = at
 	if err := compileDeadline(s, p, false); err != nil {
 		return err
 	}
 	deadline, _ := jsonText(d.Deadline)
 	args := map[string]any{"to": d.Ask, "question": d.Question, "options": toAnySlice(d.Options), "deadline": deadline}
-	if d.Default != "" {
-		args["default"] = d.Default
+	if defaultArg != nil {
+		args["default"] = defaultArg
 	}
 	s.call = "klaus.create_decision"
 	var err error

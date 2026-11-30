@@ -15,7 +15,7 @@ func TestResolveServerTool(t *testing.T) {
 	a.config.MusterNamespace = "muster"
 	tools := []mcp.Tool{
 		mcp.NewTool("check", mcp.WithReadOnlyHintAnnotation(true)),
-		mcp.NewTool("start", mcp.WithReadOnlyHintAnnotation(false)),
+		mcp.NewTool("start", mcp.WithReadOnlyHintAnnotation(false), mcp.WithDestructiveHintAnnotation(false), mcp.WithIdempotentHintAnnotation(true)),
 		{Name: "unannotated"},
 	}
 	require.NoError(t, a.registry.Register(t.Context(), ServerRegistration{Name: "fixture"}, &mockMCPClient{tools: tools}))
@@ -28,11 +28,15 @@ func TestResolveServerTool(t *testing.T) {
 
 	got, ok := a.ResolveServerTool("", "fixture", "check")
 	require.True(t, ok)
-	assert.Equal(t, api.ServerTool{Exposed: "x_fixture_check", ReadOnly: true}, got)
+	assert.Equal(t, "x_fixture_check", got.Exposed)
+	assert.True(t, got.ReadOnly)
 
 	got, ok = a.ResolveServerTool("muster", "fixture", "check")
 	require.True(t, ok)
-	assert.Equal(t, api.ServerTool{Exposed: "x_fixture_check", ReadOnly: true}, got)
+	assert.Equal(t, "x_fixture_check", got.Exposed)
+	assert.True(t, got.ReadOnly)
+	assert.True(t, got.IsDestructive())
+	assert.False(t, got.IsIdempotent())
 
 	server, original, err := a.registry.ResolveToolName(got.Exposed)
 	require.NoError(t, err, "the exposed name routes back to the server's tool")
@@ -42,18 +46,31 @@ func TestResolveServerTool(t *testing.T) {
 	got, ok = a.ResolveServerTool("", "fixture", "start")
 	require.True(t, ok)
 	assert.False(t, got.ReadOnly, "readOnlyHint false is not read-only")
+	assert.False(t, got.IsDestructive(), "explicit destructiveHint false is preserved")
+	assert.True(t, got.IsIdempotent(), "explicit idempotentHint true is preserved")
 
 	got, ok = a.ResolveServerTool("", "fixture", "unannotated")
 	require.True(t, ok)
 	assert.False(t, got.ReadOnly, "a tool without the hint is not read-only")
+	assert.Nil(t, got.DestructiveHint)
+	assert.Nil(t, got.IdempotentHint)
+	assert.True(t, got.IsDestructive(), "unannotated tool defaults to destructive")
+	assert.False(t, got.IsIdempotent(), "unannotated tool defaults to non-idempotent")
 
 	got, ok = a.ResolveServerTool("org-a", "fixture", "check")
 	require.True(t, ok)
-	assert.Equal(t, api.ServerTool{Exposed: "x_org-a_fixture_check", ReadOnly: true}, got)
+	assert.Equal(t, "x_org-a_fixture_check", got.Exposed)
+	assert.True(t, got.ReadOnly)
 	server, original, err = a.registry.ResolveToolName(got.Exposed)
 	require.NoError(t, err, "the organization exposed name routes back to org-a/fixture")
 	assert.Equal(t, "org-a/fixture", server)
 	assert.Equal(t, "check", original)
+
+	// A server an organization names muster is not muster's own.
+	require.NoError(t, a.registry.Register(t.Context(), ServerRegistration{Name: "org-a/muster", Namespace: "org-a"}, &mockMCPClient{tools: tools}))
+	got, ok = a.ResolveServerTool("org-a", "muster", "check")
+	require.True(t, ok)
+	assert.False(t, got.Builtin, "only muster's own tools are built in")
 
 	// A session-auth server returns ok=false with SessionAuth=true and its
 	// previewed exposed name without mutating the registry's reverse mapping.

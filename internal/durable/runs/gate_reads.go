@@ -31,7 +31,11 @@ type gateKey struct {
 
 type gateSource struct {
 	readers map[item]bool
+	dryOnly map[item]bool
 	reading admission.Reading
+	// trusted is whether a dry run believes the readOnlyHint of the tool
+	// that gave reading; a dry reader sees only a trusted reading.
+	trusted bool
 }
 
 func (c *Controller) removeGateReader(key item) {
@@ -43,6 +47,7 @@ func (c *Controller) removeGateReader(key item) {
 			continue
 		}
 		delete(s.readers, key)
+		delete(s.dryOnly, key)
 		if len(s.readers) == 0 {
 			c.sources.retain(sourceItem(src.ns, src.Source), nil)
 		}
@@ -59,7 +64,7 @@ func sourceItem(ns string, src admission.Source) item {
 	return item{kindGate, types.NamespacedName{Namespace: ns, Name: src.Tool + "\n" + src.Arguments}}
 }
 
-func (c *Controller) gateReadings(key item, want map[admission.Source]bool) map[admission.Source]admission.Reading {
+func (c *Controller) gateReadings(key item, want map[admission.Source]bool, dryOnly bool) map[admission.Source]admission.Reading {
 	g := &c.gateReads
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -69,6 +74,7 @@ func (c *Controller) gateReadings(key item, want map[admission.Source]bool) map[
 	for src, s := range g.sources {
 		if s.readers[key] && !want[src.Source] {
 			delete(s.readers, key)
+			delete(s.dryOnly, key)
 			if len(s.readers) == 0 {
 				c.sources.retain(sourceItem(src.ns, src.Source), nil)
 			}
@@ -79,14 +85,15 @@ func (c *Controller) gateReadings(key item, want map[admission.Source]bool) map[
 		k := gateKey{key.key.Namespace, src}
 		s := g.sources[k]
 		if s == nil {
-			s = &gateSource{readers: map[item]bool{}}
+			s = &gateSource{readers: map[item]bool{}, dryOnly: map[item]bool{}}
 			g.sources[k] = s
 		}
-		if len(s.readers) == 0 {
+		if len(s.readers) == 0 || s.dryOnly[key] != dryOnly {
 			c.enqueue(sourceItem(key.key.Namespace, src))
 		}
 		s.readers[key] = true
-		if !s.reading.At.IsZero() {
+		s.dryOnly[key] = dryOnly
+		if !s.reading.At.IsZero() && (!dryOnly || s.trusted) {
 			out[src] = s.reading
 		}
 	}
@@ -115,6 +122,15 @@ func (c *Controller) pollGate(ctx context.Context, it item) {
 	g.mu.Lock()
 	s := g.sources[src]
 	active := s != nil && len(s.readers) > 0
+	requireTrusted := active
+	if s != nil {
+		for reader := range s.readers {
+			if !s.dryOnly[reader] {
+				requireTrusted = false
+				break
+			}
+		}
+	}
 	g.mu.Unlock()
 	if !active || c.cfg.Fence.Check() != nil {
 		return
@@ -125,12 +141,13 @@ func (c *Controller) pollGate(ctx context.Context, it item) {
 	// the namespace's organization principal, sharing its answers, when the
 	// namespace has one, and as muster otherwise.
 	ctx, reader := readingFor(ctx, it)
-	r, err := c.read(ctx, it.key.Namespace, engine.Action{Tool: tool, Args: arguments}, time.Time{})
+	r, err := c.read(ctx, it.key.Namespace, engine.Action{Tool: tool, Args: arguments}, time.Time{}, requireTrusted)
 	var reading admission.Reading
 	if err == nil && r.Result != nil {
 		// A shared answer is as old as its read, not as this poll.
 		reading = admission.Reading{At: r.At, Result: r.Result}
 	}
+	trusted := c.trustsRef(it.key.Namespace, tool)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.sources[src] != s || len(s.readers) == 0 || ctx.Err() != nil {
@@ -139,7 +156,7 @@ func (c *Controller) pollGate(ctx context.Context, it item) {
 	}
 	if !reading.At.IsZero() {
 		// Every reader is a Queue; a fresh reading re-evaluates its holds.
-		s.reading = reading
+		s.reading, s.trusted = reading, trusted
 		for reader := range s.readers {
 			c.enqueue(reader)
 		}

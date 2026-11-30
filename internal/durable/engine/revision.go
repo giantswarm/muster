@@ -32,6 +32,7 @@ type Revision struct {
 
 	states         map[string]*state
 	stepIDs        []string
+	stepByID       map[string]*step
 	let            map[string]*expr.Template
 	letOrder       []string
 	cleanupSources []string
@@ -53,14 +54,17 @@ type state struct {
 }
 
 type step struct {
-	def                                      musterv1alpha1.ProcedureStep
-	guard                                    *expr.Condition
-	each, key, inputs, rule, shadow, subject *expr.Template
+	def                                              musterv1alpha1.ProcedureStep
+	guard                                            *expr.Condition
+	each, key, inputs, rule, shadow, subject, dryRun *expr.Template
 	// class and fields render an admit step's request.
 	class, fields *expr.Template
 	classes       []classRule
 	timeout       time.Duration
 	background    bool
+	// slotPrefix keeps a stable Effects key prefix for ensure/onCancel steps
+	// while name carries the step's id in history rows.
+	slotPrefix string
 	// name is the id, or "#<n>" for a step without one; it names the step
 	// in the history and in its call's key.
 	name    string
@@ -69,6 +73,13 @@ type step struct {
 	observe string
 	args    *expr.Template
 	wait
+}
+
+func (s *step) slotBase() string {
+	if s.slotPrefix != "" {
+		return s.slotPrefix
+	}
+	return s.name
 }
 
 // wait is what a waitUntil step, or an ask, waits for and does at its
@@ -108,7 +119,7 @@ var ErrRefused = errors.New("definition refused")
 // names where the problem sits, for example
 // "states.WAITING.steps.0.waitUntil: …".
 func Compile(name, uid string, generation int64, spec musterv1alpha1.ProcedureSpec) (*Revision, error) {
-	r := &Revision{Name: name, ProcedureUID: uid, Generation: generation, Spec: spec, states: map[string]*state{}}
+	r := &Revision{Name: name, ProcedureUID: uid, Generation: generation, Spec: spec, states: map[string]*state{}, stepByID: map[string]*step{}}
 	refuse := func(where, format string, args ...any) error {
 		return fmt.Errorf("%w: %s: %s", ErrRefused, where, fmt.Sprintf(format, args...))
 	}
@@ -160,6 +171,11 @@ func Compile(name, uid string, generation int64, spec musterv1alpha1.ProcedureSp
 		}
 		s.sources = r.stateSources(s)
 		r.states[sn] = s
+		for _, stp := range s.steps {
+			if stp.id != "" {
+				r.stepByID[stp.id] = stp
+			}
+		}
 	}
 	for i, m := range spec.Migrate {
 		for from, to := range m.States {

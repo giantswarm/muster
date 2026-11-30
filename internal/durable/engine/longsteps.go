@@ -47,10 +47,11 @@ func (r *runner) replay(a Action) Action {
 	return a
 }
 
-// freeze checkpoints a start or ask request before its first delivery.
+// freeze checkpoints a start or ask request before its first delivery. A dry
+// run never sends start or ask over the wire, so it needs no recovery record.
 func (r *runner) freeze(a Action) {
 	st := &r.run.Status
-	if a.Kind != Call || !a.operation.handled() || st.PendingCall != nil {
+	if a.Kind != Call || !a.operation.handled() || st.PendingCall != nil || st.Mode == v1.ProcedureModeDryRun {
 		return
 	}
 	st.PendingCall = &v1.ProcedurePendingCall{Slot: a.slot, Tool: a.Tool, Key: a.Key, Args: encodeJSON(a.Args)}
@@ -58,7 +59,8 @@ func (r *runner) freeze(a Action) {
 
 // replayOnExit replays a frozen start while the run leaves its state: the
 // provider may have begun the task, and the handle it answers is what
-// cancels it. A frozen ask has nothing to release and is dropped.
+// cancels it. A frozen start with no cancel tool, or a frozen ask, has nothing
+// to release and is dropped.
 func (r *runner) replayOnExit(values map[string]any) (Action, bool) {
 	st := &r.run.Status
 	p := st.PendingCall
@@ -66,7 +68,7 @@ func (r *runner) replayOnExit(values map[string]any) (Action, bool) {
 		return Action{}, false
 	}
 	steps := r.rev.states[st.State].steps
-	if st.Step >= len(steps) || steps[st.Step].def.Start == "" {
+	if st.Step >= len(steps) || steps[st.Step].def.Start == "" || steps[st.Step].def.Cancel == "" {
 		st.PendingCall = nil
 		return Action{}, false
 	}
@@ -80,6 +82,79 @@ func (r *runner) replayOnExit(values map[string]any) (Action, bool) {
 		a.element = st.Iteration.Index
 	}
 	return a, true
+}
+
+func (r *runner) beginExit(to, outcome, reason string) {
+	st := &r.run.Status
+	st.CancelReason = reason
+	// A frozen start may have begun a task whose handle the run has yet to
+	// learn: replay it before leaving, so the task can be cancelled.
+	if len(st.Tasks) > 0 || st.PendingCall != nil || reason != "" && (len(r.rev.onCancel) > 0 || len(st.Children) > 0) {
+		var left []string
+		for _, id := range slices.Sorted(maps.Keys(st.Tasks)) {
+			if task := st.Tasks[id]; task.Cancel == "" {
+				left = append(left, task.Handle)
+			}
+		}
+		st.Leaving = &v1.ProcedureExit{To: to, Outcome: outcome, LeftToFinish: left}
+		entry := v1.ProcedureRunHistoryEntry{Kind: "leaving", State: st.State, Outcome: outcome}
+		if len(left) > 0 {
+			entry.Arguments = encodeJSON(map[string]any{"leftToFinish": left})
+		}
+		r.record(entry)
+		return
+	}
+	if to != "" {
+		r.enter(to)
+	} else {
+		r.end(outcome)
+	}
+}
+
+func (r *runner) leave(values map[string]any) (Action, error) {
+	st := &r.run.Status
+	if a, ok := r.replayOnExit(values); ok {
+		return a, nil
+	}
+	for _, id := range slices.Sorted(maps.Keys(st.Tasks)) {
+		task := st.Tasks[id]
+		if task.Cancel != "" {
+			a := r.newAction(&step{name: "cancel:" + id, call: task.Cancel}, values, map[string]any{"handle": task.Handle}, "cancel:"+id)
+			a.task = id
+			return r.unlessRefused(a), nil
+		}
+		if st.Leaving != nil && !slices.Contains(st.Leaving.LeftToFinish, task.Handle) {
+			st.Leaving.LeftToFinish = append(st.Leaving.LeftToFinish, task.Handle)
+		}
+		delete(st.Tasks, id)
+	}
+	if st.CancelReason != "" {
+		if len(st.Children) > 0 {
+			return Action{Kind: CancelChildren}, nil
+		}
+		a, err := r.background(r.rev.onCancel, values)
+		if a.Kind != None || err != nil {
+			return a, err
+		}
+	}
+	exit := st.Leaving
+	st.Leaving = nil
+	if exit.To != "" {
+		r.enter(exit.To)
+	} else {
+		r.end(exit.Outcome)
+	}
+	return Action{}, nil
+}
+
+// Cancel starts a durable cancellation, including child and tool cleanup.
+func Cancel(rev *Revision, run Run, reason string, now time.Time) v1.ProcedureRunStatus {
+	r := runner{rev: rev, run: copyRun(run), now: now}
+	if !run.Status.Ended && run.Status.CancelReason == "" {
+		meta.RemoveStatusCondition(&r.run.Status.Conditions, "Bug")
+		r.beginExit("", "cancelled", reason)
+	}
+	return r.run.Status
 }
 
 // waitHolds evaluates a wait: its condition, or each named condition, the
@@ -104,8 +179,14 @@ func (r *runner) waitHolds(s *step, values map[string]any) (bool, error) {
 	var unmet []string
 	for _, name := range slices.Sorted(maps.Keys(s.conditions)) {
 		holds, err := s.conditions[name].Holds(values)
-		if err != nil && !errors.Is(err, expr.ErrUnknown) {
-			return false, fmt.Errorf("%s.waitUntil.%s: %w", s.name, name, err)
+		if err != nil {
+			if errors.Is(err, expr.ErrUnknown) {
+				if r.hasHeldUnknown(err) {
+					return false, err
+				}
+			} else {
+				return false, fmt.Errorf("%s.waitUntil.%s: %w", s.name, name, err)
+			}
 		}
 		if !holds {
 			unmet = append(unmet, name)

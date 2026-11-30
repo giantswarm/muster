@@ -118,7 +118,7 @@ func (p *program) eval(values map[string]any) (ref.Val, error) {
 		return nil, err
 	}
 	if types.IsUnknown(out) {
-		return nil, ErrUnknown
+		return nil, unknownError(out)
 	}
 	return out, nil
 }

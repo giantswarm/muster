@@ -29,7 +29,7 @@ func TestRunToolDependencyObservation(t *testing.T) {
 	h := newHarness(t)
 	resolver, agg := api.GetServerToolResolver(), api.GetAggregator()
 	t.Cleanup(func() { api.RegisterServerToolResolver(resolver); api.RegisterAggregator(agg) })
-	api.RegisterServerToolResolver(stubResolver{ns + "/muster.list_runs": {Exposed: "core_" + api.ProcedureRunList, ReadOnly: true}})
+	api.RegisterServerToolResolver(stubResolver{ns + "/muster.list_runs": {Exposed: "core_" + api.ProcedureRunList, ReadOnly: true, Builtin: true}})
 	api.RegisterAggregator(runToolAggregator{provider: runToolProvider(h, false)})
 	h.c.cfg.Tools = APITools{}
 	h.applyProcedure("sdlc-change", 1, `
@@ -66,7 +66,7 @@ func TestRunToolPredecessorObservation(t *testing.T) {
 	h := newHarness(t)
 	resolver, agg := api.GetServerToolResolver(), api.GetAggregator()
 	t.Cleanup(func() { api.RegisterServerToolResolver(resolver); api.RegisterAggregator(agg) })
-	api.RegisterServerToolResolver(stubResolver{ns + "/muster.list_runs": {Exposed: "core_" + api.ProcedureRunList, ReadOnly: true}})
+	api.RegisterServerToolResolver(stubResolver{ns + "/muster.list_runs": {Exposed: "core_" + api.ProcedureRunList, ReadOnly: true, Builtin: true}})
 	api.RegisterAggregator(runToolAggregator{provider: runToolProvider(h, false)})
 	h.c.cfg.Tools = APITools{}
 	h.applyProcedure("sdlc-change", 1, `
@@ -130,7 +130,7 @@ func TestRunToolDependencyObservationInAnOrganization(t *testing.T) {
 		api.RegisterOrganizationPrincipals(principals)
 	})
 	api.RegisterOrganizationPrincipals(&testPrincipals{p: orgPrincipal("org-a")})
-	api.RegisterServerToolResolver(stubResolver{"org-a/muster.list_runs": {Exposed: "core_" + api.ProcedureRunList, ReadOnly: true}})
+	api.RegisterServerToolResolver(stubResolver{"org-a/muster.list_runs": {Exposed: "core_" + api.ProcedureRunList, ReadOnly: true, Builtin: true}})
 	var listedAs []string
 	provider := runToolProvider(h, false)
 	api.RegisterAggregator(listingAggregator{runToolAggregator{provider: provider}, &listedAs})

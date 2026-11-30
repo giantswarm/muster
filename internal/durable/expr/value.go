@@ -17,7 +17,7 @@ import (
 // nil.
 func toGo(v ref.Val) (any, error) {
 	if types.IsUnknown(v) {
-		return nil, ErrUnknown
+		return nil, unknownError(v)
 	}
 	switch v := v.(type) {
 	case types.Null:

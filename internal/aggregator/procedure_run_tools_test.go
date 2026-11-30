@@ -34,7 +34,7 @@ func TestCoreProcedureRunTools(t *testing.T) {
 	require.True(t, found)
 	resolved, ok := a.ResolveServerTool("", "muster", "list_runs")
 	require.True(t, ok)
-	require.Equal(t, api.ServerTool{Exposed: "core_procedure_run_list", ReadOnly: true}, resolved)
+	require.Equal(t, api.ServerTool{Exposed: "core_procedure_run_list", ReadOnly: true, Builtin: true}, resolved)
 	inOrganization, ok := a.ResolveServerTool("org-a", "muster", "list_runs")
 	require.True(t, ok, "every namespace's runs read the core list tool")
 	require.Equal(t, resolved, inOrganization)

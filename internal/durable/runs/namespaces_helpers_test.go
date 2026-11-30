@@ -32,26 +32,29 @@ func (f *fakeTools) serveIn(namespace, ref string, readOnly bool, fn answerFunc)
 	f.scopedAnswer[namespace][ref] = fn
 }
 
-func (f *fakeTools) Resolve(namespace, server, tool string) (string, bool, bool) {
+func (f *fakeTools) Resolve(namespace, server, tool string) (api.ServerTool, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	ref := server + "." + tool
 	if tools, hasScoped := f.scoped[namespace]; hasScoped {
 		ro, ok := tools[ref]
 		if !ok {
-			return "", false, false
+			return api.ServerTool{}, false
 		}
 		exposed := "x_" + namespace + "_" + server + "_" + tool
 		f.exposedToNS[exposed] = [2]string{namespace, ref}
-		return exposed, ro, true
+		return api.ServerTool{Exposed: exposed, ReadOnly: ro, DestructiveHint: f.destructive[ref], IdempotentHint: f.idempotent[ref]}, true
 	}
 	if _, hasPrincipal := f.principals[namespace]; hasPrincipal && namespace != ns {
 		// An organization namespace with a fake principal never falls back
 		// to muster's un-namespaced fixture tools unless explicitly served.
-		return "", false, false
+		return api.ServerTool{}, false
 	}
 	ro, ok := f.readOnly[ref]
-	return "x_" + server + "_" + tool, ro, ok
+	if !ok {
+		return api.ServerTool{}, false
+	}
+	return api.ServerTool{Exposed: "x_" + server + "_" + tool, ReadOnly: ro, DestructiveHint: f.destructive[ref], IdempotentHint: f.idempotent[ref]}, true
 }
 
 func (f *fakeTools) Principal(namespace string) (string, bool) {

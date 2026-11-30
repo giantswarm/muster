@@ -47,7 +47,7 @@ func stepReads(steps []*step) []string {
 	for _, s := range steps {
 		conditions := slices.Collect(maps.Values(s.conditions))
 		conditions = append(conditions, s.guard, s.until)
-		templates := []*expr.Template{s.each, s.key, s.inputs, s.rule, s.shadow, s.subject, s.class, s.fields, s.args, s.party, s.fallback, s.deadlineExpr}
+		templates := []*expr.Template{s.each, s.key, s.inputs, s.rule, s.shadow, s.subject, s.dryRun, s.class, s.fields, s.args, s.party, s.fallback, s.deadlineExpr}
 		for _, rule := range s.classes {
 			conditions = append(conditions, rule.when)
 			templates = append(templates, rule.reason)

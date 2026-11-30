@@ -182,6 +182,7 @@ these instruments. None carries a label per run; one run's story is its history 
 | `muster.procedure_runs`                         | `Int64ObservableGauge`     | `namespace`, `procedure`, `state`, `mode` | `muster_procedure_runs`                              |
 | `muster.procedure_run_state_age`                | `Float64ObservableGauge`/s | `namespace`, `procedure`, `state`, `mode` | `muster_procedure_run_state_age_seconds`             |
 | `muster.procedure_state_duration`               | `Float64Histogram`/s       | `procedure`, `state`, `mode`              | `muster_procedure_state_duration_seconds`            |
+| `muster.procedure_held_writes`                  | `Int64Counter`             | `namespace`, `procedure`, `mode`          | `muster_procedure_held_writes_total`                 |
 | `muster.procedure_bugs` | `Int64Counter` | `procedure` | `muster_procedure_bugs_total` |
 | `muster.procedure_reconcile_errors`             | `Int64Counter`             | `kind`, `reason`                          | `muster_procedure_reconcile_errors_total`            |
 | `muster.observation.polls` | `Int64Counter` | `namespace`, `server`, `tool`, `event` | `muster_observation_polls_total` |
@@ -199,7 +200,8 @@ recent attempt failed. Evaluated arguments stay out of the metric labels.
 `muster_procedure_runs` counts open runs; `muster_procedure_run_state_age_seconds` is how long
 the oldest of them has been in its state, on muster's clock, and
 `muster_procedure_state_duration_seconds` records the time a run spent in a state as it leaves
-it (buckets from a second to a week). `muster_procedure_waits_past_deadline` reports every
+it (buckets from a second to a week). `muster_procedure_held_writes_total` counts writes held
+instead of executed by dry runs, labelled by `namespace`, `procedure` and `mode`. `muster_procedure_waits_past_deadline` reports every
 Procedure muster knows, 0 included, so an alert on it can tell "nothing is late" from "nothing
 reports"; so does `muster_procedure_stalls`, the open runs whose followed task went silent or
 whose wait is past its deadline without a fresh observation. Only the replica that leads reports runs; every replica reports

@@ -55,12 +55,19 @@ func testStore(t *testing.T, s Store) {
 		call.IdempotencyKey, call.Principal, call.Outcome = "run-seq/STARTING/1/task", "client:org-a", "ok"
 		call.Arguments = json.RawMessage(`{"subject":"fixture/1"}`)
 		call.At = t0.Add(time.Second)
-		require.NoError(t, s.Append(ctx, entry("run-seq", 1, KindEntered, "STARTING"), call))
-		require.NoError(t, s.Append(ctx, entry("run-seq", 3, KindEnded, "STARTING")))
+		listed, destructive, idempotent := true, false, true
+		held := entry("run-seq", 3, KindHeld, "STARTING")
+		held.Mode = "dryRun"
+		held.Step, held.Tool, held.Server = "update", "pro.update", "pro"
+		held.Listed, held.Destructive, held.Idempotent = &listed, &destructive, &idempotent
+		held.Outcome = "not-read-only"
+		held.ObservationVersions = json.RawMessage(`{"issue":"abc123"}`)
+		require.NoError(t, s.Append(ctx, entry("run-seq", 1, KindEntered, "STARTING"), call, held))
+		require.NoError(t, s.Append(ctx, entry("run-seq", 4, KindEnded, "STARTING")))
 
 		got, err := s.List(ctx, "run-seq")
 		require.NoError(t, err)
-		assert.Equal(t, []string{"1:entered:STARTING:", "2:called:STARTING:task", "3:ended:STARTING:"}, summary(got))
+		assert.Equal(t, []string{"1:entered:STARTING:", "2:called:STARTING:task", "3:held:STARTING:update", "4:ended:STARTING:"}, summary(got))
 		c := got[1]
 		assert.Equal(t, "fixture.start", c.Tool)
 		assert.Equal(t, "run-seq/STARTING/1/task", c.IdempotencyKey)
@@ -74,6 +81,15 @@ func testStore(t *testing.T, s Store) {
 		assert.Equal(t, "org-a", c.Namespace)
 		assert.JSONEq(t, `{"subject":"fixture/1"}`, string(c.Arguments))
 		assert.True(t, c.At.Equal(t0.Add(time.Second)))
+		h := got[2]
+		assert.Equal(t, "pro", h.Server)
+		require.NotNil(t, h.Listed)
+		assert.True(t, *h.Listed)
+		require.NotNil(t, h.Destructive)
+		assert.False(t, *h.Destructive)
+		require.NotNil(t, h.Idempotent)
+		assert.True(t, *h.Idempotent)
+		assert.JSONEq(t, `{"issue":"abc123"}`, string(h.ObservationVersions))
 	})
 
 	t.Run("an entry appended again keeps the first copy", func(t *testing.T) {
@@ -139,6 +155,10 @@ func TestValidate(t *testing.T) {
 		"negative attempt":   func(e *Entry) { e.Attempt = -1 },
 		"exceed":             func(e *Entry) { e.Arguments = json.RawMessage(`"` + strings.Repeat("x", MaxArgumentsBytes) + `"`) },
 		"arguments are not ": func(e *Entry) { e.Arguments = json.RawMessage(`{`) },
+		"observation_versions of": func(e *Entry) {
+			e.ObservationVersions = json.RawMessage(`"` + strings.Repeat("x", MaxArgumentsBytes) + `"`)
+		},
+		"observation_versions are not": func(e *Entry) { e.ObservationVersions = json.RawMessage(`{`) },
 	} {
 		t.Run(want, func(t *testing.T) {
 			e := valid

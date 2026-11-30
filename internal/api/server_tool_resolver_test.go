@@ -40,3 +40,13 @@ func TestServerToolResolverRegistration(t *testing.T) {
 	_, ok = GetServerToolResolver().ResolveServerTool("org-b", "notes", "add")
 	assert.False(t, ok)
 }
+
+func TestServerToolHintDefaults(t *testing.T) {
+	yes, no := true, false
+	assert.True(t, (ServerTool{}).IsDestructive(), "unannotated tool defaults to destructive per MCP")
+	assert.False(t, (ServerTool{}).IsIdempotent(), "unannotated tool defaults to non-idempotent per MCP")
+	assert.False(t, (ServerTool{DestructiveHint: &no}).IsDestructive())
+	assert.True(t, (ServerTool{DestructiveHint: &yes}).IsDestructive())
+	assert.True(t, (ServerTool{IdempotentHint: &yes}).IsIdempotent())
+	assert.False(t, (ServerTool{IdempotentHint: &no}).IsIdempotent())
+}

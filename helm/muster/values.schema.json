@@ -932,6 +932,18 @@
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
+                        "dryRun": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "trustedServers": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        },
                         "enabled": {
                             "type": "boolean"
                         },

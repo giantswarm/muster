@@ -182,6 +182,14 @@ type ProcedureStep struct {
 	// +kubebuilder:validation:XPreserveUnknownFields
 	Args *apiextensionsv1.JSON `json:"args,omitempty"`
 
+	// DryRun is a CEL expression giving the result a dry run assumes when this
+	// step's write is held. Without it, the result is unknown.
+	DryRun string `json:"dryRun,omitempty"`
+
+	// ReadOnly is forbidden in definitions: readOnlyHint comes from the tool's
+	// server. The field stays in the schema so muster can explain the refusal.
+	ReadOnly *bool `json:"readOnly,omitempty"`
+
 	// WaitUntil is a CEL condition the step waits for, or a map of named
 	// conditions that must all hold.
 	// +kubebuilder:validation:XPreserveUnknownFields

@@ -103,6 +103,10 @@ func Migrate(old, rev *Revision, run Run, now time.Time) (musterv1alpha1.Procedu
 		results := decodeResults(s.Results)
 		for _, step := range rev.states[to].steps {
 			delete(results, step.id)
+			delete(s.HeldUnknowns, step.id)
+		}
+		if len(s.HeldUnknowns) == 0 {
+			s.HeldUnknowns = nil
 		}
 		s.Results = encodeJSON(results)
 	}

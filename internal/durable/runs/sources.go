@@ -2,11 +2,13 @@ package runs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/giantswarm/muster/v5/internal/durable/call"
@@ -20,6 +22,8 @@ type sourceSchedule struct {
 	next    time.Time
 	reading triggers.Reading
 	healthy bool
+	// refused is the source's refusal, kept until it is read again.
+	refused *triggers.SourceRefusedError
 }
 
 // refreshSources consumes one snapshot of the active state's dependencies.
@@ -57,6 +61,8 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 	now := c.now()
 	tasksFresh := false
 	taskAnswers := map[string]time.Time{}
+	dryRun := run.Status.Mode == v1.ProcedureModeDryRun
+	var sourceRefused *triggers.SourceRefusedError
 	for _, a := range actions {
 		var limit time.Time
 		if waitSources[a.Step] {
@@ -67,7 +73,7 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 			if c.cfg.Fence.Check() != nil {
 				return false, RequeueNone, nil
 			}
-			r, err := c.read(ctx, run.Namespace, a, limit)
+			r, err := c.read(ctx, run.Namespace, a, limit, dryRun)
 			if !a.Shared() && call.IsRefusal(err) {
 				// The follow of the run's own task is refused, for example
 				// as not visible to muster: recorded, as a call's refusal,
@@ -86,8 +92,12 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 				}
 			}
 			q = sourceSchedule{query: a.QueryKey(), reading: r, healthy: err == nil}
+			var refused *triggers.SourceRefusedError
 			if err == nil {
 				current.Status = engine.SourceReading(rev, current, a, r.Result, now)
+			} else if errors.As(err, &refused) {
+				q.refused = refused
+				q.next = now.Add(DefaultPollInterval)
 			} else if !a.Shared() {
 				c.failed(kindRun, keyOf(run), errPoll, err)
 			}
@@ -106,10 +116,19 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 				taskAnswers[a.Step] = q.reading.At
 			}
 		}
+		if sourceRefused == nil {
+			sourceRefused = q.refused
+		}
 		readings[a.Step] = q
 		if !q.next.IsZero() && (m.sourceWake.IsZero() || q.next.Before(m.sourceWake)) {
 			m.sourceWake = q.next
 		}
+	}
+	// One writer per reconcile: an inline wait's observe sets SourceRefused
+	// from its own read and these sources together; otherwise this does.
+	m.sourceRefused = sourceRefused
+	if !engine.InlineWait(rev, current) && (sourceRefused != nil || len(actions) > 0) {
+		sourceRefusedCondition(&current.Status, nil, sourceRefused, run.Generation, now)
 	}
 	healthy, failed := true, false
 	for name := range waitSources {
@@ -226,4 +245,18 @@ func (c *Controller) sample(ctx context.Context, run *v1.ProcedureRun, m *runMem
 		return false, RequeueBackoff, nil
 	}
 	return c.checkpoint(ctx, run, m, engine.SampledDeadline(rev, engineRun(run), a, d, c.now()))
+}
+
+// sourceRefusedCondition sets SourceRefused from the wait's own refused read,
+// else from the state's refused sources, and removes it when neither is
+// refused. It reports whether the conditions changed.
+func sourceRefusedCondition(st *v1.ProcedureRunStatus, own, sources *triggers.SourceRefusedError, generation int64, now time.Time) bool {
+	refused := own
+	if refused == nil {
+		refused = sources
+	}
+	if refused == nil {
+		return meta.RemoveStatusCondition(&st.Conditions, ConditionSourceRefused)
+	}
+	return setCondition(&st.Conditions, ConditionSourceRefused, metav1.ConditionTrue, refused.Reason, refused.Error(), generation, now)
 }
