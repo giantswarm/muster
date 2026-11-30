@@ -134,10 +134,18 @@ func SourceReading(rev *Revision, run Run, a Action, answer map[string]any, now 
 		}
 		answer["handle"] = st.Tasks[a.task].Handle
 	}
-	// A follow's answer is compared with what the run would keep of it, so
-	// an answer kept as too large is the same note on every poll.
-	var same any = answer
-	if a.task != "" && st.Tasks[a.task].Element == nil {
+	// A follow's or a named source's answer is compared with what the run
+	// would keep of it, so an answer kept as too large is the same note on
+	// every poll.
+	var (
+		same    any = answer
+		reading keptResult
+	)
+	switch {
+	case a.task == "":
+		reading = r.keptObservation(a.Step, answer)
+		same = normalise(reading.value)
+	case st.Tasks[a.task].Element == nil:
 		same = normalise(r.kept(a.Step, answer).value)
 	}
 	if old, ok := observed[a.Step]; ok && (a.task == "" || st.Tasks[a.task].Observed) && digest(old) == digest(same) {
@@ -168,7 +176,8 @@ func SourceReading(rev *Revision, run Run, a Action, answer map[string]any, now 
 			delete(st.Tasks, a.task)
 		}
 	} else {
-		observed[a.Step] = answer
+		r.recordTooLarge(a.Step, observed[a.Step], reading)
+		observed[a.Step] = reading.value
 		if st.SourceKeys == nil {
 			st.SourceKeys = map[string]string{}
 		}

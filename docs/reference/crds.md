@@ -1542,7 +1542,7 @@ status:                       # written by muster
 | `step` | int | The index of the next step of the current state |
 | `refusals` | list | Refused calls, and refused reads (slot `follow/<task>` or `answer/<step>`), with the step, argument digest, reason and first refusal time; a refused read is not made again until its arguments change |
 | `cancelReason` | string | Reason supplied to a cancellation |
-| `observations` | map | Last successful reading of each named source |
+| `observations` | map | Last successful reading of each named source: each up to 64 KiB of encoded JSON, within what `results` leave of 512 KiB. A reading past either bound is replaced by `{"tooLarge": true, "bytes": <its size>}`, with a `resultTooLarge` history row naming the source; the source's next reading is kept whole once it fits |
 | `enteredAt` | timestamp | When the run entered its state, on muster's clock |
 | `results` | object | The steps' answers by step `id`: each up to 64 KiB of encoded JSON, 512 KiB in all. An answer past either bound is replaced by `{"tooLarge": true, "bytes": <its size>}`, with a `resultTooLarge` history row |
 | `wait` | object | The wait the run is in: `on` (the step's id or definition path), `since`, `deadline` (fixed when the wait began; `sampled` once estimated from earlier runs), `atDeadline`, `observedAt` (when its own observation last changed; for a wait on named observations, the oldest last answer among its inputs), `party` and `ref` (who the run waits for, and its decision or inline Observation), `unmet` (conditions still pending), `readings` (their inputs and each input's `lastAnswerAt`, absent until the first answer) and `unobservedSince` (when visibility was lost) |

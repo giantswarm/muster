@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/giantswarm/muster/v5/internal/durable/history"
 )
 
 // verdict is an answer shaped like a CI verdict with n checks, each with a
@@ -277,4 +279,137 @@ states:
 	before := run.Status
 	run.Status = SourceReading(rev, run, follow, answer, t0.Add(time.Minute))
 	assert.Equal(t, before, run.Status, "the same answer is the same note")
+}
+
+// specSource reads a CI verdict as a named source and passes what the run
+// kept of it to a call.
+const specSource = `
+mode: live
+start: CALLING
+observe:
+  ci:
+    tool: fixture.verdict
+    args: { subject: "${ subject }" }
+states:
+  CALLING:
+    steps:
+      - call: fixture.use
+        args: { tooLarge: "${ ci.tooLarge }", bytes: "${ ci.bytes }" }
+    transitions:
+      - end: done
+`
+
+func TestANamedSourcePastTheStepBoundIsANoteOfItsSize(t *testing.T) {
+	rev := compile(t, 1, specSource)
+	run := Run{UID: "uid-1", Subject: "example/app"}
+	run.Status = Start(rev, run, t0)
+	actions, err := Sources(rev, run)
+	require.NoError(t, err)
+	require.Len(t, actions, 1)
+	source := actions[0]
+
+	answer := verdict(500)
+	n := encodedBytes(t, answer)
+	require.Greater(t, n, maxResultBytes)
+	run.Status = SourceReading(rev, run, source, answer, t0)
+	note := map[string]any{"tooLarge": true, "bytes": n}
+	sameJSON(t, note, decodeResults(run.Status.Observations)["ci"])
+	sameJSON(t, []map[string]any{{"step": "ci", "limit": "step", "bytes": n}}, historyOf(run, "resultTooLarge"))
+	assert.Less(t, len(run.Status.Observations.Raw), 1<<10, "the reading is not kept whole")
+
+	// The same answer read again is the same note: nothing changes.
+	before := run.Status
+	run.Status = SourceReading(rev, run, source, answer, t0.Add(time.Minute))
+	assert.Equal(t, before, run.Status)
+
+	use := next(t, rev, run)
+	require.Equal(t, Call, use.Kind)
+	sameJSON(t, note, use.Args)
+}
+
+func TestANamedSourceGetsWhatTheResultsLeaveOfTheBudget(t *testing.T) {
+	rev := compile(t, 1, specSource)
+	run := Run{UID: "uid-1", Subject: "example/app"}
+	run.Status = Start(rev, run, t0)
+	actions, err := Sources(rev, run)
+	require.NoError(t, err)
+	source := actions[0]
+	answer := verdict(380)
+	n := encodedBytes(t, answer)
+	require.Less(t, n, maxResultBytes)
+	note := map[string]any{"tooLarge": true, "bytes": n}
+	setFiller := func(bytes int) {
+		results := decodeResults(run.Status.Results)
+		results["filler"] = strings.Repeat("x", bytes)
+		run.Status.Results = encodeJSON(results)
+	}
+
+	// With the results near the budget, a reading that fits the step bound
+	// is the note of its size.
+	setFiller(480 << 10)
+	run.Status = SourceReading(rev, run, source, answer, t0)
+	sameJSON(t, note, decodeResults(run.Status.Observations)["ci"])
+	sameJSON(t, []map[string]any{{"step": "ci", "limit": "run", "bytes": n}}, historyOf(run, "resultTooLarge"))
+
+	// Once the results leave room, the same reading is kept whole.
+	run.Status.Results = nil
+	run.Status = SourceReading(rev, run, source, answer, t0.Add(time.Minute))
+	sameJSON(t, answer, decodeResults(run.Status.Observations)["ci"])
+	require.Len(t, historyOf(run, "resultTooLarge"), 1)
+
+	// The results come first: a step's answer that fits the budget with the
+	// other results is kept, even past it with the reading, and the next
+	// read of the source is the note again.
+	setFiller(maxResultsBytes - n/2)
+	r := &runner{rev: rev, run: copyRun(run), now: t0}
+	assert.Empty(t, r.kept("next", "small").limit)
+	run.Status = SourceReading(rev, run, source, answer, t0.Add(2*time.Minute))
+	sameJSON(t, note, decodeResults(run.Status.Observations)["ci"])
+	require.Len(t, historyOf(run, "resultTooLarge"), 2)
+}
+
+func TestADecisionRecordsWhatItReadsWithinTheHistoryBound(t *testing.T) {
+	spec := func(decide string) string {
+		return `
+mode: live
+start: CALLING
+states:
+  CALLING:
+    steps:
+      - id: ci
+        call: fixture.verdict
+      - ` + decide + `
+    transitions:
+      - end: done
+`
+	}
+	answer := verdict(200)
+	n := encodedBytes(t, answer)
+	require.Greater(t, n, history.MaxArgumentsBytes, "kept whole as a result, larger than a history row")
+	require.Less(t, n, maxResultBytes)
+
+	decide := func(step string) Run {
+		rev := compile(t, 1, spec(step))
+		run := Run{UID: "uid-1", Subject: "example/app"}
+		run.Status = Start(rev, run, t0)
+		run.Status = ApplyCall(rev, run, next(t, rev, run), ok(answer), t0)
+		return run
+	}
+
+	// A rule that reads the whole answer would record it in its decided row,
+	// which a history row can't hold: the run stops at the step.
+	run := decide(`{id: d, decide: gate, type: yesno, mode: rule, rule: "ci.verdict == 'green'"}`)
+	require.False(t, run.Status.Ended)
+	require.Len(t, run.Status.Conditions, 1)
+	assert.Equal(t, "Bug", run.Status.Conditions[0].Type)
+	assert.Equal(t, "ExpressionError", run.Status.Conditions[0].Reason)
+	assert.Contains(t, run.Status.Conditions[0].Message, "d: the decision's record")
+	assert.Contains(t, run.Status.Conditions[0].Message, "exceeds the history record limit")
+	assert.Empty(t, historyOf(run, "decided"))
+
+	// Inputs that pick the keys the rule needs keep the row small.
+	run = decide(`{id: d, decide: gate, type: yesno, mode: rule, inputs: {verdict: "${ ci.verdict }"}, rule: "inputs.verdict == 'green'"}`)
+	assert.Empty(t, run.Status.Conditions)
+	assert.Equal(t, "done", run.Status.Outcome)
+	require.Len(t, historyOf(run, "decided"), 1)
 }
