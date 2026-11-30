@@ -52,6 +52,45 @@ tests:
           value: backstage
         documentIndex: 1
 
+  - it: refuses a Group subject
+    set:
+      rbac.approvalDecider.subjects:
+        - kind: Group
+          name: system:serviceaccounts
+    asserts:
+      - failedTemplate:
+          errorPattern: "rbac.approvalDecider.subjects lists .*bind only a client backend's ServiceAccount"
+
+  - it: refuses a ServiceAccount beside a User
+    set:
+      rbac.approvalDecider.subjects:
+        - kind: ServiceAccount
+          name: backstage
+          namespace: agent-platform
+        - kind: User
+          name: someone
+    asserts:
+      - failedTemplate:
+          errorPattern: "bind only a client backend's ServiceAccount"
+
+  - it: refuses a subject without a kind
+    set:
+      rbac.approvalDecider.subjects:
+        - name: backstage
+          namespace: agent-platform
+    asserts:
+      - failedTemplate:
+          errorPattern: "bind only a client backend's ServiceAccount"
+
+  - it: refuses a ServiceAccount without its namespace
+    set:
+      rbac.approvalDecider.subjects:
+        - kind: ServiceAccount
+          name: backstage
+    asserts:
+      - failedTemplate:
+          errorPattern: "bind only a client backend's ServiceAccount"
+
   - it: creates nothing when the Role is managed out of band or rbac.create is false
     set:
       rbac.approvalDecider.create: false

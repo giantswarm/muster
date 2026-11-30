@@ -12,9 +12,17 @@ muster reviews it (TokenReview) and asks Kubernetes whether its identity may
 (LocalSubjectAccessReview), a permission on no real resource. This Role is
 that permission and nothing else; the chart binds it to nobody by default
 (the platform binds the portal's ServiceAccount). The review rights are
-rbac.approvalBinder.reviews.
+rbac.approvalBinder.reviews. Only a ServiceAccount, named with its
+namespace, may be bound: a bound group or user could approve for any person
+whose token it holds, so any other subject fails the render.
 */}}
 {{- if and .Values.rbac.create .Values.rbac.approvalDecider.create -}}
+{{- range $s := .Values.rbac.approvalDecider.subjects -}}
+{{- $s = $s | default dict -}}
+{{- if or (ne (toString (get $s "kind")) "ServiceAccount") (not (get $s "name")) (not (get $s "namespace")) -}}
+{{- fail (printf "rbac.approvalDecider.subjects lists %v: bind only a client backend's ServiceAccount, with its name and namespace; a bound group or user could approve for any person whose token it holds" $s) -}}
+{{- end -}}
+{{- end -}}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
