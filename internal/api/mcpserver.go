@@ -138,6 +138,10 @@ type MCPServerFamily struct {
 // A server pinned to its own authorization server can additionally receive the
 // session's ID token next to that grant: ForwardIdentity.
 //
+// A server that serves an organization's principal and no person sets
+// PrincipalAudience: muster reaches it only as the organization principal of
+// its namespace, with the principal's Dex token for that audience.
+//
 // AWS SigV4 (Type: MCPServerAuthTypeSigV4) is not one of them: it signs as
 // muster's own machine identity rather than relaying the caller's, so it uses
 // the shared global client instead of the session-scoped machinery.
@@ -223,6 +227,13 @@ type MCPServerAuth struct {
 	// Type is MCPServerAuthTypeSigV4, and rejected otherwise. See the v1alpha1
 	// CRD field of the same name for full semantics.
 	SigV4 *MCPServerSigV4 `yaml:"sigv4,omitempty" json:"sigv4,omitempty"`
+
+	// PrincipalAudience is the server's Dex client ID: muster reaches the
+	// server only as the organization principal of its namespace, sending the
+	// principal's Dex ID token for this audience, and refuses every other
+	// caller. See ServesOrganizationPrincipal, ValidatePrincipalAudience and
+	// the v1alpha1 CRD field of the same name.
+	PrincipalAudience string `yaml:"principalAudience,omitempty" json:"principalAudience,omitempty"`
 }
 
 // MCPServerAuthTypeSigV4 is the MCPServerAuth.Type value that selects AWS
@@ -517,8 +528,9 @@ func (a *MCPServerAuth) CanAuthenticateInteractively() bool {
 }
 
 // UsesSessionAuth reports whether the server is reached with the caller's own
-// identity — SSO token forwarding or RFC 8693 token exchange — so every session
-// opens its own connection and no shared, global client may exist for it.
+// identity — SSO token forwarding, RFC 8693 token exchange or the organization
+// principal's token (PrincipalAudience) — so every session opens its own
+// connection and no shared, global client may exist for it.
 //
 // This is a property of the configuration alone. It must not be inferred from
 // how the backend answered a connection probe: a backend that still accepts an
@@ -529,7 +541,7 @@ func (a *MCPServerAuth) UsesSessionAuth() bool {
 	if a == nil {
 		return false
 	}
-	if a.ForwardToken {
+	if a.ForwardToken || a.PrincipalAudience != "" {
 		return true
 	}
 	return a.TokenExchange != nil && a.TokenExchange.Enabled

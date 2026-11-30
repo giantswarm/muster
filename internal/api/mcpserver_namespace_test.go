@@ -51,6 +51,7 @@ func TestValidateServerNamespace(t *testing.T) {
 		{name: "SSO in muster's namespace", namespace: muster, server: "kubernetes", auth: &MCPServerAuth{ForwardToken: true, RequiredAudiences: []string{"dex-k8s-authenticator"}}},
 		{name: "tenant server", namespace: "org-a", server: "github", toolPrefix: "gh", auth: &MCPServerAuth{Type: MCPServerAuthTypeOAuth}},
 		{name: "tenant server with an org- name", namespace: "org-a", server: "org-a-github"},
+		{name: "tenant principalAudience", namespace: "org-a", server: "beekeeper", auth: &MCPServerAuth{PrincipalAudience: "beekeeper"}},
 		{name: "tenant requiredAudiences", namespace: "org-a", server: "x", auth: &MCPServerAuth{RequiredAudiences: []string{"dex-k8s-authenticator"}}, refused: ErrIdentityOutsideNamespace, mentions: "auth.requiredAudiences"},
 		{name: "tenant forwardToken", namespace: "org-a", server: "x", auth: &MCPServerAuth{ForwardToken: true}, refused: ErrIdentityOutsideNamespace, mentions: "auth.forwardToken"},
 		{name: "tenant forwardIdentity", namespace: "org-a", server: "x", auth: &MCPServerAuth{ForwardIdentity: true}, refused: ErrIdentityOutsideNamespace, mentions: "auth.forwardIdentity"},

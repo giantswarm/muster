@@ -1,0 +1,185 @@
+suite: durable runs Postgres DSN tests
+templates:
+  - templates/deployment.yaml
+  - templates/configmap.yaml
+
+tests:
+  - it: leaves durable runs off by default
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^procedures:\\n  enabled: false\\nnamespace:"
+
+  - it: renders durable runs off
+    template: templates/configmap.yaml
+    set:
+      muster.procedures.enabled: false
+      muster.procedures.postgres.existingSecret: muster-postgres
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^procedures:\\n  enabled: false\\nnamespace:"
+
+  - it: mounts no secrets volume without OAuth or a database
+    set:
+      muster.procedures.enabled: true
+    template: templates/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: oauth-secrets
+            mountPath: /etc/muster/secrets
+            readOnly: true
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/postgres-secret"]
+
+  - it: reads both DSNs from the Secret's files
+    template: templates/configmap.yaml
+    set:
+      muster.procedures.enabled: true
+      muster.procedures.postgres.existingSecret: muster-postgres
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^procedures:\\n  enabled: true\\n  postgres:\\n    dsnFile: \"/etc/muster/secrets/postgres-dsn\"\\n    migrateDsnFile: \"/etc/muster/secrets/postgres-migrate-dsn\"\\n"
+
+  - it: reads only the runtime DSN without a migrate key
+    template: templates/configmap.yaml
+    set:
+      muster.procedures.enabled: true
+      muster.procedures.postgres.existingSecret: muster-postgres
+      muster.procedures.postgres.migrateSecretKey: ""
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^  postgres:\\n    dsnFile: \"/etc/muster/secrets/postgres-dsn\"\\nnamespace:"
+
+  - it: mounts the runtime DSN, and the migrate DSN when the Secret holds it, without OAuth
+    template: templates/deployment.yaml
+    set:
+      muster.procedures.enabled: true
+      muster.procedures.postgres.existingSecret: muster-postgres
+      muster.procedures.postgres.secretKey: runtime
+      muster.procedures.postgres.migrateSecretKey: owner
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: oauth-secrets
+            mountPath: /etc/muster/secrets
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: oauth-secrets
+            projected:
+              defaultMode: 0440
+              sources:
+                - secret:
+                    name: muster-postgres
+                    items:
+                      - key: runtime
+                        path: postgres-dsn
+                - secret:
+                    name: muster-postgres
+                    optional: true
+                    items:
+                      - key: owner
+                        path: postgres-migrate-dsn
+
+  - it: mounts the DSNs beside the OAuth credentials
+    template: templates/deployment.yaml
+    set:
+      muster.procedures.enabled: true
+      muster.oauth.server.enabled: true
+      muster.oauth.server.baseUrl: "https://muster.example.com"
+      muster.oauth.server.existingSecret: muster-oauth
+      muster.oauth.server.dex.issuerUrl: "https://dex.example.com"
+      muster.oauth.server.dex.clientId: muster
+      muster.procedures.postgres.existingSecret: muster-postgres
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: oauth-secrets
+            projected:
+              defaultMode: 0440
+              sources:
+                - secret:
+                    name: muster-oauth
+                - secret:
+                    name: muster-postgres
+                    items:
+                      - key: dsn
+                        path: postgres-dsn
+                - secret:
+                    name: muster-postgres
+                    optional: true
+                    items:
+                      - key: migrate-dsn
+                        path: postgres-migrate-dsn
+
+  - it: mounts no DSN while durable runs are disabled
+    template: templates/deployment.yaml
+    set:
+      muster.procedures.enabled: false
+      muster.procedures.postgres.existingSecret: muster-postgres
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: oauth-secrets
+            mountPath: /etc/muster/secrets
+            readOnly: true
+
+  - it: rolls muster when the DSN Secret's mark changes
+    template: templates/deployment.yaml
+    set:
+      muster.procedures.enabled: true
+      muster.procedures.postgres.existingSecret: muster-postgres
+      muster.procedures.postgres.existingSecretChecksum: "2026-11-28"
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/postgres-secret"]
+          value: "2026-11-28"
+
+  - it: protects the DSN Secret from MCPServers
+    template: templates/configmap.yaml
+    set:
+      muster.procedures.enabled: true
+      muster.procedures.postgres.existingSecret: muster-postgres
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "protectedSecrets:\\n(\\s+- .+\\n)*\\s+- muster-postgres\\n"
+
+  - it: renders the observation bounds with durable runs
+    template: templates/configmap.yaml
+    set:
+      muster.procedures.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^observations:\\n  interval:\\n    max: 10m\\n    min: 1s\\n"
+
+  - it: renders no observation bounds while durable runs are off
+    template: templates/configmap.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^observations:"
+
+  - it: renders dryRun trustedServers when configured
+    template: templates/configmap.yaml
+    set:
+      muster.procedures.enabled: true
+      muster.procedures.dryRun.trustedServers:
+        - pro
+        - beekeeper
+        - klaus
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^procedures:\\n  enabled: true\\n  dryRun:\\n    trustedServers:\\n      - pro\\n      - beekeeper\\n      - klaus\\n"

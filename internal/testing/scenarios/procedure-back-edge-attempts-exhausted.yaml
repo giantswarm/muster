@@ -1,0 +1,306 @@
+name: "procedure-back-edge-attempts-exhausted"
+description: "A back-edge between VERIFYING and FIXING counts FIXING's attempts; exhausting them goes to the escalate state; an answer there that takes to: previous retries with the count started again; every attempt's calls carry a new idempotency key, a retry within an attempt keeps its key, and an attempt counted again after the retry doesn't reuse an old key (#1935)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "definition-language", "attempts", "back-edge", "escalate", "idempotency", "keys", "faults", "kubernetes", "issue-1935"]
+timeout: "5m"
+pending: "giantswarm/muster#1935: attempts, back-edges, the escalate state and to: previous do not exist yet"
+
+# Open question this scenario settles: an attempt's count starts again after
+# an escalation, so "attempt 1" happens twice in one run. Which key does
+# its call carry the second time?
+# A retry of the same call keeps its key. A new attempt, another state
+# visit, changed arguments or two distinct calls of one tool in a state
+# must each get distinct keys. The slice chooses how to compose them.
+# A repeated attempt number after escalation must actually make a new fix,
+# and a second visit to ESCALATED must create a new decision.
+#
+# A second point it encodes: exhaustion is found when VERIFYING's transition
+# would enter FIXING a third time. The run goes to ESCALATED from VERIFYING
+# (escalation.from and previous), with a reason naming FIXING's attempts,
+# and to: previous returns to VERIFYING, which verifies again before
+# fixing.
+#
+# Given: VERIFYING calls verify; not green goes to FIXING (attempts: 2,
+#        no onExhausted, so the escalate state); FIXING calls fix and goes
+#        back. verify never says green. fix fails once with HTTP 503.
+# When:  the run starts.
+# Then:  VERIFYING, FIXING (fix fails, is retried with the same key),
+#        VERIFYING, FIXING (fix with a new key), VERIFYING, and the third
+#        entry into FIXING is refused: ESCALATED, from VERIFYING, reason
+#        containing "FIXING: 2 of 2 attempts". It asks alice: retry or cancel.
+# When:  alice answers retry (klaus.decision says so at the next poll).
+# Then:  to: previous: VERIFYING, then FIXING twice more, the count started
+#        again, each fix with a key of its own; the third entry is refused
+#        again and the run asks again, a new decision with a new key.
+#
+# Retries that reused one key per state would have the tools discard them;
+# retries without keys duplicated PRs and sessions for the previous
+# coordinator.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "fixture"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "verify"
+            description: "Reads the verdict of a subject's checks"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { subject: { type: "string" } }
+            responses:
+              - response: { green: false }
+          - name: "fix"
+            description: "Pushes a fix for a subject"
+            input_schema:
+              type: "object"
+              properties: { subject: { type: "string" } }
+            responses:
+              - response: { pushed: true }
+    - name: "klaus"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "create_decision"
+            description: "Asks a person a question with options and a deadline"
+            input_schema:
+              type: "object"
+              properties:
+                to: { type: "string" }
+                question: { type: "string" }
+                options: { type: "array", items: { type: "string" } }
+                deadline: { type: "string" }
+            responses:
+              - response: { decision: "d-1" }
+          - name: "decision"
+            description: "Reads a decision's state and answer; asks to be polled every 5 minutes"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { decision: { type: "string" } }
+            responses:
+              - response: { state: "open" }
+                meta: { nextPollMs: 300000 }
+
+steps:
+  - id: "fix-fails-once"
+    tool: "test_set_mock_tool_fault"
+    args: { server: "fixture", tool: "fix", fault: "transient", times: 1 }
+    expected:
+      success: true
+
+  - id: "apply-procedure"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "fix-loop" }
+        spec:
+          mode: "live"
+          start: "VERIFYING"
+          escalate: "ESCALATED"
+          states:
+            VERIFYING:
+              steps:
+                - id: "verdict"
+                  call: "fixture.verify"
+                  args: { subject: "${ subject }" }
+              transitions:
+                - when: "verdict.green"
+                  end: "done"
+                - to: "FIXING"
+            FIXING:
+              attempts: 2
+              steps:
+                - call: "fixture.fix"
+                  args: { subject: "${ subject }" }
+              transitions:
+                - to: "VERIFYING"
+            ESCALATED:
+              steps:
+                - id: "escalation"
+                  ask: "alice"
+                  question: "${ subject } stopped in ${ run.escalation.from }: ${ run.escalation.reason }. Retry, or cancel?"
+                  options: ["retry", "cancel"]
+                  deadline: "1d"
+                  atDeadline: "escalate"
+                  escalateTo: "team:bumblebee"
+              transitions:
+                - when: "escalation.answer == 'retry'"
+                  to: "previous"
+                - cancel: "cancelled by its owner"
+    expected:
+      success: true
+
+  - id: "start_run"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "fix-loop-1" }
+        spec: { procedure: "fix-loop", subject: "fixture/pr-1" }
+    expected:
+      success: true
+
+  - id: "escalated-after-two-attempts"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "fix-loop-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "ESCALATED"
+        status.previous: "VERIFYING"
+        status.attempts.FIXING: 2
+        status.escalation.from: "VERIFYING"
+        status.wait.on: "escalation"
+        status.wait.party: "alice"
+        status.wait.decision: "d-1"
+      contains: ["FIXING: 2 of 2 attempts"]
+
+  - id: "fix_calls_round_one"
+    description: "Attempt 1: the 503 and its retry; attempt 2: one call"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "fix" }
+    expected:
+      success: true
+      json_path:
+        count: 3
+        calls.0.answered: "transient"
+        calls.1.answered: "ok"
+        calls.2.answered: "ok"
+
+  - id: "retry-within-attempt-1-kept-its-key"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "fix", key: "{{ .fix_calls_round_one.calls.0.key }}" }
+    expected:
+      success: true
+      json_path: { count: 2 }
+
+  - id: "attempt-2-has-a-key-of-its-own"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "fix", key: "{{ .fix_calls_round_one.calls.2.key }}" }
+    expected:
+      success: true
+      json_path: { count: 1 }
+
+  - id: "first_ask"
+    tool: "test_get_mock_calls"
+    args: { server: "klaus", tool: "create_decision" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+        calls.0.arguments.to: "alice"
+
+  - id: "the-next-ask-gets-its-own-decision"
+    description: "klaus answers a new create with a new decision"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "klaus"
+      tool: "create_decision"
+      responses:
+        - response: { decision: "d-2" }
+    expected:
+      success: true
+
+  - id: "alice-answers-retry"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "klaus"
+      tool: "decision"
+      responses:
+        - condition: { decision: "d-1" }
+          response: { state: "answered", answer: "retry", by: "alice" }
+          meta: { nextPollMs: 300000 }
+        - response: { state: "open" }
+          meta: { nextPollMs: 300000 }
+    expected:
+      success: true
+
+  - id: "next-poll-of-the-decision"
+    tool: "test_advance_clock"
+    args: { duration: "5m" }
+    expected:
+      success: true
+
+  - id: "asked-again-after-two-more-attempts"
+    tool: "test_get_mock_calls"
+    args: { server: "klaus", tool: "create_decision" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { count: 2 }
+
+  - id: "escalated-again-with-the-count-started-again"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "fix-loop-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "ESCALATED"
+        status.attempts.FIXING: 2
+        status.wait.decision: "d-2"
+
+  - id: "settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "fix_calls_round_two"
+    description: "Two more fixes: had the count not started again, there would be none"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "fix" }
+    expected:
+      success: true
+      json_path: { count: 5 }
+
+  - id: "retried-attempt-1-has-a-new-key"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "fix", key: "{{ .fix_calls_round_two.calls.3.key }}" }
+    expected:
+      success: true
+      json_path: { count: 1 }
+
+  - id: "retried-attempt-2-has-a-new-key"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "fix", key: "{{ .fix_calls_round_two.calls.4.key }}" }
+    expected:
+      success: true
+      json_path: { count: 1 }
+
+  - id: "first-attempt-key-not-reused"
+    description: "Still the 503 and its retry only"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "fix", key: "{{ .fix_calls_round_one.calls.0.key }}" }
+    expected:
+      success: true
+      json_path: { count: 2 }
+
+  - id: "second-ask-has-a-new-key"
+    tool: "test_get_mock_calls"
+    args: { server: "klaus", tool: "create_decision", key: "{{ .first_ask.calls.0.key }}" }
+    expected:
+      success: true
+      json_path: { count: 1 }
+
+  - id: "fixing-entered-four-times"
+    tool: "test_query_postgres"
+    args:
+      sql: >-
+        SELECT count(*) AS fixing FROM procedure_run_history
+        WHERE run_uid = $1 AND kind = 'entered' AND state = 'FIXING'
+      params: ["{{ .start_run.metadata.uid }}"]
+    expected:
+      success: true
+      json_path: { "rows.0.fixing": 4 }

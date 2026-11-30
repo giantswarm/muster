@@ -1,0 +1,354 @@
+name: "queue-lease-until-release-or-end"
+description: "A run keeps its lease through every later state without queueing again, across a crash of muster serve, and gives it back at its release step, when it is cancelled, or when it ends without releasing; each freed lease admits the next run at once, and no run is admitted twice (#1939)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "queue", "admission", "leases", "restart", "crash", "postgres", "learnings", "kubernetes", "clock", "issue-1939"]
+timeout: "5m"
+pending: "giantswarm/muster#1939: queues and leases do not exist yet"
+
+# Given: a Queue with one slot per team, ordered by a rank field; a
+#        procedure that is admitted, claims its subject, works, is
+#        reviewed, releases its lease in DONE and then waits for the item to
+#        close outside the limit. A person withdrawing the item cancels the
+#        run; an abandoned item ends it without the release step.
+# When:  a is admitted; b, c and d wait. a moves from WORKING to REVIEWING.
+# Then:  a still holds its lease from 09:00 and never queued again; b, c
+#        and d still wait.
+# When:  muster serve is killed (SIGKILL) and starts again.
+# Then:  the ledger has a's lease and nothing else; a is still admitted
+#        since 09:00, b still held. No run was admitted twice, no lease lost,
+#        and a did not claim again.
+# When:  a reaches DONE; then b is withdrawn; then c is abandoned.
+# Then:  a's release step frees the slot while a still runs, and b is
+#        admitted; b's cancellation frees it, and c is admitted; c's end
+#        frees it, and d is admitted. Four claims, one per run.
+#
+# Finishing comes before starting: a run waiting for review, CI or a
+# rollout still holds its slot, so new work starts only as work finishes.
+# The previous coordinator's central loop stopped deciding while it waited
+# to restart; here the ledger is in the Queue's status and a new process
+# goes on from it.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "fixture"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "claim"
+            description: "Claims a subject"
+            input_schema:
+              type: "object"
+              properties: { subject: { type: "string" } }
+            responses:
+              - response: { won: true }
+          - name: "item"
+            description: "Reads an item's status; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { subject: { type: "string" } }
+            responses:
+              - { response: { status: "working" }, meta: { nextPollMs: 60000 } }
+
+steps:
+  - id: "apply-queue"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Queue"
+        metadata: { name: "one-at-a-time" }
+        spec:
+          order: ["entry.fields.rank"]
+          limits:
+            - { name: "runs per team", key: "entry.fields.team", max: 1 }
+    expected: { success: true }
+
+  - id: "apply-procedure"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "leased" }
+        spec:
+          mode: "live"
+          start: "QUEUED"
+          escalate: "ESCALATED"
+          observe:
+            item: { tool: "fixture.item", args: { subject: "${ subject }" } }
+          always:
+            - notIn: ["QUEUED"]
+              when: "item.status == 'withdrawn'"
+              cancel: "withdrawn by its owner"
+          states:
+            QUEUED:
+              steps:
+                - id: "admission"
+                  admit: "one-at-a-time"
+                  class: "starting"
+                  fields: { team: "bumblebee", rank: "${ input.rank }" }
+                - call: "fixture.claim"
+                  args: { subject: "${ subject }" }
+              transitions:
+                - to: "WORKING"
+            WORKING:
+              steps:
+                - { id: "work", waitUntil: "item.status in ['review', 'abandoned']", deadline: "7d", atDeadline: "escalate" }
+              transitions:
+                - { when: "item.status == 'abandoned'", end: "abandoned" }
+                - { to: "REVIEWING" }
+            REVIEWING:
+              steps:
+                - { id: "review", waitUntil: "item.status == 'done'", deadline: "7d", atDeadline: "escalate" }
+              transitions:
+                - { to: "DONE" }
+            DONE:
+              steps:
+                - release: "one-at-a-time"
+                - { id: "closed", waitUntil: "item.status == 'closed'", deadline: "7d", atDeadline: "pass" }
+              transitions:
+                - { end: "done" }
+            ESCALATED:
+              transitions:
+                - { end: "escalated" }
+    expected: { success: true }
+
+  - id: "a-arrives"
+    tool: "test_apply"
+    args:
+      manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "a" }, spec: { procedure: "leased", subject: "lease/a", args: { rank: 1 } } }
+    expected: { success: true }
+
+  - id: "a-admitted"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "WORKING", status.admission.admitted: true, status.admission.since: "2026-11-23T09:00:00Z" }
+
+  - id: "b-arrives"
+    tool: "test_apply"
+    args:
+      manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "b" }, spec: { procedure: "leased", subject: "lease/b", args: { rank: 2 } } }
+    expected: { success: true }
+
+  - id: "c-arrives"
+    tool: "test_apply"
+    args:
+      manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "c" }, spec: { procedure: "leased", subject: "lease/c", args: { rank: 3 } } }
+    expected: { success: true }
+
+  - id: "d-arrives"
+    tool: "test_apply"
+    args:
+      manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "d" }, spec: { procedure: "leased", subject: "lease/d", args: { rank: 4 } } }
+    expected: { success: true }
+
+  - id: "three-wait"
+    tool: "test_get_cr"
+    args: { kind: "Queue", name: "one-at-a-time" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.leased: 1, status.held: 3, status.leases.0.run: "a" }
+
+  - id: "a-entry-poll-settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "a-goes-to-review"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "fixture"
+      tool: "item"
+      responses:
+        - { condition: { subject: "lease/a" }, response: { status: "review" }, meta: { nextPollMs: 60000 } }
+        - { response: { status: "working" }, meta: { nextPollMs: 60000 } }
+    expected: { success: true }
+
+  - { id: "minute-0901", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
+
+  - id: "a-reviewing-with-its-lease"
+    description: "A later state keeps the lease from 09:00; QUEUED was visited once"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "REVIEWING"
+        status.visited: ["QUEUED", "WORKING", "REVIEWING"]
+        status.admission.admitted: true
+        status.admission.since: "2026-11-23T09:00:00Z"
+
+  - id: "crash"
+    tool: "test_restart_instance"
+    args: { crash: true }
+    expected: { success: true }
+
+  - id: "a-still-admitted-after-the-crash"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "REVIEWING", status.admission.admitted: true, status.admission.since: "2026-11-23T09:00:00Z" }
+
+  - id: "settled-after-the-crash"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "ledger-intact"
+    description: "a's lease and nothing else: a lost lease would have admitted b"
+    tool: "test_get_cr"
+    args: { kind: "Queue", name: "one-at-a-time" }
+    expected:
+      success: true
+      json_path: { status.leased: 1, status.held: 3, status.leases.0.run: "a", status.leases.0.since: "2026-11-23T09:00:00Z" }
+
+  - id: "admitted-once"
+    tool: "test_query_postgres"
+    args:
+      sql: "SELECT count(*) AS admissions FROM procedure_run_history WHERE kind = 'decided' AND step = 'admission' AND outcome = 'admitted'"
+    expected:
+      success: true
+      json_path: { rows.0.admissions: 1 }
+
+  - id: "claimed-once"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "claim" }
+    expected:
+      success: true
+      json_path: { count: 1 }
+
+  - id: "a-is-done"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "fixture"
+      tool: "item"
+      responses:
+        - { condition: { subject: "lease/a" }, response: { status: "done" }, meta: { nextPollMs: 60000 } }
+        - { response: { status: "working" }, meta: { nextPollMs: 60000 } }
+    expected: { success: true }
+
+  - { id: "minute-0902", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
+
+  - id: "release-step-frees-the-slot"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "b" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "WORKING", status.admission.admitted: true, status.admission.since: "2026-11-23T09:02:00Z" }
+
+  - id: "a-runs-on-without-its-lease"
+    description: "a waits in DONE for the item to close, outside the limit"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "a" }
+    expected:
+      success: true
+      json_path: { status.state: "DONE", status.ended: false }
+
+  - id: "b-entry-poll-settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "b-is-withdrawn"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "fixture"
+      tool: "item"
+      responses:
+        - { condition: { subject: "lease/a" }, response: { status: "done" }, meta: { nextPollMs: 60000 } }
+        - { condition: { subject: "lease/b" }, response: { status: "withdrawn" }, meta: { nextPollMs: 60000 } }
+        - { response: { status: "working" }, meta: { nextPollMs: 60000 } }
+    expected: { success: true }
+
+  - { id: "minute-0903", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
+
+  - id: "b-cancelled"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "b" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.ended: true, status.outcome: "cancelled", status.cancelReason: "withdrawn by its owner" }
+
+  - id: "cancellation-frees-the-slot"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "c" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "WORKING", status.admission.admitted: true, status.admission.since: "2026-11-23T09:03:00Z" }
+
+  - id: "c-entry-poll-settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "c-is-abandoned"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "fixture"
+      tool: "item"
+      responses:
+        - { condition: { subject: "lease/a" }, response: { status: "done" }, meta: { nextPollMs: 60000 } }
+        - { condition: { subject: "lease/c" }, response: { status: "abandoned" }, meta: { nextPollMs: 60000 } }
+        - { response: { status: "working" }, meta: { nextPollMs: 60000 } }
+    expected: { success: true }
+
+  - { id: "minute-0904", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
+
+  - id: "c-ended-without-releasing"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "c" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.ended: true, status.outcome: "abandoned" }
+
+  - id: "the-end-frees-the-slot"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "d" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "WORKING", status.admission.admitted: true, status.admission.since: "2026-11-23T09:04:00Z" }
+
+  - id: "settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "one-lease-left"
+    tool: "test_get_cr"
+    args: { kind: "Queue", name: "one-at-a-time" }
+    expected:
+      success: true
+      json_path: { status.leased: 1, status.held: 0, status.leases.0.run: "d" }
+
+  - id: "each-run-admitted-once"
+    tool: "test_query_postgres"
+    args:
+      sql: "SELECT count(*) AS admissions, count(DISTINCT run_uid) AS runs FROM procedure_run_history WHERE kind = 'decided' AND step = 'admission' AND outcome = 'admitted'"
+    expected:
+      success: true
+      json_path: { rows.0.admissions: 4, rows.0.runs: 4 }
+
+  - id: "each-run-claimed-once"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "claim" }
+    expected:
+      success: true
+      json_path: { count: 4, max_per_key: 1 }

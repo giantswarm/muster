@@ -1,0 +1,679 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+    helm.sh/resource-policy: keep
+  name: procedureruns.muster.giantswarm.io
+spec:
+  group: muster.giantswarm.io
+  names:
+    kind: ProcedureRun
+    listKind: ProcedureRunList
+    plural: procedureruns
+    shortNames:
+    - prun
+    singular: procedurerun
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.procedure
+      name: Procedure
+      type: string
+    - jsonPath: .spec.subject
+      name: Subject
+      type: string
+    - jsonPath: .status.state
+      name: State
+      type: string
+    - jsonPath: .status.outcome
+      name: Outcome
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: ProcedureRun is one durable run of a Procedure for one subject.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              ProcedureRunSpec names the procedure and the subject a run is for. It is
+              fixed when the run is created.
+            properties:
+              args:
+                description: Args are the immutable inputs, available in CEL as input.
+                x-kubernetes-preserve-unknown-fields: true
+              dryRun:
+                description: DryRun forces a child of a dry run to hold writes too.
+                type: boolean
+              fields:
+                x-kubernetes-preserve-unknown-fields: true
+              ordinal:
+                description: Ordinal is the sequence number of a triggered run for
+                  this subject.
+                format: int64
+                minimum: 1
+                type: integer
+              procedure:
+                description: Procedure is the name of the Procedure in the run's namespace.
+                minLength: 1
+                type: string
+              queue:
+                description: |-
+                  Queue and Fields are the admission inputs supplied by a trigger: the
+                  run waits in Queue with Fields, its class in fields.class, before it
+                  takes its first step. An admit step's fields mean the same.
+                type: string
+              subject:
+                description: |-
+                  Subject is what the run is about, for example an issue's URL.
+                  Expressions read it as subject.
+                minLength: 1
+                type: string
+              version:
+                description: Version is the subject version at creation; two edits
+                  may restore the same value.
+                type: string
+            required:
+            - procedure
+            - subject
+            type: object
+            x-kubernetes-validations:
+            - message: a run's spec cannot change
+              rule: self == oldSelf
+          status:
+            description: ProcedureRunStatus is where a run is. muster writes it; nobody
+              else does.
+            properties:
+              admission:
+                description: Admission is the run's queue request and its last observed
+                  decision.
+                properties:
+                  admitted:
+                    type: boolean
+                  class:
+                    type: string
+                  fields:
+                    x-kubernetes-preserve-unknown-fields: true
+                  hold:
+                    properties:
+                      gate:
+                        type: string
+                      inputs:
+                        properties:
+                          entry:
+                            format: int64
+                            type: integer
+                          gates:
+                            additionalProperties:
+                              type: string
+                            type: object
+                          ledger:
+                            format: int64
+                            type: integer
+                          queue:
+                            format: int64
+                            type: integer
+                        required:
+                        - entry
+                        - ledger
+                        - queue
+                        type: object
+                      limit:
+                        type: string
+                      reason:
+                        type: string
+                      since:
+                        format: date-time
+                        type: string
+                    required:
+                    - inputs
+                    - reason
+                    - since
+                    type: object
+                  inputError:
+                    description: InputError explains why this candidate has no usable
+                      fields yet.
+                    type: string
+                  inputs:
+                    properties:
+                      entry:
+                        format: int64
+                        type: integer
+                      gates:
+                        additionalProperties:
+                          type: string
+                        type: object
+                      ledger:
+                        format: int64
+                        type: integer
+                      queue:
+                        format: int64
+                        type: integer
+                    required:
+                    - entry
+                    - ledger
+                    - queue
+                    type: object
+                  queue:
+                    type: string
+                  released:
+                    type: boolean
+                  run:
+                    type: string
+                  since:
+                    format: date-time
+                    type: string
+                  uid:
+                    type: string
+                  version:
+                    description: Version changes only when the rendered admission
+                      inputs change.
+                    format: int64
+                    type: integer
+                required:
+                - admitted
+                - queue
+                - run
+                - since
+                - uid
+                type: object
+              attempts:
+                additionalProperties:
+                  type: integer
+                description: Attempts counts the entries into each state.
+                type: object
+              cancelReason:
+                type: string
+              childNames:
+                additionalProperties:
+                  type: string
+                description: ChildNames maps each child creation key to its assigned
+                  object name.
+                type: object
+              children:
+                additionalProperties:
+                  items:
+                    type: string
+                  type: array
+                description: Children lists the run names in creation order, by step.
+                type: object
+              conditions:
+                description: |-
+                  Conditions: Blocked (the run can't proceed and says why), Bug (a
+                  classified bug parks the run), SourceRefused (an observation source's
+                  tool is not read-only or its hint is not trusted in a dry run), and
+                  Stalled (a silent heartbeat, or a wait past its deadline that can't be
+                  re-observed).
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              dryRun:
+                description: DryRun says where a dry run stopped or what outcome it
+                  would have reached.
+                properties:
+                  stoppedAt:
+                    description: StoppedAt says where and why the run stopped before
+                      reaching an end.
+                    properties:
+                      state:
+                        description: State is the state in which the run stopped.
+                        type: string
+                      step:
+                        description: Step is the step id (or path) at which the run
+                          stopped.
+                        type: string
+                      unknown:
+                        description: Unknown lists the names whose results were unknown,
+                          when applicable.
+                        items:
+                          type: string
+                        type: array
+                      why:
+                        description: |-
+                          Why explains why the run stopped: unknown-result, start-would-follow,
+                          or ask-without-default.
+                        type: string
+                    required:
+                    - state
+                    - step
+                    - why
+                    type: object
+                  wouldEnd:
+                    description: |-
+                      WouldEnd is the end outcome the run would have reached had its held
+                      writes taken effect.
+                    type: string
+                type: object
+              effects:
+                additionalProperties:
+                  description: ProcedureEffect checkpoints the last call for one ensure
+                    or loop element.
+                  properties:
+                    digest:
+                      type: string
+                    version:
+                      format: int64
+                      type: integer
+                  required:
+                  - digest
+                  - version
+                  type: object
+                type: object
+              ended:
+                description: Ended is true once the run has ended; Outcome is how.
+                type: boolean
+              endedAt:
+                format: date-time
+                type: string
+              enteredAt:
+                description: EnteredAt is when the run entered its state, on muster's
+                  clock.
+                format: date-time
+                type: string
+              escalation:
+                description: Escalation says why the run escalated, once it has.
+                properties:
+                  from:
+                    description: From is the state the run escalated from.
+                    type: string
+                  reason:
+                    description: |-
+                      Reason says why, in words; expressions read it as
+                      run.escalation.reason.
+                    type: string
+                required:
+                - from
+                - reason
+                type: object
+              exhausted:
+                description: Exhausted names the budget to reset when the escalation
+                  is resolved.
+                type: string
+              heldUnknowns:
+                additionalProperties:
+                  description: |-
+                    ProcedureDryRunOrigin records the state and step whose held write left a
+                    step result unknown during a dry run.
+                  properties:
+                    state:
+                      type: string
+                    step:
+                      type: string
+                  required:
+                  - state
+                  - step
+                  type: object
+                description: |-
+                  HeldUnknowns tracks step ids whose writes were held without an assumed
+                  result, mapped to the state and step that produced them.
+                type: object
+              heldWrites:
+                description: HeldWrites counts the writes this dry run recorded without
+                  making.
+                type: integer
+              historySeq:
+                description: |-
+                  HistorySeq is the sequence number of the last history row the run
+                  committed.
+                format: int64
+                type: integer
+              iteration:
+                description: ProcedureIteration holds the ordered input and completed
+                  answers of a forEach step.
+                properties:
+                  answers:
+                    x-kubernetes-preserve-unknown-fields: true
+                  index:
+                    type: integer
+                  items:
+                    x-kubernetes-preserve-unknown-fields: true
+                required:
+                - index
+                - items
+                type: object
+              leaving:
+                description: ProcedureExit checkpoints a transition while the controller
+                  releases its handles.
+                properties:
+                  leftToFinish:
+                    description: |-
+                      LeftToFinish lists handles of started tasks without a cancel tool that
+                      were left to finish when the run left.
+                    items:
+                      type: string
+                    type: array
+                  outcome:
+                    type: string
+                  to:
+                    type: string
+                type: object
+              mode:
+                description: Mode is the revision's mode the run started with.
+                enum:
+                - live
+                - dryRun
+                type: string
+              observations:
+                description: Observations holds the last successful reading of each
+                  named source.
+                x-kubernetes-preserve-unknown-fields: true
+              outcome:
+                type: string
+              pendingCall:
+                description: PendingCall is a start or ask request frozen before delivery.
+                properties:
+                  args:
+                    x-kubernetes-preserve-unknown-fields: true
+                  key:
+                    type: string
+                  slot:
+                    description: Slot is the step, or the step's element, the call
+                      belongs to.
+                    type: string
+                  tool:
+                    type: string
+                required:
+                - key
+                - slot
+                - tool
+                type: object
+              pendingHistory:
+                description: |-
+                  PendingHistory holds the rows committed with this status and not yet
+                  confirmed written to the history.
+                items:
+                  description: |-
+                    ProcedureRunHistoryEntry is a history row the run has committed and not
+                    yet confirmed written: muster writes the run's status first and the rows
+                    after, so the history holds exactly the transitions the run made.
+                  properties:
+                    arguments:
+                      x-kubernetes-preserve-unknown-fields: true
+                    at:
+                      format: date-time
+                      type: string
+                    attempt:
+                      type: integer
+                    destructiveHint:
+                      type: boolean
+                    idempotencyKey:
+                      type: string
+                    idempotentHint:
+                      type: boolean
+                    kind:
+                      type: string
+                    listed:
+                      type: boolean
+                    observationVersions:
+                      x-kubernetes-preserve-unknown-fields: true
+                    outcome:
+                      type: string
+                    principal:
+                      type: string
+                    seq:
+                      format: int64
+                      type: integer
+                    server:
+                      type: string
+                    state:
+                      type: string
+                    step:
+                      type: string
+                    tool:
+                      type: string
+                  required:
+                  - at
+                  - kind
+                  - seq
+                  type: object
+                type: array
+              previous:
+                description: Previous is the state before it.
+                type: string
+              refusals:
+                items:
+                  description: ProcedureRefusal holds a call until its evaluated arguments
+                    change.
+                  properties:
+                    digest:
+                      type: string
+                    reason:
+                      type: string
+                    since:
+                      format: date-time
+                      type: string
+                    slot:
+                      type: string
+                    step:
+                      type: string
+                  required:
+                  - digest
+                  - reason
+                  - since
+                  - slot
+                  - step
+                  type: object
+                type: array
+              results:
+                description: 'Results are the steps'' answers by step id: small values
+                  only.'
+                x-kubernetes-preserve-unknown-fields: true
+              revision:
+                description: Revision is the revision of the Procedure the run is
+                  pinned to.
+                properties:
+                  generation:
+                    description: Generation is the Procedure's metadata.generation
+                      of that revision.
+                    format: int64
+                    type: integer
+                  procedureUID:
+                    description: |-
+                      ProcedureUID is the Procedure's UID, so a Procedure that was deleted
+                      and created again doesn't hand an old run a new revision of the same
+                      number.
+                    type: string
+                required:
+                - generation
+                type: object
+              signals:
+                description: Signals holds the latest JSON value per signal name.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              sourceKeys:
+                additionalProperties:
+                  type: string
+                description: SourceKeys identifies the evaluated read associated with
+                  each stored answer.
+                type: object
+              state:
+                description: State is the state the run is in.
+                type: string
+              step:
+                description: Step is the index of the next step of the current state
+                  to run.
+                type: integer
+              tasks:
+                additionalProperties:
+                  description: ProcedureTask is a handle followed until the run leaves
+                    its state.
+                  properties:
+                    cancel:
+                      type: string
+                    element:
+                      type: integer
+                    follow:
+                      type: string
+                    handle:
+                      type: string
+                    observed:
+                      type: boolean
+                    resultID:
+                      type: string
+                  required:
+                  - follow
+                  - handle
+                  type: object
+                type: object
+              visited:
+                description: Visited lists the states entered, in order.
+                items:
+                  type: string
+                type: array
+              wait:
+                description: Wait is the wait the run is in, if any.
+                properties:
+                  atDeadline:
+                    description: AtDeadline is what the run does at the deadline.
+                    type: string
+                  deadline:
+                    description: |-
+                      Deadline is when the wait's deadline passes: a point in time, fixed
+                      when the wait began.
+                    format: date-time
+                    type: string
+                  observedAt:
+                    description: ObservedAt is when the observation last changed.
+                    format: date-time
+                    type: string
+                  "on":
+                    description: On names the step by id, or by definition path when
+                      it has no id.
+                    type: string
+                  party:
+                    description: Party is the person or team the run waits for.
+                    type: string
+                  period:
+                    description: Period keeps the duration evaluated on entry for
+                      a repeating expression deadline.
+                    type: string
+                  readings:
+                    additionalProperties:
+                      additionalProperties:
+                        description: |-
+                          ProcedureWaitReading timestamps a condition input. An empty object means
+                          the source has not answered yet.
+                        properties:
+                          lastAnswerAt:
+                            format: date-time
+                            type: string
+                        type: object
+                      type: object
+                    description: |-
+                      Readings maps unmet conditions to their observations and the time of
+                      each last answer. A nil timestamp means the source has never answered.
+                    type: object
+                  ref:
+                    description: Ref names an inline wait's Observation or the decision
+                      an ask waits on.
+                    type: string
+                  sampled:
+                    description: Sampled is true once a deadline estimated from earlier
+                      runs is fixed.
+                    type: boolean
+                  since:
+                    description: Since is when the wait began, on muster's clock.
+                    format: date-time
+                    type: string
+                  unmet:
+                    description: Unmet names the conditions of a named waitUntil that
+                      don't hold.
+                    items:
+                      type: string
+                    type: array
+                  unobservedSince:
+                    description: |-
+                      UnobservedSince is when a poll this wait depends on first failed; a
+                      successful poll clears it.
+                    format: date-time
+                    type: string
+                required:
+                - atDeadline
+                - deadline
+                - "on"
+                - since
+                type: object
+            type: object
+        type: object
+    selectableFields:
+    - jsonPath: .spec.procedure
+    served: true
+    storage: true
+    subresources:
+      status: {}

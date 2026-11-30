@@ -230,6 +230,26 @@ func (s *Service) start(ctx, connectCtx context.Context) error {
 	// Generate starting event
 	s.generateEvent(events.ReasonMCPServerStarting, events.EventData{})
 
+	// A server that serves the organization principal only answers no request
+	// without the principal's token, initialize and tools/list included, so
+	// muster never connects to it anonymously: no probe, no listing. It is
+	// connected on the principal's session alone (Awaiting Session until
+	// then), and no person is sent to a sign-in for it. Its URL must be one
+	// the platform lists for its audience
+	// (aggregator.oauth.server.principalAudiences): otherwise it is Failed
+	// with the refusal, and muster obtains no token for it.
+	if s.isRemoteServer() && s.definition.Auth.ServesOrganizationPrincipal() {
+		if err := api.PrincipalAudienceRefusal(s.definition.Auth.PrincipalAudience, s.definition.URL); err != nil {
+			return s.failStart(err)
+		}
+		authErr := &mcpserver.AuthRequiredError{
+			URL: s.definition.URL,
+			Err: fmt.Errorf("server %s serves the organization principal only and is connected on its session", s.GetName()),
+		}
+		s.enterAwaitingSession(authErr)
+		return authErr
+	}
+
 	// Create and initialize the MCP client (this starts the process AND establishes MCP communication)
 	if err := s.createAndInitializeClient(connectCtx); err != nil {
 		// A Stop cancelled the connect: the state is the Stop's to settle,
@@ -865,8 +885,11 @@ func (s *Service) GetServiceData() map[string]interface{} {
 	s.healthEventMutex.Unlock()
 
 	s.sessionAuthServiceData(data)
-	if errors.Is(s.GetLastError(), api.ErrAuthorizationServerConflict) {
+	switch lastErr := s.GetLastError(); {
+	case errors.Is(lastErr, api.ErrAuthorizationServerConflict):
 		data[api.ServiceDataFailureReason] = api.FailureReasonAuthorizationServerConflict
+	case errors.Is(lastErr, api.ErrPrincipalAudienceNotAllowed):
+		data[api.ServiceDataFailureReason] = api.FailureReasonPrincipalAudienceNotAllowed
 	}
 
 	return data
@@ -1280,6 +1303,14 @@ func (s *Service) isTransientConnectivityError(err error) bool {
 	// patterns: their text carries names chosen by the user (a Secret, a key,
 	// a header), and a name such as "tls-certificate-token" must not read as
 	// a TLS misconfiguration and stop the retry.
+
+	// A principalAudience the platform does not list for the server's URL
+	// changes only with muster's configuration or the server's spec, both of
+	// which restart the server: no retry. Its URL, in the text, must not read
+	// as a connection error ("eof").
+	if errors.Is(err, api.ErrPrincipalAudienceNotAllowed) {
+		return false
+	}
 
 	// A credential that could not be resolved is retryable: the causes are all
 	// external and fixable while muster keeps running (a projected token not

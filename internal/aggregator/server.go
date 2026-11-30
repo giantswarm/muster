@@ -2033,6 +2033,14 @@ func (a *AggregatorServer) CallToolInternal(ctx context.Context, toolName string
 	sub := getUserSubjectFromContext(ctx)
 	sessionID := getSessionIDFromContext(ctx)
 
+	// Every call made as an organization principal, a workflow's steps and
+	// muster's own runs included, stays within what the principal may do.
+	if p, ok := api.OrganizationPrincipalFromContext(ctx); ok {
+		if err := a.refuseForPrincipal(ctx, p, toolName, args); err != nil {
+			return nil, err
+		}
+	}
+
 	// A session whose servers are still connecting (its fan-out runs in the
 	// background) cannot resolve a tool of theirs yet: hold the call for the
 	// servers that could own the name, and only those.
@@ -2095,7 +2103,7 @@ func (a *AggregatorServer) CallToolInternal(ctx context.Context, toolName string
 			}
 		}
 		if view := api.CallerVisibility(ctx); sessionErr == nil && !view.Sees(sessionServerName) {
-			return nil, unseenError(view, "tool not found: "+toolName)
+			return nil, hiddenServerError(view, "tool not found: "+toolName)
 		}
 		if sessionErr == nil {
 			logging.DebugWithAttrs("Aggregator", "Tool found in capability cache",
@@ -2127,6 +2135,9 @@ func (a *AggregatorServer) CallToolInternal(ctx context.Context, toolName string
 
 	logging.DebugWithAttrs("Aggregator", "Tool not found in registry, session, or core tools",
 		slog.String("tool", toolName))
+	if err := a.refusePrincipalOnlyOwner(ctx, toolName, args); err != nil {
+		return nil, err
+	}
 	if result, answered, err := a.answerSignedOutOwner(ctx, toolName, args); answered {
 		return result, err
 	}
@@ -2234,7 +2245,7 @@ func (a *AggregatorServer) familyToolUnavailableError(ctx context.Context, toolN
 // branching that previously lived inline in CallToolInternal.
 func (a *AggregatorServer) dispatchResolvedTool(ctx context.Context, toolName, serverName, originalName string, args map[string]any, sessionID, sub string) (res *mcp.CallToolResult, err error) {
 	if view := api.CallerVisibility(ctx); !view.Sees(serverName) {
-		return nil, unseenError(view, "tool not found: "+toolName)
+		return nil, hiddenServerError(view, "tool not found: "+toolName)
 	}
 	start := time.Now()
 	defer func() { a.finishDispatch(ctx, serverName, toolName, start, res, err) }()
@@ -2250,6 +2261,10 @@ func (a *AggregatorServer) dispatchResolvedTool(ctx context.Context, toolName, s
 		if serverInfo, err = a.awaitServer(ctx, serverName); err != nil {
 			return nil, err
 		}
+	}
+
+	if err := principalOnlyRefusal(ctx, serverInfo); err != nil {
+		return nil, err
 	}
 
 	if !serverInfo.RequiresSessionAuth() && serverInfo.Client != nil {
@@ -2298,6 +2313,7 @@ func (a *AggregatorServer) isCoreToolByName(toolName string) bool {
 		"core_service_",
 		"core_config_",
 		"core_mcpserver_",
+		"core_procedure_run_",
 		"core_events",
 		"core_auth_", // Authentication tools (core_auth_login, core_auth_logout)
 		"workflow_",  // Direct workflow execution tools
@@ -2351,6 +2367,16 @@ func (a *AggregatorServer) callCoreToolDirectly(ctx context.Context, toolName st
 
 	// Route to the appropriate provider based on tool name prefix
 	switch {
+	case strings.HasPrefix(originalToolName, "procedure_run_"):
+		provider := api.GetProcedureRunTools()
+		if provider == nil {
+			return nil, fmt.Errorf("procedure run tools are unavailable")
+		}
+		result, err := provider.ExecuteTool(ctx, originalToolName, args)
+		if err != nil {
+			return nil, err
+		}
+		return convertToMCPResult(result), nil
 	case strings.HasPrefix(originalToolName, "workflow_"):
 		// Workflow management and execution tools
 		handler := api.GetWorkflow()
@@ -3330,7 +3356,13 @@ func (a *AggregatorServer) getOrCreateClientForToolCall(
 		return nil, nil, unseenError(view, fmt.Sprintf("server %s not found in registry", serverName))
 	}
 
-	if err := a.requireSessionAuth(ctx, serverInfo, sessionID, sub); err != nil {
+	if ShouldUsePrincipalToken(serverInfo) {
+		// muster obtains the principal's credential itself: there is no
+		// sign-in to require, only a caller that is the principal.
+		if err := principalOnlyRefusal(ctx, serverInfo); err != nil {
+			return nil, nil, err
+		}
+	} else if err := a.requireSessionAuth(ctx, serverInfo, sessionID, sub); err != nil {
 		return nil, nil, err
 	}
 
@@ -3456,6 +3488,15 @@ func (a *AggregatorServer) callToolWithTokenExchangeRetry(
 	serverInfo, exists := a.registry.GetServerInfo(serverName)
 	if !exists || !credentialRefused(callErr) {
 		return nil, callErr
+	}
+
+	if ShouldUsePrincipalToken(serverInfo) {
+		// The principal has no sign-in to be sent to. The next call opens a
+		// new connection, with a token TokenFor holds or obtains.
+		if a.connPool != nil {
+			a.connPool.Evict(sessionID, serverName)
+		}
+		return nil, fmt.Errorf("server %s refused the organization principal's token: %w", serverName, callErr)
 	}
 
 	if refusedFreshForward(client, callErr) {
@@ -3587,7 +3628,14 @@ func (a *AggregatorServer) ListToolsForContext(ctx context.Context) []mcp.Tool {
 	// their servers' tools visible to every session of that person, not only
 	// to the one that logged in.
 	a.awaitSessionBootstrap(ctx, sessionID)
-	a.adoptSubjectGrants(ctx, sessionID, getUserSubjectFromContext(ctx))
+	principal, isPrincipal := api.OrganizationPrincipalFromContext(ctx)
+	if isPrincipal {
+		// An organization principal holds no person's grant; the servers
+		// that serve it are connected with its own token.
+		a.connectPrincipalServers(ctx, principal)
+	} else {
+		a.adoptSubjectGrants(ctx, sessionID, getUserSubjectFromContext(ctx))
+	}
 
 	mcpServerTools := a.GetToolsForSession(ctx, sessionID)
 	coreTools, workflowSteps := a.coreTools()
@@ -3596,6 +3644,9 @@ func (a *AggregatorServer) ListToolsForContext(ctx context.Context) []mcp.Tool {
 	allTools = append(allTools, mcpServerTools...)
 	allTools = append(allTools, coreTools...)
 	deriveWorkflowReadOnlyHints(allTools, workflowSteps)
+	if isPrincipal {
+		allTools = a.principalTools(principal, allTools)
+	}
 
 	logging.DebugWithAttrs("Aggregator", "ListToolsForContext: returning tools",
 		slog.Int("total", len(allTools)),
@@ -3756,7 +3807,7 @@ func (a *AggregatorServer) clientForRead(ctx context.Context, serverName string)
 // the admin's configuration, not the user -- a manual login cannot fix an
 // SSO failure.
 func needsManualLogin(info *ServerInfo) bool {
-	return info.RequiresSessionAuth() && !ShouldUseTokenExchange(info) && !ShouldUseTokenForwarding(info)
+	return info.RequiresSessionAuth() && !ShouldUseTokenExchange(info) && !ShouldUseTokenForwarding(info) && !ShouldUsePrincipalToken(info)
 }
 
 // ListServersRequiringAuth returns a list of servers that require authentication
@@ -3775,6 +3826,11 @@ func needsManualLogin(info *ServerInfo) bool {
 // This is part of the server-side meta-tools migration (Issue #343) to provide
 // better visibility into which servers need authentication.
 func (a *AggregatorServer) ListServersRequiringAuth(ctx context.Context) []api.ServerAuthInfo {
+	if _, ok := api.OrganizationPrincipalFromContext(ctx); ok {
+		// A sign-in needs a person: none would unlock anything for the
+		// principal.
+		return nil
+	}
 	sessionID := getSessionIDFromContext(ctx)
 	servers := a.registry.GetAllServers()
 	view := api.CallerVisibility(ctx)

@@ -8,6 +8,15 @@ Muster needs access to:
   - Secrets (for reading credentials: token exchange, OAuth)
   - Its admission policy on MCPServer Secret references (to read no Secret
     for an MCPServer while it is not in force)
+  - With durable runs (muster.procedures.enabled): Procedures, ProcedureRuns,
+    Triggers, Queues, Observations and their status, the Lease "muster" in
+    muster's namespace that elects the one replica driving them, and the
+    ProcedureRun and Observation writes it makes in the namespaces it drives:
+    its own and each configured organization principal's
+    (muster.oauth.server.organizationPrincipals). Those writes are granted
+    in the ClusterRole, not by RoleBindings in organization namespaces, which
+    a platform may refuse to another namespace's ServiceAccount; the engine
+    drives no namespace without a principal but its own.
 
 Secrets access is intentionally scoped to namespaced Roles, not a ClusterRole,
 to limit blast radius. By default a Role is created in the release namespace.
@@ -33,6 +42,39 @@ rules:
   - apiGroups: ["muster.giantswarm.io"]
     resources: ["mcpservers/status", "workflows/status"]
     verbs: ["get", "update", "patch"]
+  {{- if .Values.muster.procedures.enabled }}
+
+  # Durable runs - muster reads Procedures, Triggers and Queues, drives
+  # their ProcedureRuns (a finalizer on each run keeps its history, the run
+  # tools patch a cancellation and write a signal into the status) and keeps
+  # each Queue's lease ledger in its status. A run step creates its
+  # children, a Trigger and the run start tool their runs, and the leader
+  # publishes one Observation per shared source read, removing it once its
+  # last reader has gone; a new term reads back the Observations it
+  # published. It writes runs and Observations only in the namespaces it
+  # drives: its own and each configured organization principal's.
+  - apiGroups: ["muster.giantswarm.io"]
+    resources: ["queues"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["muster.giantswarm.io"]
+    resources: ["observations"]
+    verbs: ["get", "list", "create", "delete"]
+  - apiGroups: ["muster.giantswarm.io"]
+    resources: ["observations/status"]
+    verbs: ["update"]
+  - apiGroups: ["muster.giantswarm.io"]
+    resources: ["procedures", "procedureruns"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["muster.giantswarm.io"]
+    resources: ["procedureruns"]
+    verbs: ["create"]
+  - apiGroups: ["muster.giantswarm.io"]
+    resources: ["triggers"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["muster.giantswarm.io"]
+    resources: ["procedures/status", "procedureruns/status", "triggers/status", "queues/status"]
+    verbs: ["get", "update", "patch"]
+  {{- end }}
 
   # CRD discovery - for finding available CRDs
   - apiGroups: ["apiextensions.k8s.io"]
@@ -110,6 +152,40 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "muster.serviceAccountName" . }}
     namespace: {{ .Release.Namespace }}
+{{- if .Values.muster.procedures.enabled }}
+
+---
+# The Lease "muster" elects the replica that drives durable runs. Leader
+# election creates it, then gets and updates it; it never lists or watches.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "muster.fullname" . }}-leader-election
+  namespace: {{ include "muster.namespace" . }}
+  labels:
+    {{- include "muster.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "create", "update"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "muster.fullname" . }}-leader-election
+  namespace: {{ include "muster.namespace" . }}
+  labels:
+    {{- include "muster.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "muster.fullname" . }}-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "muster.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
 
 {{- range .Values.rbac.additionalSecretNamespaces }}
 ---

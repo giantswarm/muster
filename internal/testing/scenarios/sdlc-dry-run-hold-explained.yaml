@@ -1,0 +1,348 @@
+name: "sdlc-dry-run-hold-explained"
+description: "In a dry run of the SDLC the start queue admits an owner's first two items and holds the third with the limit and its numbers (limit items per person owner=owner-a 2/2) until one of the two ends dryRun and gives its lease back; with no fake runner slot free, another owner's item is held by the capacity gate with Beekeeper's own reason and admitted when a slot frees (#1941)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "dry-run", "sdlc", "github", "queue", "admission", "limits", "gate", "hold", "beekeeper", "kubernetes", "clock", "issue-1941"]
+timeout: "5m"
+pending: >-
+  giantswarm/muster#1941: durable runs (#1934), ordered steps (#1935), observations (#1936),
+  decisions and children (#1937), triggers (#1938) and admission (#1939). Runs act as the organization (#1730).
+  The fake edges specified in #1932 supply board edits, runner sessions and the offer log. PR #1966 loads the fixture.
+  The component reads need giantswarm/pro#269, giantswarm/devctl#3796 and giantswarm/beekeeper#4041.
+
+# Given: the SDLC fixture (items per person at most 2). Items 201, 202 and
+#        203 are owner-a's, with priorities P0, P1 and P2, and 204 is
+#        bob's; each targets a repo of its own, service-a to service-d.
+#        The repository records of service-a and service-b can't be read
+#        for now, so the Changes of 201 and 202 wait in PLANNING and their
+#        items keep their leases. One fake runner has two free slots.
+# When:  the 09:00 poll sees 201 in Up Next. The next moves put 202
+#        there for the 09:01 poll and 203 for the 09:02 poll.
+# Then:  201 and 202 are admitted at 09:00 and 09:01. 203 waits in QUEUED,
+#        held since 09:02 with "limit items per person owner=owner-a 2/2".
+# When:  the 09:03 repo poll sees service-a's restored record.
+# Then:  201's Change goes on, holds its offer and ends dryRun, and 201
+#        ends dryRun and gives its lease back. 203 is admitted at 09:03.
+# When:  two unrelated tasks fill the runner and bob moves 204 to Up Next
+#        before the 09:04 poll.
+# Then:  204 is held by the gate, with Beekeeper's own reason: "gate
+#        capacity: no runner with focus team:team-a has a free slot: runner-1 2/2".
+# When:  the first task completes and the gate polls at 09:05.
+# Then:  204 is admitted at 09:05 and ends dryRun. The runner received
+#        only the two offers for the unrelated tasks.
+#
+# Holds in a dry run are real: they show what a live run would wait for,
+# as far as the runs admitted at the same time go. A hold that says only
+# "queued" sends a person to read code; here each one names the limit or
+# the gate, with its numbers or Beekeeper's words, and since when.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  organizations: [{ name: "team-a" }]
+  main_config:
+    config:
+      observations:
+        interval: { min: "1m", max: "1m" }
+      procedures:
+        dryRun:
+          trustedServers: ["pro", "devctl", "beekeeper", "klaus", "plans", "repos", "agent-manager", "prometheus", "muster"]
+  components: { beekeeper: {}, pro: {}, devctl: {} }
+  fake_github:
+    installations: [{ id: 4201, app: "workspace", account: "example-org" }]
+    repos: [{ name: "example-org/items" }, { name: "example-org/service-a" }, { name: "example-org/service-b" }, { name: "example-org/service-c" }, { name: "example-org/service-d" }]
+    boards:
+      - name: "board"
+        account: "example-org"
+        fields:
+          Status: ["Backlog", "Up Next", "In Progress", "Blocked / Waiting", "Validation", "Done"]
+          Kind: ["Story", "Task", "Feature", "Bug", "Epic"]
+          Team: ["team-a"]
+          Priority: ["P0", "P1", "P2"]
+        items:
+          - { issue: "example-org/items#201", title: "Item 201", assignee: "owner-a", fields: { Status: "Up Next", Team: "team-a", Kind: "Story", Priority: "P0" } }
+          - { issue: "example-org/items#202", title: "Item 202", assignee: "owner-a", fields: { Status: "Backlog", Team: "team-a", Kind: "Task", Priority: "P1" } }
+          - { issue: "example-org/items#203", title: "Item 203", assignee: "owner-a", fields: { Status: "Backlog", Team: "team-a", Kind: "Bug", Priority: "P2" } }
+          - { issue: "example-org/items#204", title: "Item 204", assignee: "bob", fields: { Status: "Backlog", Team: "team-a", Kind: "Feature", Priority: "P1" } }
+  fake_runners:
+    - name: "runner-1"
+      organization: "team-a"
+      host: "alice"
+      kind: "local"
+      slots: 2
+      focus: "team:team-a"
+      purposes: ["implement"]
+      harnesses: ["claude"]
+      subscriptions:
+        - { name: "subscription-1", provider: "claude", week_used: 0.30, week_elapsed: 0.50, short_window_used: 0.20, read_at: "2026-11-23T09:00:00Z" }
+      pressure: { cpu_load: 0.2, free_memory_gb: 8, free_disk_gb: 50, github_budget: 4500, busy: false }
+      heartbeat: "10s"
+      answer: "accept"
+  mcp_servers:
+    - name: "plans"
+      namespace: "team-a"
+      config:
+        type: "streamable-http"
+        oauth: { principal_audience: "plans" }
+        tools:
+          - name: "read_spec"
+            description: "Reads an item's spec: acceptance criteria, target repos in order, footprint"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: { issue: { type: "string" } } }
+            responses:
+              - condition: { issue: "https://github.com/example-org/items/issues/201" }
+                response: { criteria: [{ text: "Criterion", proof: "" }], repos: [{ repo: "example-org/service-a", name: "a", after: [] }], footprint: ["cmd/"] }
+              - condition: { issue: "https://github.com/example-org/items/issues/202" }
+                response: { criteria: [{ text: "Criterion", proof: "" }], repos: [{ repo: "example-org/service-b", name: "b", after: [] }], footprint: ["cmd/"] }
+              - condition: { issue: "https://github.com/example-org/items/issues/203" }
+                response: { criteria: [{ text: "Criterion", proof: "" }], repos: [{ repo: "example-org/service-c", name: "c", after: [] }], footprint: ["cmd/"] }
+              - condition: { issue: "https://github.com/example-org/items/issues/204" }
+                response: { criteria: [{ text: "Criterion", proof: "" }], repos: [{ repo: "example-org/service-d", name: "d", after: [] }], footprint: ["cmd/"] }
+    - name: "agent-manager"
+      namespace: "team-a"
+      config:
+        type: "streamable-http"
+        oauth: { principal_audience: "agent-manager" }
+        tools:
+          - name: "list_organization_members"
+            description: "Lists the organization's members"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: {} }
+            responses:
+              - response: { logins: ["owner-a", "alice", "bob"] }
+    - name: "repos"
+      namespace: "team-a"
+      config:
+        type: "streamable-http"
+        oauth: { principal_audience: "repos" }
+        tools:
+          - name: "get_repository"
+            description: "Reads a repository's record: owning team, agent merge, test target"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: { repo: { type: "string" } } }
+            responses:
+              - condition: { repo: "example-org/service-a" }
+                error: "repository record temporarily unavailable"
+                meta: { nextPollMs: 60000 }
+              - condition: { repo: "example-org/service-b" }
+                error: "repository record temporarily unavailable"
+                meta: { nextPollMs: 60000 }
+              - response: { team: "team-a", agentMerge: true, testTarget: null }
+                meta: { nextPollMs: 60000 }
+
+steps:
+  - id: "apply-sdlc"
+    tool: "test_apply"
+    args: { file: "fixtures/sdlc-phase1/sdlc.yaml", namespace: "org-team-a" }
+    expected: { success: true }
+
+  - id: "201-admitted"
+    description: "Admitted at 09:00; its Change waits in PLANNING for the repository record"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-201-1", namespace: "org-team-a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "CHANGES", status.ended: false, status.admission.admitted: true, status.admission.since: "2026-11-23T09:00:00Z" }
+
+  - id: "202-moves-to-up-next"
+    tool: "test_github_patch"
+    args: { issue: "example-org/items#202", fields: { Status: "Up Next" } }
+    expected: { success: true }
+
+  - id: "idle-before-first-advance"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "poll-at-09-01"
+    tool: "test_advance_clock"
+    args: { duration: "1m", step: "10s" }
+    expected: { success: true }
+
+  - id: "202-admitted"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-202-1", namespace: "org-team-a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "CHANGES", status.ended: false, status.admission.admitted: true, status.admission.since: "2026-11-23T09:01:00Z" }
+
+  - id: "203-moves-to-up-next"
+    tool: "test_github_patch"
+    args: { issue: "example-org/items#203", fields: { Status: "Up Next" } }
+    expected: { success: true }
+
+  - id: "poll-at-09-02"
+    tool: "test_advance_clock"
+    args: { duration: "1m", step: "10s" }
+    expected: { success: true }
+
+  - id: "203-held-by-the-limit"
+    description: "One reason, with the limit's name, the owner, the count and the maximum"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-203-1", namespace: "org-team-a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "QUEUED"
+        status.admission.queue: "sdlc-start"
+        status.admission.admitted: false
+        status.admission.hold.reason: "limit items per person owner=owner-a 2/2"
+        status.admission.hold.limit: "items per person"
+        status.admission.hold.since: "2026-11-23T09:02:00Z"
+
+  - id: "two-leases-one-hold"
+    tool: "test_get_cr"
+    args: { kind: "Queue", name: "sdlc-start", namespace: "org-team-a" }
+    expected:
+      success: true
+      json_path: { status.leased: 2, status.held: 1 }
+
+  - id: "service-a-readable-again"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "repos"
+      tool: "get_repository"
+      responses:
+        - condition: { repo: "example-org/service-b" }
+          error: "repository record temporarily unavailable"
+          meta: { nextPollMs: 60000 }
+        - response: { team: "team-a", agentMerge: true, testTarget: null }
+          meta: { nextPollMs: 60000 }
+    expected: { success: true }
+
+  - id: "next-poll-at-09-03"
+    tool: "test_advance_clock"
+    args: { duration: "1m", step: "10s" }
+    expected: { success: true }
+
+  - id: "201-ends-dry"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-201-1", namespace: "org-team-a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.ended: true, status.outcome: "dryRun", status.dryRun.stoppedAt.state: "CHANGES" }
+
+  - id: "201-change-stopped-at-its-offer"
+    tool: "test_get_cr"
+    # Its readable name, sdlc-change-https-github-com-example-org-items-issues-201-example-org-service-a-1,
+    # has 81 characters, over the 63 muster allows a run name, so it is cut
+    # and carries the digest of its procedure and subject (the rule in
+    # trigger-one-run-per-subject).
+    args: { kind: "ProcedureRun", name: "sdlc-change-https-github-com-4fb595a7e86efc3d1500f6d74d4edb67-1", namespace: "org-team-a" }
+    expected:
+      success: true
+      json_path: { status.outcome: "dryRun", status.dryRun.stoppedAt.step: "impl", status.dryRun.stoppedAt.why: "start-would-follow" }
+
+  - id: "203-admitted-when-201-gave-its-lease-back"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-203-1", namespace: "org-team-a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.admission.admitted: true, status.admission.since: "2026-11-23T09:03:00Z", status.ended: true, status.outcome: "dryRun" }
+
+  - id: "only-202-holds-a-lease"
+    tool: "test_get_cr"
+    args: { kind: "Queue", name: "sdlc-start", namespace: "org-team-a" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path: { status.leased: 1, status.held: 0 }
+
+  - id: "other_a"
+    as_principal: "team-a"
+    tool: "x_org-team-a_beekeeper_offer_task"
+    args: { key: "other-a", kind: "implement", class: "starting", priority: 1, subject: "other-a", repo: "example-org/service-d", fields: { Team: ["team-a"] } }
+    expected: { success: true }
+
+  - id: "other-a-occupies-a-slot"
+    as_principal: "team-a"
+    tool: "x_org-team-a_beekeeper_task"
+    args: { handle: "{{ .other_a.handle }}" }
+    expected: { success: true, wait_for_state: "30s", json_path: { state: "Started", runner: "runner-1" } }
+
+  - id: "other_b"
+    as_principal: "team-a"
+    tool: "x_org-team-a_beekeeper_offer_task"
+    args: { key: "other-b", kind: "implement", class: "starting", priority: 1, subject: "other-b", repo: "example-org/service-d", fields: { Team: ["team-a"] } }
+    expected: { success: true }
+
+  - id: "other-b-occupies-a-slot"
+    as_principal: "team-a"
+    tool: "x_org-team-a_beekeeper_task"
+    args: { handle: "{{ .other_b.handle }}" }
+    expected: { success: true, wait_for_state: "30s", json_path: { state: "Started", runner: "runner-1" } }
+
+  - id: "204-moves-to-up-next"
+    tool: "test_github_patch"
+    args: { issue: "example-org/items#204", fields: { Status: "Up Next" } }
+    expected: { success: true }
+
+  - id: "poll-at-09-04"
+    tool: "test_advance_clock"
+    args: { duration: "1m", step: "10s" }
+    expected: { success: true }
+
+  - id: "204-held-by-the-gate"
+    description: "bob is far from his limit; Beekeeper's capacity answers closed, in its own words"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-204-1", namespace: "org-team-a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "QUEUED"
+        status.admission.admitted: false
+        status.admission.hold.reason: "gate capacity: no runner with focus team:team-a has a free slot: runner-1 2/2"
+        status.admission.hold.gate: "capacity"
+        status.admission.hold.since: "2026-11-23T09:04:00Z"
+
+  - id: "a-slot-frees"
+    tool: "test_runner_session"
+    args: { name: "runner-1", task: "{{ .other_a.handle }}", state: "COMPLETED" }
+    expected: { success: true }
+
+  - id: "first-slot-released"
+    as_principal: "team-a"
+    tool: "x_org-team-a_beekeeper_task"
+    args: { handle: "{{ .other_a.handle }}" }
+    expected: { success: true, wait_for_state: "30s", json_path: { state: "Succeeded" } }
+
+  - id: "gate-read-again"
+    description: "The next one-minute capacity poll sees the free slot at 09:05"
+    tool: "test_advance_clock"
+    args: { duration: "1m", step: "10s" }
+    expected: { success: true }
+
+  - id: "204-admitted-and-runs-dry"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-204-1", namespace: "org-team-a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.admission.admitted: true, status.admission.since: "2026-11-23T09:05:00Z", status.ended: true, status.outcome: "dryRun" }
+
+  - id: "settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "202-still-holds-its-lease"
+    tool: "test_get_cr"
+    args: { kind: "Queue", name: "sdlc-start", namespace: "org-team-a" }
+    expected:
+      success: true
+      json_path: { status.leased: 1, status.held: 0 }
+
+  - id: "only-the-two-setup-offers"
+    tool: "test_runner_offers"
+    args: { name: "runner-1" }
+    expected:
+      success: true
+      json_path: { count: 2, offers.0.task: "{{ .other_a.handle }}", offers.1.task: "{{ .other_b.handle }}" }

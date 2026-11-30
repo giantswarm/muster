@@ -1,0 +1,357 @@
+name: "observation-one-poll-serves-all-waiters"
+description: "A hundred runs waiting over ten distinct argument sets are served by ten Observations: each key is polled once on entry and once per interval however many runs wait on it, and the one poll that sees a change moves every run waiting on that key at that poll's instant, while the runs on the other keys don't move (#1936)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "observations", "shared-poll", "cost", "scale", "postgres", "kubernetes", "clock", "issue-1936"]
+timeout: "5m"
+pending: "giantswarm/muster#1936: shared observations, one poll per key for every waiter, do not exist yet"
+
+# Open question this scenario settles: when a poll sees a change, does each
+# waiting run wake through a timer of its own between the poll and the run,
+# or does the poll that sees the change move its waiters with no second
+# schedule? This scenario encodes the second: the runs on the changed key
+# move before the clock advances again, and their history records the move
+# at the poll's own instant. The alternative, a periodic resync of waiting
+# runs, adds a schedule per run and a delay of up to one resync period
+# between seeing a change and acting on it; on the frozen clock those runs
+# would not move at all.
+#
+# Given: a procedure that waits until a run's parent issue is Done, reading
+#        pro.get_issue_details for the parent; 100 runs at 09:00, ten for
+#        each of ten parents, so ten distinct argument sets. The source asks
+#        to be polled every minute.
+# Then:  there are ten Observations, each read by ten runs, and each key was
+#        polled once on entry: ten calls, not 100.
+# When:  three minutes pass.
+# Then:  each key was polled exactly four times, 40 calls in all.
+# When:  parent 1 turns Done, and the clock reaches its next poll (09:04).
+# Then:  without the clock moving again, all ten runs of parent 1 end done,
+#        recorded at 09:04. Parent 1 was polled five times and the source 50
+#        times in all: waking ten runs cost no call of its own. The 90 other
+#        runs recorded nothing after 09:00, and one of them is unchanged
+#        down to its resourceVersion.
+#
+# All 100 runs are written out, one line each, because the runner has no
+# loop over steps; 100 is the scale this behaviour has to hold at, and ten
+# waiters per key is what makes "one poll per key" differ from "one poll per
+# run". Polling per waiting run would spend the GitHub rate limit ten times
+# over here, and a thousand times over for a large organization's board.
+#
+# Observation field names (spec.arguments, status.readers,
+# status.lastAnswerAt) are this scenario's proposal; the slice may rename
+# them. test_get_mock_calls filters by `arguments` (a subset match) to count
+# one key's polls.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "pro"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "get_issue_details"
+            description: "Reads one issue; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { issueUrl: { type: "string" } }
+            responses:
+              - response: { status: "In Progress", updatedAt: "2026-11-20T10:00:00Z" }
+                meta: { nextPollMs: 60000 }
+
+steps:
+  - id: "apply-procedure"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "child" }
+        spec:
+          mode: "live"
+          start: "WAITING"
+          escalate: "ESCALATED"
+          states:
+            WAITING:
+              steps:
+                - id: "parent"
+                  waitUntil: "parent.status == 'Done'"
+                  observe: "pro.get_issue_details"
+                  args: { issueUrl: "${ input.parent }" }
+                  deadline: "1d"
+                  atDeadline: "escalate"
+              transitions:
+                - end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  # Ten runs for each of the parents giantswarm/roadmap#1 to #10. Run
+  # child-<N><KK> is child KK of parent N, KK in two digits (child-110:
+  # parent 1, child 10; child-1001: parent 10, child 1).
+  - { id: "start-101", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-101", labels: { parent: "p01" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#101", args: { parent: "giantswarm/roadmap#1" } } } }, expected: { success: true } }
+  - { id: "start-102", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-102", labels: { parent: "p01" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#102", args: { parent: "giantswarm/roadmap#1" } } } }, expected: { success: true } }
+  - { id: "start-103", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-103", labels: { parent: "p01" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#103", args: { parent: "giantswarm/roadmap#1" } } } }, expected: { success: true } }
+  - { id: "start-104", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-104", labels: { parent: "p01" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#104", args: { parent: "giantswarm/roadmap#1" } } } }, expected: { success: true } }
+  - { id: "start-105", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-105", labels: { parent: "p01" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#105", args: { parent: "giantswarm/roadmap#1" } } } }, expected: { success: true } }
+  - { id: "start-106", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-106", labels: { parent: "p01" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#106", args: { parent: "giantswarm/roadmap#1" } } } }, expected: { success: true } }
+  - { id: "start-107", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-107", labels: { parent: "p01" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#107", args: { parent: "giantswarm/roadmap#1" } } } }, expected: { success: true } }
+  - { id: "start-108", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-108", labels: { parent: "p01" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#108", args: { parent: "giantswarm/roadmap#1" } } } }, expected: { success: true } }
+  - { id: "start-109", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-109", labels: { parent: "p01" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#109", args: { parent: "giantswarm/roadmap#1" } } } }, expected: { success: true } }
+  - { id: "start-110", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-110", labels: { parent: "p01" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#110", args: { parent: "giantswarm/roadmap#1" } } } }, expected: { success: true } }
+  - { id: "start-201", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-201", labels: { parent: "p02" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#201", args: { parent: "giantswarm/roadmap#2" } } } }, expected: { success: true } }
+  - { id: "start-202", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-202", labels: { parent: "p02" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#202", args: { parent: "giantswarm/roadmap#2" } } } }, expected: { success: true } }
+  - { id: "start-203", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-203", labels: { parent: "p02" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#203", args: { parent: "giantswarm/roadmap#2" } } } }, expected: { success: true } }
+  - { id: "start-204", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-204", labels: { parent: "p02" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#204", args: { parent: "giantswarm/roadmap#2" } } } }, expected: { success: true } }
+  - { id: "start-205", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-205", labels: { parent: "p02" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#205", args: { parent: "giantswarm/roadmap#2" } } } }, expected: { success: true } }
+  - { id: "start-206", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-206", labels: { parent: "p02" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#206", args: { parent: "giantswarm/roadmap#2" } } } }, expected: { success: true } }
+  - { id: "start-207", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-207", labels: { parent: "p02" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#207", args: { parent: "giantswarm/roadmap#2" } } } }, expected: { success: true } }
+  - { id: "start-208", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-208", labels: { parent: "p02" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#208", args: { parent: "giantswarm/roadmap#2" } } } }, expected: { success: true } }
+  - { id: "start-209", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-209", labels: { parent: "p02" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#209", args: { parent: "giantswarm/roadmap#2" } } } }, expected: { success: true } }
+  - { id: "start-210", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-210", labels: { parent: "p02" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#210", args: { parent: "giantswarm/roadmap#2" } } } }, expected: { success: true } }
+  - { id: "start-301", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-301", labels: { parent: "p03" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#301", args: { parent: "giantswarm/roadmap#3" } } } }, expected: { success: true } }
+  - { id: "start-302", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-302", labels: { parent: "p03" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#302", args: { parent: "giantswarm/roadmap#3" } } } }, expected: { success: true } }
+  - { id: "start-303", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-303", labels: { parent: "p03" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#303", args: { parent: "giantswarm/roadmap#3" } } } }, expected: { success: true } }
+  - { id: "start-304", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-304", labels: { parent: "p03" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#304", args: { parent: "giantswarm/roadmap#3" } } } }, expected: { success: true } }
+  - { id: "start-305", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-305", labels: { parent: "p03" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#305", args: { parent: "giantswarm/roadmap#3" } } } }, expected: { success: true } }
+  - { id: "start-306", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-306", labels: { parent: "p03" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#306", args: { parent: "giantswarm/roadmap#3" } } } }, expected: { success: true } }
+  - { id: "start-307", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-307", labels: { parent: "p03" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#307", args: { parent: "giantswarm/roadmap#3" } } } }, expected: { success: true } }
+  - { id: "start-308", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-308", labels: { parent: "p03" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#308", args: { parent: "giantswarm/roadmap#3" } } } }, expected: { success: true } }
+  - { id: "start-309", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-309", labels: { parent: "p03" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#309", args: { parent: "giantswarm/roadmap#3" } } } }, expected: { success: true } }
+  - { id: "start-310", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-310", labels: { parent: "p03" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#310", args: { parent: "giantswarm/roadmap#3" } } } }, expected: { success: true } }
+  - { id: "start-401", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-401", labels: { parent: "p04" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#401", args: { parent: "giantswarm/roadmap#4" } } } }, expected: { success: true } }
+  - { id: "start-402", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-402", labels: { parent: "p04" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#402", args: { parent: "giantswarm/roadmap#4" } } } }, expected: { success: true } }
+  - { id: "start-403", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-403", labels: { parent: "p04" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#403", args: { parent: "giantswarm/roadmap#4" } } } }, expected: { success: true } }
+  - { id: "start-404", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-404", labels: { parent: "p04" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#404", args: { parent: "giantswarm/roadmap#4" } } } }, expected: { success: true } }
+  - { id: "start-405", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-405", labels: { parent: "p04" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#405", args: { parent: "giantswarm/roadmap#4" } } } }, expected: { success: true } }
+  - { id: "start-406", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-406", labels: { parent: "p04" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#406", args: { parent: "giantswarm/roadmap#4" } } } }, expected: { success: true } }
+  - { id: "start-407", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-407", labels: { parent: "p04" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#407", args: { parent: "giantswarm/roadmap#4" } } } }, expected: { success: true } }
+  - { id: "start-408", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-408", labels: { parent: "p04" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#408", args: { parent: "giantswarm/roadmap#4" } } } }, expected: { success: true } }
+  - { id: "start-409", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-409", labels: { parent: "p04" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#409", args: { parent: "giantswarm/roadmap#4" } } } }, expected: { success: true } }
+  - { id: "start-410", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-410", labels: { parent: "p04" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#410", args: { parent: "giantswarm/roadmap#4" } } } }, expected: { success: true } }
+  - { id: "start-501", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-501", labels: { parent: "p05" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#501", args: { parent: "giantswarm/roadmap#5" } } } }, expected: { success: true } }
+  - { id: "start-502", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-502", labels: { parent: "p05" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#502", args: { parent: "giantswarm/roadmap#5" } } } }, expected: { success: true } }
+  - { id: "start-503", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-503", labels: { parent: "p05" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#503", args: { parent: "giantswarm/roadmap#5" } } } }, expected: { success: true } }
+  - { id: "start-504", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-504", labels: { parent: "p05" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#504", args: { parent: "giantswarm/roadmap#5" } } } }, expected: { success: true } }
+  - { id: "start-505", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-505", labels: { parent: "p05" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#505", args: { parent: "giantswarm/roadmap#5" } } } }, expected: { success: true } }
+  - { id: "start-506", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-506", labels: { parent: "p05" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#506", args: { parent: "giantswarm/roadmap#5" } } } }, expected: { success: true } }
+  - { id: "start-507", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-507", labels: { parent: "p05" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#507", args: { parent: "giantswarm/roadmap#5" } } } }, expected: { success: true } }
+  - { id: "start-508", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-508", labels: { parent: "p05" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#508", args: { parent: "giantswarm/roadmap#5" } } } }, expected: { success: true } }
+  - { id: "start-509", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-509", labels: { parent: "p05" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#509", args: { parent: "giantswarm/roadmap#5" } } } }, expected: { success: true } }
+  - { id: "start-510", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-510", labels: { parent: "p05" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#510", args: { parent: "giantswarm/roadmap#5" } } } }, expected: { success: true } }
+  - { id: "start-601", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-601", labels: { parent: "p06" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#601", args: { parent: "giantswarm/roadmap#6" } } } }, expected: { success: true } }
+  - { id: "start-602", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-602", labels: { parent: "p06" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#602", args: { parent: "giantswarm/roadmap#6" } } } }, expected: { success: true } }
+  - { id: "start-603", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-603", labels: { parent: "p06" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#603", args: { parent: "giantswarm/roadmap#6" } } } }, expected: { success: true } }
+  - { id: "start-604", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-604", labels: { parent: "p06" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#604", args: { parent: "giantswarm/roadmap#6" } } } }, expected: { success: true } }
+  - { id: "start-605", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-605", labels: { parent: "p06" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#605", args: { parent: "giantswarm/roadmap#6" } } } }, expected: { success: true } }
+  - { id: "start-606", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-606", labels: { parent: "p06" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#606", args: { parent: "giantswarm/roadmap#6" } } } }, expected: { success: true } }
+  - { id: "start-607", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-607", labels: { parent: "p06" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#607", args: { parent: "giantswarm/roadmap#6" } } } }, expected: { success: true } }
+  - { id: "start-608", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-608", labels: { parent: "p06" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#608", args: { parent: "giantswarm/roadmap#6" } } } }, expected: { success: true } }
+  - { id: "start-609", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-609", labels: { parent: "p06" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#609", args: { parent: "giantswarm/roadmap#6" } } } }, expected: { success: true } }
+  - { id: "start-610", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-610", labels: { parent: "p06" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#610", args: { parent: "giantswarm/roadmap#6" } } } }, expected: { success: true } }
+  - { id: "start-701", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-701", labels: { parent: "p07" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#701", args: { parent: "giantswarm/roadmap#7" } } } }, expected: { success: true } }
+  - { id: "start-702", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-702", labels: { parent: "p07" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#702", args: { parent: "giantswarm/roadmap#7" } } } }, expected: { success: true } }
+  - { id: "start-703", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-703", labels: { parent: "p07" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#703", args: { parent: "giantswarm/roadmap#7" } } } }, expected: { success: true } }
+  - { id: "start-704", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-704", labels: { parent: "p07" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#704", args: { parent: "giantswarm/roadmap#7" } } } }, expected: { success: true } }
+  - { id: "start-705", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-705", labels: { parent: "p07" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#705", args: { parent: "giantswarm/roadmap#7" } } } }, expected: { success: true } }
+  - { id: "start-706", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-706", labels: { parent: "p07" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#706", args: { parent: "giantswarm/roadmap#7" } } } }, expected: { success: true } }
+  - { id: "start-707", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-707", labels: { parent: "p07" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#707", args: { parent: "giantswarm/roadmap#7" } } } }, expected: { success: true } }
+  - { id: "start-708", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-708", labels: { parent: "p07" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#708", args: { parent: "giantswarm/roadmap#7" } } } }, expected: { success: true } }
+  - { id: "start-709", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-709", labels: { parent: "p07" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#709", args: { parent: "giantswarm/roadmap#7" } } } }, expected: { success: true } }
+  - { id: "start-710", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-710", labels: { parent: "p07" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#710", args: { parent: "giantswarm/roadmap#7" } } } }, expected: { success: true } }
+  - { id: "start-801", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-801", labels: { parent: "p08" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#801", args: { parent: "giantswarm/roadmap#8" } } } }, expected: { success: true } }
+  - { id: "start-802", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-802", labels: { parent: "p08" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#802", args: { parent: "giantswarm/roadmap#8" } } } }, expected: { success: true } }
+  - { id: "start-803", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-803", labels: { parent: "p08" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#803", args: { parent: "giantswarm/roadmap#8" } } } }, expected: { success: true } }
+  - { id: "start-804", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-804", labels: { parent: "p08" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#804", args: { parent: "giantswarm/roadmap#8" } } } }, expected: { success: true } }
+  - { id: "start-805", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-805", labels: { parent: "p08" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#805", args: { parent: "giantswarm/roadmap#8" } } } }, expected: { success: true } }
+  - { id: "start-806", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-806", labels: { parent: "p08" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#806", args: { parent: "giantswarm/roadmap#8" } } } }, expected: { success: true } }
+  - { id: "start-807", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-807", labels: { parent: "p08" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#807", args: { parent: "giantswarm/roadmap#8" } } } }, expected: { success: true } }
+  - { id: "start-808", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-808", labels: { parent: "p08" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#808", args: { parent: "giantswarm/roadmap#8" } } } }, expected: { success: true } }
+  - { id: "start-809", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-809", labels: { parent: "p08" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#809", args: { parent: "giantswarm/roadmap#8" } } } }, expected: { success: true } }
+  - { id: "start-810", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-810", labels: { parent: "p08" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#810", args: { parent: "giantswarm/roadmap#8" } } } }, expected: { success: true } }
+  - { id: "start-901", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-901", labels: { parent: "p09" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#901", args: { parent: "giantswarm/roadmap#9" } } } }, expected: { success: true } }
+  - { id: "start-902", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-902", labels: { parent: "p09" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#902", args: { parent: "giantswarm/roadmap#9" } } } }, expected: { success: true } }
+  - { id: "start-903", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-903", labels: { parent: "p09" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#903", args: { parent: "giantswarm/roadmap#9" } } } }, expected: { success: true } }
+  - { id: "start-904", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-904", labels: { parent: "p09" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#904", args: { parent: "giantswarm/roadmap#9" } } } }, expected: { success: true } }
+  - { id: "start-905", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-905", labels: { parent: "p09" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#905", args: { parent: "giantswarm/roadmap#9" } } } }, expected: { success: true } }
+  - { id: "start-906", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-906", labels: { parent: "p09" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#906", args: { parent: "giantswarm/roadmap#9" } } } }, expected: { success: true } }
+  - { id: "start-907", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-907", labels: { parent: "p09" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#907", args: { parent: "giantswarm/roadmap#9" } } } }, expected: { success: true } }
+  - { id: "start-908", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-908", labels: { parent: "p09" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#908", args: { parent: "giantswarm/roadmap#9" } } } }, expected: { success: true } }
+  - { id: "start-909", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-909", labels: { parent: "p09" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#909", args: { parent: "giantswarm/roadmap#9" } } } }, expected: { success: true } }
+  - { id: "start-910", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-910", labels: { parent: "p09" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#910", args: { parent: "giantswarm/roadmap#9" } } } }, expected: { success: true } }
+  - { id: "start-1001", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-1001", labels: { parent: "p10" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#1001", args: { parent: "giantswarm/roadmap#10" } } } }, expected: { success: true } }
+  - { id: "start-1002", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-1002", labels: { parent: "p10" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#1002", args: { parent: "giantswarm/roadmap#10" } } } }, expected: { success: true } }
+  - { id: "start-1003", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-1003", labels: { parent: "p10" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#1003", args: { parent: "giantswarm/roadmap#10" } } } }, expected: { success: true } }
+  - { id: "start-1004", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-1004", labels: { parent: "p10" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#1004", args: { parent: "giantswarm/roadmap#10" } } } }, expected: { success: true } }
+  - { id: "start-1005", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-1005", labels: { parent: "p10" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#1005", args: { parent: "giantswarm/roadmap#10" } } } }, expected: { success: true } }
+  - { id: "start-1006", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-1006", labels: { parent: "p10" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#1006", args: { parent: "giantswarm/roadmap#10" } } } }, expected: { success: true } }
+  - { id: "start-1007", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-1007", labels: { parent: "p10" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#1007", args: { parent: "giantswarm/roadmap#10" } } } }, expected: { success: true } }
+  - { id: "start-1008", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-1008", labels: { parent: "p10" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#1008", args: { parent: "giantswarm/roadmap#10" } } } }, expected: { success: true } }
+  - { id: "start-1009", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-1009", labels: { parent: "p10" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#1009", args: { parent: "giantswarm/roadmap#10" } } } }, expected: { success: true } }
+  - { id: "start-1010", tool: "test_apply", args: { manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "child-1010", labels: { parent: "p10" } }, spec: { procedure: "child", subject: "giantswarm/roadmap#1010", args: { parent: "giantswarm/roadmap#10" } } } }, expected: { success: true } }
+
+  - id: "settled-on-entry"
+    tool: "test_wait_idle"
+    args: { timeout: "60s" }
+    expected:
+      success: true
+
+  - id: "run_101"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "child-101" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "WAITING", status.wait.on: "parent" }
+
+  - id: "run_201"
+    description: "A run of parent 2 as it is once its wait began; it should not change again"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "child-201" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "WAITING", status.wait.on: "parent" }
+
+  - id: "ten-observations"
+    tool: "test_list_crs"
+    args: { kind: "Observation" }
+    expected:
+      success: true
+      json_path: { count: 10 }
+
+  - id: "parent-1-observation-has-ten-readers"
+    tool: "test_get_cr"
+    args: { kind: "Observation", name: "{{ .run_101.status.wait.ref }}" }
+    expected:
+      success: true
+      json_path:
+        spec.server: "pro"
+        spec.tool: "get_issue_details"
+        spec.arguments.issueUrl: "giantswarm/roadmap#1"
+        status.readers: 10
+        status.lastAnswerAt: "2026-11-23T09:00:00Z"
+
+  - id: "one-poll-per-key-on-entry"
+    tool: "test_get_mock_calls"
+    args: { server: "pro", tool: "get_issue_details" }
+    expected:
+      success: true
+      json_path: { count: 10 }
+
+  - id: "three-intervals-pass"
+    tool: "test_advance_clock"
+    args: { duration: "3m", step: "1m" }
+    expected:
+      success: true
+
+  - id: "settled-after-three-intervals"
+    tool: "test_wait_idle"
+    args: { timeout: "60s" }
+    expected:
+      success: true
+
+  - id: "forty-polls-in-all"
+    tool: "test_get_mock_calls"
+    args: { server: "pro", tool: "get_issue_details" }
+    expected:
+      success: true
+      json_path: { count: 40 }
+
+  - { id: "parent-01-polled-four-times", tool: "test_get_mock_calls", args: { server: "pro", tool: "get_issue_details", arguments: { issueUrl: "giantswarm/roadmap#1" } }, expected: { success: true, json_path: { count: 4 } } }
+  - { id: "parent-02-polled-four-times", tool: "test_get_mock_calls", args: { server: "pro", tool: "get_issue_details", arguments: { issueUrl: "giantswarm/roadmap#2" } }, expected: { success: true, json_path: { count: 4 } } }
+  - { id: "parent-03-polled-four-times", tool: "test_get_mock_calls", args: { server: "pro", tool: "get_issue_details", arguments: { issueUrl: "giantswarm/roadmap#3" } }, expected: { success: true, json_path: { count: 4 } } }
+  - { id: "parent-04-polled-four-times", tool: "test_get_mock_calls", args: { server: "pro", tool: "get_issue_details", arguments: { issueUrl: "giantswarm/roadmap#4" } }, expected: { success: true, json_path: { count: 4 } } }
+  - { id: "parent-05-polled-four-times", tool: "test_get_mock_calls", args: { server: "pro", tool: "get_issue_details", arguments: { issueUrl: "giantswarm/roadmap#5" } }, expected: { success: true, json_path: { count: 4 } } }
+  - { id: "parent-06-polled-four-times", tool: "test_get_mock_calls", args: { server: "pro", tool: "get_issue_details", arguments: { issueUrl: "giantswarm/roadmap#6" } }, expected: { success: true, json_path: { count: 4 } } }
+  - { id: "parent-07-polled-four-times", tool: "test_get_mock_calls", args: { server: "pro", tool: "get_issue_details", arguments: { issueUrl: "giantswarm/roadmap#7" } }, expected: { success: true, json_path: { count: 4 } } }
+  - { id: "parent-08-polled-four-times", tool: "test_get_mock_calls", args: { server: "pro", tool: "get_issue_details", arguments: { issueUrl: "giantswarm/roadmap#8" } }, expected: { success: true, json_path: { count: 4 } } }
+  - { id: "parent-09-polled-four-times", tool: "test_get_mock_calls", args: { server: "pro", tool: "get_issue_details", arguments: { issueUrl: "giantswarm/roadmap#9" } }, expected: { success: true, json_path: { count: 4 } } }
+  - { id: "parent-10-polled-four-times", tool: "test_get_mock_calls", args: { server: "pro", tool: "get_issue_details", arguments: { issueUrl: "giantswarm/roadmap#10" } }, expected: { success: true, json_path: { count: 4 } } }
+
+  - id: "parent-1-turns-done"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "pro"
+      tool: "get_issue_details"
+      responses:
+        - condition: { issueUrl: "giantswarm/roadmap#1" }
+          response: { status: "Done", updatedAt: "2026-11-23T09:03:30Z" }
+          meta: { nextPollMs: 60000 }
+        - response: { status: "In Progress", updatedAt: "2026-11-20T10:00:00Z" }
+          meta: { nextPollMs: 60000 }
+    expected:
+      success: true
+
+  - id: "next-poll"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected:
+      success: true
+
+  - id: "parent-1-children-end-on-that-poll"
+    description: "The clock does not move again: the 09:04 poll alone moves all ten"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun", labels: { parent: "p01" } }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        count: 10
+        items.0.status.outcome: "done"
+        items.1.status.outcome: "done"
+        items.2.status.outcome: "done"
+        items.3.status.outcome: "done"
+        items.4.status.outcome: "done"
+        items.5.status.outcome: "done"
+        items.6.status.outcome: "done"
+        items.7.status.outcome: "done"
+        items.8.status.outcome: "done"
+        items.9.status.outcome: "done"
+
+  - id: "settled-after-the-change"
+    tool: "test_wait_idle"
+    args: { timeout: "60s" }
+    expected:
+      success: true
+
+  - id: "only-the-woken-runs-recorded-anything"
+    description: "Ten runs have rows after 09:00, all of them at the poll's instant, each ending once"
+    tool: "test_query_postgres"
+    args:
+      sql: >-
+        SELECT count(DISTINCT run_uid) AS runs,
+               count(*) FILTER (WHERE kind = 'ended') AS ended,
+               bool_and(at = '2026-11-23T09:04:00Z') AS at_the_poll
+        FROM procedure_run_history WHERE at > '2026-11-23T09:00:00Z'
+    expected:
+      success: true
+      json_path: { rows.0.runs: 10, rows.0.ended: 10, rows.0.at_the_poll: true }
+
+  - id: "waking-cost-no-call"
+    tool: "test_get_mock_calls"
+    args: { server: "pro", tool: "get_issue_details" }
+    expected:
+      success: true
+      json_path: { count: 50 }
+
+  - id: "parent-1-polled-five-times"
+    tool: "test_get_mock_calls"
+    args: { server: "pro", tool: "get_issue_details", arguments: { issueUrl: "giantswarm/roadmap#1" } }
+    expected:
+      success: true
+      json_path: { count: 5, calls.4.at: "2026-11-23T09:04:00Z" }
+
+  - id: "a-run-of-parent-2-untouched"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "child-201" }
+    expected:
+      success: true
+      json_path:
+        metadata.resourceVersion: "{{ .run_201.metadata.resourceVersion }}"
+        status.state: "WAITING"

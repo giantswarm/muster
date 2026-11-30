@@ -1,0 +1,293 @@
+name: "principal-accepted-only-for-its-organization"
+description: "An organization's principal calls the tools of its own namespace, its trigger polls and its runs call as that principal, and its backend learns the organization from a token for its own audience; the same principal finds no tool of another organization's namespace, is refused when it starts a run there, and the other organization's backend receives nothing (#1730)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "principal", "organizations", "namespaces", "separation", "kubernetes", "clock", "issue-1730"]
+timeout: "5m"
+pending: "giantswarm/muster#1730: triggers and run calls must use the organization's principal (the scenario also needs triggers, #1938, the run start tool, #1940, and principal tokens for a server's audience)"
+
+# Given: two organizations, bumblebee (namespace org-bumblebee) and other
+#        (namespace org-other), each with its principal, the Dex clients
+#        bumblebee-principal and other-principal. A notes server in each
+#        namespace takes the principal's token for its own audience
+#        (principal_audience). In org-bumblebee a trigger on bumblebee's
+#        notes starts a run of procedure "note" per note, and the run adds
+#        a note. "note" is defined in both namespaces.
+# When:  the trigger polls and starts a run.
+# Then:  the poll and the run's call reach bumblebee's server with a token
+#        of the client bumblebee-principal for that server's audience, and
+#        the run ends done. The run's history names the caller
+#        client:bumblebee-principal.
+# When:  bumblebee's principal calls muster directly: its own server's tool,
+#        then other's server's tool; then it starts a run in its own
+#        namespace and one in org-other.
+# Then:  its own tool and its own run are accepted. other's tool doesn't
+#        exist for it ("tool not found", as for a person who may not see
+#        that namespace), and the run in org-other is refused with a reason
+#        that names both namespaces. other's server received no call, and
+#        org-other has no run.
+#
+# Organizations share nothing, not even when they share a GitHub
+# organization or a muster. A principal is a machine identity that holds
+# for one namespace; nothing it does reaches another organization's tools
+# or runs. A backend that serves several organizations learns which one
+# calls only from the verified token muster sends for that backend's own
+# audience, never from an argument or a header, so the fake here records
+# the token's client and audiences.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  organizations: [{ name: "bumblebee" }, { name: "other" }]
+  mcp_servers:
+    - name: "bee-notes"
+      namespace: "bumblebee"
+      config:
+        type: "streamable-http"
+        oauth:
+          principal_audience: "bee-notes"
+        tools:
+          - name: "list_notes"
+            description: "Lists the notes of a board; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { board: { type: "string" } }
+            responses:
+              - response: { notes: [{ id: "n1", updatedAt: "2026-11-23T08:00:00Z" }] }
+                meta: { nextPollMs: 60000 }
+          - name: "add_note"
+            description: "Adds a note"
+            input_schema:
+              type: "object"
+              properties: { text: { type: "string" } }
+            responses:
+              - response: { added: true }
+    - name: "other-notes"
+      namespace: "other"
+      config:
+        type: "streamable-http"
+        oauth:
+          principal_audience: "other-notes"
+        tools:
+          - name: "add_note"
+            description: "Adds a note"
+            input_schema:
+              type: "object"
+              properties: { text: { type: "string" } }
+            responses:
+              - response: { added: true }
+
+steps:
+  - id: "apply-procedure-bumblebee"
+    tool: "test_apply"
+    args:
+      namespace: "org-bumblebee"
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "note" }
+        spec:
+          mode: "live"
+          start: "NOTING"
+          escalate: "ESCALATED"
+          states:
+            NOTING:
+              steps:
+                - call: "bee-notes.add_note"
+                  args: { text: "${ subject }" }
+              transitions:
+                - end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected: { success: true }
+
+  - id: "apply-procedure-other"
+    tool: "test_apply"
+    args:
+      namespace: "org-other"
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "note" }
+        spec:
+          mode: "live"
+          start: "NOTING"
+          escalate: "ESCALATED"
+          states:
+            NOTING:
+              steps:
+                - call: "other-notes.add_note"
+                  args: { text: "${ subject }" }
+              transitions:
+                - end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected: { success: true }
+
+  - id: "apply-trigger"
+    tool: "test_apply"
+    args:
+      namespace: "org-bumblebee"
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Trigger"
+        metadata: { name: "notes" }
+        spec:
+          source:
+            tool: "bee-notes.list_notes"
+            args: { board: "main" }
+            items: "result.notes"
+            key: "item.id"
+            version: "item.updatedAt"
+          interval: { min: "1m", max: "10m" }
+          subject: "'notes/' + item.id"
+          emit: ["new"]
+          procedure: "note"
+    expected: { success: true }
+
+  - id: "one-trigger-run"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun", namespace: "org-bumblebee" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { count: 1 }
+
+  - id: "trigger_run"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "note-notes-n1-1", namespace: "org-bumblebee" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        spec.procedure: "note"
+        spec.subject: "notes/n1"
+        status.ended: true
+        status.outcome: "done"
+
+  - id: "trigger-polled-as-the-principal"
+    description: "The fake records the verified token’s client and audiences"
+    tool: "test_get_mock_calls"
+    args: { server: "bee-notes", namespace: "org-bumblebee", tool: "list_notes" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+        calls.0.principal: "bumblebee-principal"
+        calls.0.audience: ["bee-notes", "bumblebee-principal"]
+
+  - id: "run-called-as-the-principal"
+    tool: "test_get_mock_calls"
+    args: { server: "bee-notes", namespace: "org-bumblebee", tool: "add_note" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+        calls.0.arguments.text: "notes/n1"
+        calls.0.principal: "bumblebee-principal"
+        calls.0.audience: ["bee-notes", "bumblebee-principal"]
+
+  - id: "history-names-the-principal"
+    tool: "test_query_postgres"
+    args:
+      sql: >-
+        SELECT tool, principal FROM procedure_run_history
+        WHERE run_uid = $1 AND kind = 'called'
+      params: ["{{ .trigger_run.metadata.uid }}"]
+    expected:
+      success: true
+      json_path:
+        count: 1
+        rows.0.tool: "bee-notes.add_note"
+        rows.0.principal: "client:bumblebee-principal"
+
+  - id: "own-tool-accepted"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_bee-notes_add_note"
+    args: { text: "direct" }
+    expected:
+      success: true
+      contains: ["added"]
+
+  - id: "own-tool-reached-as-the-principal"
+    tool: "test_get_mock_calls"
+    args: { server: "bee-notes", namespace: "org-bumblebee", tool: "add_note" }
+    expected:
+      success: true
+      json_path:
+        count: 2
+        calls.1.arguments.text: "direct"
+        calls.1.principal: "bumblebee-principal"
+        calls.1.audience: ["bee-notes", "bumblebee-principal"]
+
+  - id: "other-organizations-tool-not-found"
+    description: "The principal sees only its own namespace's servers, so the other organization's tool doesn't exist for it"
+    as_principal: "bumblebee"
+    tool: "x_org-other_other-notes_add_note"
+    args: { text: "across" }
+    expected:
+      success: false
+      error_contains: ["tool not found"]
+
+  - id: "own_run"
+    as_principal: "bumblebee"
+    tool: "core_procedure_run_start"
+    args: { procedure: "note", subject: "notes/direct", namespace: "org-bumblebee" }
+    expected: { success: true }
+
+  - id: "run-start-in-other-namespace-refused"
+    as_principal: "bumblebee"
+    tool: "core_procedure_run_start"
+    args: { procedure: "note", subject: "notes/across", namespace: "org-other" }
+    expected:
+      success: false
+      error_contains: ["org-other", "the principal of organization bumblebee", "org-bumblebee"]
+
+  - id: "settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "two-runs-in-own-namespace"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun", namespace: "org-bumblebee" }
+    expected: { success: true, json_path: { count: 2 } }
+
+  - id: "own-run-ended"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "{{ .own_run.run }}", namespace: "org-bumblebee" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { spec.subject: "notes/direct", status.ended: true, status.outcome: "done" }
+
+  - id: "no-run-in-other-namespace"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun", namespace: "org-other" }
+    expected:
+      success: true
+      json_path: { count: 0 }
+
+  - id: "other-backend-received-nothing"
+    tool: "test_get_mock_calls"
+    args: { server: "other-notes", namespace: "org-other" }
+    expected:
+      success: true
+      json_path: { count: 0 }
+
+  - id: "every-call-to-bumblebee-was-the-principal"
+    description: "The trigger's run, the direct call and the run started directly"
+    tool: "test_get_mock_calls"
+    args: { server: "bee-notes", namespace: "org-bumblebee", tool: "add_note" }
+    expected:
+      success: true
+      json_path:
+        count: 3
+        calls.2.arguments.text: "notes/direct"
+        calls.2.principal: "bumblebee-principal"
+        calls.2.audience: ["bee-notes", "bumblebee-principal"]

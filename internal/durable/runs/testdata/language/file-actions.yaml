@@ -1,0 +1,22 @@
+mode: live
+start: CONFIRMING
+escalate: ESCALATED
+states:
+  CONFIRMING:
+    steps:
+    - id: confirm
+      ask: bob
+      question: File the 3 action items of the weekly meeting in Backlog?
+      options:
+      - file-all
+      - file-none
+      default: file-all
+      deadline: 1h
+      atDeadline: default
+    transitions:
+    - when: confirm.answer == 'file-none'
+      end: discarded
+    - end: filed
+  ESCALATED:
+    transitions:
+    - end: escalated

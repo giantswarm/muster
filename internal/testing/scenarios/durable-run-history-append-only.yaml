@@ -1,0 +1,175 @@
+name: "durable-run-history-append-only"
+description: "A run's history in Postgres is one row per step, observation that changed something and transition, in order and gapless; muster's own database role can insert rows but neither update nor delete them; deleting the ProcedureRun leaves its history (#1934)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "durable-runs", "history", "postgres", "audit", "kubernetes", "issue-1934"]
+timeout: "5m"
+pending: "giantswarm/muster#1934: durable runs and their history in Postgres do not exist yet"
+
+# Given: a definition STARTING -> WAITING -> done; one run, ended done.
+# Then:  its history reads, in order: entered STARTING, the call and its
+#        answer, entered WAITING, the observation that held the condition,
+#        ended done; seq runs 1..n without a gap.
+# When:  muster's own role tries to change or remove a row.
+# Then:  Postgres refuses both: the history is evidence, and the process
+#        that writes it can't rewrite it.
+# When:  the ProcedureRun is deleted.
+# Then:  its rows are still there. The live state goes; the record stays.
+#
+# A question about one run ("why did it wait, what did it call, as whom")
+# is answered from these rows, not from a label per run in Prometheus.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "fixture"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "start"
+            description: "Starts a long task and answers its handle"
+            input_schema:
+              type: "object"
+              properties: { subject: { type: "string" } }
+            responses:
+              - response: { handle: "task-1" }
+          - name: "check"
+            description: "Reads a task's status"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { handle: { type: "string" } }
+            responses:
+              - response: { status: "done" }
+                meta: { nextPollMs: 60000 }
+
+steps:
+  - id: "apply-definition"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "recorded" }
+        spec:
+          mode: "live"
+          start: "STARTING"
+          escalate: "ESCALATED"
+          states:
+            STARTING:
+              steps:
+                - id: "task"
+                  call: "fixture.start"
+                  args: { subject: "${ subject }" }
+              transitions:
+                - to: "WAITING"
+            WAITING:
+              steps:
+                - id: "check"
+                  waitUntil: "check.status == 'done'"
+                  observe: "fixture.check"
+                  args: { handle: "${ task.handle }" }
+                  deadline: "1h"
+                  atDeadline: "escalate"
+              transitions:
+                - end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "start_run"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "recorded-1" }
+        spec: { procedure: "recorded", subject: "fixture/1" }
+    expected:
+      success: true
+
+  - id: "run-ends-done"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "recorded-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.ended: true, status.outcome: "done" }
+
+  - id: "history-in-order-and-gapless"
+    tool: "test_query_postgres"
+    args:
+      sql: >-
+        SELECT min(seq) AS first, max(seq) - min(seq) + 1 = count(*) AND count(*) = count(DISTINCT seq) AS gapless,
+               string_agg(kind || ':' || coalesce(state, '') || ':' || coalesce(step, ''), ',' ORDER BY seq) AS rows
+        FROM procedure_run_history WHERE run_uid = $1
+      params: ["{{ .start_run.metadata.uid }}"]
+    expected:
+      success: true
+      json_path:
+        rows.0.first: 1
+        rows.0.gapless: true
+        rows.0.rows: "entered:STARTING:,called:STARTING:task,entered:WAITING:,observed:WAITING:check,ended:WAITING:"
+
+  - id: "the-call-row-carries-tool-key-and-principal"
+    tool: "test_query_postgres"
+    args:
+      sql: >-
+        SELECT tool, idempotency_key <> '' AS keyed, outcome
+        FROM procedure_run_history WHERE run_uid = $1 AND kind = 'called'
+      params: ["{{ .start_run.metadata.uid }}"]
+    expected:
+      success: true
+      json_path:
+        count: 1
+        rows.0.tool: "fixture.start"
+        rows.0.keyed: true
+        rows.0.outcome: "ok"
+
+  - id: "muster-cannot-update-a-row"
+    tool: "test_query_postgres"
+    args:
+      role: "muster"
+      sql: "UPDATE procedure_run_history SET state = 'TAMPERED' WHERE run_uid = $1"
+      params: ["{{ .start_run.metadata.uid }}"]
+    expected:
+      success: false
+      error_contains: ["permission denied"]
+
+  - id: "muster-cannot-delete-a-row"
+    tool: "test_query_postgres"
+    args:
+      role: "muster"
+      sql: "DELETE FROM procedure_run_history WHERE run_uid = $1"
+      params: ["{{ .start_run.metadata.uid }}"]
+    expected:
+      success: false
+      error_contains: ["permission denied"]
+
+  - id: "delete-the-run"
+    tool: "test_delete_cr"
+    args: { kind: "ProcedureRun", name: "recorded-1" }
+    expected:
+      success: true
+
+  - id: "run-is-gone"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path: { count: 0 }
+
+  - id: "history-stays"
+    tool: "test_query_postgres"
+    args:
+      sql: "SELECT count(*) AS rows FROM procedure_run_history WHERE run_uid = $1"
+      params: ["{{ .start_run.metadata.uid }}"]
+    expected:
+      success: true
+      json_path: { rows.0.rows: 5 }

@@ -1,0 +1,267 @@
+name: "beekeeper-run-tools-only-for-the-principal"
+description: "offer_task, cancel_task, capacity and task take only the principal of the task's organization: a member's own calls are refused, logged and lead to no offer; a session may message a session of the same subject but not of another; the principal can't reach another organization's Beekeeper tools through muster, and another organization's principal, calling Beekeeper directly, can't cancel bumblebee's task or reach bumblebee's runner (giantswarm/beekeeper#4041)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "beekeeper", "principal", "callers", "organizations", "separation", "audit", "messaging", "clock", "issue-4041"]
+timeout: "5m"
+pending: >-
+  giantswarm/beekeeper#4041: needs the component and fake harness described in giantswarm/muster#1932.
+  Principal forwarding landed in giantswarm/muster#1961.
+  The session messaging steps also need Beekeeper’s send_message.
+
+# Given: organizations bumblebee (member alice) and other; laptop-a, alice's
+#        runner for bumblebee, with four slots. bumblebee's principal has
+#        offered t1 (implement acme/app#1), t2 (review acme/app#1) and t3
+#        (implement acme/app#2), and all three sessions run.
+# When:  alice calls offer_task, cancel_task, capacity and task herself.
+# Then:  each is refused, Beekeeper logs each refusal, laptop-a gets no new
+#        offer and t1 still runs. The principal's own capacity call works.
+# When:  t2's session messages t1's session, then t3's session tries.
+# Then:  t2's message is delivered: same subject. t3's is refused: another
+#        subject. The principal may message t1's session; alice may not.
+# When:  bumblebee's principal calls other's offer_task through muster.
+# Then:  muster answers "tool not found": it shows the principal only its
+#        own namespace.
+# When:  a token of other's principal for Beekeeper's audience is sent
+#        straight to Beekeeper, to cancel t1 and to offer a task that names
+#        laptop-a and organization bumblebee.
+# Then:  the cancel is refused and t1 still runs; the offer is other's
+#        task, in other's namespace, and laptop-a never hears of it.
+#
+# A run's tools start agents that push as a person and spend a
+# subscription, so only the organization's own machine identity may call
+# them, and only for its own organization. Beekeeper learns the organization
+# from the verified token alone: an argument naming another organization
+# changes nothing. A person talks to a session through the subject's thread,
+# not through send_message.
+#
+# alice reaches Beekeeper as x_beekeeper_<tool>, an MCPServer in muster's
+# namespace that exchanges her token for Beekeeper's audience
+# (tokenExchange), so Beekeeper sees and refuses her as a person: it accepts
+# a person's token only when its aud holds beekeeper. send_message's shape,
+# and the fake harness's message tools, are this scenario's proposal.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  clock: { start: "2026-11-23T09:00:00Z" }
+  organizations:
+    - { name: "bumblebee" }
+    - { name: "other" }
+  mock_oauth_servers:
+    - name: "dex"
+      scopes: ["openid", "profile", "email", "groups"]
+      auto_approve: true
+      pkce_required: false
+      token_lifetime: "1h"
+      client_id: "muster"
+      client_secret: "muster-secret"
+      use_as_muster_oauth_server: true
+    - name: "beekeeper-dex"
+      client_id: "beekeeper"
+      sign_tokens: true
+      use_tls: true
+      trusted_issuers:
+        - { connector_id: "muster-dex", oauth_server_ref: "dex" }
+  components:
+    beekeeper:
+      person_entry:
+        oauth:
+          required: true
+          mock_oauth_server_ref: "beekeeper-dex"
+          token_exchange:
+            oauth_server_ref: "beekeeper-dex"
+            connector_id: "muster-dex"
+            scopes: "openid profile email groups audience:server:client_id:beekeeper"
+  fake_runners:
+    - name: "laptop-a"
+      organization: "bumblebee"
+      host: "alice"
+      kind: "local"
+      slots: 4
+      focus: "team:Bumblebee"
+      purposes: ["implement", "review"]
+      harnesses: ["claude"]
+      capabilities: []
+      subscriptions:
+        - { name: "claude-1", provider: "claude", week_used: 0.10, week_elapsed: 0.50, short_window_used: 0.20, read_at: "2026-11-23T08:55:00Z" }
+      pressure: { cpu_load: 0.2, free_memory_gb: 8, free_disk_gb: 50, github_budget: 4500, busy: false }
+      answer: "accept"
+      heartbeat: "10s"
+
+steps:
+  - id: "alice-signs-in"
+    tool: "test_muster_auth_login"
+    args: { subject: "alice" }
+    expected: { success: true }
+
+  - id: "alice-exists"
+    tool: "test_create_user"
+    args: { name: "alice" }
+    expected: { success: true }
+
+  - id: "t1"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_offer_task"
+    args: { key: "t1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
+    expected: { success: true }
+  - id: "t2"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_offer_task"
+    args: { key: "t2", kind: "review", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
+    expected: { success: true }
+  - id: "t3"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_offer_task"
+    args: { key: "t3", kind: "implement", class: "starting", priority: 1, subject: "acme/app#2", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
+    expected: { success: true }
+  - id: "three-offers"
+    tool: "test_runner_offers"
+    args: { name: "laptop-a" }
+    expected: { success: true, wait_for_state: "60s", json_path: { count: 3 } }
+  - { id: "t1-works", tool: "test_runner_session", args: { name: "laptop-a", task: "{{ .t1.handle }}", state: "WORKING" }, expected: { success: true } }
+  - { id: "t2-works", tool: "test_runner_session", args: { name: "laptop-a", task: "{{ .t2.handle }}", state: "WORKING" }, expected: { success: true } }
+  - { id: "t3-works", tool: "test_runner_session", args: { name: "laptop-a", task: "{{ .t3.handle }}", state: "WORKING" }, expected: { success: true } }
+
+  - id: "principal-asks-capacity"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_capacity"
+    args: { kind: "implement", fields: { Team: ["Bumblebee"] } }
+    expected:
+      success: true
+      json_path: { available: true, gate: "", runner: "laptop-a" }
+
+  - id: "alice-offer-refused"
+    as_user: "alice"
+    tool: "x_beekeeper_offer_task"
+    args: { key: "alice-1", kind: "implement", class: "starting", subject: "acme/app#9", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
+    expected: { success: false, error_contains: ["offer_task", "principal"] }
+  - id: "alice-cancel-refused"
+    as_user: "alice"
+    tool: "x_beekeeper_cancel_task"
+    args: { handle: "{{ .t1.handle }}" }
+    expected: { success: false, error_contains: ["cancel_task", "principal"] }
+  - id: "alice-capacity-refused"
+    as_user: "alice"
+    tool: "x_beekeeper_capacity"
+    args: { kind: "implement", fields: { Team: ["Bumblebee"] } }
+    expected: { success: false, error_contains: ["capacity", "principal"] }
+  - id: "alice-task-refused"
+    as_user: "alice"
+    tool: "x_beekeeper_task"
+    args: { handle: "{{ .t1.handle }}" }
+    expected: { success: false, error_contains: ["task", "principal"] }
+
+  - id: "refusal-logged-offer-task"
+    tool: "test_component_logs"
+    args: { component: "beekeeper", filter: "[AUDIT]", tool: "offer_task", user: "alice", outcome: "failure" }
+    expected: { success: true, wait_for_state: "30s", json_path: { count: 1 } }
+
+  - id: "refusal-logged-cancel-task"
+    tool: "test_component_logs"
+    args: { component: "beekeeper", filter: "[AUDIT]", tool: "cancel_task", user: "alice", outcome: "failure" }
+    expected: { success: true, wait_for_state: "30s", json_path: { count: 1 } }
+
+  - id: "refusal-logged-capacity"
+    tool: "test_component_logs"
+    args: { component: "beekeeper", filter: "[AUDIT]", tool: "capacity", user: "alice", outcome: "failure" }
+    expected: { success: true, wait_for_state: "30s", json_path: { count: 1 } }
+
+  - id: "refusal-logged-task"
+    tool: "test_component_logs"
+    args: { component: "beekeeper", filter: "[AUDIT]", tool: "task", user: "alice", outcome: "failure" }
+    expected: { success: true, wait_for_state: "30s", json_path: { count: 1 } }
+
+  - id: "settled-after-alice"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+  - id: "no-offer-from-alice"
+    tool: "test_runner_offers"
+    args: { name: "laptop-a" }
+    expected: { success: true, json_path: { count: 3 } }
+  - id: "t1-still-runs"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_task"
+    args: { handle: "{{ .t1.handle }}" }
+    expected: { success: true, json_path: { state: "Running", ended: false } }
+
+  - id: "same-subject-may-message"
+    tool: "test_runner_send_message"
+    args: { name: "laptop-a", task: "{{ .t2.handle }}", to: "{{ .t1.handle }}", text: "review found a missing test" }
+    expected: { success: true, json_path: { delivered: true } }
+  - id: "other-subject-may-not"
+    tool: "test_runner_send_message"
+    args: { name: "laptop-a", task: "{{ .t3.handle }}", to: "{{ .t1.handle }}", text: "hello from another subject" }
+    expected:
+      success: true
+      json_path: { delivered: false }
+      contains: ["acme/app#2", "acme/app#1"]
+  - id: "principal-may-message"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_send_message"
+    args: { to: "{{ .t1.handle }}", text: "the deadline moved to Friday" }
+    expected: { success: true, json_path: { delivered: true } }
+  - id: "alice-may-not-message"
+    as_user: "alice"
+    tool: "x_beekeeper_send_message"
+    args: { to: "{{ .t1.handle }}", text: "from a person" }
+    expected: { success: false, error_contains: ["send_message", "principal"] }
+  - id: "t1-received-two"
+    tool: "test_runner_messages"
+    args: { name: "laptop-a", task: "{{ .t1.handle }}" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        count: 2
+        messages.0.from: "{{ .t2.handle }}"
+        messages.0.text: "review found a missing test"
+        messages.1.text: "the deadline moved to Friday"
+
+  - id: "other-namespace-not-shown"
+    as_principal: "bumblebee"
+    tool: "x_org-other_beekeeper_offer_task"
+    args: { key: "across", kind: "implement", class: "starting", subject: "other-co/tool#1", repo: "other-co/tool" }
+    expected: { success: false, error_contains: ["tool not found: x_org-other_beekeeper_offer_task"] }
+
+  - id: "other-principal-cancels-t1"
+    tool: "test_call_component"
+    args:
+      component: "beekeeper"
+      tool: "cancel_task"
+      args: { handle: "{{ .t1.handle }}" }
+      token: { client: "other-principal", audience: "beekeeper" }
+    expected: { success: true, json_path: { isError: true } }
+  - id: "other-principal-offers-for-laptop-a"
+    tool: "test_call_component"
+    args:
+      component: "beekeeper"
+      tool: "offer_task"
+      args: { key: "steal", kind: "implement", class: "starting", subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] }, prefer: { runner: "laptop-a" }, organization: "bumblebee" }
+      token: { client: "other-principal", audience: "beekeeper" }
+    expected: { success: true, json_path: { isError: false } }
+
+  - id: "settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+  - id: "t1-still-runs-after-other"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_task"
+    args: { handle: "{{ .t1.handle }}" }
+    expected: { success: true, json_path: { state: "Running", ended: false } }
+  - id: "the-offer-is-others"
+    tool: "test_list_crs"
+    args: { kind: "AgentTask", namespace: "org-other" }
+    expected:
+      success: true
+      json_path: { count: 1, items.0.status.phase: "Queued", items.0.status.reason: "no runner is registered" }
+  - id: "bumblebee-has-its-three"
+    tool: "test_list_crs"
+    args: { kind: "AgentTask", namespace: "org-bumblebee" }
+    expected: { success: true, json_path: { count: 3 } }
+  - id: "laptop-a-never-heard-of-it"
+    tool: "test_runner_offers"
+    args: { name: "laptop-a" }
+    expected: { success: true, json_path: { count: 3 } }

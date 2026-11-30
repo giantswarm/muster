@@ -138,9 +138,11 @@ $(K8SENV_BIN_DIR)/kine:
 # with the Kubernetes-mode scenarios, the filesystem-mode ones after them.
 .PHONY: test-envtest
 test-envtest: kine ## Run the Kubernetes- and Postgres-backed tests: the envtest RBAC integration tests, the Kubernetes-mode scenarios on k8senv and the Postgres scenarios (fetches kube-apiserver via setup-envtest, and kine).
+	@echo "Running the durable history store contract on Postgres..."
+	go test ./internal/durable/history/ -run '^TestPostgres(Store|WithSeparateRuntimeRole)$$' -count=1 -v
 	@echo "Running envtest-backed tests..."
 	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST))" \
-		go test -tags envtest ./internal/mcpserver/ ./internal/reconciler/ ./internal/workflow/ -run Envtest -count=1 -v
+		go test -tags envtest ./internal/mcpserver/ ./internal/reconciler/ ./internal/workflow/ ./internal/durable/runs/ -run Envtest -count=1 -v
 	@echo "Running the harness's k8senv and Postgres tests..."
 	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST))" MUSTER_TEST_KINE="$(K8SENV_BIN_DIR)/kine" \
 		go test -tags k8senv ./internal/testing/ -run 'K8senv|PostgresServer|PostgresLocalServer' -count=1 -v

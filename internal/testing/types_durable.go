@@ -33,10 +33,10 @@ type DurableEnvironment struct {
 	UpgradeFrom string `yaml:"upgrade_from,omitempty"`
 
 	// Components are the programs that run for real next to muster serve
-	// (Beekeeper, the forge server's pro and devctl), by name. Their shape is
-	// open until the harness runs them: pending scenarios may use any.
+	// (Beekeeper, pro and devctl), by name. Their shape is open until the
+	// harness runs them: pending scenarios may use any.
 	Components map[string]interface{} `yaml:"components,omitempty"`
-	// FakeGitHub is the fake GitHub API the forge server reads and writes:
+	// FakeGitHub is the fake GitHub API pro and devctl read and write:
 	// installations, repositories, the board. Open until built.
 	FakeGitHub map[string]interface{} `yaml:"fake_github,omitempty"`
 	// FakeRunners are fake runners that speak Beekeeper's runner API. Open

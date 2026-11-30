@@ -29,7 +29,7 @@ func (a *AggregatorServer) serversOfIssuer(issuer string) []string {
 		if known == "" || !sameIssuer(known, issuer) {
 			continue
 		}
-		if ShouldUseTokenExchange(info) || ShouldUseTokenForwarding(info) {
+		if ShouldUseTokenExchange(info) || ShouldUseTokenForwarding(info) || ShouldUsePrincipalToken(info) {
 			continue
 		}
 		names = append(names, name)

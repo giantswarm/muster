@@ -12,7 +12,9 @@ import (
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/callerwrite"
 	"github.com/giantswarm/muster/v5/internal/client"
+	"github.com/giantswarm/muster/v5/internal/clock"
 	"github.com/giantswarm/muster/v5/internal/config"
+	"github.com/giantswarm/muster/v5/internal/durable/runs"
 	"github.com/giantswarm/muster/v5/internal/events"
 	"github.com/giantswarm/muster/v5/internal/metatools"
 	"github.com/giantswarm/muster/v5/internal/orchestrator"
@@ -76,6 +78,10 @@ type Services struct {
 	// the reconciliation system. This enables status sync when services change
 	// state at runtime (e.g., crash, health check failure, restart).
 	StateChangeBridge *reconciler.StateChangeBridge
+
+	// DurableRuns drives Procedures and their ProcedureRuns on the replica
+	// that holds the Lease; nil outside Kubernetes mode or when disabled.
+	DurableRuns *DurableRuns
 }
 
 // InitializeServices creates and registers all required services for the application.
@@ -235,6 +241,12 @@ func InitializeServices(cfg *Config) (*Services, error) {
 	// nor any while the admission policy is not in force (secretBinding).
 	credentialsAdapter := mcpserverPkg.NewCredentialsAdapter(musterClient, credentialsOptions(cfg, namespace, musterClient.IsKubernetesMode())...)
 	credentialsAdapter.Register()
+
+	// The identities organizations' triggers and runs act as, which read
+	// their client Secrets through the credentials adapter.
+	if err := registerOrganizationPrincipals(mergeOAuthServerConfig(cfg), namespace); err != nil {
+		return nil, err
+	}
 
 	// The new adapter uses the unified client instead of the manager
 	// MCPServer operations now work through CRDs (Kubernetes) or filesystem fallback
@@ -422,6 +434,19 @@ func InitializeServices(cfg *Config) (*Services, error) {
 		logging.Info("Services", "Initialized state change bridge for runtime status sync")
 	}
 
+	// Step 7: Durable runs are custom resources: Kubernetes mode only.
+	var durableRuns *DurableRuns
+	if musterClient.IsKubernetesMode() && cfg.MusterConfig.Procedures.IsEnabled() {
+		if durableRuns, err = NewDurableRuns(*cfg.MusterConfig, musterClient, namespace); err != nil {
+			return nil, err
+		}
+		gate := callerwrite.NewGate("procedure runs")
+		gate.Enable(callerFactory, cfg.MusterConfig.WritesAsCaller.KubernetesAudience)
+		api.RegisterProcedureRunTools(runs.NewRunTools(musterClient, namespace, gate.Resolve, clock.Process()))
+	} else {
+		api.RegisterProcedureRunTools(nil)
+	}
+
 	return &Services{
 		Orchestrator:      orch,
 		OrchestratorAPI:   orchestratorAPI,
@@ -429,6 +454,7 @@ func InitializeServices(cfg *Config) (*Services, error) {
 		AggregatorPort:    cfg.MusterConfig.Aggregator.Port,
 		ReconcileManager:  reconcileManager,
 		StateChangeBridge: stateChangeBridge,
+		DurableRuns:       durableRuns,
 	}, nil
 }
 

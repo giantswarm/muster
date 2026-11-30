@@ -29,7 +29,7 @@ type StreamableHTTPClient struct {
 	// httpClientFunc, when set, supplies the HTTP client the transport uses
 	// instead of mcp-go's default. It is called on each connect attempt, under
 	// the client lock, so a per-connection credential can be resolved with the
-	// connect context. See newSigV4Client, its only caller today.
+	// connect context. Used by the SigV4 and organization principal clients.
 	httpClientFunc func(context.Context) (*http.Client, error)
 }
 

@@ -1,0 +1,161 @@
+name: "trigger-schedule-fires-once-per-due"
+description: "A schedule Trigger (cron and time zone) starts one run per due time, keyed and named by that due time; crossing two due times starts two runs, and a crash at the instant of the first, after its run ended, fires neither twice (#1938)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "triggers", "schedule", "cron", "timezone", "identity", "crash", "kubernetes", "clock", "issue-1938"]
+timeout: "5m"
+pending: "giantswarm/muster#1938: schedule triggers do not exist yet"
+
+# Given: Monday 2026-11-23, 09:00 UTC (10:00 in Berlin); a Trigger whose
+#        source is a schedule, every day at 09:00 Europe/Berlin, starting
+#        a procedure that ends at once. Each due time is an item whose key,
+#        subject and version are that time, so a due time never gets a new
+#        version and its ended run never a successor.
+# When:  the clock reaches Tuesday 08:00 UTC, 09:00 in Berlin.
+# Then:  one run, report-2026-11-24t08-00-00z-1, with subject
+#        2026-11-24T08:00:00Z: the due time in UTC, from the time zone, not
+#        09:00 UTC. Nothing fired on Monday: the trigger didn't exist at
+#        that day's due time.
+# When:  muster serve is killed (SIGKILL) at that same instant, after the
+#        run ended, and starts again; the new process finds the due time at
+#        or before now.
+# Then:  still one run for it, the same UID: the due time's run name is
+#        the lock, whether or not the trigger had recorded it.
+# When:  the clock reaches Wednesday 08:00 UTC, and then an hour more.
+# Then:  one run for Wednesday; two in all.
+#
+# A cron that fires "approximately once", as Kubernetes CronJobs do, makes
+# every scheduled procedure handle a second start. Keying the run by its
+# due time makes a second start the same run.
+#
+# The `schedule` source's shape ({cron, timeZone}), the item's `due` field,
+# its key and version being the due time, and the name format are this
+# scenario's proposal; names follow trigger-one-run-per-subject, with the
+# due time as the subject.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+
+steps:
+  - id: "apply-procedure"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "report" }
+        spec:
+          mode: "live"
+          start: "DUE"
+          escalate: "ESCALATED"
+          states:
+            DUE: { transitions: [{ end: "done" }] }
+            ESCALATED: { transitions: [{ end: "escalated" }] }
+    expected: { success: true }
+
+  - id: "apply-trigger"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Trigger"
+        metadata: { name: "daily-report" }
+        spec:
+          description: "Every day at 09:00 in Berlin"
+          source:
+            schedule: { cron: "0 9 * * *", timeZone: "Europe/Berlin" }
+          subject: "string(item.due)"
+          emit: ["new"]
+          procedure: "report"
+    expected: { success: true }
+
+  - id: "settled-after-apply"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "nothing-fires-on-apply"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected: { success: true, json_path: { count: 0 } }
+
+  - id: "to-tuesday-0900-berlin"
+    tool: "test_advance_clock"
+    args: { duration: "23h" }
+    expected: { success: true }
+
+  - id: "tuesday"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "report-2026-11-24t08-00-00z-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        spec.procedure: "report"
+        spec.subject: "2026-11-24T08:00:00Z"
+        spec.version: "2026-11-24T08:00:00Z"
+        status.outcome: "done"
+
+  - id: "crash-at-the-due-time"
+    description: "SIGKILL at the due time, after its run ended; the new process starts at the same instant"
+    tool: "test_restart_instance"
+    args: { crash: true }
+    expected: { success: true }
+
+  - id: "settled-after-the-crash"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "tuesday-fired-once"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+        items.0.metadata.name: "report-2026-11-24t08-00-00z-1"
+        items.0.metadata.uid: "{{ .tuesday.metadata.uid }}"
+
+  - id: "to-wednesday-0900-berlin"
+    tool: "test_advance_clock"
+    args: { duration: "24h" }
+    expected: { success: true }
+
+  - id: "wednesday"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "report-2026-11-25t08-00-00z-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { spec.subject: "2026-11-25T08:00:00Z", spec.version: "2026-11-25T08:00:00Z", status.outcome: "done" }
+
+  - id: "an-hour-later"
+    tool: "test_advance_clock"
+    args: { duration: "1h" }
+    expected: { success: true }
+
+  - id: "settled-on-wednesday"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "two-due-times-two-runs"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected:
+      success: true
+      json_path:
+        count: 2
+        items.0.metadata.uid: "{{ .tuesday.metadata.uid }}"
+        items.1.metadata.uid: "{{ .wednesday.metadata.uid }}"
+
+  - id: "the-trigger-knows-its-next-due-time"
+    tool: "test_get_cr"
+    args: { kind: "Trigger", name: "daily-report" }
+    expected:
+      success: true
+      json_path: { status.nextPollAt: "2026-11-26T08:00:00Z" }

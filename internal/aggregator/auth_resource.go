@@ -97,6 +97,13 @@ func (a *AggregatorServer) sessionAuthStatus(ctx context.Context) pkgoauth.AuthS
 			}
 		}
 	}
+	// Nor, for anyone but an organization principal, is a server that serves
+	// the organization principal only.
+	for name, info := range servers {
+		if principalOnlyRefusal(ctx, info) != nil {
+			delete(servers, name)
+		}
+	}
 	// Nor is a server outside the toolsets bounding the request.
 	if shows, scoped := api.ToolsetShows(ctx); scoped {
 		for name := range servers {
@@ -210,9 +217,10 @@ func serverAuthKind(info *ServerInfo) pkgoauth.ServerAuthKind {
 // needsGrant reports whether the server is reached with a grant the person
 // obtains through core_auth_login: a server registered for interactive
 // authentication (only those carry an AuthConfig) that neither forwards nor
-// exchanges the person's muster token.
+// exchanges the person's muster token, nor serves the organization principal
+// only.
 func needsGrant(info *ServerInfo) bool {
-	return info.RequiresSessionAuth() && !ShouldUseTokenExchange(info) && !ShouldUseTokenForwarding(info)
+	return info.RequiresSessionAuth() && !ShouldUseTokenExchange(info) && !ShouldUseTokenForwarding(info) && !ShouldUsePrincipalToken(info)
 }
 
 // serverGrantScope is whom a grant for the server belongs to: "subject" when
@@ -564,6 +572,16 @@ func (a *AggregatorServer) establishSSOConnection(
 			return ssoConnectFailed
 		}
 	}
+	if p, ok := api.OrganizationPrincipalFromContext(ctx); ok {
+		if err := principalServerRefusal(p, serverInfo); err != nil {
+			logging.Info("Aggregator", "SSO: not connecting an organization principal: %v", err)
+			return ssoConnectFailed
+		}
+	}
+	if err := principalOnlyRefusal(ctx, serverInfo); err != nil {
+		logging.Info("Aggregator", "SSO: not connecting: %v", err)
+		return ssoConnectFailed
+	}
 
 	// Guard against concurrent SSO connection attempts for the same session+server.
 	// markedWithoutClient: the shared auth store says the session is
@@ -579,7 +597,7 @@ func (a *AggregatorServer) establishSSOConnection(
 			// established here as well; the mark stays while it is, because
 			// another replica may serve the session with it, and auth://status
 			// read there would otherwise ask for a sign-in that is under way.
-			if (ShouldUseTokenExchange(serverInfo) || ShouldUseTokenForwarding(serverInfo)) && a.connPool != nil {
+			if (ShouldUseTokenExchange(serverInfo) || ShouldUseTokenForwarding(serverInfo) || ShouldUsePrincipalToken(serverInfo)) && a.connPool != nil {
 				_, poolHit := a.connPool.Get(sessionID, serverInfo.Name)
 				markedWithoutClient = !poolHit
 			}
@@ -602,6 +620,9 @@ func (a *AggregatorServer) establishSSOConnection(
 
 	// Token exchange takes precedence over token forwarding
 	switch {
+	case ShouldUsePrincipalToken(serverInfo):
+		result, err = EstablishConnectionAsPrincipal(ctx, a, serverInfo)
+		ssoMethod = "the organization principal's token"
 	case ShouldUseTokenExchange(serverInfo):
 		result, err = EstablishConnectionWithTokenExchange(
 			ctx, a, serverInfo, musterIssuer,

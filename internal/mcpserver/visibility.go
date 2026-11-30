@@ -110,6 +110,12 @@ func (v *Visibility) LoginAudience() string {
 	return v.audience
 }
 
+// MusterVisibility implements api.MusterVisibilityHandler: muster calling as
+// itself sees the servers of its own namespace, and no other.
+func (v *Visibility) MusterVisibility() api.ServerVisibility {
+	return api.ServersOfNamespacesVisible(v.musterNamespace, []string{v.musterNamespace})
+}
+
 // CallerVisibility implements api.MCPServerVisibilityHandler. It fails
 // closed: a session without an ID token, with a token that lacks the API
 // server's audience or that the API server rejects sees no server, not even

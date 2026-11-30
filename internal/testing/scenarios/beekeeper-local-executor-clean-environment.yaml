@@ -1,0 +1,194 @@
+name: "beekeeper-local-executor-clean-environment"
+description: "The local executor starts each harness with its own home directory and environment, so none of the host's variables or dotfiles are visible to it and task fields reach it as arguments, never through a shell; a runner whose pressure is out of bounds declines a new offer with the reason, Beekeeper holds work naming each pressure signal in turn, and the runner takes work again once its pressure is back (giantswarm/beekeeper#4042)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "beekeeper", "local-executor", "environment", "isolation", "pressure", "decline", "learnings", "clock", "issue-4042"]
+timeout: "5m"
+pending: >-
+  giantswarm/beekeeper#4041: needs the component and fake harness described in giantswarm/muster#1932.
+  Also uses giantswarm/beekeeper#4042.
+  Principal forwarding landed in giantswarm/muster#1961.
+
+# Given: laptop-a, alice's local runner, with the probe harness: a fake
+#        that reports its home directory, its environment, the files in its
+#        home and its arguments. The runner's own process runs with the
+#        host's variables (a GitHub token, a cloud profile) and a home with
+#        the host's dotfiles. Pressure bounds are Beekeeper's defaults.
+# When:  bumblebee's principal offers t1, whose title holds shell syntax.
+# Then:  the probe's home is not the host's and holds none of the host's
+#        files; none of the host's variables are in its environment; the
+#        title arrived as one literal argument, and /tmp/pwned is absent.
+# When:  the disk fills to 2 GiB, and t2 is offered before the runner's
+#        next pressure report.
+# Then:  laptop-a declines t2 with "free disk 2 GiB below 10 GiB"; t2 waits
+#        with that decline.
+# When:  every signal goes out of bounds, and t3 is offered; then the host
+#        clears its busy flag, then load, memory and disk recover in turn.
+# Then:  t3 waits, naming the first signal out of bounds each time: busy,
+#        load, free memory, free disk, the host's GitHub budget.
+# When:  the GitHub budget recovers too.
+# Then:  laptop-a takes t3. At 09:10, when the decline backoff ends,
+#        it takes t2 as well.
+#
+# An agent that inherits its host's environment can read the host's tokens
+# and other logins, and push or call as the host on systems no task named.
+# A harness gets its own home and environment instead, and its inputs as
+# arguments, so a task's text can't run as a command. Pressure guards the
+# host's machine: the previous coordinator filled a disk to zero while it
+# kept starting work, and a merge died in the burst.
+#
+# The runner reads its sensors every heartbeat interval and before it
+# answers an offer, and reports its pressure when it changed. host_env,
+# host_home, host_home_files and test_runner_probe are this scenario's
+# proposal.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  clock: { start: "2026-11-23T09:00:00Z" }
+  organizations: [{ name: "bumblebee" }]
+  components:
+    beekeeper: {}
+  fake_runners:
+    - name: "laptop-a"
+      organization: "bumblebee"
+      host: "alice"
+      kind: "local"
+      slots: 3
+      focus: "team:Bumblebee"
+      purposes: ["implement"]
+      harnesses: ["probe"]
+      capabilities: []
+      subscriptions:
+        - { name: "probe-1", provider: "claude", week_used: 0.10, week_elapsed: 0.50, short_window_used: 0.20, read_at: "2026-11-23T08:55:00Z" }
+      pressure: { cpu_load: 0.2, free_memory_gb: 8, free_disk_gb: 50, github_budget: 4500, busy: false }
+      host_env: { GH_TOKEN: "host-token-never-for-agents", AWS_PROFILE: "host-profile", SSH_AUTH_SOCK: "/run/host/ssh-agent.sock" }
+      host_home: "/home/alice"
+      host_home_files: [".gitconfig", ".config/gh/hosts.yml", ".ssh/id_ed25519", ".aws/credentials"]
+      answer: "accept"
+      heartbeat: "10s"
+
+steps:
+  - id: "t1"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_offer_task"
+    args: { key: "t1", kind: "implement", class: "starting", priority: 1, subject: "acme/app#1", repo: "acme/app", fields: { Team: ["Bumblebee"] }, title: "fix $(id); touch /tmp/pwned" }
+    expected: { success: true }
+  - id: "t1-started"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_task"
+    args: { handle: "{{ .t1.handle }}" }
+    expected: { success: true, wait_for_state: "60s", json_path: { state: "Started", runner: "laptop-a", harness: "probe" } }
+  - id: "probe-sees-a-clean-environment"
+    tool: "test_runner_probe"
+    args: { name: "laptop-a", task: "{{ .t1.handle }}", path: "/tmp/pwned" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        args.1: "fix $(id); touch /tmp/pwned"
+        uses_host_home: false
+        file_exists: false
+      not_contains: ["host-token-never-for-agents", "GH_TOKEN", "AWS_PROFILE", "host-profile", "SSH_AUTH_SOCK", ".gitconfig", "hosts.yml", "id_ed25519", ".aws/credentials"]
+
+  - id: "disk-fills"
+    tool: "test_runner_set"
+    args: { name: "laptop-a", pressure: { cpu_load: 0.2, free_memory_gb: 8, free_disk_gb: 2, github_budget: 4500, busy: false } }
+    expected: { success: true }
+  - id: "t2"
+    description: "No clock moved: Beekeeper has not heard of the full disk yet"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_offer_task"
+    args: { key: "t2", kind: "implement", class: "starting", priority: 1, subject: "acme/app#2", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
+    expected: { success: true }
+  - id: "laptop-a-declines-t2"
+    tool: "test_runner_offers"
+    args: { name: "laptop-a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { count: 2, offers.1.task: "{{ .t2.handle }}", offers.1.answered: "declined", offers.1.reason: "free disk 2 GiB below 10 GiB" }
+  - id: "t2-waits-on-the-decline"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_task"
+    args: { handle: "{{ .t2.handle }}" }
+    expected: { success: true, wait_for_state: "60s", json_path: { state: "Queued", reason: "every matching runner declined: laptop-a: free disk 2 GiB below 10 GiB" } }
+
+  - id: "everything-out-of-bounds"
+    tool: "test_runner_set"
+    args: { name: "laptop-a", pressure: { cpu_load: 0.95, free_memory_gb: 1, free_disk_gb: 2, github_budget: 120, busy: true } }
+    expected: { success: true }
+  - { id: "sample-1", tool: "test_advance_clock", args: { duration: "10s" }, expected: { success: true } }
+  - id: "t3"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_offer_task"
+    args: { key: "t3", kind: "implement", class: "starting", priority: 1, subject: "acme/app#3", repo: "acme/app", fields: { Team: ["Bumblebee"] } }
+    expected: { success: true }
+  - id: "held-busy"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_task"
+    args: { handle: "{{ .t3.handle }}" }
+    expected: { success: true, wait_for_state: "60s", json_path: { state: "Queued", reason: "no matching runner is within its pressure bounds: laptop-a: busy, set by its host" } }
+
+  - { id: "not-busy", tool: "test_runner_set", args: { name: "laptop-a", pressure: { cpu_load: 0.95, free_memory_gb: 1, free_disk_gb: 2, github_budget: 120, busy: false } }, expected: { success: true } }
+  - { id: "sample-2", tool: "test_advance_clock", args: { duration: "10s" }, expected: { success: true } }
+  - id: "held-load"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_task"
+    args: { handle: "{{ .t3.handle }}" }
+    expected: { success: true, wait_for_state: "60s", json_path: { reason: "no matching runner is within its pressure bounds: laptop-a: load 0.95 per CPU above 0.90" } }
+
+  - { id: "load-recovers", tool: "test_runner_set", args: { name: "laptop-a", pressure: { cpu_load: 0.2, free_memory_gb: 1, free_disk_gb: 2, github_budget: 120, busy: false } }, expected: { success: true } }
+  - { id: "sample-3", tool: "test_advance_clock", args: { duration: "10s" }, expected: { success: true } }
+  - id: "held-memory"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_task"
+    args: { handle: "{{ .t3.handle }}" }
+    expected: { success: true, wait_for_state: "60s", json_path: { reason: "no matching runner is within its pressure bounds: laptop-a: free memory 1 GiB below 2 GiB" } }
+
+  - { id: "memory-recovers", tool: "test_runner_set", args: { name: "laptop-a", pressure: { cpu_load: 0.2, free_memory_gb: 8, free_disk_gb: 2, github_budget: 120, busy: false } }, expected: { success: true } }
+  - { id: "sample-4", tool: "test_advance_clock", args: { duration: "10s" }, expected: { success: true } }
+  - id: "held-disk"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_task"
+    args: { handle: "{{ .t3.handle }}" }
+    expected: { success: true, wait_for_state: "60s", json_path: { reason: "no matching runner is within its pressure bounds: laptop-a: free disk 2 GiB below 10 GiB" } }
+
+  - { id: "disk-recovers", tool: "test_runner_set", args: { name: "laptop-a", pressure: { cpu_load: 0.2, free_memory_gb: 8, free_disk_gb: 50, github_budget: 120, busy: false } }, expected: { success: true } }
+  - { id: "sample-5", tool: "test_advance_clock", args: { duration: "10s" }, expected: { success: true } }
+  - id: "held-github-budget"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_task"
+    args: { handle: "{{ .t3.handle }}" }
+    expected: { success: true, wait_for_state: "60s", json_path: { reason: "no matching runner is within its pressure bounds: laptop-a: host's GitHub budget 120 below 500" } }
+
+  - { id: "budget-recovers", tool: "test_runner_set", args: { name: "laptop-a", pressure: { cpu_load: 0.2, free_memory_gb: 8, free_disk_gb: 50, github_budget: 4500, busy: false } }, expected: { success: true } }
+  - { id: "sample-6", tool: "test_advance_clock", args: { duration: "10s" }, expected: { success: true } }
+  - id: "t3-taken"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_task"
+    args: { handle: "{{ .t3.handle }}" }
+    expected: { success: true, wait_for_state: "60s", json_path: { state: "Started", runner: "laptop-a", reason: "" } }
+  - id: "t2-still-in-its-backoff"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_task"
+    args: { handle: "{{ .t2.handle }}" }
+    expected: { success: true, json_path: { state: "Queued", reason: "every matching runner declined: laptop-a: free disk 2 GiB below 10 GiB" } }
+
+  - { id: "backoff-ends", tool: "test_advance_clock", args: { duration: "9m", step: "10s" }, expected: { success: true } }
+  - id: "t2-taken"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_beekeeper_task"
+    args: { handle: "{{ .t2.handle }}" }
+    expected: { success: true, wait_for_state: "60s", json_path: { state: "Started", runner: "laptop-a" } }
+  - id: "offers-in-order"
+    tool: "test_runner_offers"
+    args: { name: "laptop-a" }
+    expected:
+      success: true
+      json_path:
+        count: 4
+        offers.2.task: "{{ .t3.handle }}"
+        offers.2.answered: "accepted"
+        offers.3.task: "{{ .t2.handle }}"
+        offers.3.answered: "accepted"

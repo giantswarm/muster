@@ -1,0 +1,246 @@
+name: "procedure-definition-typo-refused-at-apply"
+description: "A procedure revision with a misspelled step id, a misspelled variable or a CEL type error is refused when it is applied: the Procedure gets a condition naming the expression, where it sits and the unknown name or the missing overload, the previous revision stays current, and a run started afterwards runs on it (#1935)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "definition-language", "cel", "validation", "revision", "kubernetes", "learnings", "issue-1935"]
+timeout: "5m"
+pending: "giantswarm/muster#1935: procedure definitions with CEL expressions checked at apply do not exist yet"
+
+# Given: revision 1 of a procedure that calls a check and ends done when the
+#        check's status is "done".
+# When:  revision 2 misspells the step in a transition: chek.status.
+# Then:  revision 2 is refused. The Procedure's DefinitionRefused condition
+#        names where the expression sits (state, transition) and the
+#        undeclared name chek. Revision 1 stays current.
+# When:  revision 3 misspells a variable in an argument: ${ subjet }.
+# Then:  refused the same way, naming subjet. Revision 1 stays current.
+# When:  revision 4 compares a number with a string: size(subject) > '2'.
+# Then:  refused, naming where it sits and that no overload fits.
+#        Revision 1 stays current.
+# When:  a run starts after all three.
+# Then:  it runs on revision 1, calls the check with its subject and ends
+#        done. No run pinned revision 2, 3 or 4.
+#
+# In jq, which muster's existing workflows use, the same typo evaluates to
+# false or null: the transition never fires and the run looks as if it were
+# still waiting, until its deadline. CEL checks every expression against
+# the names the procedure declares, so the mistake shows when the procedure
+# is applied, not when a run reaches it. The object is stored and the
+# condition carries the refusal, so one bad procedure doesn't fail the other
+# objects applied with it.
+#
+# The condition's type and reasons are this scenario's proposal; the
+# messages are CEL's own.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "fixture"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "check"
+            description: "Reads a subject's status"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { subject: { type: "string" } }
+            responses:
+              - response: { status: "done" }
+
+steps:
+  - id: "apply-revision-1"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "typo" }
+        spec:
+          mode: "live"
+          start: "CHECKING"
+          escalate: "ESCALATED"
+          states:
+            CHECKING:
+              steps:
+                - id: "check"
+                  call: "fixture.check"
+                  args: { subject: "${ subject }" }
+              transitions:
+                - when: "check.status == 'done'"
+                  end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "revision-1-current"
+    tool: "test_get_cr"
+    args: { kind: "Procedure", name: "typo" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path: { status.currentRevision: 1 }
+
+  - id: "apply-revision-2-misspelled-step"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "typo" }
+        spec:
+          mode: "live"
+          start: "CHECKING"
+          escalate: "ESCALATED"
+          states:
+            CHECKING:
+              steps:
+                - id: "check"
+                  call: "fixture.check"
+                  args: { subject: "${ subject }" }
+              transitions:
+                - when: "chek.status == 'done'"
+                  end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "revision-2-refused-naming-chek"
+    tool: "test_get_cr"
+    args: { kind: "Procedure", name: "typo" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        status.currentRevision: 1
+        "status.conditions.type=DefinitionRefused.status": "True"
+        "status.conditions.type=DefinitionRefused.reason": "UndeclaredReference"
+        "status.conditions.type=DefinitionRefused.observedGeneration": 2
+      contains: ["states.CHECKING.transitions.0.when", "undeclared reference to 'chek'"]
+
+  - id: "apply-revision-3-misspelled-variable"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "typo" }
+        spec:
+          mode: "live"
+          start: "CHECKING"
+          escalate: "ESCALATED"
+          states:
+            CHECKING:
+              steps:
+                - id: "check"
+                  call: "fixture.check"
+                  args: { subject: "${ subjet }" }
+              transitions:
+                - when: "check.status == 'done'"
+                  end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "revision-3-refused-naming-subjet"
+    tool: "test_get_cr"
+    args: { kind: "Procedure", name: "typo" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        status.currentRevision: 1
+        "status.conditions.type=DefinitionRefused.status": "True"
+        "status.conditions.type=DefinitionRefused.reason": "UndeclaredReference"
+        "status.conditions.type=DefinitionRefused.observedGeneration": 3
+      contains: ["states.CHECKING.steps.0.args.subject", "undeclared reference to 'subjet'"]
+
+  - id: "apply-revision-4-type-error"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "typo" }
+        spec:
+          mode: "live"
+          start: "CHECKING"
+          escalate: "ESCALATED"
+          states:
+            CHECKING:
+              steps:
+                - id: "check"
+                  if: "size(subject) > '2'"
+                  call: "fixture.check"
+                  args: { subject: "${ subject }" }
+              transitions:
+                - when: "check.status == 'done'"
+                  end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "revision-4-refused-naming-the-overload"
+    tool: "test_get_cr"
+    args: { kind: "Procedure", name: "typo" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        status.currentRevision: 1
+        "status.conditions.type=DefinitionRefused.status": "True"
+        "status.conditions.type=DefinitionRefused.reason": "TypeError"
+        "status.conditions.type=DefinitionRefused.observedGeneration": 4
+      contains: ["states.CHECKING.steps.0.if", "no matching overload"]
+
+  - id: "start_run"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "typo-1" }
+        spec: { procedure: "typo", subject: "fixture/typo-1" }
+    expected:
+      success: true
+
+  - id: "run-ends-done-on-revision-1"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "typo-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.ended: true
+        status.outcome: "done"
+        status.revision.generation: 1
+
+  - id: "checked-with-its-subject"
+    description: "Revision 1's argument, not revision 3's misspelled one"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "check" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+        calls.0.arguments.subject: "fixture/typo-1"
+
+  - id: "no-run-on-a-refused-revision"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+        items.0.status.revision.generation: 1

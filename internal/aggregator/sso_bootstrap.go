@@ -730,7 +730,10 @@ func (a *AggregatorServer) connectToolOwnersOnCall(ctx context.Context, sessionI
 	if musterIssuer := a.getMusterIssuer(); musterIssuer != "" && a.connPool != nil {
 		for _, owner := range a.registry.ServersInNameSpaceOf(exposedName, args) {
 			info, ok := a.registry.GetServerInfo(owner)
-			if !ok || !info.RequiresSessionAuth() || (!ShouldUseTokenExchange(info) && !ShouldUseTokenForwarding(info)) {
+			if !ok || !info.RequiresSessionAuth() || (!ShouldUseTokenExchange(info) && !ShouldUseTokenForwarding(info) && !ShouldUsePrincipalToken(info)) {
+				continue
+			}
+			if principalOnlyRefusal(ctx, info) != nil {
 				continue
 			}
 			if _, pooled := a.connPool.Get(sessionID, owner); pooled {
@@ -774,6 +777,12 @@ func (a *AggregatorServer) onRequestAuthenticated(ctx context.Context, sessionID
 
 	sso := ssoSessionFromContext(ctx, sessionID)
 	a.bindBearerSession(ctx, sso)
+	if _, ok := api.OrganizationPrincipalFromContext(ctx); ok {
+		// An organization principal has no SSO: muster forwards and
+		// exchanges no token for it, and its servers are the ones muster
+		// reaches with no caller's identity.
+		return
+	}
 
 	logging.InfoWithAttrs("Aggregator", "SSO: onAuthenticated callback",
 		slog.Any("session", sso),

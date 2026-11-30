@@ -1,0 +1,223 @@
+name: "queue-effective-owner"
+description: "The per-person limit counts an item for its effective owner as the procedure computes it: the item's own assignee, else its epic's assignee, else the team's triage owner; an epic item assigned to someone else counts for that person, not for the epic's owner (#1939)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "queue", "admission", "limits", "owner", "open-question", "kubernetes", "clock", "issue-1939"]
+timeout: "5m"
+pending: "giantswarm/muster#1939: queues and admission with fields from observations do not exist yet"
+
+# Open question this scenario settles: who owns an item for "items per
+# person" when an item of an epic has an assignee of its own? Answer
+# encoded: the item's assignee; an item without one takes its epic's
+# assignee; an item with neither goes to the team's triage owner. This is
+# the procedure's rule, in its `let`; the queue only counts the field it is
+# given. The alternative: every item of an epic counts for the epic's owner,
+# whoever is assigned: items inherit the epic's one owner without
+# exception.
+#
+# Given: a Queue with "items per person" (owner, at most 1); a procedure
+#        that reads its issue and computes the owner as above, with bob as
+#        the triage owner. dave owns the epic.
+# When:  four items arrive in turn: one of the epic assigned to alice, one
+#        of the epic unassigned, one with neither assignee nor epic, and a
+#        second of the epic assigned to alice.
+# Then:  the first three are admitted, and their leases count for alice,
+#        dave and bob. Under the alternative, the second would have been
+#        held as dave's second item. The fourth is held with "limit items
+#        per person owner=alice 1/1": alice's work, not dave's.
+#
+# Whose work in progress counts decides who gets new work, so the rule is
+# one expression a reader can find in the definition, not queue code.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "fixture"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "get_issue"
+            description: "Reads an issue: assignee, parent epic and whether it is closed"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { issue: { type: "string" } }
+            responses:
+              - condition: { issue: "board/epic-item-alice" }
+                response: { assignee: "alice", closed: false, parent: { issue: "board/epic", assignee: "dave" } }
+                meta: { nextPollMs: 60000 }
+              - condition: { issue: "board/epic-item-unassigned" }
+                response: { assignee: "", closed: false, parent: { issue: "board/epic", assignee: "dave" } }
+                meta: { nextPollMs: 60000 }
+              - condition: { issue: "board/loose-item" }
+                response: { assignee: "", closed: false, parent: null }
+                meta: { nextPollMs: 60000 }
+              - condition: { issue: "board/epic-item-alice-2" }
+                response: { assignee: "alice", closed: false, parent: { issue: "board/epic", assignee: "dave" } }
+                meta: { nextPollMs: 60000 }
+
+steps:
+  - id: "apply-queue"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Queue"
+        metadata: { name: "starts" }
+        spec:
+          limits:
+            - name: "items per person"
+              key: "entry.fields.owner"
+              max: 1
+    expected:
+      success: true
+
+  - id: "apply-procedure"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "item" }
+        spec:
+          mode: "live"
+          start: "QUEUED"
+          escalate: "ESCALATED"
+          observe:
+            issue:
+              tool: "fixture.get_issue"
+              args: { issue: "${ subject }" }
+          let:
+            triageOwner: "bob"
+            owner: >-
+              ${ issue.assignee != '' ? issue.assignee
+               : issue.parent != null && issue.parent.assignee != '' ? issue.parent.assignee
+               : triageOwner }
+          states:
+            QUEUED:
+              steps:
+                - admit: "starts"
+                  class: "starting"
+                  fields:
+                    owner: "${ owner }"
+              transitions:
+                - to: "WORKING"
+            WORKING:
+              steps:
+                - waitUntil: "issue.closed"
+                  deadline: "7d"
+                  atDeadline: "escalate"
+              transitions:
+                - end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "assigned-epic-item-arrives"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "epic-item-alice" }
+        spec: { procedure: "item", subject: "board/epic-item-alice" }
+    expected:
+      success: true
+
+  - id: "counts-for-its-assignee"
+    tool: "test_get_cr"
+    args: { kind: "Queue", name: "starts" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.leased: 1
+        status.leases.0.run: "epic-item-alice"
+        status.leases.0.fields.owner: "alice"
+
+  - id: "unassigned-epic-item-arrives"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "epic-item-unassigned" }
+        spec: { procedure: "item", subject: "board/epic-item-unassigned" }
+    expected:
+      success: true
+
+  - id: "counts-for-the-epics-owner"
+    description: "dave's first item: under the alternative it would be his second, and held"
+    tool: "test_get_cr"
+    args: { kind: "Queue", name: "starts" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.leased: 2
+        status.leases.1.run: "epic-item-unassigned"
+        status.leases.1.fields.owner: "dave"
+
+  - id: "loose-item-arrives"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "loose-item" }
+        spec: { procedure: "item", subject: "board/loose-item" }
+    expected:
+      success: true
+
+  - id: "counts-for-the-triage-owner"
+    tool: "test_get_cr"
+    args: { kind: "Queue", name: "starts" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.leased: 3
+        status.leases.2.run: "loose-item"
+        status.leases.2.fields.owner: "bob"
+
+  - id: "second-assigned-epic-item-arrives"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "epic-item-alice-2" }
+        spec: { procedure: "item", subject: "board/epic-item-alice-2" }
+    expected:
+      success: true
+
+  - id: "held-as-alices-second"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "epic-item-alice-2" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "QUEUED"
+        status.admission.admitted: false
+        status.admission.hold.reason: "limit items per person owner=alice 1/1"
+
+  - id: "settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "three-admitted"
+    tool: "test_get_cr"
+    args: { kind: "Queue", name: "starts" }
+    expected:
+      success: true
+      json_path:
+        status.leased: 3
+        status.held: 1

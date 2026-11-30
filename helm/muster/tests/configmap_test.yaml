@@ -16,6 +16,71 @@ tests:
           path: data["config.yaml"]
           pattern: 'allowedOrigins: "https://portal.example.com,https://client.example.com"'
 
+  - it: renders organization principals into config.yaml
+    set:
+      muster.oauth.server.enabled: true
+      muster.oauth.server.baseUrl: "https://muster.example.com"
+      muster.oauth.server.existingSecret: "muster-oauth"
+      muster.oauth.server.dex.issuerUrl: "https://dex.example.com"
+      muster.oauth.server.dex.clientId: "muster"
+      muster.oauth.server.organizationPrincipals:
+        - organization: bumblebee
+          namespace: org-bumblebee
+          clientId: bumblebee-principal
+          toolset: ["server:org-bumblebee/beekeeper"]
+          clientSecret:
+            name: bumblebee-principal
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'organizationPrincipals:\n\s+- clientId: bumblebee-principal\n\s+clientSecret:\n\s+name: bumblebee-principal\n\s+namespace: org-bumblebee\n\s+organization: bumblebee\n\s+toolset:\n\s+- server:org-bumblebee/beekeeper'
+
+  - it: renders principal audiences into config.yaml
+    set:
+      muster.oauth.server.enabled: true
+      muster.oauth.server.baseUrl: "https://muster.example.com"
+      muster.oauth.server.existingSecret: "muster-oauth"
+      muster.oauth.server.dex.issuerUrl: "https://dex.example.com"
+      muster.oauth.server.dex.clientId: "muster"
+      muster.oauth.server.organizationPrincipals:
+        - organization: bumblebee
+          namespace: org-bumblebee
+          clientId: bumblebee-principal
+          toolset: ["server:org-bumblebee/beekeeper"]
+      muster.oauth.server.principalAudiences:
+        - audience: pro
+          urls: ["https://pro.example.com/mcp"]
+        - audience: beekeeper
+          urls: ["https://beekeeper.example.com/mcp", "https://beekeeper-eu.example.com/mcp"]
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'principalAudiences:\n\s+- audience: pro\n\s+urls:\n\s+- https://pro.example.com/mcp\n\s+- audience: beekeeper\n\s+urls:\n\s+- https://beekeeper.example.com/mcp\n\s+- https://beekeeper-eu.example.com/mcp'
+
+  - it: renders no principal audiences by default
+    set:
+      muster.oauth.server.enabled: true
+      muster.oauth.server.baseUrl: "https://muster.example.com"
+      muster.oauth.server.existingSecret: "muster-oauth"
+      muster.oauth.server.dex.issuerUrl: "https://dex.example.com"
+      muster.oauth.server.dex.clientId: "muster"
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "principalAudiences"
+
+  - it: renders no organization principals by default
+    set:
+      muster.oauth.server.enabled: true
+      muster.oauth.server.baseUrl: "https://muster.example.com"
+      muster.oauth.server.existingSecret: "muster-oauth"
+      muster.oauth.server.dex.issuerUrl: "https://dex.example.com"
+      muster.oauth.server.dex.clientId: "muster"
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "organizationPrincipals"
+
   - it: renders opt-in RFC 7592 client management
     set:
       muster.oauth.server.enabled: true
@@ -323,6 +388,30 @@ tests:
       - matchRegex:
           path: data["config.yaml"]
           pattern: "protectedSecrets:\n    - RELEASE-NAME-muster-oauth\n    - RELEASE-NAME-muster-encryption-key\n    - valkey-auth\n    - internal-ca\n    - mounted-extra\n    - muster-tls\n    - operator-listed\n"
+
+  - it: protects the organization principals' client Secrets
+    set:
+      muster.oauth.server.enabled: true
+      muster.oauth.server.baseUrl: "https://muster.example.com"
+      muster.oauth.server.existingSecret: "muster-oauth"
+      muster.oauth.server.dex.issuerUrl: "https://dex.example.com"
+      muster.oauth.server.dex.clientId: "muster"
+      muster.oauth.server.encryptionKey: false
+      muster.oauth.server.organizationPrincipals:
+        - organization: bumblebee
+          namespace: org-bumblebee
+          clientId: bumblebee-principal
+          toolset: ["server:org-bumblebee/beekeeper"]
+          clientSecret:
+            name: bumblebee-principal
+        - organization: wasp
+          namespace: org-wasp
+          clientId: wasp-principal
+          toolset: ["preset:none"]
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "protectedSecrets:\n    - muster-oauth\n    - bumblebee-principal\n[^ ]"
 
   - it: omits toolsetPresets by default (only the built-in presets exist)
     asserts:

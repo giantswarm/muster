@@ -1,0 +1,307 @@
+name: "trigger-successor-only-on-new-version"
+description: "A subject whose run has ended starts a successor, the next ordinal, only when its version differs from the one its last run started with: an unchanged item polled many times starts nothing, A then B then A starts a run each time, and a cancelled run lets its subject start again on its next version (#1938)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "triggers", "identity", "versions", "successor", "cancel", "kubernetes", "clock", "issue-1938"]
+timeout: "5m"
+pending: "giantswarm/muster#1938: triggers and successor runs by version do not exist yet"
+
+# Given: a procedure that waits until its issue is Done and is cancelled
+#        when the issue moves back to Backlog; a Trigger on the roadmap
+#        board's Up Next issues, versioned by updatedAt. Issue 1 (version
+#        A) is already Done, issue 2 is not.
+# When:  the Trigger is applied at 09:00.
+# Then:  item-giantswarm-roadmap-1-1 starts and ends done at once;
+#        item-giantswarm-roadmap-2-1 waits.
+# When:  ten polls return issue 1 unchanged.
+# Then:  nothing more starts: an ended run with an unchanged version is not
+#        a reason to start again.
+# When:  issue 1 is edited (version B), then edited back (version A).
+# Then:  each edit starts one successor: -1-2 on B, -1-3 on A. A version is
+#        compared with the one the subject's last run started with, not
+#        with every version ever seen, so A after B is a change.
+# When:  five more polls return it unchanged.
+# Then:  nothing more starts.
+# When:  a person moves issue 2 back to Backlog, and later into Up Next.
+# Then:  its run is cancelled and nothing starts while it is out of Up
+#        Next; on its return, its new version starts -2-2.
+#
+# Without the version, an item a person edited after its run said "not
+# ready" would never start again, and one that didn't change would start
+# a run on every poll, as the previous coordinator repeated the same merge
+# refusal about 20 times per PR on unchanged inputs.
+#
+# A run records the version it started with in spec.version, so the rule
+# holds without the trigger's status; that field is this scenario's
+# proposal. Names follow trigger-one-run-per-subject.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "pro"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "list_issues"
+            description: "Lists a board's issues; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { board: { type: "string" } }
+            responses:
+              - response:
+                  issues:
+                    - { issue: "giantswarm/roadmap#1", status: "Up Next", updatedAt: "2026-11-20T10:00:00Z" }
+                    - { issue: "giantswarm/roadmap#2", status: "Up Next", updatedAt: "2026-11-20T11:00:00Z" }
+                meta: { nextPollMs: 60000 }
+          - name: "get_issue_details"
+            description: "Reads one issue; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { issueUrl: { type: "string" } }
+            responses:
+              - condition: { issueUrl: "giantswarm/roadmap#1" }
+                response: { status: "Done" }
+                meta: { nextPollMs: 60000 }
+              - response: { status: "Up Next" }
+                meta: { nextPollMs: 60000 }
+
+steps:
+  - id: "apply-procedure"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "item" }
+        spec:
+          mode: "live"
+          start: "WAITING"
+          escalate: "ESCALATED"
+          observe:
+            issue: { tool: "pro.get_issue_details", args: { issueUrl: "${ subject }" } }
+          always:
+            - { in: ["WAITING"], when: "issue.status == 'Backlog'", cancel: "moved back to Backlog" }
+          states:
+            WAITING:
+              steps:
+                - { waitUntil: "issue.status == 'Done'", deadline: "1d", atDeadline: "escalate" }
+              transitions: [{ end: "done" }]
+            ESCALATED:
+              transitions: [{ end: "escalated" }]
+    expected: { success: true }
+
+  - id: "apply-trigger"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Trigger"
+        metadata: { name: "items" }
+        spec:
+          source:
+            tool: "pro.list_issues"
+            args: { board: "roadmap" }
+            items: "result.issues.filter(i, i.status == 'Up Next')"
+            key: "item.issue"
+            version: "item.updatedAt"
+          interval: { min: "1m", max: "10m" }
+          subject: "item.issue"
+          emit: ["new"]
+          procedure: "item"
+    expected: { success: true }
+
+  - id: "issue-1-run-ends-done"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-giantswarm-roadmap-1-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.ended: true, status.outcome: "done", spec.version: "2026-11-20T10:00:00Z" }
+
+  - id: "issue-2-run-waits"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-giantswarm-roadmap-2-1" }
+    expected: { success: true, wait_for_state: "60s", json_path: { status.state: "WAITING" } }
+
+  - id: "ten-unchanged-polls"
+    tool: "test_advance_clock"
+    args: { duration: "10m", step: "1m" }
+    expected: { success: true }
+
+  - id: "settled-at-0910"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "unchanged-starts-nothing"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected: { success: true, json_path: { count: 2 } }
+
+  - id: "issue-1-edited-to-version-b"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "pro"
+      tool: "list_issues"
+      responses:
+        - response:
+            issues:
+              - { issue: "giantswarm/roadmap#1", status: "Up Next", updatedAt: "2026-11-23T09:10:00Z" }
+              - { issue: "giantswarm/roadmap#2", status: "Up Next", updatedAt: "2026-11-20T11:00:00Z" }
+          meta: { nextPollMs: 60000 }
+    expected: { success: true }
+
+  - id: "to-0911"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "successor-on-version-b"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-giantswarm-roadmap-1-2" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { spec.subject: "giantswarm/roadmap#1", spec.version: "2026-11-23T09:10:00Z", status.outcome: "done" }
+
+  - id: "issue-1-edited-back-to-version-a"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "pro"
+      tool: "list_issues"
+      responses:
+        - response:
+            issues:
+              - { issue: "giantswarm/roadmap#1", status: "Up Next", updatedAt: "2026-11-20T10:00:00Z" }
+              - { issue: "giantswarm/roadmap#2", status: "Up Next", updatedAt: "2026-11-20T11:00:00Z" }
+          meta: { nextPollMs: 60000 }
+    expected: { success: true }
+
+  - id: "to-0912"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "successor-on-version-a-again"
+    description: "A differs from B, the version the last run started with"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-giantswarm-roadmap-1-3" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { spec.version: "2026-11-20T10:00:00Z", status.outcome: "done" }
+
+  - id: "five-unchanged-polls"
+    tool: "test_advance_clock"
+    args: { duration: "5m", step: "1m" }
+    expected: { success: true }
+
+  - id: "settled-at-0917"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "no-fourth-run-for-issue-1"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected: { success: true, json_path: { count: 4 } }
+
+  - id: "issue-2-moved-to-backlog-on-the-board"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "pro"
+      tool: "list_issues"
+      responses:
+        - response:
+            issues:
+              - { issue: "giantswarm/roadmap#1", status: "Up Next", updatedAt: "2026-11-20T10:00:00Z" }
+              - { issue: "giantswarm/roadmap#2", status: "Backlog", updatedAt: "2026-11-23T09:17:00Z" }
+          meta: { nextPollMs: 60000 }
+    expected: { success: true }
+
+  - id: "issue-2-moved-to-backlog-in-its-details"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "pro"
+      tool: "get_issue_details"
+      responses:
+        - condition: { issueUrl: "giantswarm/roadmap#1" }
+          response: { status: "Done" }
+          meta: { nextPollMs: 60000 }
+        - response: { status: "Backlog" }
+          meta: { nextPollMs: 60000 }
+    expected: { success: true }
+
+  - id: "to-0918"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "issue-2-run-cancelled"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-giantswarm-roadmap-2-1" }
+    expected: { success: true, wait_for_state: "60s", json_path: { status.ended: true, status.outcome: "cancelled" } }
+
+  - id: "settled-at-0918"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "nothing-starts-while-out-of-up-next"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-giantswarm-roadmap-2-2" }
+    expected: { success: false }
+
+  - id: "issue-2-back-in-up-next-on-the-board"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "pro"
+      tool: "list_issues"
+      responses:
+        - response:
+            issues:
+              - { issue: "giantswarm/roadmap#1", status: "Up Next", updatedAt: "2026-11-20T10:00:00Z" }
+              - { issue: "giantswarm/roadmap#2", status: "Up Next", updatedAt: "2026-11-23T09:18:00Z" }
+          meta: { nextPollMs: 60000 }
+    expected: { success: true }
+
+  - id: "issue-2-back-in-up-next-in-its-details"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "pro"
+      tool: "get_issue_details"
+      responses:
+        - condition: { issueUrl: "giantswarm/roadmap#1" }
+          response: { status: "Done" }
+          meta: { nextPollMs: 60000 }
+        - response: { status: "Up Next" }
+          meta: { nextPollMs: 60000 }
+    expected: { success: true }
+
+  - id: "to-0919"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "the-cancelled-subject-starts-again-on-its-new-version"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "item-giantswarm-roadmap-2-2" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { spec.version: "2026-11-23T09:18:00Z", status.state: "WAITING" }
+
+  - id: "settled-at-0919"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "five-runs-in-all"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected: { success: true, json_path: { count: 5 } }

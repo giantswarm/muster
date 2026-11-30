@@ -1,0 +1,974 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+    helm.sh/resource-policy: keep
+  name: procedures.muster.giantswarm.io
+spec:
+  group: muster.giantswarm.io
+  names:
+    kind: Procedure
+    listKind: ProcedureList
+    plural: procedures
+    shortNames:
+    - proc
+    singular: procedure
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.mode
+      name: Mode
+      type: string
+    - jsonPath: .status.currentRevision
+      name: Revision
+      type: integer
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Procedure is a durable definition whose runs are ProcedureRuns.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              ProcedureSpec is a durable process: states, the steps each state runs and
+              the transitions between them. Unlike a Workflow, which runs inside one tool
+              call, a Procedure's run is a resource of its own that outlives the process
+              driving it, waits for days and resumes after restarts.
+            properties:
+              always:
+                items:
+                  description: ProcedureTransition moves a run on once a state's steps
+                    are done.
+                  properties:
+                    cancel:
+                      type: string
+                    end:
+                      description: End ends the run with this outcome.
+                      type: string
+                    in:
+                      items:
+                        type: string
+                      type: array
+                    notIn:
+                      items:
+                        type: string
+                      type: array
+                    to:
+                      description: To is the state to move to.
+                      type: string
+                    when:
+                      description: When is a CEL condition; empty always holds.
+                      type: string
+                  type: object
+                  x-kubernetes-validations:
+                  - message: exactly one of the fields in [to end cancel] must be
+                      set
+                    rule: '[has(self.to),has(self.end),has(self.cancel)].filter(x,x==true).size()
+                      == 1'
+                maxItems: 256
+                type: array
+              description:
+                description: Description says what the procedure is for.
+                type: string
+              ensure:
+                items:
+                  description: ProcedureStep describes one operation and the expressions
+                    that select its inputs.
+                  properties:
+                    admit:
+                      description: |-
+                        Admit requests a lease in this Queue of the run's namespace with
+                        Class and Fields; Release returns it.
+                      type: string
+                    args:
+                      description: |-
+                        Args are the arguments of the call or observation. A string value
+                        "${ <expression> }" is replaced by the expression's value; ${ … }
+                        inside a longer string is replaced by its text.
+                      x-kubernetes-preserve-unknown-fields: true
+                    as:
+                      type: string
+                    ask:
+                      description: Ask addresses Question with Options to a person
+                        or team.
+                      type: string
+                    atDeadline:
+                      description: |-
+                        AtDeadline is what the run does when the deadline passes and one more
+                        observation still doesn't satisfy the condition: pass, re-observe,
+                        escalate, a state's name, {to: <state>}, {end: <outcome>} or
+                        {default: <CEL>}. An ask takes default or escalate.
+                      x-kubernetes-preserve-unknown-fields: true
+                    call:
+                      description: Call is the tool the step calls, as <MCPServer>.<tool>.
+                      pattern: ^[^.]+\..+$
+                      type: string
+                    cancel:
+                      type: string
+                    class:
+                      type: string
+                    classify:
+                      additionalProperties:
+                        description: ProcedureClassRule classifies a tool response
+                          using result and error.
+                        properties:
+                          reason:
+                            type: string
+                          when:
+                            type: string
+                        required:
+                        - when
+                        type: object
+                      type: object
+                    deadline:
+                      description: |-
+                        Deadline is how long the wait may last, from when it began: a
+                        duration such as 30m, 1h or 1d, or for a wait an estimate from
+                        earlier runs: {quantile, times, atLeast}.
+                      x-kubernetes-preserve-unknown-fields: true
+                    decide:
+                      description: Decide names a decision point whose Rule selects
+                        the answer.
+                      type: string
+                    default:
+                      type: string
+                    dryRun:
+                      description: |-
+                        DryRun is a CEL expression giving the result a dry run assumes when this
+                        step's write is held. Without it, the result is unknown.
+                      type: string
+                    escalateTo:
+                      type: string
+                    fields:
+                      description: |-
+                        Fields are the run's admission fields, the dimensions a Queue's
+                        limits and order read, rendered each time the run reaches admission.
+                      x-kubernetes-preserve-unknown-fields: true
+                    follow:
+                      type: string
+                    forEach:
+                      type: string
+                    id:
+                      description: ID names the step; later expressions read its answer
+                        by it.
+                      pattern: ^[a-zA-Z_][a-zA-Z0-9_]*$
+                      type: string
+                    if:
+                      type: string
+                    inputs:
+                      x-kubernetes-preserve-unknown-fields: true
+                    key:
+                      type: string
+                    maxSilence:
+                      description: MaxSilence bounds the age of the heartbeatAt Follow
+                        reports.
+                      type: string
+                    mode:
+                      description: Mode is rule, or shadow to also record the Shadow
+                        expression's answer.
+                      type: string
+                    observe:
+                      description: |-
+                        Observe is the read-only tool a waitUntil step polls, as
+                        <MCPServer>.<tool>. It is polled when the wait begins and then as
+                        often as its answer's _meta.nextPollMs asks.
+                      pattern: ^[^.]+\..+$
+                      type: string
+                    options:
+                      items:
+                        type: string
+                      type: array
+                    party:
+                      description: Party names the person or team a wait waits for.
+                      type: string
+                    question:
+                      type: string
+                    readOnly:
+                      description: |-
+                        ReadOnly is forbidden in definitions: readOnlyHint comes from the tool's
+                        server. The field stays in the schema so muster can explain the refusal.
+                      type: boolean
+                    release:
+                      type: string
+                    reversible:
+                      description: 'Reversible: false forbids a Default on an irreversible
+                        choice.'
+                      type: boolean
+                    rule:
+                      type: string
+                    run:
+                      description: Run starts a child Procedure with Subject for each
+                        distinct element.
+                      type: string
+                    shadow:
+                      type: string
+                    start:
+                      description: Start returns a handle that Follow reads and Cancel
+                        releases.
+                      type: string
+                    subject:
+                      type: string
+                    timeout:
+                      type: string
+                    type:
+                      description: Type is choice, yesno or score.
+                      type: string
+                    waitUntil:
+                      description: |-
+                        WaitUntil is a CEL condition the step waits for, or a map of named
+                        conditions that must all hold.
+                      x-kubernetes-preserve-unknown-fields: true
+                  type: object
+                  x-kubernetes-validations:
+                  - message: at most one of the fields in [call ask decide start run
+                      admit release] may be set
+                    rule: '[has(self.call),has(self.ask),has(self.decide),has(self.start),has(self.run),has(self.admit),has(self.release)].filter(x,x==true).size()
+                      <= 1'
+                maxItems: 256
+                type: array
+              escalate:
+                description: |-
+                  Escalate is the state a run moves to when a wait's deadline passes
+                  with atDeadline: escalate.
+                type: string
+              let:
+                description: Let binds names to constants or CEL templates.
+                x-kubernetes-preserve-unknown-fields: true
+              migrate:
+                description: |-
+                  Migrate moves the open runs of older revisions onto this one. Without
+                  it, a run stays on the revision it started on until it ends.
+                items:
+                  description: |-
+                    ProcedureMigration maps the states of an older revision onto this one.
+                    It must name every state an open run of that revision is in, or the
+                    revision is refused as a whole.
+                  properties:
+                    fromGeneration:
+                      description: FromGeneration is the older revision whose open
+                        runs move.
+                      format: int64
+                      minimum: 1
+                      type: integer
+                    states:
+                      additionalProperties:
+                        type: string
+                      description: States maps a state of that revision to a state
+                        of this one.
+                      type: object
+                  required:
+                  - fromGeneration
+                  - states
+                  type: object
+                type: array
+              mode:
+                default: dryRun
+                description: |-
+                  Mode is live or dryRun. A run keeps the mode of the revision it
+                  started on.
+                enum:
+                - live
+                - dryRun
+                type: string
+              observe:
+                additionalProperties:
+                  description: ProcedureSource is a namespaced tool and its parameter
+                    templates.
+                  properties:
+                    args:
+                      x-kubernetes-preserve-unknown-fields: true
+                    tool:
+                      type: string
+                  required:
+                  - tool
+                  type: object
+                description: Observe names read-only sources available in every state.
+                type: object
+              onCancel:
+                items:
+                  description: ProcedureStep describes one operation and the expressions
+                    that select its inputs.
+                  properties:
+                    admit:
+                      description: |-
+                        Admit requests a lease in this Queue of the run's namespace with
+                        Class and Fields; Release returns it.
+                      type: string
+                    args:
+                      description: |-
+                        Args are the arguments of the call or observation. A string value
+                        "${ <expression> }" is replaced by the expression's value; ${ … }
+                        inside a longer string is replaced by its text.
+                      x-kubernetes-preserve-unknown-fields: true
+                    as:
+                      type: string
+                    ask:
+                      description: Ask addresses Question with Options to a person
+                        or team.
+                      type: string
+                    atDeadline:
+                      description: |-
+                        AtDeadline is what the run does when the deadline passes and one more
+                        observation still doesn't satisfy the condition: pass, re-observe,
+                        escalate, a state's name, {to: <state>}, {end: <outcome>} or
+                        {default: <CEL>}. An ask takes default or escalate.
+                      x-kubernetes-preserve-unknown-fields: true
+                    call:
+                      description: Call is the tool the step calls, as <MCPServer>.<tool>.
+                      pattern: ^[^.]+\..+$
+                      type: string
+                    cancel:
+                      type: string
+                    class:
+                      type: string
+                    classify:
+                      additionalProperties:
+                        description: ProcedureClassRule classifies a tool response
+                          using result and error.
+                        properties:
+                          reason:
+                            type: string
+                          when:
+                            type: string
+                        required:
+                        - when
+                        type: object
+                      type: object
+                    deadline:
+                      description: |-
+                        Deadline is how long the wait may last, from when it began: a
+                        duration such as 30m, 1h or 1d, or for a wait an estimate from
+                        earlier runs: {quantile, times, atLeast}.
+                      x-kubernetes-preserve-unknown-fields: true
+                    decide:
+                      description: Decide names a decision point whose Rule selects
+                        the answer.
+                      type: string
+                    default:
+                      type: string
+                    dryRun:
+                      description: |-
+                        DryRun is a CEL expression giving the result a dry run assumes when this
+                        step's write is held. Without it, the result is unknown.
+                      type: string
+                    escalateTo:
+                      type: string
+                    fields:
+                      description: |-
+                        Fields are the run's admission fields, the dimensions a Queue's
+                        limits and order read, rendered each time the run reaches admission.
+                      x-kubernetes-preserve-unknown-fields: true
+                    follow:
+                      type: string
+                    forEach:
+                      type: string
+                    id:
+                      description: ID names the step; later expressions read its answer
+                        by it.
+                      pattern: ^[a-zA-Z_][a-zA-Z0-9_]*$
+                      type: string
+                    if:
+                      type: string
+                    inputs:
+                      x-kubernetes-preserve-unknown-fields: true
+                    key:
+                      type: string
+                    maxSilence:
+                      description: MaxSilence bounds the age of the heartbeatAt Follow
+                        reports.
+                      type: string
+                    mode:
+                      description: Mode is rule, or shadow to also record the Shadow
+                        expression's answer.
+                      type: string
+                    observe:
+                      description: |-
+                        Observe is the read-only tool a waitUntil step polls, as
+                        <MCPServer>.<tool>. It is polled when the wait begins and then as
+                        often as its answer's _meta.nextPollMs asks.
+                      pattern: ^[^.]+\..+$
+                      type: string
+                    options:
+                      items:
+                        type: string
+                      type: array
+                    party:
+                      description: Party names the person or team a wait waits for.
+                      type: string
+                    question:
+                      type: string
+                    readOnly:
+                      description: |-
+                        ReadOnly is forbidden in definitions: readOnlyHint comes from the tool's
+                        server. The field stays in the schema so muster can explain the refusal.
+                      type: boolean
+                    release:
+                      type: string
+                    reversible:
+                      description: 'Reversible: false forbids a Default on an irreversible
+                        choice.'
+                      type: boolean
+                    rule:
+                      type: string
+                    run:
+                      description: Run starts a child Procedure with Subject for each
+                        distinct element.
+                      type: string
+                    shadow:
+                      type: string
+                    start:
+                      description: Start returns a handle that Follow reads and Cancel
+                        releases.
+                      type: string
+                    subject:
+                      type: string
+                    timeout:
+                      type: string
+                    type:
+                      description: Type is choice, yesno or score.
+                      type: string
+                    waitUntil:
+                      description: |-
+                        WaitUntil is a CEL condition the step waits for, or a map of named
+                        conditions that must all hold.
+                      x-kubernetes-preserve-unknown-fields: true
+                  type: object
+                  x-kubernetes-validations:
+                  - message: at most one of the fields in [call ask decide start run
+                      admit release] may be set
+                    rule: '[has(self.call),has(self.ask),has(self.decide),has(self.start),has(self.run),has(self.admit),has(self.release)].filter(x,x==true).size()
+                      <= 1'
+                maxItems: 256
+                type: array
+              start:
+                description: Start is the state a run starts in.
+                minLength: 1
+                type: string
+              states:
+                additionalProperties:
+                  description: ProcedureState is one state of a Procedure.
+                  properties:
+                    always:
+                      items:
+                        description: ProcedureTransition moves a run on once a state's
+                          steps are done.
+                        properties:
+                          cancel:
+                            type: string
+                          end:
+                            description: End ends the run with this outcome.
+                            type: string
+                          in:
+                            items:
+                              type: string
+                            type: array
+                          notIn:
+                            items:
+                              type: string
+                            type: array
+                          to:
+                            description: To is the state to move to.
+                            type: string
+                          when:
+                            description: When is a CEL condition; empty always holds.
+                            type: string
+                        type: object
+                        x-kubernetes-validations:
+                        - message: exactly one of the fields in [to end cancel] must
+                            be set
+                          rule: '[has(self.to),has(self.end),has(self.cancel)].filter(x,x==true).size()
+                            == 1'
+                      maxItems: 256
+                      type: array
+                    attempts:
+                      description: Attempts is a positive limit or {max, onExhausted}.
+                      x-kubernetes-preserve-unknown-fields: true
+                    ensure:
+                      items:
+                        description: ProcedureStep describes one operation and the
+                          expressions that select its inputs.
+                        properties:
+                          admit:
+                            description: |-
+                              Admit requests a lease in this Queue of the run's namespace with
+                              Class and Fields; Release returns it.
+                            type: string
+                          args:
+                            description: |-
+                              Args are the arguments of the call or observation. A string value
+                              "${ <expression> }" is replaced by the expression's value; ${ … }
+                              inside a longer string is replaced by its text.
+                            x-kubernetes-preserve-unknown-fields: true
+                          as:
+                            type: string
+                          ask:
+                            description: Ask addresses Question with Options to a
+                              person or team.
+                            type: string
+                          atDeadline:
+                            description: |-
+                              AtDeadline is what the run does when the deadline passes and one more
+                              observation still doesn't satisfy the condition: pass, re-observe,
+                              escalate, a state's name, {to: <state>}, {end: <outcome>} or
+                              {default: <CEL>}. An ask takes default or escalate.
+                            x-kubernetes-preserve-unknown-fields: true
+                          call:
+                            description: Call is the tool the step calls, as <MCPServer>.<tool>.
+                            pattern: ^[^.]+\..+$
+                            type: string
+                          cancel:
+                            type: string
+                          class:
+                            type: string
+                          classify:
+                            additionalProperties:
+                              description: ProcedureClassRule classifies a tool response
+                                using result and error.
+                              properties:
+                                reason:
+                                  type: string
+                                when:
+                                  type: string
+                              required:
+                              - when
+                              type: object
+                            type: object
+                          deadline:
+                            description: |-
+                              Deadline is how long the wait may last, from when it began: a
+                              duration such as 30m, 1h or 1d, or for a wait an estimate from
+                              earlier runs: {quantile, times, atLeast}.
+                            x-kubernetes-preserve-unknown-fields: true
+                          decide:
+                            description: Decide names a decision point whose Rule
+                              selects the answer.
+                            type: string
+                          default:
+                            type: string
+                          dryRun:
+                            description: |-
+                              DryRun is a CEL expression giving the result a dry run assumes when this
+                              step's write is held. Without it, the result is unknown.
+                            type: string
+                          escalateTo:
+                            type: string
+                          fields:
+                            description: |-
+                              Fields are the run's admission fields, the dimensions a Queue's
+                              limits and order read, rendered each time the run reaches admission.
+                            x-kubernetes-preserve-unknown-fields: true
+                          follow:
+                            type: string
+                          forEach:
+                            type: string
+                          id:
+                            description: ID names the step; later expressions read
+                              its answer by it.
+                            pattern: ^[a-zA-Z_][a-zA-Z0-9_]*$
+                            type: string
+                          if:
+                            type: string
+                          inputs:
+                            x-kubernetes-preserve-unknown-fields: true
+                          key:
+                            type: string
+                          maxSilence:
+                            description: MaxSilence bounds the age of the heartbeatAt
+                              Follow reports.
+                            type: string
+                          mode:
+                            description: Mode is rule, or shadow to also record the
+                              Shadow expression's answer.
+                            type: string
+                          observe:
+                            description: |-
+                              Observe is the read-only tool a waitUntil step polls, as
+                              <MCPServer>.<tool>. It is polled when the wait begins and then as
+                              often as its answer's _meta.nextPollMs asks.
+                            pattern: ^[^.]+\..+$
+                            type: string
+                          options:
+                            items:
+                              type: string
+                            type: array
+                          party:
+                            description: Party names the person or team a wait waits
+                              for.
+                            type: string
+                          question:
+                            type: string
+                          readOnly:
+                            description: |-
+                              ReadOnly is forbidden in definitions: readOnlyHint comes from the tool's
+                              server. The field stays in the schema so muster can explain the refusal.
+                            type: boolean
+                          release:
+                            type: string
+                          reversible:
+                            description: 'Reversible: false forbids a Default on an
+                              irreversible choice.'
+                            type: boolean
+                          rule:
+                            type: string
+                          run:
+                            description: Run starts a child Procedure with Subject
+                              for each distinct element.
+                            type: string
+                          shadow:
+                            type: string
+                          start:
+                            description: Start returns a handle that Follow reads
+                              and Cancel releases.
+                            type: string
+                          subject:
+                            type: string
+                          timeout:
+                            type: string
+                          type:
+                            description: Type is choice, yesno or score.
+                            type: string
+                          waitUntil:
+                            description: |-
+                              WaitUntil is a CEL condition the step waits for, or a map of named
+                              conditions that must all hold.
+                            x-kubernetes-preserve-unknown-fields: true
+                        type: object
+                        x-kubernetes-validations:
+                        - message: at most one of the fields in [call ask decide start
+                            run admit release] may be set
+                          rule: '[has(self.call),has(self.ask),has(self.decide),has(self.start),has(self.run),has(self.admit),has(self.release)].filter(x,x==true).size()
+                            <= 1'
+                      maxItems: 256
+                      type: array
+                    steps:
+                      description: Steps run in order when a run enters the state.
+                      items:
+                        description: ProcedureStep describes one operation and the
+                          expressions that select its inputs.
+                        properties:
+                          admit:
+                            description: |-
+                              Admit requests a lease in this Queue of the run's namespace with
+                              Class and Fields; Release returns it.
+                            type: string
+                          args:
+                            description: |-
+                              Args are the arguments of the call or observation. A string value
+                              "${ <expression> }" is replaced by the expression's value; ${ … }
+                              inside a longer string is replaced by its text.
+                            x-kubernetes-preserve-unknown-fields: true
+                          as:
+                            type: string
+                          ask:
+                            description: Ask addresses Question with Options to a
+                              person or team.
+                            type: string
+                          atDeadline:
+                            description: |-
+                              AtDeadline is what the run does when the deadline passes and one more
+                              observation still doesn't satisfy the condition: pass, re-observe,
+                              escalate, a state's name, {to: <state>}, {end: <outcome>} or
+                              {default: <CEL>}. An ask takes default or escalate.
+                            x-kubernetes-preserve-unknown-fields: true
+                          call:
+                            description: Call is the tool the step calls, as <MCPServer>.<tool>.
+                            pattern: ^[^.]+\..+$
+                            type: string
+                          cancel:
+                            type: string
+                          class:
+                            type: string
+                          classify:
+                            additionalProperties:
+                              description: ProcedureClassRule classifies a tool response
+                                using result and error.
+                              properties:
+                                reason:
+                                  type: string
+                                when:
+                                  type: string
+                              required:
+                              - when
+                              type: object
+                            type: object
+                          deadline:
+                            description: |-
+                              Deadline is how long the wait may last, from when it began: a
+                              duration such as 30m, 1h or 1d, or for a wait an estimate from
+                              earlier runs: {quantile, times, atLeast}.
+                            x-kubernetes-preserve-unknown-fields: true
+                          decide:
+                            description: Decide names a decision point whose Rule
+                              selects the answer.
+                            type: string
+                          default:
+                            type: string
+                          dryRun:
+                            description: |-
+                              DryRun is a CEL expression giving the result a dry run assumes when this
+                              step's write is held. Without it, the result is unknown.
+                            type: string
+                          escalateTo:
+                            type: string
+                          fields:
+                            description: |-
+                              Fields are the run's admission fields, the dimensions a Queue's
+                              limits and order read, rendered each time the run reaches admission.
+                            x-kubernetes-preserve-unknown-fields: true
+                          follow:
+                            type: string
+                          forEach:
+                            type: string
+                          id:
+                            description: ID names the step; later expressions read
+                              its answer by it.
+                            pattern: ^[a-zA-Z_][a-zA-Z0-9_]*$
+                            type: string
+                          if:
+                            type: string
+                          inputs:
+                            x-kubernetes-preserve-unknown-fields: true
+                          key:
+                            type: string
+                          maxSilence:
+                            description: MaxSilence bounds the age of the heartbeatAt
+                              Follow reports.
+                            type: string
+                          mode:
+                            description: Mode is rule, or shadow to also record the
+                              Shadow expression's answer.
+                            type: string
+                          observe:
+                            description: |-
+                              Observe is the read-only tool a waitUntil step polls, as
+                              <MCPServer>.<tool>. It is polled when the wait begins and then as
+                              often as its answer's _meta.nextPollMs asks.
+                            pattern: ^[^.]+\..+$
+                            type: string
+                          options:
+                            items:
+                              type: string
+                            type: array
+                          party:
+                            description: Party names the person or team a wait waits
+                              for.
+                            type: string
+                          question:
+                            type: string
+                          readOnly:
+                            description: |-
+                              ReadOnly is forbidden in definitions: readOnlyHint comes from the tool's
+                              server. The field stays in the schema so muster can explain the refusal.
+                            type: boolean
+                          release:
+                            type: string
+                          reversible:
+                            description: 'Reversible: false forbids a Default on an
+                              irreversible choice.'
+                            type: boolean
+                          rule:
+                            type: string
+                          run:
+                            description: Run starts a child Procedure with Subject
+                              for each distinct element.
+                            type: string
+                          shadow:
+                            type: string
+                          start:
+                            description: Start returns a handle that Follow reads
+                              and Cancel releases.
+                            type: string
+                          subject:
+                            type: string
+                          timeout:
+                            type: string
+                          type:
+                            description: Type is choice, yesno or score.
+                            type: string
+                          waitUntil:
+                            description: |-
+                              WaitUntil is a CEL condition the step waits for, or a map of named
+                              conditions that must all hold.
+                            x-kubernetes-preserve-unknown-fields: true
+                        type: object
+                        x-kubernetes-validations:
+                        - message: at most one of the fields in [call ask decide start
+                            run admit release] may be set
+                          rule: '[has(self.call),has(self.ask),has(self.decide),has(self.start),has(self.run),has(self.admit),has(self.release)].filter(x,x==true).size()
+                            <= 1'
+                      maxItems: 256
+                      type: array
+                    transitions:
+                      description: |-
+                        Transitions are checked in order once the steps are done; the first
+                        whose when holds fires. A state without transitions that holds no
+                        end moves to the escalate state.
+                      items:
+                        description: ProcedureTransition moves a run on once a state's
+                          steps are done.
+                        properties:
+                          cancel:
+                            type: string
+                          end:
+                            description: End ends the run with this outcome.
+                            type: string
+                          in:
+                            items:
+                              type: string
+                            type: array
+                          notIn:
+                            items:
+                              type: string
+                            type: array
+                          to:
+                            description: To is the state to move to.
+                            type: string
+                          when:
+                            description: When is a CEL condition; empty always holds.
+                            type: string
+                        type: object
+                        x-kubernetes-validations:
+                        - message: exactly one of the fields in [to end cancel] must
+                            be set
+                          rule: '[has(self.to),has(self.end),has(self.cancel)].filter(x,x==true).size()
+                            == 1'
+                      maxItems: 256
+                      type: array
+                  type: object
+                description: States are the procedure's states by name.
+                maxProperties: 256
+                minProperties: 1
+                type: object
+            required:
+            - start
+            - states
+            type: object
+            x-kubernetes-validations:
+            - message: start must name a state
+              rule: self.start in self.states
+            - message: escalate must name a state
+              rule: '!has(self.escalate) || self.escalate in self.states'
+          status:
+            description: ProcedureStatus says which revision new runs get and which
+              are in use.
+            properties:
+              conditions:
+                description: 'Conditions: Accepted, DefinitionRefused, MigrationRefused.'
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              currentRevision:
+                description: |-
+                  CurrentRevision is the last accepted generation: new runs start on
+                  it. A refused generation leaves it unchanged.
+                format: int64
+                type: integer
+              observedGeneration:
+                description: ObservedGeneration is the generation muster last checked.
+                format: int64
+                type: integer
+              revisions:
+                description: |-
+                  Revisions lists the current revision and every older one an open
+                  run still uses, oldest first.
+                items:
+                  description: ProcedureRevisionStatus is a revision some open run
+                    uses.
+                  properties:
+                    generation:
+                      description: |-
+                        Generation is the revision: the Procedure's metadata.generation when
+                        it was applied.
+                      format: int64
+                      type: integer
+                    openRuns:
+                      description: OpenRuns is how many runs that have not ended use
+                        it.
+                      type: integer
+                  required:
+                  - generation
+                  - openRuns
+                  type: object
+                type: array
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

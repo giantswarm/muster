@@ -291,6 +291,7 @@ type MCPServerFamily struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.providerApps) || size(self.providerApps) == 0 || (has(self.forwardToken) && self.forwardToken) || (has(self.forwardIdentity) && self.forwardIdentity)",message="providerApps attaches the person's App tokens to a connection made as the person, so it needs forwardToken or forwardIdentity"
 // +kubebuilder:validation:XValidation:rule="!has(self.grantScope) || self.grantScope != 'subject' || (self.type == 'oauth' && !(has(self.forwardToken) && self.forwardToken) && !(has(self.tokenExchange) && has(self.tokenExchange.enabled) && self.tokenExchange.enabled))",message="grantScope subject files the grant of a per-server OAuth sign-in under the person, so it needs type oauth and neither forwardToken nor tokenExchange"
 // +kubebuilder:validation:XValidation:rule="!has(self.grantScope) || !has(self.authorizationServer) || !has(self.authorizationServer.grantScope) || self.grantScope == self.authorizationServer.grantScope",message="grantScope and authorizationServer.grantScope disagree: set one of them, or both to the same value"
+// +kubebuilder:validation:XValidation:rule="!has(self.principalAudience) || ((!has(self.type) || self.type == 'none') && !(has(self.forwardToken) && self.forwardToken) && !(has(self.forwardIdentity) && self.forwardIdentity) && !has(self.tokenExchange) && !has(self.authorizationServer) && (!has(self.providerApps) || size(self.providerApps) == 0) && (!has(self.requiredAudiences) || size(self.requiredAudiences) == 0))",message="principalAudience reaches the server as the organization principal only, so it takes type none and no forwardToken, forwardIdentity, tokenExchange, authorizationServer, providerApps or requiredAudiences"
 type MCPServerAuth struct {
 	// Type specifies the authentication type.
 	// Supported values:
@@ -440,6 +441,36 @@ type MCPServerAuth struct {
 	// above. AuthorizationServer needs no rule of its own: it already requires
 	// Type "oauth", which the sigv4 pairing rule excludes.
 	SigV4 *MCPServerSigV4 `json:"sigv4,omitempty" yaml:"sigv4,omitempty"`
+
+	// PrincipalAudience is this server's client ID at muster's Dex. Set, the
+	// server serves the organization principal of its namespace
+	// (muster's aggregator.oauth.server.organizationPrincipals) and no one
+	// else: muster reaches it only for calls made as that principal, on the
+	// principal's own connection, and refuses every other caller, a person
+	// included, without connecting.
+	//
+	// On every request muster sends `Authorization: Bearer <ID token>`, the
+	// principal's token from muster's Dex for this audience (client
+	// credentials with the scope audience:server:client_id:<principalAudience>),
+	// renewed before it expires. Its iss is muster's Dex, its aud
+	// [<principalAudience>, <principal's client ID>], its azp the principal's
+	// client ID and its sub Dex's encoding of that client; it names no
+	// organization, so the server maps azp to the organization in its own
+	// configuration. Dex issues it only when this client lists the
+	// principal's client in its trustedPeers.
+	//
+	// muster sends it only to a URL the platform lists for this audience in
+	// its own configuration (aggregator.oauth.server.principalAudiences);
+	// any other server is Failed (reason PrincipalAudienceNotAllowed) and
+	// muster obtains no token for it.
+	//
+	// Allowed in an organization's namespace. Only with type
+	// "streamable-http" and auth type "none", and with none of the person's
+	// identity: forwardToken, forwardIdentity, tokenExchange,
+	// authorizationServer, providerApps, requiredAudiences.
+	// +kubebuilder:validation:MaxLength=256
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9_-]+$`
+	PrincipalAudience string `json:"principalAudience,omitempty" yaml:"principalAudience,omitempty"`
 }
 
 // MCPServerSigV4 configures AWS Signature Version 4 signing for an MCP server.
@@ -855,6 +886,7 @@ type MCPServerStatus struct {
 // +kubebuilder:validation:XValidation:rule="self.spec.type != 'stdio' || !has(self.spec.headersFrom)",message="headersFrom field is only allowed when type is streamable-http or sse"
 // +kubebuilder:validation:XValidation:rule="self.spec.type == 'stdio' || !has(self.spec.env)",message="env field is only allowed when type is stdio: put a remote server's credential in a Secret and refer to it in headersFrom"
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.auth) || !has(self.spec.auth.sigv4) || self.spec.type == 'streamable-http'",message="auth.sigv4 is only allowed when type is streamable-http"
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.auth) || !has(self.spec.auth.principalAudience) || self.spec.type == 'streamable-http'",message="auth.principalAudience is only allowed when type is streamable-http"
 
 // MCPServer is the Schema for the mcpservers API
 type MCPServer struct {
