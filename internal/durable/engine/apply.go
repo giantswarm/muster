@@ -20,8 +20,13 @@ import (
 // move on without steps can't loop forever.
 const maxSettleSteps = 64
 
-// maxResultBytes bounds a step's answer as the run keeps it.
-const maxResultBytes = 4 << 10
+// maxResultBytes bounds one step's answer as the run keeps it. Real tool
+// answers, such as CI verdicts with many checks, run to several KiB.
+const maxResultBytes = 64 << 10
+
+// maxResultsBytes bounds all the answers a run keeps, so its status stays
+// well below the API server's object size limit.
+const maxResultsBytes = 512 << 10
 
 // OutcomeDryRun is the outcome of a dry run that stopped at a call it held.
 const OutcomeDryRun = "dryRun"
@@ -83,7 +88,9 @@ func ApplyObservation(rev *Revision, run Run, action Action, answer map[string]a
 		return r.run.Status, !reflect.DeepEqual(run.Status, r.run.Status)
 	}
 	results := decodeResults(st.Results)
-	if prev, seen := results[s.name]; !seen || !reflect.DeepEqual(normalise(prev), normalise(answer)) {
+	// Compare what the run would keep: an answer kept as too large is the
+	// same note on every poll until its size changes.
+	if prev, seen := results[s.name]; !seen || !reflect.DeepEqual(normalise(prev), normalise(r.kept(s.name, answer).value)) {
 		r.record(musterv1alpha1.ProcedureRunHistoryEntry{
 			Kind: string(history.KindObserved), State: st.State, Step: s.name, Attempt: st.Attempts[st.State],
 			Tool: s.observe, Principal: action.Principal, Arguments: encodeJSON(answer),
@@ -272,19 +279,64 @@ func (r *runner) forgetAnswer(s *step) {
 	}
 }
 
-// keepResult keeps a step's answer by its id, small: a larger answer is
-// replaced by a note that it was too large.
+// keptResult is what the run keeps of a step's answer.
+type keptResult struct {
+	value any
+	// limit is "step" or "run" when value is the note that the answer was
+	// too large: past maxResultBytes, or past maxResultsBytes with the run's
+	// other kept answers. Empty when value is the answer.
+	limit string
+	bytes int
+}
+
+// kept is what keepResult would keep of answer as the result of step id.
+func (r *runner) kept(id string, answer any) keptResult {
+	return r.keptWithin(id, answer, maxResultBytes)
+}
+
+// keptWithin is kept with its own bound for this one answer: a fan-out's
+// views carry each child's kept answers, so they are bounded by the run's
+// budget only.
+func (r *runner) keptWithin(id string, answer any, bound int) keptResult {
+	raw, err := json.Marshal(answer)
+	k := keptResult{value: answer, bytes: len(raw)}
+	switch {
+	case err != nil || len(raw) > bound:
+		k.limit = "step"
+	default:
+		results := decodeResults(r.run.Status.Results)
+		results[id] = answer
+		if all := encodeJSON(results); all == nil || len(all.Raw) > maxResultsBytes {
+			k.limit = "run"
+		}
+	}
+	if k.limit != "" {
+		k.value = map[string]any{"tooLarge": true, "bytes": k.bytes}
+	}
+	return k
+}
+
+// keepResult keeps a step's answer by its id. An answer past maxResultBytes,
+// or one that would take the run's kept answers past maxResultsBytes, is
+// replaced by a note of its size, and the history says which bound it passed.
 func (r *runner) keepResult(id string, answer any) {
+	r.keep(id, r.kept(id, answer))
+}
+
+// keep keeps k as the result of step id.
+func (r *runner) keep(id string, k keptResult) {
 	if id == "" {
 		return
 	}
 	st := &r.run.Status
 	results := decodeResults(st.Results)
-	v := answer
-	if raw, err := json.Marshal(answer); err != nil || len(raw) > maxResultBytes {
-		v = map[string]any{"tooLarge": true}
+	if k.limit != "" && !reflect.DeepEqual(normalise(results[id]), normalise(k.value)) {
+		r.record(musterv1alpha1.ProcedureRunHistoryEntry{
+			Kind: "resultTooLarge", State: st.State, Step: id,
+			Arguments: encodeJSON(map[string]any{"bytes": k.bytes, "limit": k.limit}),
+		})
 	}
-	results[id] = v
+	results[id] = k.value
 	st.Results = encodeJSON(results)
 }
 

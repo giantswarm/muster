@@ -134,7 +134,13 @@ func SourceReading(rev *Revision, run Run, a Action, answer map[string]any, now 
 		}
 		answer["handle"] = st.Tasks[a.task].Handle
 	}
-	if old, ok := observed[a.Step]; ok && (a.task == "" || st.Tasks[a.task].Observed) && digest(old) == digest(answer) {
+	// A follow's answer is compared with what the run would keep of it, so
+	// an answer kept as too large is the same note on every poll.
+	var same any = answer
+	if a.task != "" && st.Tasks[a.task].Element == nil {
+		same = normalise(r.kept(a.Step, answer).value)
+	}
+	if old, ok := observed[a.Step]; ok && (a.task == "" || st.Tasks[a.task].Observed) && digest(old) == digest(same) {
 		return *st
 	}
 	if a.task != "" {

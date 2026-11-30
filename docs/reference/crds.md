@@ -1544,7 +1544,7 @@ status:                       # written by muster
 | `cancelReason` | string | Reason supplied to a cancellation |
 | `observations` | map | Last successful reading of each named source |
 | `enteredAt` | timestamp | When the run entered its state, on muster's clock |
-| `results` | object | The steps' answers by step `id`, small values only (a larger answer is replaced by a note that it was too large) |
+| `results` | object | The steps' answers by step `id`: each up to 64 KiB of encoded JSON, 512 KiB in all. An answer past either bound is replaced by `{"tooLarge": true, "bytes": <its size>}`, with a `resultTooLarge` history row |
 | `wait` | object | The wait the run is in: `on` (the step's id or definition path), `since`, `deadline` (fixed when the wait began; `sampled` once estimated from earlier runs), `atDeadline`, `observedAt` (when its own observation last changed; for a wait on named observations, the oldest last answer among its inputs), `party` and `ref` (who the run waits for, and its decision or inline Observation), `unmet` (conditions still pending), `readings` (their inputs and each input's `lastAnswerAt`, absent until the first answer) and `unobservedSince` (when visibility was lost) |
 | `tasks`, `children` | maps | Owned task handles by slot, and child run names by step in creation order |
 | `signals` | object | Latest JSON value by signal name, available as `signals.<name>` in CEL. Each delivery creates a `signalled` history row and wakes the run. Values are limited to 4,096 encoded bytes each and 64 KiB in total. |
