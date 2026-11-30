@@ -159,6 +159,12 @@ func (a *Adapter) CallTool(ctx context.Context, name string, args map[string]int
 		if refusal, ok := errors.AsType[*api.OrganizationPrincipalCallRefusal](err); ok {
 			return nil, refusal
 		}
+		// call_tool reports a caller whose token cannot authenticate as an
+		// undispatched refusal with structuredContent.status unauthenticated,
+		// which needs the typed error.
+		if _, ok := errors.AsType[*api.CallerAuthenticationError](err); ok {
+			return nil, err
+		}
 		logging.Error("metatools", err, "CallTool failed for %s", name)
 		return &mcp.CallToolResult{
 			Content: []mcp.Content{mcp.TextContent{

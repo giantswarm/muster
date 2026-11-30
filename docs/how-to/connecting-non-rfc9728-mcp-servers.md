@@ -63,7 +63,11 @@ The override applies only to `muster auth login --server <name>`
 runs when muster first reaches the backend, so:
 
 1. On first reconciliation the server enters **Auth Required**; `muster auth
-   status` lists it as **Not authenticated** for the session.
+   status` lists it as **Not authenticated** for the session. This holds
+   also for a backend that answers `initialize` and `tools/list` without a
+   token and refuses only the tool calls (Google's remote MCP servers): the
+   pin says a person signs in, so muster discards the anonymous connection
+   instead of listing tools whose every call would fail.
 2. Run `muster auth login --server <name>`. The override skips PRM and the
    OAuth browser flow opens against the pinned issuer. A tool call made
    before that answers `auth_required` with the same sign-in link (the
