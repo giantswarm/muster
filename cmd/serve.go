@@ -8,8 +8,8 @@ import (
 	"os"
 	"time"
 
-	mcptoolkitmetrics "github.com/giantswarm/mcp-toolkit/metrics"
-	"github.com/giantswarm/mcp-toolkit/tracing"
+	mcptoolkitmetrics "github.com/giantswarm/mcp-toolkit/telemetry/metrics"
+	"github.com/giantswarm/mcp-toolkit/telemetry/tracing"
 
 	"github.com/giantswarm/muster/v5/internal/app"
 	"github.com/giantswarm/muster/v5/internal/clock"

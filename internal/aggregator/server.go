@@ -30,9 +30,10 @@ import (
 
 	oauth "github.com/giantswarm/mcp-oauth"
 	oauthhandler "github.com/giantswarm/mcp-oauth/handler"
-	"github.com/giantswarm/mcp-oauth/requeststate"
+	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/security"
 	oauthserver "github.com/giantswarm/mcp-oauth/server"
+	"github.com/giantswarm/mcp-toolkit/urlelicitation"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/valkey-io/valkey-go"
@@ -164,7 +165,7 @@ type AggregatorServer struct {
 
 	// requestStates seals the requestState muster answers a tool call with
 	// (request_state.go).
-	requestStates *requeststate.Sealer
+	requestStates urlelicitation.Sealer[*providers.UserInfo]
 
 	// Per-backend tool dispatch metrics. May be nil when instrument
 	// creation failed; record() is nil-safe.

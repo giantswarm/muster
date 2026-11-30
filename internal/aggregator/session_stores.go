@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/giantswarm/mcp-oauth/security"
-	mcptoolkitlogging "github.com/giantswarm/mcp-toolkit/logging"
+	mcptoolkitlogging "github.com/giantswarm/mcp-toolkit/telemetry/logging"
 	"github.com/valkey-io/valkey-go"
 
 	"github.com/giantswarm/muster/v5/internal/config"

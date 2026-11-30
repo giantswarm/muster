@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/giantswarm/mcp-toolkit/tooldesc"
+	tooldescmcpgo "github.com/giantswarm/mcp-toolkit/tooldesc/mcpgo"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 	"github.com/stretchr/testify/assert"
@@ -43,5 +44,5 @@ func TestAgentToolDescriptionBudgets(t *testing.T) {
 	for _, st := range agentTools(t) {
 		tools = append(tools, st.Tool)
 	}
-	require.NoError(t, tooldesc.Check(tools, tooldesc.DefaultBudget))
+	require.NoError(t, tooldescmcpgo.Check(tools, tooldesc.DefaultBudget))
 }
