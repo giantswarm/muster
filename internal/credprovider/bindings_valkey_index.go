@@ -81,7 +81,9 @@ func (s *ValkeyStore) ActorsOfAgent(ctx context.Context, agent string) ([]string
 		if err != nil {
 			return nil, err
 		}
-		if b.Agent != agent {
+		// An unreadable binding (nil, nil from open) grants and blocks
+		// nothing: its index entry is stale like another agent's.
+		if b == nil || b.Agent != agent {
 			stale = append(stale, members[i])
 			continue
 		}

@@ -127,8 +127,10 @@ func (a *AggregatorServer) urlElicitation() mcpserver.ToolHandlerMiddleware {
 			if err != nil {
 				return nil, err
 			}
-			if answer, answered := approvalPromptAnswer(&req); answered {
-				return answer, nil
+			if state == nil || state.Kind == stateKindApproval {
+				if answer, answered := approvalPromptAnswer(&req); answered {
+					return answer, nil
+				}
 			}
 			supportsURL := clientSupportsURLElicitation(ctx)
 			if supportsURL && api.IsAgentCaller(api.CallerKind(ctx, getSessionIDFromContext(ctx))) {

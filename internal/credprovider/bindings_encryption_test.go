@@ -39,7 +39,7 @@ func TestValkeyStoreRecoversUnreadableBindings(t *testing.T) {
 				stored = "!" + stored[1:]
 			}
 
-			for _, operation := range []string{"read", "rebind", "unbind"} {
+			for _, operation := range []string{"read", "rebind", "unbind", "indexed"} {
 				t.Run(operation, func(t *testing.T) {
 					require.NoError(t, server.Set(store.key(testActor), stored))
 					switch operation {
@@ -57,6 +57,19 @@ func TestValkeyStoreRecoversUnreadableBindings(t *testing.T) {
 						require.NoError(t, err)
 						require.False(t, strings.Contains(value, "bob"))
 						require.Equal(t, time.Hour, server.TTL(store.key(testActor)))
+					case "indexed":
+						// A grant drop of the agent skips the unreadable binding,
+						// prunes its index entry and still reaches a readable one.
+						const agent = "kagent/a"
+						require.NoError(t, store.Put(t.Context(), "actor-new", Binding{Subject: "alice", Agent: agent}, time.Hour))
+						_, err := server.ZAdd(store.agentKey(agent), float64(time.Now().Add(time.Hour).UnixMilli()), testActor)
+						require.NoError(t, err)
+						actors, err := store.ActorsOfAgent(t.Context(), agent)
+						require.NoError(t, err)
+						require.Equal(t, []string{"actor-new"}, actors)
+						members, err := server.ZMembers(store.agentKey(agent))
+						require.NoError(t, err)
+						require.Equal(t, []string{"actor-new"}, members)
 					case "unbind":
 						require.NoError(t, store.Delete(t.Context(), testActor, "alice", ""))
 						require.False(t, server.Exists(store.key(testActor)))
