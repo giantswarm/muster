@@ -287,27 +287,24 @@ func (a *AggregatorServer) stepLabel(tool string) string {
 }
 
 // stepApproval resolves the effective approval of one step's tool for the
-// caller. A tool muster cannot resolve now, or a family step whose member is
-// not written out, counts as asking.
+// caller. A family step takes its named instance's setting, or the strictest
+// instance's when the run chooses it; a tool muster cannot resolve now counts
+// as asking.
 func (a *AggregatorServer) stepApproval(ctx context.Context, tool string, args map[string]any, plan *workflowPlan, depth int) (api.ToolApproval, error) {
 	unresolved := unresolvedStep
-	if a.registry.IsFamilyTool(tool) {
-		member, ok := args[a.registry.FamilyInstanceArgFor(tool)].(string)
-		if !ok || member == "" || strings.Contains(member, "{{") {
-			// The member is chosen at run time: the strictest member's
-			// setting holds for the step.
-			return a.familyStepApproval(ctx, tool, args)
-		}
-		original, err := a.registry.ResolveToolNameForServer(tool, member)
-		if err != nil {
+	if targets, ok := a.stepServerTools(tool, args); ok {
+		if len(targets) == 0 {
 			return unresolved, nil
 		}
-		_, effective, err := a.serverToolApproval(ctx, member, original, tool, args)
-		return effective, err
-	}
-	if server, original, err := a.registry.ResolveToolName(tool); err == nil {
-		_, effective, err := a.serverToolApproval(ctx, server, original, tool, args)
-		return effective, err
+		settings := make([]api.ToolApproval, 0, len(targets))
+		for _, target := range targets {
+			_, effective, err := a.serverToolApproval(ctx, target.server, target.original, tool, args)
+			if err != nil {
+				return api.ToolApproval{}, err
+			}
+			settings = append(settings, effective)
+		}
+		return api.StrictestApproval(settings...), nil
 	}
 	if sessionID := getSessionIDFromContext(ctx); sessionID != "" {
 		if server, original, err := a.resolveUserTool(sessionID, tool); err == nil {
@@ -346,26 +343,36 @@ func (a *AggregatorServer) stepApproval(ctx context.Context, tool string, args m
 // unresolvedStep marks a step muster could not resolve up front.
 var unresolvedStep = api.ToolApproval{Setting: api.ApprovalSettingAsk, Source: "unresolved"}
 
-// familyStepApproval resolves a family step whose member the run chooses:
-// the strictest setting of the members that offer the tool; asking when
-// none can be resolved.
-func (a *AggregatorServer) familyStepApproval(ctx context.Context, tool string, args map[string]any) (api.ToolApproval, error) {
-	var settings []api.ToolApproval
-	for _, member := range a.registry.GetToolServerNames(tool) {
-		original, err := a.registry.ResolveToolNameForServer(tool, member)
-		if err != nil {
-			continue
+// stepServerTool is a server's own tool a step's tool may run as.
+type stepServerTool struct{ server, original string }
+
+// stepServerTools resolves a step's tool to the server tools a run may route
+// it to, for the gate and the listing alike: the named instance of a family
+// tool; every instance offering it when the run chooses the instance (the
+// strictest of them holds for the step); the one server of any other server
+// tool. ok is false for a tool no server offers (core, workflow, unknown);
+// ok with no targets is a step muster cannot resolve.
+func (a *AggregatorServer) stepServerTools(tool string, args map[string]any) (targets []stepServerTool, ok bool) {
+	if a.registry.IsFamilyTool(tool) {
+		member, named := args[a.registry.FamilyInstanceArgFor(tool)].(string)
+		if named && member != "" && !strings.Contains(member, "{{") {
+			original, err := a.registry.ResolveToolNameForServer(tool, member)
+			if err != nil {
+				return nil, true
+			}
+			return []stepServerTool{{member, original}}, true
 		}
-		_, effective, err := a.serverToolApproval(ctx, member, original, tool, args)
-		if err != nil {
-			return api.ToolApproval{}, err
+		for _, member := range a.registry.GetToolServerNames(tool) {
+			if original, err := a.registry.ResolveToolNameForServer(tool, member); err == nil {
+				targets = append(targets, stepServerTool{member, original})
+			}
 		}
-		settings = append(settings, effective)
+		return targets, true
 	}
-	if len(settings) == 0 {
-		return unresolvedStep, nil
+	if server, original, err := a.registry.ResolveToolName(tool); err == nil {
+		return []stepServerTool{{server, original}}, true
 	}
-	return api.StrictestApproval(settings...), nil
+	return nil, false
 }
 
 // workflowReport resolves a workflow tool of a listing to its strictest
@@ -391,7 +398,7 @@ func (a *AggregatorServer) workflowReport(ctx context.Context, l *approvalListin
 func (a *AggregatorServer) workflowStepSettings(ctx context.Context, l *approvalListing, workflow *api.Workflow, depth int) []api.ToolApproval {
 	unresolved := api.ToolApproval{Setting: api.ApprovalSettingAsk, Source: api.ApprovalSourceUnavailable}
 	var settings []api.ToolApproval
-	resolve := func(tool string) {
+	resolve := func(tool string, args map[string]any) {
 		if tool == "" {
 			return
 		}
@@ -399,12 +406,21 @@ func (a *AggregatorServer) workflowStepSettings(ctx context.Context, l *approval
 			settings = append(settings, l.unavailable)
 			return
 		}
-		if server, original, err := a.registry.ResolveToolName(tool); err == nil {
-			if setting, found := l.server(ctx, server, original, nil); found {
-				settings = append(settings, setting)
-				return
+		// A step on a server tool resolves as the gate resolves it: a
+		// family step to its named instance or the strictest instance.
+		if targets, ok := a.stepServerTools(tool, args); ok {
+			members := make([]api.ToolApproval, 0, len(targets))
+			for _, target := range targets {
+				setting, found := l.server(ctx, target.server, target.original, nil)
+				if !found {
+					setting = unresolved
+				}
+				members = append(members, setting)
 			}
-			settings = append(settings, unresolved)
+			if len(members) == 0 {
+				members = append(members, unresolved)
+			}
+			settings = append(settings, api.StrictestApproval(members...))
 			return
 		}
 		if !a.isCoreToolByName(tool) {
@@ -436,9 +452,9 @@ func (a *AggregatorServer) workflowStepSettings(ctx context.Context, l *approval
 	visitSubs = func(subs []api.WorkflowSubStep) {
 		for _, sub := range subs {
 			if sub.Condition != nil {
-				resolve(sub.Condition.Tool)
+				resolve(sub.Condition.Tool, sub.Condition.Args)
 			}
-			resolve(sub.Tool)
+			resolve(sub.Tool, sub.Args)
 			if sub.ForEach != nil {
 				visitSubs(sub.ForEach.Steps)
 			}
@@ -446,9 +462,9 @@ func (a *AggregatorServer) workflowStepSettings(ctx context.Context, l *approval
 	}
 	for _, step := range workflow.Steps {
 		if step.Condition != nil {
-			resolve(step.Condition.Tool)
+			resolve(step.Condition.Tool, step.Condition.Args)
 		}
-		resolve(step.Tool)
+		resolve(step.Tool, step.Args)
 		if step.ForEach != nil {
 			visitSubs(step.ForEach.Steps)
 		}
