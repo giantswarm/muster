@@ -6,6 +6,7 @@
 #   - CRD discovery
 #   - Events (for core_events tool)
 #   - Secrets (for reading credentials)
+#   - Procedures, ProcedureRuns and the Lease that elects their driver
 #
 # Run with: helm unittest ./helm/muster
 
@@ -80,6 +81,206 @@ tests:
             apiGroups: ["muster.giantswarm.io"]
             resources: ["mcpservers/status", "workflows/status"]
             verbs: ["get", "update", "patch"]
+        documentIndex: 0
+
+  # ==========================================
+  # Durable Runs Tests
+  # ==========================================
+
+  - it: reads Procedures, Triggers, Queues and Observations, checkpoints ProcedureRuns, and creates runs and Observations through its ClusterRole
+    set:
+      muster.procedures.enabled: true
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["observations"]
+            verbs: ["get", "list", "create", "delete"]
+        documentIndex: 0
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["observations/status"]
+            verbs: ["update"]
+        documentIndex: 0
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["procedureruns"]
+            verbs: ["create"]
+        documentIndex: 0
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["queues"]
+            verbs: ["get", "list", "watch"]
+        documentIndex: 0
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["procedures", "procedureruns"]
+            verbs: ["get", "list", "watch", "update", "patch"]
+        documentIndex: 0
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["triggers"]
+            verbs: ["get", "list", "watch"]
+        documentIndex: 0
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["procedures/status", "procedureruns/status", "triggers/status", "queues/status"]
+            verbs: ["get", "update", "patch"]
+        documentIndex: 0
+
+  - it: takes part in the election of the replica that drives durable runs, in muster's namespace
+    set:
+      muster.procedures.enabled: true
+      muster.namespace: mcp-servers
+    asserts:
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-muster-leader-election
+        documentIndex: 4
+      - equal:
+          path: metadata.namespace
+          value: mcp-servers
+        documentIndex: 4
+      - equal:
+          path: rules
+          value:
+            - apiGroups: ["coordination.k8s.io"]
+              resources: ["leases"]
+              verbs: ["get", "create", "update"]
+        documentIndex: 4
+      - equal:
+          path: metadata.namespace
+          value: mcp-servers
+        documentIndex: 5
+      - equal:
+          path: roleRef
+          value:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: RELEASE-NAME-muster-leader-election
+        documentIndex: 5
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: RELEASE-NAME-muster
+              namespace: NAMESPACE
+        documentIndex: 5
+
+  - it: grants nothing for durable runs while they are disabled
+    set:
+      muster.procedures.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 4
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["observations"]
+            verbs: ["get", "list", "create", "delete"]
+        documentIndex: 0
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["procedureruns"]
+            verbs: ["create"]
+        documentIndex: 0
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["procedures", "procedureruns"]
+            verbs: ["get", "list", "watch", "update", "patch"]
+        documentIndex: 0
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["triggers"]
+            verbs: ["get", "list", "watch"]
+        documentIndex: 0
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["queues"]
+            verbs: ["get", "list", "watch"]
+        documentIndex: 0
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["procedures/status", "procedureruns/status", "triggers/status", "queues/status"]
+            verbs: ["get", "update", "patch"]
+        documentIndex: 0
+
+  - it: binds muster's ServiceAccount in no organization namespace, its ClusterRole grants the writes there
+    set:
+      muster.procedures.enabled: true
+      muster.namespace: muster
+      muster.oauth.server.organizationPrincipals:
+        - organization: org-a
+          namespace: org-a
+          clientId: org-a-principal
+          toolset: ["server:org-a/notes"]
+        - organization: org-b
+          namespace: org-b
+          clientId: org-b-principal
+          toolset: ["server:org-b/notes"]
+    asserts:
+      - hasDocuments:
+          count: 6
+      - isKind:
+          of: ClusterRole
+        documentIndex: 0
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["procedureruns"]
+            verbs: ["create"]
+        documentIndex: 0
+      - equal:
+          path: metadata.namespace
+          value: muster
+        documentIndex: 4
+      - equal:
+          path: metadata.namespace
+          value: muster
+        documentIndex: 5
+
+  - it: grants no durable writes for organization namespaces while durable runs are disabled
+    set:
+      muster.procedures.enabled: false
+      muster.oauth.server.organizationPrincipals:
+        - organization: org-a
+          namespace: org-a
+          clientId: org-a-principal
+          toolset: ["server:org-a/notes"]
+    asserts:
+      - hasDocuments:
+          count: 4
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["muster.giantswarm.io"]
+            resources: ["procedureruns"]
+            verbs: ["create"]
         documentIndex: 0
 
   # ==========================================

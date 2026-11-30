@@ -1,0 +1,239 @@
+name: "procedure-unknown-observation-fires-nothing"
+description: "An observation that hasn't answered is unknown, not null: no wait, transition or always fires on it, a negation of it included, while a || b holds as soon as b does; a field missing from an answer is an error that marks the run with a Bug condition at once, never a null the run waits on until its deadline (#1935)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "definition-language", "cel", "unknown", "observations", "bug", "faults", "kubernetes", "learnings", "issue-1935"]
+timeout: "5m"
+pending: "giantswarm/muster#1935: CEL partial evaluation of observations (unknown) and missing-field errors in procedures do not exist yet"
+
+# Given: a procedure observing a PR and an issue. always: "!pr.open" ends
+#        the run pr-gone; "pr.closed || issue.closed" ends it withdrawn.
+#        WAITING waits for pr.merged, with a one-day deadline.
+# When:  run s1 starts while every poll of the PR fails (HTTP 503), and the
+#        issue answers closed: false. Ten minutes pass.
+# Then:  the PR is unknown. "!pr.open" doesn't fire: unknown is not false.
+#        "pr.closed || issue.closed" is unknown || false: nothing fires.
+#        The wait doesn't pass. s1 still waits.
+# When:  the issue answers closed: true.
+# Then:  unknown || true holds: s1 ends withdrawn.
+# When:  the PR answers again, without a merged field, and run s2 starts.
+# Then:  pr.merged is an error, not null. s2 is marked with a Bug condition
+#        naming the field, at 09:11, a day before its deadline; the bug
+#        metric counts it. Nothing fired on it.
+#
+# In jq a missing field is null: the condition is false, and the run waits
+# until its deadline for something that can never come. "Not observed yet",
+# "null" and "broken" are three different things here.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "fixture"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "pr"
+            description: "Reads a subject's PR; asks to be polled every minute. This one has no merged field."
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { subject: { type: "string" } }
+            responses:
+              - response: { open: true, closed: false }
+                meta: { nextPollMs: 60000 }
+          - name: "issue"
+            description: "Reads a subject's issue; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { subject: { type: "string" } }
+            responses:
+              - response: { closed: false }
+                meta: { nextPollMs: 60000 }
+
+steps:
+  - id: "pr-source-fails"
+    tool: "test_set_mock_tool_fault"
+    args: { server: "fixture", tool: "pr", fault: "transient" }
+    expected:
+      success: true
+
+  - id: "apply-procedure"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "unknowns" }
+        spec:
+          mode: "live"
+          start: "WAITING"
+          escalate: "ESCALATED"
+          observe:
+            pr:
+              tool: "fixture.pr"
+              args: { subject: "${ subject }" }
+            issue:
+              tool: "fixture.issue"
+              args: { subject: "${ subject }" }
+          always:
+            - when: "!pr.open"
+              end: "pr-gone"
+            - when: "pr.closed || issue.closed"
+              end: "withdrawn"
+          states:
+            WAITING:
+              steps:
+                - id: "merge"
+                  waitUntil: "pr.merged"
+                  deadline: "1d"
+                  atDeadline: "escalate"
+              transitions:
+                - end: "merged"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "start-s1"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "unknowns-s1" }
+        spec: { procedure: "unknowns", subject: "fixture/s1" }
+    expected:
+      success: true
+
+  - id: "s1-waits"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "unknowns-s1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "WAITING"
+        status.wait.on: "merge"
+
+  - id: "ten-minutes-unobserved"
+    tool: "test_advance_clock"
+    args: { duration: "10m", step: "1m" }
+    expected:
+      success: true
+
+  - id: "settled-while-unknown"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "nothing-fired-on-unknown"
+    description: "Neither !pr.open nor pr.closed || false, nor the wait on pr.merged"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "unknowns-s1" }
+    expected:
+      success: true
+      json_path:
+        status.state: "WAITING"
+        status.wait.on: "merge"
+        status.visited: ["WAITING"]
+      not_contains: ["pr-gone", "withdrawn", "Bug"]
+
+  - id: "pr-never-answered"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "pr" }
+    expected:
+      success: true
+      json_path: { calls.0.answered: "transient" }
+      not_contains: ["answered:ok"]
+
+  - id: "issue-of-s1-closes"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "fixture"
+      tool: "issue"
+      responses:
+        - condition: { subject: "fixture/s1" }
+          response: { closed: true }
+          meta: { nextPollMs: 60000 }
+        - response: { closed: false }
+          meta: { nextPollMs: 60000 }
+    expected:
+      success: true
+
+  - id: "next-issue-poll"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected:
+      success: true
+
+  - id: "s1-withdrawn-on-b-alone"
+    description: "unknown || true holds"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "unknowns-s1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.ended: true
+        status.outcome: "withdrawn"
+        status.visited: ["WAITING"]
+
+  - id: "pr-source-answers-again"
+    tool: "test_clear_mock_tool_faults"
+    args: { server: "fixture", tool: "pr" }
+    expected:
+      success: true
+
+  - id: "start-s2"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "unknowns-s2" }
+        spec: { procedure: "unknowns", subject: "fixture/s2" }
+    expected:
+      success: true
+
+  - id: "s2-marked-bug-at-once"
+    description: "The PR answered without merged: an error now, not a null that waits a day"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "unknowns-s2" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "WAITING"
+        "status.conditions.type=Bug.status": "True"
+        "status.conditions.type=Bug.reason": "ExpressionError"
+        "status.conditions.type=Bug.lastTransitionTime": "2026-11-23T09:11:00Z"
+      contains: ["pr.merged", "no such key"]
+
+  - id: "settled-after-the-bug"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "nothing-fired-on-the-error"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "unknowns-s2" }
+    expected:
+      success: true
+      json_path:
+        status.state: "WAITING"
+        status.visited: ["WAITING"]
+      not_contains: ["pr-gone", "withdrawn"]
+
+  - id: "bug-counted"
+    tool: "test_scrape_metrics"
+    args: { filter: "muster_procedure_bugs_total" }
+    expected:
+      success: true
+      contains: ["} 1"]

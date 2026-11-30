@@ -129,6 +129,12 @@ func (a *AggregatorServer) freshenSessionView(ctx context.Context, sessionID str
 	var stale []string
 	for serverName, cached := range caps {
 		info, ok := a.registry.GetServerInfo(serverName)
+		// Capabilities survive restarts and changes to the MCPServer. A
+		// catalogue from before principalAudience was set is still private.
+		if principalOnlyRefusal(ctx, info) != nil {
+			delete(caps, serverName)
+			continue
+		}
 		if !ok || cached == nil || !info.RequiresSessionAuth() || info.IsDown() || !info.PredatesRoll(cached.ListedAt) {
 			continue
 		}

@@ -1,0 +1,326 @@
+name: "queue-gate-stale-reading-is-closed"
+description: "A closed capacity gate holds a starting run with the gate's own reason while a run of a class the gate does not apply to is admitted behind it; a fresh open reading admits at once; a reading older than the gate's maxAge counts as closed, even when it said open, and the hold says how old it is (#1939)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "queue", "admission", "gates", "freshness", "learnings", "kubernetes", "clock", "issue-1939"]
+timeout: "5m"
+pending: "giantswarm/muster#1939: queues and gates do not exist yet"
+
+# Given: a Queue with "items per person" (at most 1) and a gate
+#        "capacity" read from beekeeper.capacity, maxAge 2m, applying to
+#        class starting only; starting ranks ahead of maintenance. The gate
+#        answers closed: "no runner with focus team:Bumblebee has a free
+#        slot: r1 1/1", and asks to be polled every minute.
+# When:  a starting run and then a maintenance run arrive at 09:00.
+# Then:  the starting run, at the head, is held with "gate capacity: no
+#        runner with focus team:Bumblebee has a free slot: r1 1/1", naming the
+#        reading it read (09:00). The maintenance run is admitted behind it:
+#        the gate does not apply to it.
+# When:  a second starting run of the same owner waits at the closed gate.
+#        The gate answers open at 09:01.
+# Then:  starting-1 is admitted and starting-2 is held by the limit.
+# When:  the gate's source fails on each minute's poll, and at 09:04 the
+#        limit is raised.
+# Then:  the second run is held by the gate: its last reading (09:01, open)
+#        is three minutes old, older than 2m, and counts as closed. The hold
+#        says so: "gate capacity: last reading at 2026-11-23T09:01:00Z is
+#        older than 2m".
+# When:  the source answers again at 09:05, open.
+# Then:  the second run is admitted at 09:05.
+#
+# A gate keeps its last good reading and polls for the same arguments while
+# any applicable run waits, including behind a limit. When the last such
+# waiter leaves, polling stops and the reading is dropped.
+#
+# The previous coordinator queued work for a specific machine that never
+# started while a capacity gate held, and nothing said why or let other work
+# past. Here a closed gate holds only the runs it applies to, says why with
+# the gate's own words, and a reading nobody refreshed never admits.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "beekeeper"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "capacity"
+            description: "Whether a runner whose focus matches could take a task now"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              required: ["kind", "fields"]
+              properties:
+                kind: { type: "string" }
+                fields: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } }
+            responses:
+              - response: { available: false, gate: "slot", reason: "no runner with focus team:Bumblebee has a free slot: r1 1/1" }
+                meta: { nextPollMs: 60000 }
+    - name: "fixture"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "mark"
+            description: "Writes a marker for a subject"
+            input_schema:
+              type: "object"
+              properties: { subject: { type: "string" } }
+            responses:
+              - response: { marked: true }
+          - name: "check"
+            description: "Reads a subject's status; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { subject: { type: "string" } }
+            responses:
+              - response: { status: "running" }
+                meta: { nextPollMs: 60000 }
+
+steps:
+  - id: "apply-queue"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Queue"
+        metadata: { name: "starts" }
+        spec:
+          order:
+            - "{'incident': 0, 'repair': 1, 'starting': 2, 'maintenance': 3}[entry.class]"
+          limits:
+            - name: "items per person"
+              key: "entry.fields.owner"
+              max: 1
+          gates:
+            - name: "capacity"
+              tool: "beekeeper.capacity"
+              args: { kind: "implement", fields: { Team: ["${ entry.fields.team }"] } }
+              pass: "result.available"
+              reason: "result.reason"
+              maxAge: "2m"
+              appliesTo: ["starting"]
+    expected:
+      success: true
+
+  - id: "apply-procedure"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "queued" }
+        spec:
+          mode: "live"
+          start: "QUEUED"
+          escalate: "ESCALATED"
+          states:
+            QUEUED:
+              steps:
+                - admit: "starts"
+                  class: "${ input.class }"
+                  fields:
+                    owner: "${ input.owner }"
+                    team: "Bumblebee"
+                - call: "fixture.mark"
+                  args: { subject: "${ subject }" }
+              transitions:
+                - to: "WORKING"
+            WORKING:
+              steps:
+                - id: "work"
+                  waitUntil: "work.status == 'done'"
+                  observe: "fixture.check"
+                  args: { subject: "${ subject }" }
+                  deadline: "7d"
+                  atDeadline: "escalate"
+              transitions:
+                - end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "starting-1-arrives"
+    tool: "test_apply"
+    args:
+      manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "starting-1" }, spec: { procedure: "queued", subject: "board/starting-1", args: { owner: "dave", class: "starting" } } }
+    expected: { success: true }
+
+  - id: "held-with-the-gates-own-reason"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "starting-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "QUEUED"
+        status.admission.admitted: false
+        status.admission.hold.reason: "gate capacity: no runner with focus team:Bumblebee has a free slot: r1 1/1"
+        status.admission.hold.gate: "capacity"
+        status.admission.hold.since: "2026-11-23T09:00:00Z"
+        status.admission.hold.inputs.gates.capacity: "2026-11-23T09:00:00Z"
+
+  - id: "maintenance-1-arrives"
+    tool: "test_apply"
+    args:
+      manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "maintenance-1" }, spec: { procedure: "queued", subject: "board/maintenance-1", args: { owner: "alice", class: "maintenance" } } }
+    expected: { success: true }
+
+  - id: "admitted-behind-the-closed-gate"
+    description: "The gate applies to starting only; a closed gate at the head lets it past"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "maintenance-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "WORKING"
+        status.admission.admitted: true
+        status.admission.since: "2026-11-23T09:00:00Z"
+
+  - id: "starting-1-still-at-the-head"
+    tool: "test_get_cr"
+    args: { kind: "Queue", name: "starts" }
+    expected:
+      success: true
+      json_path:
+        status.leased: 1
+        status.waiting.0: "starting-1"
+
+  - id: "starting-2-arrives"
+    tool: "test_apply"
+    args:
+      manifest: { apiVersion: "muster.giantswarm.io/v1alpha1", kind: "ProcedureRun", metadata: { name: "starting-2" }, spec: { procedure: "queued", subject: "board/starting-2", args: { owner: "dave", class: "starting" } } }
+    expected: { success: true }
+
+  - id: "second-waiter-at-the-same-gate"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "starting-2" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.admission.hold.gate: "capacity"
+        status.admission.hold.inputs.gates.capacity: "2026-11-23T09:00:00Z"
+
+  - id: "capacity-opens"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "beekeeper"
+      tool: "capacity"
+      responses:
+        - response: { available: true, reason: "", gate: "", runner: "r1", harness: "claude", subscription: "claude-1", provider: "claude" }
+          meta: { nextPollMs: 60000 }
+    expected:
+      success: true
+
+  - { id: "minute-0901", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
+
+  - id: "admitted-on-the-fresh-reading"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "starting-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "WORKING"
+        status.admission.admitted: true
+        status.admission.since: "2026-11-23T09:01:00Z"
+
+  - id: "capacity-source-fails"
+    description: "Every poll fails from now on, until cleared"
+    tool: "test_set_mock_tool_fault"
+    args: { server: "beekeeper", tool: "capacity", fault: "transient" }
+    expected:
+      success: true
+
+  - id: "starting-2-held-by-the-limit"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "starting-2" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "QUEUED"
+        status.admission.hold.reason: "limit items per person owner=dave 1/1"
+        status.admission.hold.since: "2026-11-23T09:01:00Z"
+
+  - id: "three-failed-minute-polls"
+    tool: "test_advance_clock"
+    args: { duration: "3m", step: "1m" }
+    expected: { success: true }
+
+  - id: "limit-held-waiter-kept-the-polls-alive"
+    tool: "test_get_mock_calls"
+    args: { server: "beekeeper", tool: "capacity" }
+    expected:
+      success: true
+      json_path:
+        count: 5
+        calls.2.at: "2026-11-23T09:02:00Z"
+        calls.2.answered: "transient"
+        calls.3.at: "2026-11-23T09:03:00Z"
+        calls.3.answered: "transient"
+        calls.4.at: "2026-11-23T09:04:00Z"
+        calls.4.answered: "transient"
+
+  - id: "limit-raised"
+    tool: "test_patch_cr"
+    args:
+      kind: "Queue"
+      name: "starts"
+      patch:
+        spec:
+          limits:
+            - name: "items per person"
+              key: "entry.fields.owner"
+              max: 2
+    expected:
+      success: true
+
+  - id: "stale-open-reading-holds"
+    description: "The last reading said open, at 09:01; at 09:04 it is older than 2m and counts as closed"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "starting-2" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "QUEUED"
+        status.admission.admitted: false
+        status.admission.hold.reason: "gate capacity: last reading at 2026-11-23T09:01:00Z is older than 2m"
+        status.admission.hold.gate: "capacity"
+        status.admission.hold.since: "2026-11-23T09:04:00Z"
+        status.admission.hold.inputs.queue: 2
+        status.admission.hold.inputs.gates.capacity: "2026-11-23T09:01:00Z"
+
+  - id: "capacity-source-recovers"
+    tool: "test_clear_mock_tool_faults"
+    args: { server: "beekeeper", tool: "capacity" }
+    expected:
+      success: true
+
+  - { id: "minute-0905", tool: "test_advance_clock", args: { duration: "1m" }, expected: { success: true } }
+
+  - id: "admitted-on-the-next-fresh-reading"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "starting-2" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "WORKING"
+        status.admission.admitted: true
+        status.admission.since: "2026-11-23T09:05:00Z"
+
+  - id: "each-admitted-run-marked-once"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "mark" }
+    expected:
+      success: true
+      json_path: { count: 3, max_per_key: 1 }

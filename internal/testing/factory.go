@@ -78,6 +78,15 @@ func NewTestFrameworkForMode(mode ExecutionMode, verbose, debug bool, basePort i
 	}, nil
 }
 
+// UsePostgresDSN gives the run's scenarios their databases on the running
+// Postgres server the admin DSN dsn names, in place of PostgresDSNEnv or a
+// server the harness starts. Call it before Run.
+func (tf *TestFramework) UsePostgresDSN(dsn string) {
+	if manager, ok := tf.InstanceManager.(*musterInstanceManager); ok {
+		manager.UsePostgresDSN(dsn)
+	}
+}
+
 // Cleanup cleans up resources used by the test framework
 func (tf *TestFramework) Cleanup() error {
 	if manager, ok := tf.InstanceManager.(*musterInstanceManager); ok {

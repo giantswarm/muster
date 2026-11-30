@@ -138,16 +138,14 @@ func (p *Provider) handleCallTool(ctx context.Context, args map[string]any) (*ap
 		return errResult, nil
 	}
 
-	// A declared toolset bounds what the model may call: the refusal names
-	// the tool (and, for a family tool, the member the call selects) and the
-	// toolset, and is logged with the session so an operator can see which
-	// agent asked for what. Workflow execution (workflow_<name>) goes through
-	// the same gate; the tools a workflow's steps call internally are the
-	// workflow author's composition, not the model's, and are not re-checked
-	// here.
-	cat, errResult := p.scope(ctx, handler)
-	if errResult != nil {
-		return errResult, nil
+	// A person's catalogue gates the model's call and can offer a sign-in.
+	// For a principal, leave both decisions to CallToolInternal: it checks
+	// whether the tool needs a person before its toolset and audits refusals.
+	var cat *scopedCatalogue
+	if _, principal := api.OrganizationPrincipalFromContext(ctx); !principal {
+		if cat, errResult = p.scope(ctx, handler); errResult != nil {
+			return errResult, nil
+		}
 	}
 
 	// Execute the tool via the handler, learning where the aggregator
@@ -167,6 +165,11 @@ func (p *Provider) handleCallTool(ctx context.Context, args map[string]any) (*ap
 		result, err = handler.CallTool(ctx, name, toolArgs)
 	}
 	if err != nil {
+		if refusal, ok := errors.AsType[*api.OrganizationPrincipalCallRefusal](err); ok {
+			result := errorResult(refusal.Reason)
+			result.Meta = map[string]any{"muster.giantswarm.io/refusal-kind": refusal.Kind}
+			return result, nil
+		}
 		result := errorResult(fmt.Sprintf("Tool execution failed: %v", err))
 		var authentication *api.CallerAuthenticationError
 		if errors.As(err, &authentication) {

@@ -30,7 +30,10 @@ var (
 	testCategory        string
 	testConcept         string
 	testScenario        string
+	testIncludePending  bool
 	testMode            string
+	testPostgresOnly    bool
+	testPostgresDSN     string
 	testConfigPath      string
 	testReportPath      string
 	testFailFast        bool
@@ -192,7 +195,12 @@ func init() {
 	testCmd.Flags().StringVar(&testCategory, "category", "", "Run tests for specific category (behavioral, integration)")
 	testCmd.Flags().StringVar(&testConcept, "concept", "", "Run tests for specific concept (workflow, mcpserver, service)")
 	testCmd.Flags().StringVar(&testScenario, "scenario", "", "Run specific test scenario by name")
+	testCmd.Flags().BoolVar(&testIncludePending, "include-pending", false, "Also run the scenarios marked pending; one that passes fails the run until its marker is removed (a pending scenario named by --scenario runs without this)")
 	testCmd.Flags().StringVar(&testMode, "mode", "", "Run only the scenarios of one definition source (filesystem, kubernetes); default: both")
+	testCmd.Flags().BoolVar(&testPostgresOnly, "postgres-only", false, "Run only the scenarios with pre_configuration.postgres: true")
+
+	// The run's Postgres server, for the scenarios with pre_configuration.postgres
+	testCmd.Flags().StringVar(&testPostgresDSN, "postgres-dsn", "", "Admin DSN of a running Postgres server (a superuser, Postgres 13 or later) the scenarios get their databases on (default: $"+testing.PostgresDSNEnv+"; without either, the harness starts initdb and postgres from $"+testing.PostgresBinEnv+" or PATH)")
 
 	// Test configuration and reporting
 	testCmd.Flags().StringVar(&testConfigPath, "config", "", "Path to test configuration directory (default: internal test scenarios)")
@@ -236,6 +244,7 @@ func init() {
 	testCmd.MarkFlagsMutuallyExclusive("mcp-server", "concept")
 	testCmd.MarkFlagsMutuallyExclusive("mcp-server", "scenario")
 	testCmd.MarkFlagsMutuallyExclusive("mcp-server", "mode")
+	testCmd.MarkFlagsMutuallyExclusive("mcp-server", "postgres-only")
 	testCmd.MarkFlagsMutuallyExclusive("mcp-server", "fail-fast")
 	testCmd.MarkFlagsMutuallyExclusive("mcp-server", "parallel")
 	testCmd.MarkFlagsMutuallyExclusive("mcp-server", "generate-schema")
@@ -246,6 +255,7 @@ func init() {
 	testCmd.MarkFlagsMutuallyExclusive("mock-mcp-server", "concept")
 	testCmd.MarkFlagsMutuallyExclusive("mock-mcp-server", "scenario")
 	testCmd.MarkFlagsMutuallyExclusive("mock-mcp-server", "mode")
+	testCmd.MarkFlagsMutuallyExclusive("mock-mcp-server", "postgres-only")
 	testCmd.MarkFlagsMutuallyExclusive("mock-mcp-server", "fail-fast")
 	testCmd.MarkFlagsMutuallyExclusive("mock-mcp-server", "mcp-server")
 	testCmd.MarkFlagsMutuallyExclusive("mock-mcp-server", "generate-schema")
@@ -256,6 +266,7 @@ func init() {
 	testCmd.MarkFlagsMutuallyExclusive("generate-schema", "concept")
 	testCmd.MarkFlagsMutuallyExclusive("generate-schema", "scenario")
 	testCmd.MarkFlagsMutuallyExclusive("generate-schema", "mode")
+	testCmd.MarkFlagsMutuallyExclusive("generate-schema", "postgres-only")
 	testCmd.MarkFlagsMutuallyExclusive("generate-schema", "fail-fast")
 	testCmd.MarkFlagsMutuallyExclusive("generate-schema", "parallel")
 	testCmd.MarkFlagsMutuallyExclusive("generate-schema", "keep-temp-config")
@@ -265,6 +276,7 @@ func init() {
 	testCmd.MarkFlagsMutuallyExclusive("validate-scenarios", "concept")
 	testCmd.MarkFlagsMutuallyExclusive("validate-scenarios", "scenario")
 	testCmd.MarkFlagsMutuallyExclusive("validate-scenarios", "mode")
+	testCmd.MarkFlagsMutuallyExclusive("validate-scenarios", "postgres-only")
 	testCmd.MarkFlagsMutuallyExclusive("validate-scenarios", "fail-fast")
 	testCmd.MarkFlagsMutuallyExclusive("validate-scenarios", "parallel")
 	testCmd.MarkFlagsMutuallyExclusive("validate-scenarios", "generate-schema")
@@ -412,6 +424,7 @@ func runTest(cmd *cobra.Command, args []string) error {
 
 	// Set scenario filter
 	testConfig.Scenario = testScenario
+	testConfig.IncludePending = testIncludePending
 
 	// Parse mode filter
 	if testMode != "" {
@@ -420,6 +433,7 @@ func runTest(cmd *cobra.Command, args []string) error {
 		}
 		testConfig.Mode = testMode
 	}
+	testConfig.PostgresOnly = testPostgresOnly
 
 	// Create test framework with proper verbose and debug flags
 	framework, err := testing.NewTestFrameworkWithConfig(testVerbose, testDebug, testBasePort, testReportPath, testKeepTempConfig, testReadinessTimeout)
@@ -427,6 +441,9 @@ func runTest(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to create test framework: %w", err)
 	}
 	defer func() { _ = framework.Cleanup() }()
+	if testPostgresDSN != "" {
+		framework.UsePostgresDSN(testPostgresDSN)
+	}
 
 	// Load test scenarios using unified path determination
 	scenarioPath := testing.GetScenarioPath(testConfigPath)
@@ -453,6 +470,9 @@ func runTest(cmd *cobra.Command, args []string) error {
 
 	// Set exit code based on results
 	if result.FailedScenarios > 0 || result.ErrorScenarios > 0 {
+		// os.Exit skips the deferred cleanup, which stops the control plane
+		// and the Postgres server the run started.
+		_ = framework.Cleanup()
 		os.Exit(1)
 	}
 

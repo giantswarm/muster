@@ -1,0 +1,23 @@
+mode: "live"
+start: "ELIGIBLE"
+escalate: "ESCALATED"
+observe:
+  issue:
+    tool: "pro.get_issue_details"
+    args: { issueUrl: "${ subject }" }
+states:
+  ELIGIBLE:
+    steps:
+      - id: "eligible"
+        waitUntil:
+          assignee-set: "issue.assignee != ''"
+          no-open-blocker: "size(issue.openBlockedBy) == 0"
+          not-claimed-elsewhere: "issue.claim == null || issue.claim.ours"
+        party: "${ issue.author }"
+        deadline: "14d"
+        atDeadline: "escalate"
+    transitions:
+      - end: "eligible"
+  ESCALATED:
+    transitions:
+      - end: "escalated"

@@ -17,6 +17,7 @@ not rewritten when superseded; a later record says what replaced them.
 | [009](009-sso-token-forwarding.md) | Single sign-on by forwarding the person's identity token to servers that trust the same issuer |
 | [010](010-server-side-meta-tools.md) | The meta-tools live in the server; clients see only them |
 | [011](011-session-connection-pool.md) | Downstream connections are pooled per session; authentication and capabilities are separate stores |
+| [012](012-durable-runs-are-a-new-kind.md) | Durable runs are a new kind, `Procedure` with runs `ProcedureRun`, beside the one-call `Workflow` |
 
 ## Writing a record
 

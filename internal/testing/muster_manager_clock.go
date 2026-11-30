@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/giantswarm/muster/v5/internal/clock"
+	"github.com/giantswarm/muster/v5/internal/testing/mock"
 )
 
 // Interval schedules an instance's lifecycle timers run on, selected by
@@ -20,8 +23,7 @@ const (
 	// its production default (a 30 s initial backoff capped at 2 min, 30 s
 	// retry and health ticks, a 5 min capability poll, a 5 min catalogue
 	// age); a scenario moves them with test_advance_clock. The reconciler's
-	// resync is controller-runtime's and out of the clock's reach, so it
-	// stays shortened.
+	// resync stays shortened (see timingEnv).
 	IntervalsProduction = "production"
 )
 
@@ -47,13 +49,66 @@ func validateIntervalsConfig(config *MusterPreConfiguration) error {
 	}
 }
 
+// scenarioClock is an instance's clock as the harness reads it: the system
+// time plus how far the scenario has advanced muster's clock (the
+// instance's ClockOffset). The mock MCP servers stamp the calls they record
+// with it, so a recorded `at` and the times muster keeps agree. The mocks
+// take its Now as a function, so a clock that stands still between
+// advances can replace it without them changing.
+type scenarioClock struct {
+	offset atomic.Int64
+}
+
+// Now returns the system time plus the offset.
+func (c *scenarioClock) Now() time.Time {
+	return time.Now().Add(time.Duration(c.offset.Load()))
+}
+
+// setOffset records how far muster's clock has been advanced in total.
+func (c *scenarioClock) setOffset(total time.Duration) {
+	c.offset.Store(int64(total))
+}
+
+// scenarioClockFor returns the scenario clock of an instance, created on
+// first use: before the mocks start, which take its Now. It goes with the
+// instance's mocks (stopMockHTTPServers).
+func (m *musterInstanceManager) scenarioClockFor(instanceID string) *scenarioClock {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.scenarioClocks == nil {
+		m.scenarioClocks = make(map[string]*scenarioClock)
+	}
+	c := m.scenarioClocks[instanceID]
+	if c == nil {
+		c = &scenarioClock{}
+		m.scenarioClocks[instanceID] = c
+	}
+	return c
+}
+
 // instanceTiming is what startMusterProcess needs to know about time for one
-// instance; a restart runs the new process on the same values.
+// instance; a restart runs the new process on the same values and the
+// scenario's offset.
 type instanceTiming struct {
 	// intervals is IntervalsShort or IntervalsProduction.
 	intervals string
 	// clockSocket is the Unix socket the process serves its clock control on.
 	clockSocket string
+	// clockStart freezes the process's clock at pre_configuration.clock.start;
+	// zero to follow the system time.
+	clockStart time.Time
+	// clockOffset is how far the scenario has advanced the clock; the
+	// process starts at it.
+	clockOffset time.Duration
+}
+
+// instanceClockStart returns the instant a pre-configuration freezes the
+// clock at, zero when it does not.
+func instanceClockStart(config *MusterPreConfiguration) time.Time {
+	if config == nil || config.Clock == nil {
+		return time.Time{}
+	}
+	return config.Clock.Start
 }
 
 // clockSocketPath names the clock control socket of the instance on port.
@@ -72,9 +127,15 @@ func timingEnv(timing instanceTiming) []string {
 		// Two resync ticks fit in a wait of a few seconds, so a scenario can
 		// assert that a reconcile the reconciler must perform once -- the
 		// stop of a suspended server -- stays done across them (production:
-		// 30s). The resync is controller-runtime's; the clock does not reach
-		// it, so it is shortened on both schedules.
+		// 10 min). Shortened on both schedules: scenarios on the production
+		// one rely on it too. On a frozen clock it ticks only when advanced.
 		"MUSTER_RECONCILER_RESYNC_INTERVAL=2s",
+	}
+	if !timing.clockStart.IsZero() {
+		env = append(env, clock.EnvStart+"="+timing.clockStart.UTC().Format(time.RFC3339Nano))
+	}
+	if timing.clockOffset > 0 {
+		env = append(env, clock.EnvOffset+"="+timing.clockOffset.String())
 	}
 	if timing.intervals == IntervalsProduction {
 		return env
@@ -106,4 +167,21 @@ func timingEnv(timing instanceTiming) []string {
 		// request budgets scenarios arm. A scenario about it advances the
 		// clock (mcpserver-capability-poll-after-silent-redeploy-sso).
 	)
+}
+
+// mockOAuthClock returns the clock of a mock authorization server: on a
+// frozen scenario clock (start set) a mock clock at the same start, so its
+// tokens are stamped on the scenario's instants and test_advance_clock moves
+// it with muster's; with use_mock_clock one of its own at the system time
+// (test_advance_oauth_clock); otherwise nil, the server's default clock on
+// the system time, which test_advance_clock moves too.
+func mockOAuthClock(start time.Time, useMockClock bool) mock.Clock {
+	switch {
+	case !start.IsZero():
+		return mock.NewMockClock(start)
+	case useMockClock:
+		return mock.NewMockClock(time.Time{})
+	default:
+		return nil
+	}
 }

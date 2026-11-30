@@ -1,0 +1,17 @@
+mode: "live"
+start: "WAITING"
+escalate: "ESCALATED"
+states:
+  WAITING:
+    steps:
+      - id: "merged"
+        waitUntil: "merged.approved"
+        observe: "fixture.pr"
+        args: { subject: "${ subject }" }
+        deadline: "7d"
+        atDeadline: "escalate"
+    transitions:
+      - end: "done"
+  ESCALATED:
+    transitions:
+      - end: "escalated"

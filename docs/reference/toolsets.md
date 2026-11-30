@@ -209,7 +209,8 @@ fills the workflow tool's `readOnlyHint` annotation slot, so `describe_tool` sho
   `tool "<name>" on server "<member>" is outside the toolset [<selectors>]`. Rules are evaluated
   per member, so a preset excluding `server: <member>` keeps the tool on the other members. The
   tools a workflow's steps call internally are the workflow author's composition and are not
-  re-checked. A tool of a server the session has not signed in to is not in the catalogue, so no
+  re-checked, except for an [organization principal](configuration.md#organization-principals-organizationprincipals),
+  whose toolset bounds every call made as it, a workflow's steps included. A tool of a server the session has not signed in to is not in the catalogue, so no
   selector resolves to it; when
   the toolset could select it once listed, the call answers `auth_required` with the sign-in link
   instead of refusing the name, and runs nothing. The server is the one the call would be routed

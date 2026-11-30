@@ -1,0 +1,24 @@
+mode: live
+start: ASKING
+escalate: ESCALATED
+states:
+  ASKING:
+    steps:
+    - id: predictable
+      ask: alice
+      key: ${ 'ci-unpredictable/' + input.repo }
+      question: ${ 'CI of ' + input.repo + ' runs different jobs on each push. Hold merges there until it is predictable?'
+        }
+      options:
+      - hold-merges
+      - merge-anyway
+      deadline: 2h
+      atDeadline: escalate
+      escalateTo: team:org-a
+    transitions:
+    - when: predictable.answer == 'hold-merges'
+      end: held
+    - end: merging
+  ESCALATED:
+    transitions:
+    - end: escalated

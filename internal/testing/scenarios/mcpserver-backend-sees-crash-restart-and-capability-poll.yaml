@@ -1,0 +1,194 @@
+name: "mcpserver-backend-sees-crash-restart-and-capability-poll"
+description: "What a remote backend sees of muster across a crash and the capability poll, as its recording fake counts it: one connect and one tool listing per muster serve process, the tool call made once and not repeated by the process that replaced the killed one, and one more listing when the clock passes the five-minute poll on the production schedule -- and nothing else"
+category: "behavioral"
+concept: "mcpserver"
+tags: ["mcpserver", "streamable-http", "recording-fakes", "restart", "crash", "capabilities", "clock", "issue-1933"]
+timeout: "3m"
+
+# Given: a remote streamable-http MCP server without auth (the edge's fake,
+#        which records every JSON-RPC message it receives), Connected, on
+#        production intervals: the capability poll every 5 min on the
+#        controllable clock.
+# When:  a tool of it is called once.
+# Then:  the fake saw one connect (server/discover), one listing, one call
+#        with the scenario's arguments, answered ok, without an idempotency
+#        key (muster sends none yet).
+# When:  muster serve is SIGKILLed and started again on the same
+#        configuration (a force-deleted pod).
+# Then:  the new process connected and listed once more; the call was not
+#        repeated.
+# When:  the clock passes the poll's deadline.
+# Then:  the poll re-listed the backend: a third listing, no reconnect, still
+#        the one call.
+
+pre_configuration:
+  intervals: "production"
+  mcp_servers:
+    - name: "edge"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "open"
+            description: "Opens a change"
+            input_schema:
+              type: "object"
+              properties:
+                title: { type: "string" }
+            responses:
+              - response: { number: 7 }
+
+steps:
+  - id: "connected"
+    tool: "core_service_status"
+    args:
+      name: "edge"
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        state: "connected"
+    timeout: "45s"
+
+  - id: "call-once"
+    tool: "x_edge_open"
+    args:
+      title: "fix: x"
+    expected:
+      success: true
+      contains: ["7"]
+    timeout: "15s"
+
+  - id: "fake-saw-one-call"
+    tool: "test_get_mock_calls"
+    args:
+      server: "edge"
+    expected:
+      success: true
+      json_path:
+        method: "tools/call"
+        count: 1
+        max_per_key: 0
+        calls.0.tool: "open"
+        calls.0.arguments.title: "fix: x"
+        calls.0.key: ""
+        calls.0.principal: ""
+        calls.0.answered: "ok"
+
+  - id: "fake-saw-one-listing"
+    tool: "test_get_mock_calls"
+    args:
+      server: "edge"
+      method: "tools/list"
+    expected:
+      success: true
+      json_path:
+        count: 1
+        calls.0.answered: "ok"
+
+  - id: "fake-saw-one-connect"
+    tool: "test_get_mock_calls"
+    args:
+      server: "edge"
+      method: "server/discover"
+    expected:
+      success: true
+      json_path:
+        count: 1
+
+  - id: "muster-killed-and-started-again"
+    description: "SIGKILL: no graceful shutdown; the new process starts on the same configuration"
+    tool: "test_restart_instance"
+    args:
+      crash: true
+    expected:
+      success: true
+      json_path:
+        crash: true
+      contains: ["Killed (SIGKILL) and restarted"]
+
+  - id: "new-process-connected-and-listed"
+    description: "Readiness waited for the tool, so the new process's listing is in"
+    tool: "test_get_mock_calls"
+    args:
+      server: "edge"
+      method: "tools/list"
+    expected:
+      success: true
+      json_path:
+        count: 2
+
+  - id: "new-process-connected-once"
+    tool: "test_get_mock_calls"
+    args:
+      server: "edge"
+      method: "server/discover"
+    expected:
+      success: true
+      json_path:
+        count: 2
+
+  - id: "call-not-repeated-after-the-crash"
+    tool: "test_get_mock_calls"
+    args:
+      server: "edge"
+      tool: "open"
+    expected:
+      success: true
+      json_path:
+        count: 1
+
+  - id: "past-the-poll-deadline"
+    tool: "test_advance_clock"
+    args:
+      duration: "5m1s"
+    expected:
+      success: true
+      contains: ["Advanced the clock by 5m1s"]
+
+  - id: "poll-re-listed-the-backend"
+    tool: "test_get_mock_calls"
+    args:
+      server: "edge"
+      method: "tools/list"
+    expected:
+      success: true
+      wait_for_state: "20s"
+      json_path:
+        count: 3
+        calls.2.answered: "ok"
+    timeout: "30s"
+
+  - id: "one-poll-listing-only"
+    tool: "test_get_mock_calls"
+    args:
+      server: "edge"
+      method: "tools/list"
+    expected:
+      success: true
+      json_path:
+        count: 3
+
+  - id: "poll-did-not-reconnect"
+    tool: "test_get_mock_calls"
+    args:
+      server: "edge"
+      method: "server/discover"
+    expected:
+      success: true
+      json_path:
+        count: 2
+
+  - id: "still-the-one-call"
+    tool: "test_get_mock_calls"
+    args:
+      server: "edge"
+    expected:
+      success: true
+      json_path:
+        count: 1
+        calls.0.arguments.title: "fix: x"
+
+# The poll, not a recovery, made the third listing.
+instance_logs:
+  contains:
+    - "Capability refresh (poll): no capability changes for edge"

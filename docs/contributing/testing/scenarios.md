@@ -58,8 +58,8 @@ pre_configuration:
     start_delay: "3s"                  # Optional: the store answers this long after muster serve started
 
   mode: "kubernetes"                   # Definition source (default: filesystem): "kubernetes" applies the
-                                       # definitions as CRs to the run's envtest API server and runs muster
-                                       # serve in Kubernetes mode; skipped without KUBEBUILDER_ASSETS
+                                       # definitions as CRs to the run's k8senv API server and runs muster
+                                       # serve in Kubernetes mode; skipped without the k8senv build and binaries
   apiserver:                           # Kubernetes mode only
     reachable_after: "5s"              # Optional: the API server refuses connections this long after muster serve started
 
@@ -164,6 +164,7 @@ steps:
 - **pre_configuration**: Setup for the isolated muster instance
 - **cleanup**: Teardown steps run after test completion
 - **instance_logs**: Assertions on the muster serve instance's captured output; see [Instance log assertions](#instance-log-assertions)
+- **pending**: `"<slice>: <reason>"` marks the scenario as the specification of a feature that does not exist yet; see [Pending scenarios](#pending-scenarios)
 
 #### Step Schema
 
@@ -489,7 +490,7 @@ Three test tools drive the process and the store while a scenario runs:
 
 | Tool | Args | Effect |
 |------|------|--------|
-| `test_restart_instance` | none | SIGTERMs `muster serve`, starts it again on the same configuration, ports and environment while the store and every mock server keep running, waits for readiness, and reconnects every client the scenario holds (the default one and every `test_create_user` one) with the bearer it held. Same bearer, same session: the steps after it act as the sessions that lived through a rollout, without a new sign-in. Result: `pid_before`, `pid_after`, `reconnected_users`. The instance's captured output spans both lives, so `instance_logs` sees the whole scenario. |
+| `test_restart_instance` | `crash` (optional, default false) | SIGTERMs `muster serve`, starts it again on the same configuration, ports and environment while the store and every mock server keep running, waits for readiness, and reconnects every client the scenario holds (the default one and every `test_create_user` one) with the bearer it held. Same bearer, same session: the steps after it act as the sessions that lived through a rollout, without a new sign-in. With `crash: true` the process group is SIGKILLed instead -- a force-deleted pod, a lost node, an OOM kill: no shutdown runs, nothing is drained or flushed, and every connection to a backend ends mid-request (a call a `hang` fault holds ends with it) -- and the rest is the same. Result: `pid_before`, `pid_after`, `crash`, `reconnected_users`. The instance's captured output spans both lives, so `instance_logs` sees the whole scenario. |
 | `test_stop_valkey` | none | Takes the store off its port, data kept -- a Valkey pod being rescheduled while muster keeps running. Requires `storage.type: valkey`. |
 | `test_start_valkey` | none | Brings the store back on its port with its data; also starts a `start_delay` store early. |
 
@@ -524,9 +525,10 @@ pre_configuration:
         tools: [...]
 ```
 
-The harness starts one envtest control plane per `muster test` run from the
-binaries `KUBEBUILDER_ASSETS` points at (kube-apiserver, etcd), installs the
-CRDs from `helm/muster-crds/files/crds`, and shares it between every
+The harness starts one [giantswarm/k8senv](https://github.com/giantswarm/k8senv)
+control plane per `muster test` run: a kube-apiserver on kine and SQLite, no
+etcd. It installs the CRDs from `helm/muster-crds/files/crds` (cached by their
+hash, so a second run starts faster), and shares it between every
 Kubernetes-mode scenario of the run. Each instance gets its own namespace,
 its `mcp_servers` and `workflows` applied there as CRs (the same documents a
 filesystem instance reads from its config directory; that directory holds no
@@ -545,16 +547,28 @@ Kubernetes mode and fails for the harness's anonymous session; drive the
 reconciler with `test_patch_cr` instead. `core_events` returns the Kubernetes
 Events of the instance's namespace.
 
-Where `KUBEBUILDER_ASSETS` is not set, every Kubernetes-mode scenario is
-reported as **skipped** with that reason -- never as passed. `make test`
-(the go-build CI job) runs the suite without the binaries; `make test-envtest`
-(the test-envtest CI job) provisions them with setup-envtest and runs
-`muster test --mode kubernetes`. The control plane is compiled in only with the `envtest` build tag, because controller-runtime's envtest package creates a cache directory at start-up and would stop the release binary, and its scratch image, from running without a writable `/tmp`. Locally:
+The control plane needs two binaries:
+
+- `kine`, from `MUSTER_TEST_KINE` or `PATH`. `make kine` fetches the release
+  k8senv pins (a static binary, checksum-verified) into
+  `~/.local/share/k8senv/kine-<version>/`.
+- `kube-apiserver`, from `MUSTER_TEST_KUBE_APISERVER`, `KUBEBUILDER_ASSETS`
+  (where setup-envtest puts it) or `PATH`.
+
+Where either is missing, or the binary was built without the `k8senv` tag,
+every Kubernetes-mode scenario is reported as **skipped** with that reason --
+never as passed. `make test` (the go-build CI job) runs the suite without
+them; `make test-envtest` (the test-envtest CI job) provisions both and runs
+`muster test --mode kubernetes`. The control plane is compiled in only with
+the `k8senv` build tag, which keeps k8senv and its SQLite driver out of the
+release binary and its scratch image. Locally:
 
 ```bash
+make kine
 export KUBEBUILDER_ASSETS="$(go run sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.24 use -p path)"
-go build -tags envtest -o muster-envtest .
-./muster-envtest test --mode kubernetes --parallel 8 --base-port 21000
+export MUSTER_TEST_KINE="$HOME/.local/share/k8senv/kine-v0.14.12/kine"
+go build -tags k8senv -o muster-k8senv .
+./muster-k8senv test --mode kubernetes --parallel 8 --base-port 21000
 ```
 
 Three test tools act on the CRs and the API server while a scenario runs:
@@ -580,6 +594,115 @@ their source or the API server: a Kubernetes-mode instance costs a namespace
 and a proxy on the shared control plane, and only scenarios about the CR
 lifecycle learn anything from it.
 
+#### Postgres: a database per scenario
+
+Durable runs keep their history in Postgres (giantswarm/muster#1934).
+`pre_configuration.postgres: true` gives a scenario a database of its own on
+the run's Postgres server:
+
+```yaml
+pre_configuration:
+  postgres: true
+```
+
+The run has **one server**, started on the first scenario that asks for one
+and shared by every such scenario of the run (filesystem and Kubernetes mode
+alike). It comes from one of two places:
+
+- **A running server**, named by an admin DSN: `muster test --postgres-dsn
+  <dsn>`, or `MUSTER_TEST_POSTGRES_DSN`. The DSN's role must be a superuser
+  (it creates a role and a database per scenario), the server Postgres 13 or
+  later, its host a TCP address (the relays dial it; not a Unix socket
+  directory), and the server must accept password logins of new roles there.
+  This is how CI runs: the test-envtest job has a `postgres:18.7-alpine`
+  container next to the build container (Postgres 18 is what CloudNativePG
+  runs on the installations), and `MUSTER_TEST_POSTGRES_DSN` names it. The
+  harness cannot start a server there: the architect image runs as root, and
+  Postgres refuses to.
+- **A server the harness starts**, when no DSN is given: `initdb` and
+  `postgres` from `MUSTER_TEST_POSTGRES_BIN` (a directory, e.g.
+  `/usr/lib/postgresql/18/bin` on Debian, where they are not on `PATH`) or
+  `PATH`. Its data, its log (`postgres.log`) and its Unix socket are in the
+  run's temporary directory, under `postgres/`; it listens on 127.0.0.1 on a
+  port from the harness's port window, is tuned small (`shared_buffers`
+  16MB, `max_connections` 50) and without the durability a run never needs
+  (`fsync`, `synchronous_commit` and `full_page_writes` off), and is stopped
+  by its PID at the end of the run. A run that was killed leaves it running;
+  the next `muster test` stops it, the way it stops the instances such a run
+  left behind.
+
+With neither (or as root without a DSN) every scenario with `postgres: true`
+is reported as **skipped** with the reason -- never as passed. A DSN whose
+server is unreachable, or refuses the admin, fails the scenarios instead.
+`make test` (the go-build CI job) has no Postgres and skips them;
+`make test-envtest` runs every one of them once: the Kubernetes-mode ones with
+`--mode kubernetes`, the filesystem-mode ones with `--mode filesystem
+--postgres-only` (`--postgres-only` runs only the scenarios with
+`postgres: true`). Locally, either path:
+
+```bash
+go build -o ./muster .
+
+# A running server: a container (stop it by its ID afterwards)
+pw="$(openssl rand -hex 16)"
+id="$(docker run -d --rm -p 127.0.0.1::5432 -e POSTGRES_PASSWORD="$pw" postgres:18.7-alpine \
+  -c shared_buffers=16MB -c max_connections=50 -c fsync=off -c synchronous_commit=off -c full_page_writes=off)"
+port="$(docker port "$id" 5432 | cut -d: -f2)"
+./muster test --postgres-only --postgres-dsn "postgres://postgres:$pw@127.0.0.1:$port/postgres?sslmode=disable"
+docker stop "$id"
+
+# A server the harness starts: initdb and postgres on PATH, or their directory
+MUSTER_TEST_POSTGRES_BIN=/usr/lib/postgresql/18/bin ./muster test --postgres-only
+```
+
+Each scenario gets, created before `muster serve` starts and dropped when the
+instance is destroyed (its connections ended first):
+
+- a **database** that only its own roles may connect to;
+- an **owner role**, which owns the database and its `public` schema. muster's
+  migrations run as it;
+- a **runtime role**, which owns nothing and may create nothing. muster's
+  runtime runs as it, with what the migrations grant it. A scenario proves
+  that history is append-only by what this role is refused;
+- a **relay**: a TCP relay the harness owns, on a port from its window,
+  between muster and the server.
+
+`muster serve` gets two DSNs, both through the relay:
+`MUSTER_POSTGRES_DSN` (the runtime role) and `MUSTER_POSTGRES_MIGRATE_DSN`
+(the owner role). The harness's own environment never reaches it: a
+`MUSTER_POSTGRES_DSN` set where `muster test` runs is not passed on, nor is
+the admin DSN. The names are unique per scenario (`mt_<instance>_<hash>`, the
+roles with `_owner` and `_muster` appended), so runs can share a server, and
+a scenario's templates know them: `{{ .postgres.database }}`,
+`{{ .postgres.owner_role }}` and `{{ .postgres.muster_role }}`. The database
+outlives `test_restart_instance`: the new process gets the same DSNs.
+
+Two test tools act on the database while a scenario runs:
+
+| Tool | Args | Effect |
+|------|------|--------|
+| `test_query_postgres` | `sql` (required), `params` (list), `role` (`admin`, the default: the superuser; `owner`; `muster`: the runtime role) | Runs the statement in the scenario's database, straight on the server, so it works while muster is cut off. Placeholders are `$1`, `$2`, ...; without `params`, `sql` may hold several statements (one transaction), and the answer is the last one's. Answers `{rows: [{column: value}], count, affected}`: `count` is the number of rows, `affected` the command tag's row count (`INSERT 0 2` is 2). Values are JSON-friendly: integers and numerics as numbers, times as RFC 3339 in UTC, `bytea` as base64, `uuid` in its usual form, `json`/`jsonb` and arrays as JSON. A statement the role may not run fails the step with Postgres's message (`permission denied for table run_history (SQLSTATE 42501)`), for `expected.success: false` and `error_contains`. |
+| `test_set_postgres_reachable` | `reachable` (bool, required) | Closes (`false`) or opens (`true`) the instance's relay: closed, every connection muster holds (runtime and migrations) breaks and its next connect is refused, so its writes are held back; open again, it connects. The server and the other scenarios' databases are untouched. Answers `{reachable, address}`. |
+
+```yaml
+steps:
+  - id: "owner-creates-history"
+    tool: "test_query_postgres"
+    args:
+      role: "owner"
+      sql: "CREATE TABLE run_history (seq int PRIMARY KEY, state text); GRANT SELECT, INSERT ON run_history TO {{ .postgres.muster_role }}"
+    expected: { success: true }
+  - id: "runtime-may-not-rewrite-history"
+    tool: "test_query_postgres"
+    args: { role: "muster", sql: "UPDATE run_history SET state = 'done'" }
+    expected:
+      success: false
+      error_contains: ["permission denied for table run_history"]
+```
+
+`harness-postgres-history-survives-cut-and-restart.yaml` is the whole
+example: grants, appends, refused rewrites, a cut and a restart.
+
 #### Faults and time
 
 The faults an installation meets are named steps, each a mechanism rather
@@ -596,20 +719,26 @@ while `muster serve` runs untouched:
 | Authorization server restarted | `test_restart_mock_oauth_server: {server}` (`test_forget_oauth_registrations` for the loss alone) | A fresh process on the same port and issuer; under `mock_oauth_servers[].profile: pro` (or `forget_registrations_on_restart`) every RFC 7591 registration is gone with the old one -- an in-memory client store. The quirks of a named authorization server (GitHub, Dex, pro) are one `profile`, see "Authorization-server profiles" in oauth-testing.md |
 | Valkey late at start / gone / back | `storage.start_delay`, `test_stop_valkey` / `test_start_valkey` | Connections refused until the store answers; the data kept (see "Storage backend and process restart") |
 | API server late at start / gone / back | `apiserver.reachable_after`, `test_set_apiserver_reachable: false\|true` | Connections refused for this instance alone (see "Kubernetes mode") |
+| Backend failing one tool's calls | `test_set_mock_tool_fault: {server, tool, fault, times, message}` | The next `times` calls of the tool (of every tool without `tool`; every call until cleared without `times`) answered by a fault: `transient` (HTTP 503, `Retry-After: 1`), `refusal` (a tool result with `isError`), `bug` (JSON-RPC -32603) or `hang` (no answer). See "Recording fakes" |
+| Database gone / back | `test_set_postgres_reachable: false\|true` | Its connections cut and the next connect refused, for this instance alone (see "Postgres") |
 | muster restarted | `test_restart_instance` | A new process on the stores of the old one |
+| muster killed | `test_restart_instance: {crash: true}` | The same, after a SIGKILL instead of a graceful stop |
 
 Elapsed time is the other dimension. Every instance has a **controllable
 clock**: `muster serve` runs with `MUSTER_TEST_CLOCK` naming a Unix socket
 the harness owns, and `test_advance_clock: {duration}` moves the process's
 clock forward by that much -- together with the clock of every mock
-authorization server of the instance, so token lifetimes on the
-authorization server and muster's own timers agree. The timers on that
+authorization server of the instance and the clock the mock MCP servers
+stamp the calls they record with (see "Recording fakes"), so token
+lifetimes on the authorization server, muster's own timers and a recorded
+call's `at` agree. The timers on that
 clock are the reconnect backoff of a remote MCPServer and the orchestrator's
 retry and health-probe ticks (`internal/orchestrator`,
-`internal/services/mcpserver`) and the age of the aggregator's core
+`internal/services/mcpserver`), the age of the aggregator's core
 catalogue and the capability poll that re-lists every connected server's
-tools (`internal/aggregator`): a tick that has become due fires at once when
-the clock passes it, so nothing waits. Production binaries never see the
+tools (`internal/aggregator`), and the reconciler's requeues and resync
+(`internal/reconciler`): a timer that has become due fires at once when the
+clock passes it, so nothing waits. Production binaries never see the
 variable and keep the system time.
 
 By default an instance runs on `intervals: short`: the harness shortens
@@ -632,8 +761,8 @@ steps:
       success: true
 ```
 
-The reconciler's resync is controller-runtime's and out of the clock's
-reach, so it stays at 2 s on both schedules. The capability poll keeps its
+The reconciler's resync stays at 2 s on both schedules: scenarios on the
+production one rely on it to pass within a few seconds. The capability poll keeps its
 production interval of 5 min on both: shortened, it would re-list every mock
 of every scenario every few seconds and count against the outage gates and
 the request budgets scenarios arm; a scenario about it advances the clock.
@@ -646,10 +775,157 @@ own key expiry -- run on the system time and are not reached by the clock;
 scenarios about them use short lifetimes.
 
 A `test_restart_instance` after an advance starts the new process at the
-system time and advances it by the same offset, so time never runs backwards
-across a restart. Under `intervals: production` a first connect that fails
-is retried 30 s later; keep the default for scenarios that do not assert the
-production schedule.
+scenario's offset (`MUSTER_TEST_CLOCK_OFFSET`), so time never runs backwards
+across a restart and the new process never runs on the system time. Under
+`intervals: production` a first connect that fails is retried 30 s later;
+keep the default for scenarios that do not assert the production schedule.
+
+**A frozen clock.** `pre_configuration.clock.start` (an RFC 3339 instant)
+freezes the instance's clock there (`MUSTER_TEST_CLOCK_START`): `muster
+serve`'s clock reads the start plus what the scenario advanced it by, and does
+not follow the system time. Its timers, tickers and requeues fire only through
+`test_advance_clock`, so every time muster stores on that clock is an exact
+string a scenario can assert, and nothing on it happens between two steps
+unless a step moves the clock. Every restart keeps the start; the mock
+authorization servers of the instance stand at the same start and move with
+`test_advance_clock`.
+
+```yaml
+pre_configuration:
+  intervals: "production"
+  clock: { start: "2026-11-23T09:00:00Z" }   # frozen; moves only by test_advance_clock
+
+steps:
+  - id: "retry-scheduled-on-the-frozen-clock"
+    tool: "core_service_status"
+    args: { name: "behind-gateway" }
+    expected:
+      json_path:
+        metadata.nextRetryAfter: "2026-11-23T09:00:30Z"   # failed at the start, 30 s backoff
+```
+
+What stays on the system time does so on a frozen clock too: request
+timeouts, the filesystem detector's debounce, the mock MCP servers. The
+authorization servers' tokens carry the frozen instants, while `muster
+serve` checks the expiry of tokens it validates through its OAuth library on
+the system time: with an authorization server, choose a start within a token
+lifetime of the real time, or the tokens look expired to muster.
+
+**Waiting for quiescence.** `test_wait_idle: {timeout}` (default 30s) returns
+once `muster serve` is idle: no reconcile queued or running, no orchestrator
+tick, reconnect or health probe, no capability poll listing, no change event
+in the filesystem detector's debounce, no timer or ticker of its clock due and
+not yet fired or fired and not yet received, and no busy probe a controller
+registered answering busy. It asks the clock control socket's `idle` verb
+until two answers 50 ms apart say idle, and answers `{idle: true, waited:
+"<duration>"}`; at the timeout the step fails naming what was busy. Wait for
+it before asserting that nothing more happens -- exactly one run, no second
+call:
+
+```yaml
+  - id: "nothing-more-happens"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+```
+
+Idle is about work `muster serve` already has. A watch event still on its way
+from the API server or a request in transit is not yet work: wait for its
+effect (`wait_for_state`) first. On a clock that follows the system time idle
+is a snapshot -- a tick may fall due a moment later -- so assert quiescence on
+a frozen clock.
+
+#### Recording fakes: what a backend received
+
+Every in-process HTTP mock MCP server -- `type: streamable-http` or `sse`
+under `mcp_servers`, plain or OAuth-protected -- is a recording fake of the
+backend it stands for: it records every JSON-RPC message with a method that
+muster sends it, requests and notifications, so a scenario asserts what
+reached the edge instead of what muster says it sent. A stdio mock is a
+subprocess of `muster serve`; the harness never sees its traffic, and
+`test_get_mock_calls` on it fails saying so.
+
+A recorded call carries:
+
+| Field | What it is |
+|-------|------------|
+| `seq` | The server's own count, from 1, in the order it received its messages, every method together |
+| `method` | The JSON-RPC method: `tools/call`, `tools/list`, `server/discover`, `initialize`, `subscriptions/listen`, `ping`, `notifications/initialized`, ... |
+| `tool`, `arguments` | A `tools/call`'s tool name and arguments; only on a `tools/call` |
+| `key` | The idempotency key: the string under `giantswarm.io/idempotency-key` in the call's `params._meta` (`api.IdempotencyKeyRequestMetaKey`, the key muster's durable runs send); `""` when the call carries none |
+| `meta` | The call's whole `params._meta` |
+| `principal` | The `sub` of the bearer the request carried, unverified: a JWT's `sub` claim, or the subject the mock authorization server issued an opaque token to; `""` when the request was anonymous |
+| `at` | When the server received it, RFC 3339 in UTC, on the scenario clock: the system time plus what `test_advance_clock` added, so it moves with muster's clock |
+| `answered` | `ok`, or the fault that answered the call (`transient`, `refusal`, `bug`, `hang`); a `hang` stays `hang` when clearing the fault later let the call through |
+
+The record spans the fake's whole life in the scenario: `test_stop_mock_server`
+/ `test_start_mock_server`, `test_redeploy_mock_server` and
+`test_restart_instance` keep it. A request the server never handled is not in
+it: one an outage (`test_set_mock_server_outage`) answered at the gateway, and
+on an OAuth-protected fake one answered 401 (`test_get_mock_server_rejections`
+counts those).
+
+| Tool | Args | Answers |
+|------|------|---------|
+| `test_get_mock_calls` | `server` (required); `method` (default `tools/call`, `"*"` for every method), `tool`, `key` (optional filters) | `{calls: [...], count, keys: {<key>: n}, max_per_key, method, server}`: the matching calls in order, how many there are, how many of them carried each idempotency key, and the most any key was carried -- `max_per_key: 1` is "each key reached the tool once", `0` when no call carried a key |
+| `test_set_mock_tool_fault` | `server`, `fault` (required); `tool`, `times` (at least 1), `message` (optional) | Arms the fault for the next `times` calls of `tool` -- of every tool of the server without `tool`, every call until cleared without `times`. `{fault, tool, times, until_cleared, server, message}` |
+| `test_clear_mock_tool_faults` | `server` (required); `tool` (optional) | Removes the fault of `tool`, every fault of the server without it, and lets the calls a `hang` holds through to the tool's response. `{cleared, released, tool, server, message}`: faults removed, held calls let through |
+| `test_set_mock_tool_responses` | `server`, `tool`, `responses` (required) | Replaces the tool's `responses` -- the same list of `{condition, response, error, delay, meta}` as under `mcp_servers` -- from the next call on, without telling muster: the tool list is the same, as when the world behind a real backend moves on (a board item moved, CI turned green). A redeploy keeps them. `test_add_mock_tool`, in contrast, changes the tool list and notifies. `{responses: n, tool, server, message}` |
+
+The faults are the ways a real edge fails a caller:
+
+- `transient`: HTTP 503 with `Retry-After: 1`, the call fails at the
+  transport (the body is `message`), as a flaky backend or its gateway does.
+- `refusal`: a well-formed tool result with `isError: true` and `message` --
+  the backend's "no": not found, forbidden, conflict.
+- `bug`: a JSON-RPC internal error (-32603) with `message`: the backend broke.
+- `hang`: no answer. The request is held until its caller gives up (its
+  request ends: muster cancels the call, or is killed) or the fault is
+  cleared, which lets the call through to the tool's response.
+
+A tool's own fault comes before the server-wide one; when it has answered its
+`times` calls, the server-wide one answers again. Arming a tool's fault again
+replaces it (a `hang` it replaces lets its held calls through). Faults survive
+stops, starts and redeploys of the fake, like an outage.
+
+A response may also carry `meta`, returned as the result's `_meta` and
+rendered with the call's arguments like the response -- the way a backend
+paces its caller next to the answer:
+
+```yaml
+responses:
+  - response: { status: "running" }
+    meta: { nextPollMs: 60000 }
+```
+
+A scenario that reads a fake asserts exact counts, before and after the
+thing it is about. `mcpserver-backend-sees-crash-restart-and-capability-poll`
+is the worked example: one connect and one listing per `muster serve`
+process, a tool call that the process replacing a killed one does not
+repeat, and one more listing once the clock passes the five-minute
+capability poll. The retries of a durable run's keyed call (#1934) read
+like this:
+
+```yaml
+- id: "start-fails-twice"
+  tool: "test_set_mock_tool_fault"
+  args: { server: "fixture", tool: "start", fault: "transient", times: 2 }
+  expected:
+    success: true
+# ... the run calls fixture.start ...
+- id: "retried-with-one-key"
+  tool: "test_get_mock_calls"
+  args: { server: "fixture", tool: "start" }
+  expected:
+    success: true
+    wait_for_state: "30s"
+    json_path:
+      count: 3
+      max_per_key: 3
+      calls.0.answered: "transient"
+      calls.2.answered: "ok"
+```
 
 #### Installation scale: the fixture and the budgets
 
@@ -753,6 +1029,8 @@ pre_configuration:
                   table_id: "tbl_users_123"
                   rows: 0
                 delay: "2s"
+                meta:                 # optional: the result's _meta
+                  nextPollMs: 60000
               - error: "table '{{ .table_name }}' already exists"
 
 # Usage in steps:
@@ -1028,6 +1306,74 @@ steps:
 See these scenarios for complete examples:
 - `session-multi-user-tool-isolation.yaml` - Verifies session isolation between users
 - `session-multi-user-progressive-auth.yaml` - Tests progressive tool access accumulation
+
+## Pending Scenarios
+
+A scenario can be written, reviewed and merged before the feature it specifies
+exists. Mark it pending with the slice whose pull request makes it pass and why
+it cannot pass before:
+
+```yaml
+name: "durable-run-survives-a-restart"
+pending: "giantswarm/muster#1934: durable runs do not exist yet"
+```
+
+- A pending scenario is loaded and validated, but `muster test` does not run it:
+  it is reported as `PENDING` with its reason and does not fail the run.
+- It runs when the run includes pending scenarios (`--include-pending`) or names
+  it (`--scenario <name>`). When it fails, it stays pending, and the report shows
+  the failing step. When it passes, the run fails with "passed while marked
+  pending: remove the pending marker", so the pull request that makes it pass
+  also removes the marker.
+- Its YAML is decoded strictly: a key the scenario format does not know fails at
+  load, where a scenario that is not pending has the key silently dropped.
+- Schema validation (`--validate-scenarios`, `TestCommittedScenariosValidateAgainstSchema`)
+  does not check its `core_*` tools and their arguments against `schema.json`,
+  since they may not exist yet. A `test_*` tool the runner does not register yet
+  is a note (shown with `--verbose`), unless its name is within an edit distance
+  of 2 of a registered one: that is taken for a typo and fails.
+- `skip: true` stays for a scenario that is broken and ignored; `pending` is a
+  specification that is not built yet.
+
+### Keys of the durable-runs environment
+
+These keys are part of the format so pending scenarios can use them. The
+contents of `components`, `fake_github` and `fake_runners` are not checked
+until the harness runs them. A scenario
+that is not pending fails validation with "not implemented yet" when it uses one
+before the harness provides it; `postgres` it provides (see "Postgres: a
+database per scenario"):
+
+```yaml
+pre_configuration:
+  postgres: true                  # a database of its own on the run's Postgres server
+  replicas: 2                     # muster serve processes on one API server and database
+  organizations:                  # a namespace and a principal per organization (giantswarm/muster#1730)
+    - name: bumblebee
+      client_id: bumblebee-principal  # optional; <name>-principal by default
+      toolset: ["preset:full"]        # optional inline selectors; ["preset:full"] by default
+  mcp_servers:
+    - name: pro
+      namespace: bumblebee        # apply this server's MCPServer in the organization's namespace
+      config: {...}
+  resources:                      # Kubernetes objects applied before muster serve starts
+    - namespace: org-bumblebee
+      manifest: {...}
+  clock:                          # built: any scenario may use it, see "A frozen clock" under "Faults and time"
+    start: "2026-11-23T09:00:00Z" # a frozen clock that only test_advance_clock moves
+  upgrade_from: self              # self | previous: the binary test_upgrade_instance upgrades from
+  components:                     # proposed programs to start alongside muster; pending scenarios only
+    beekeeper: {}
+    pro: {}
+    devctl: {}
+  fake_github: {...}              # the fake GitHub API under pro and devctl; open shape
+  fake_runners: [...]             # fake runners that speak Beekeeper's runner API; open shape
+
+steps:
+  - id: "on-the-follower"
+    replica: 1                    # the replica the step's call goes to (default 0)
+    as_principal: bumblebee       # call muster as the organization's principal
+```
 
 ## Validation and Testing
 

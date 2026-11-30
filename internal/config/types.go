@@ -45,6 +45,11 @@ type MusterConfig struct {
 	// at start; without it the governed entries apply. It lives outside the
 	// aggregator section, so core_config_update_aggregator cannot change it.
 	Governance *GovernanceConfig `yaml:"governance,omitempty"`
+
+	// Observations configures the shared source poll intervals.
+	Observations ObservationsConfig `yaml:"observations,omitempty"`
+	// Procedures configures durable runs and the database of their history.
+	Procedures ProceduresConfig `yaml:"procedures,omitempty"`
 }
 
 // ApprovalConfig configures the approval round trip.
@@ -133,9 +138,10 @@ type GovernedServerConfig struct {
 // at muster's restart.
 type SecretBindingConfig struct {
 	// ProtectedSecrets are Secrets of muster's namespace no MCPServer may
-	// read: muster's own (the chart lists those it mounts). Secrets muster's
-	// configuration names (provider Apps, broker targets and clients) are not
-	// protected: an MCPServer may share one.
+	// read: muster's own (the chart lists those it mounts). The organization
+	// principals' client Secrets are protected too, listed here or not. Other
+	// Secrets muster's configuration names (provider Apps, broker targets and
+	// clients) are not protected: an MCPServer may share one.
 	ProtectedSecrets []string `yaml:"protectedSecrets,omitempty"`
 	// AdmissionPolicyBinding names the ValidatingAdmissionPolicyBinding of
 	// the chart's policy on Secret references. In Kubernetes mode muster
@@ -802,6 +808,20 @@ type OAuthServerConfig struct {
 	// Delegation configures delegated callers, see DelegationConfig.
 	Delegation DelegationConfig `yaml:"delegation,omitempty"`
 
+	// OrganizationPrincipals are the organizations whose triggers and runs act
+	// as a machine principal of their own: a confidential client of muster's
+	// Dex (Dex.IssuerURL) with the client_credentials grant, accepted for the
+	// organization's namespace and toolset only. See
+	// OrganizationPrincipalConfig.
+	OrganizationPrincipals []OrganizationPrincipalConfig `yaml:"organizationPrincipals,omitempty"`
+
+	// PrincipalAudiences bound where muster sends an organization
+	// principal's token for a tool server (spec.auth.principalAudience):
+	// each audience only to the MCP server URLs listed for it. An MCPServer
+	// whose audience or URL is not listed is refused, and muster obtains no
+	// token for it. See PrincipalAudienceConfig.
+	PrincipalAudiences []PrincipalAudienceConfig `yaml:"principalAudiences,omitempty"`
+
 	// ExtraCAFile mirrors the process-level --extra-ca-file flag. mcp-oauth's
 	// permissive JWKS / token-exchange clients (used for private-IP trusted
 	// issuers and forwarded-ID-token validation) no longer read a CA installed
@@ -1052,6 +1072,12 @@ type DexConfig struct {
 	//
 	// Deprecated: remove it. Setting it logs a startup warning.
 	AllowPrivateIPOIDC bool `yaml:"allowPrivateIPOIDC,omitempty"`
+}
+
+// AllowsPrivateIPJWKS reports the effective private-address setting for
+// verification with Dex's signing keys, including the former setting name.
+func (d DexConfig) AllowsPrivateIPJWKS() bool {
+	return d.AllowPrivateIPJWKS || d.AllowPrivateIPOIDC //nolint:staticcheck // SA1019: honor both names until the settings are removed
 }
 
 // GoogleConfig holds configuration for the Google OAuth provider.

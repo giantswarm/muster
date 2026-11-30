@@ -1,0 +1,211 @@
+suite: procedures admission policy tests
+templates:
+  - templates/procedures-admission.yaml
+
+tests:
+  - it: ships the policy and its binding, denying and failing closed, on Procedures, ProcedureRuns and their status
+    set:
+      muster.procedures.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isKind:
+          of: ValidatingAdmissionPolicy
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-muster-procedures
+        documentIndex: 0
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+        documentIndex: 0
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: ["muster.giantswarm.io"]
+              apiVersions: ["*"]
+              operations: ["CREATE", "UPDATE", "DELETE"]
+              resources: ["procedures", "procedures/status", "procedureruns", "procedureruns/status", "triggers", "triggers/status", "queues", "queues/status", "observations", "observations/status"]
+        documentIndex: 0
+      - notExists:
+          path: spec.matchConstraints.namespaceSelector
+        documentIndex: 0
+      - isKind:
+          of: ValidatingAdmissionPolicyBinding
+        documentIndex: 1
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-muster-procedures
+        documentIndex: 1
+      - equal:
+          path: spec.policyName
+          value: RELEASE-NAME-muster-procedures
+        documentIndex: 1
+      - equal:
+          path: spec.validationActions
+          value: [Deny]
+        documentIndex: 1
+
+  - it: ships nothing when disabled
+    set:
+      muster.procedures.enabled: true
+      procedures.admissionPolicy.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: lets only Flux's kustomize-controller write Procedures by default, and says why
+    set:
+      muster.procedures.enabled: true
+    asserts:
+      - equal:
+          path: spec.variables[5]
+          value:
+            name: definitionWriters
+            expression: '["system:serviceaccount:flux-system:kustomize-controller"]'
+        documentIndex: 0
+      - equal:
+          path: spec.validations[0].expression
+          value: "!variables.definition || variables.collector || variables.user in variables.definitionWriters"
+        documentIndex: 0
+      - matchRegex:
+          path: spec.validations[0].messageExpression
+          pattern: "^'only definition writers may write Procedures, Triggers and Queues"
+        documentIndex: 0
+      - equal:
+          path: spec.validations[0].reason
+          value: Forbidden
+        documentIndex: 0
+
+  - it: lets only muster's ServiceAccount write ProcedureRuns, their status and a Procedure's status by default
+    set:
+      muster.procedures.enabled: true
+    asserts:
+      - equal:
+          path: spec.variables[6]
+          value:
+            name: runWriters
+            expression: '["system:serviceaccount:NAMESPACE:RELEASE-NAME-muster"]'
+        documentIndex: 0
+      - equal:
+          path: spec.validations[1].expression
+          value: "!variables.definitionStatus || variables.user == variables.muster"
+        documentIndex: 0
+      - matchRegex:
+          path: spec.validations[1].messageExpression
+          pattern: "^'only muster writes the status of Procedures"
+        documentIndex: 0
+      - equal:
+          path: spec.validations[2].expression
+          value: "request.resource.resource != 'procedureruns' || variables.subResource != '' || variables.collector || variables.user in variables.runWriters"
+        documentIndex: 0
+      - matchRegex:
+          path: spec.validations[2].messageExpression
+          pattern: "^'only configured run writers may write ProcedureRuns"
+        documentIndex: 0
+
+  - it: tells a Procedure from its status
+    set:
+      muster.procedures.enabled: true
+    asserts:
+      - equal:
+          path: spec.variables[0]
+          value:
+            name: subResource
+            expression: "has(request.subResource) ? request.subResource : ''"
+        documentIndex: 0
+      - equal:
+          path: spec.variables[2]
+          value:
+            name: definition
+            expression: "request.resource.resource in ['procedures', 'triggers', 'queues'] && variables.subResource == ''"
+        documentIndex: 0
+      - equal:
+          path: spec.variables[3]
+          value:
+            name: definitionStatus
+            expression: "request.resource.resource in ['procedures', 'triggers', 'queues'] && variables.subResource == 'status'"
+        documentIndex: 0
+
+  - it: always lets the garbage collector and the namespace controller delete
+    set:
+      muster.procedures.enabled: true
+    asserts:
+      - equal:
+          path: spec.variables[4].name
+          value: collector
+        documentIndex: 0
+      - matchRegex:
+          path: spec.variables[4].expression
+          pattern: "^request\\.operation == 'DELETE' &&"
+        documentIndex: 0
+      - matchRegex:
+          path: spec.variables[4].expression
+          pattern: "'system:serviceaccount:kube-system:generic-garbage-collector', 'system:serviceaccount:kube-system:namespace-controller'"
+        documentIndex: 0
+
+  - it: takes the definition writers from the values
+    set:
+      muster.procedures.enabled: true
+      procedures.admissionPolicy.definitionWriters:
+        - system:serviceaccount:flux-giantswarm:kustomize-controller
+        - system:serviceaccount:org-acme:flux
+    asserts:
+      - equal:
+          path: spec.variables[5].expression
+          value: '["system:serviceaccount:flux-giantswarm:kustomize-controller","system:serviceaccount:org-acme:flux"]'
+        documentIndex: 0
+
+  - it: renders an empty list of definition writers as one nobody is in
+    set:
+      muster.procedures.enabled: true
+      procedures.admissionPolicy.definitionWriters: []
+    asserts:
+      - equal:
+          path: spec.variables[5].expression
+          value: "[]"
+        documentIndex: 0
+
+  - it: allows additional run writers to write only the parent resource
+    set:
+      muster.procedures.enabled: true
+      procedures.admissionPolicy.runWriters:
+        - system:serviceaccount:muster-test:harness
+    asserts:
+      - equal:
+          path: spec.variables[6].expression
+          value: '["system:serviceaccount:NAMESPACE:RELEASE-NAME-muster","system:serviceaccount:muster-test:harness"]'
+        documentIndex: 0
+
+      - equal:
+          path: spec.variables[7]
+          value:
+            name: muster
+            expression: '"system:serviceaccount:NAMESPACE:RELEASE-NAME-muster"'
+        documentIndex: 0
+      - equal:
+          path: spec.validations[1].expression
+          value: "!variables.definitionStatus || variables.user == variables.muster"
+        documentIndex: 0
+      - equal:
+          path: spec.validations[3].expression
+          value: "request.resource.resource != 'procedureruns' || variables.subResource != 'status' || variables.user == variables.muster"
+        documentIndex: 0
+
+  - it: names muster's ServiceAccount as the chart names it
+    set:
+      muster.procedures.enabled: true
+      serviceAccount.name: muster-sa
+    release:
+      namespace: muster
+    asserts:
+      - equal:
+          path: spec.variables[6].expression
+          value: '["system:serviceaccount:muster:muster-sa"]'
+        documentIndex: 0
+
+  - it: ships nothing while durable runs are off, the default
+    asserts:
+      - hasDocuments:
+          count: 0

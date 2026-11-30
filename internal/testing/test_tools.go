@@ -131,7 +131,9 @@ const (
 	// process on the same configuration while the Valkey stand-in and the
 	// mock servers keep running, then reconnects every user client with the
 	// bearer it held -- the sessions that lived through a rollout. The steps
-	// after it run against the new process without a new sign-in.
+	// after it run against the new process without a new sign-in. With
+	// crash: true the process is SIGKILLed instead of stopped gracefully: a
+	// force-deleted pod, a node lost, an OOM kill.
 	TestToolRestartInstance = "test_restart_instance"
 	// TestToolStopValkey takes the instance's Valkey stand-in off its port,
 	// data kept: a Valkey pod being rescheduled while muster keeps running.
@@ -172,6 +174,10 @@ const (
 	// TestToolAdvanceClock moves muster serve's clock and every mock
 	// authorization server's clock forward together.
 	TestToolAdvanceClock = "test_advance_clock"
+	// TestToolWaitIdle waits until muster serve has nothing queued, running
+	// or due on its clock, so a scenario can assert that nothing more
+	// happens.
+	TestToolWaitIdle = "test_wait_idle"
 )
 
 // TestToolsHandler handles test-specific tools that operate on mock infrastructure.
@@ -276,56 +282,75 @@ func (h *TestToolsHandler) SwitchToUser(name string) bool {
 	return true
 }
 
+// testToolNames are the test helper tools the runner handles itself, never
+// sent to muster serve.
+var testToolNames = []string{
+	TestToolSimulateOAuthCallback,
+	TestToolInjectToken,
+	TestToolGetOAuthServerInfo,
+	TestToolForgetOAuthRegistrations,
+	TestToolRestartMockOAuthServer,
+	TestToolSetMockOAuthTokenOutage,
+	TestToolAdvanceOAuthClock,
+	TestToolReadAuthStatus,
+	TestToolRevokeToken,
+	TestToolCreateUser,
+	TestToolSwitchUser,
+	TestToolListToolsForUser,
+	TestToolGetCurrentUser,
+	TestToolSimulateMusterReauth,
+	TestToolMusterAuthLogin,
+	TestToolAddMockTool,
+	TestToolRemoveMockTool,
+	TestToolStopMockServer,
+	TestToolStartMockServer,
+	TestToolSetMockServerOutage,
+	TestToolCallMetaTool,
+	TestToolGetServerInfo,
+	TestToolMintToken,
+	TestToolBrokerTokenExchange,
+	TestToolCallProtectedMCP,
+	TestToolReconnectWithToken,
+	TestToolScrapeMetrics,
+	TestToolSetMCPServerLabels,
+	TestToolResolveAuthRedirect,
+	TestToolPinMCPServerAuthorizationServer,
+	TestToolRestartInstance,
+	TestToolStopValkey,
+	TestToolStartValkey,
+	TestToolSetAPIServerReachable,
+	TestToolPatchCR,
+	TestToolGetCR,
+	TestToolQueryPostgres,
+	TestToolSetPostgresReachable,
+	TestToolRedeployMockServer,
+	TestToolSetMockServerAuth,
+	TestToolGetMockServerRejections,
+	TestToolGetMockCalls,
+	TestToolSetMockToolFault,
+	TestToolClearMockToolFaults,
+	TestToolSetMockToolResponses,
+	TestToolAdvanceClock,
+	TestToolWaitIdle,
+	TestToolMeasureMetaTool,
+	TestToolValkeyFootprint,
+	TestToolDecideApproval,
+	TestToolApprovalAPI,
+}
+
+// testTools is testToolNames as a set.
+var testTools = func() map[string]struct{} {
+	set := make(map[string]struct{}, len(testToolNames))
+	for _, name := range testToolNames {
+		set[name] = struct{}{}
+	}
+	return set
+}()
+
 // IsTestTool returns true if the tool name is a test helper tool.
 func IsTestTool(toolName string) bool {
-	switch toolName {
-	case TestToolSimulateOAuthCallback,
-		TestToolInjectToken,
-		TestToolGetOAuthServerInfo,
-		TestToolForgetOAuthRegistrations,
-		TestToolRestartMockOAuthServer,
-		TestToolSetMockOAuthTokenOutage,
-		TestToolAdvanceOAuthClock,
-		TestToolReadAuthStatus,
-		TestToolRevokeToken,
-		TestToolCreateUser,
-		TestToolSwitchUser,
-		TestToolListToolsForUser,
-		TestToolGetCurrentUser,
-		TestToolSimulateMusterReauth,
-		TestToolMusterAuthLogin,
-		TestToolAddMockTool,
-		TestToolRemoveMockTool,
-		TestToolStopMockServer,
-		TestToolStartMockServer,
-		TestToolSetMockServerOutage,
-		TestToolCallMetaTool,
-		TestToolGetServerInfo,
-		TestToolMintToken,
-		TestToolBrokerTokenExchange,
-		TestToolCallProtectedMCP,
-		TestToolReconnectWithToken,
-		TestToolScrapeMetrics,
-		TestToolSetMCPServerLabels,
-		TestToolResolveAuthRedirect,
-		TestToolPinMCPServerAuthorizationServer,
-		TestToolRestartInstance,
-		TestToolStopValkey,
-		TestToolStartValkey,
-		TestToolSetAPIServerReachable,
-		TestToolPatchCR,
-		TestToolGetCR,
-		TestToolRedeployMockServer,
-		TestToolSetMockServerAuth,
-		TestToolGetMockServerRejections,
-		TestToolAdvanceClock,
-		TestToolMeasureMetaTool,
-		TestToolValkeyFootprint,
-		TestToolDecideApproval,
-		TestToolApprovalAPI:
-		return true
-	}
-	return false
+	_, ok := testTools[toolName]
+	return ok
 }
 
 // HandleTestTool executes a test helper tool and returns the result.
@@ -381,8 +406,18 @@ func (h *TestToolsHandler) HandleTestTool(ctx context.Context, toolName string, 
 		return h.handleSetMockServerAuth(ctx, args)
 	case TestToolGetMockServerRejections:
 		return h.handleGetMockServerRejections(ctx, args)
+	case TestToolGetMockCalls:
+		return h.handleGetMockCalls(ctx, args)
+	case TestToolSetMockToolFault:
+		return h.handleSetMockToolFault(ctx, args)
+	case TestToolClearMockToolFaults:
+		return h.handleClearMockToolFaults(ctx, args)
+	case TestToolSetMockToolResponses:
+		return h.handleSetMockToolResponses(ctx, args)
 	case TestToolAdvanceClock:
 		return h.handleAdvanceClock(ctx, args)
+	case TestToolWaitIdle:
+		return h.handleWaitIdle(ctx, args)
 	case TestToolCallMetaTool:
 		return h.handleCallMetaTool(ctx, args)
 	case TestToolScrapeMetrics:
@@ -419,6 +454,10 @@ func (h *TestToolsHandler) HandleTestTool(ctx context.Context, toolName string, 
 		return h.handlePatchCR(ctx, args)
 	case TestToolGetCR:
 		return h.handleGetCR(ctx, args)
+	case TestToolQueryPostgres:
+		return h.handleQueryPostgres(ctx, args)
+	case TestToolSetPostgresReachable:
+		return h.handleSetPostgresReachable(ctx, args)
 	case TestToolMeasureMetaTool:
 		return h.handleMeasureMetaTool(ctx, args)
 	case TestToolValkeyFootprint:

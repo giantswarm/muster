@@ -22,6 +22,8 @@ type ScenarioValidationResult struct {
 	Valid        bool                   `json:"valid"`
 	Errors       []ValidationError      `json:"errors,omitempty"`
 	StepResults  []StepValidationResult `json:"step_results"`
+	// Notes are what a pending scenario names that does not exist yet.
+	Notes []string `json:"notes,omitempty"`
 }
 
 // StepValidationResult represents the validation result for a single step
@@ -30,6 +32,8 @@ type StepValidationResult struct {
 	Tool   string            `json:"tool"`
 	Valid  bool              `json:"valid"`
 	Errors []ValidationError `json:"errors,omitempty"`
+	// Notes are what a pending scenario's step names that does not exist yet.
+	Notes []string `json:"notes,omitempty"`
 }
 
 // ValidationError represents a validation error
@@ -105,8 +109,11 @@ func validateScenario(scenario TestScenario, toolSchemas map[string]interface{},
 	allSteps := append(scenario.Steps, scenario.Cleanup...)
 
 	for _, step := range allSteps {
-		stepResult := validateStep(step, toolSchemas, verbose, debug)
+		stepResult := validateStep(step, toolSchemas, scenario.Pending != "", verbose, debug)
 		result.StepResults = append(result.StepResults, stepResult)
+		for _, note := range stepResult.Notes {
+			result.Notes = append(result.Notes, fmt.Sprintf("Step %s: %s", step.ID, note))
+		}
 
 		if !stepResult.Valid {
 			result.Valid = false
@@ -125,8 +132,11 @@ func validateScenario(scenario TestScenario, toolSchemas map[string]interface{},
 	return result
 }
 
-// validateStep validates a single test step against tool schemas
-func validateStep(step TestStep, toolSchemas map[string]interface{}, verbose, debug bool) StepValidationResult {
+// validateStep validates a single test step against tool schemas. A pending
+// scenario's step may name a core tool that does not exist yet, with any
+// arguments, and a test tool the runner does not register yet unless the name
+// is close to one it does (a typo); each is a note instead of an error.
+func validateStep(step TestStep, toolSchemas map[string]interface{}, pending, verbose, debug bool) StepValidationResult {
 	result := StepValidationResult{
 		StepID: step.ID,
 		Tool:   step.Tool,
@@ -135,7 +145,11 @@ func validateStep(step TestStep, toolSchemas map[string]interface{}, verbose, de
 	}
 
 	// Check tool prefix to determine validation approach
-	if strings.HasPrefix(step.Tool, "core_") {
+	if pending && strings.HasPrefix(step.Tool, "core_") {
+		if _, exists := toolSchemas[step.Tool]; !exists {
+			result.Notes = append(result.Notes, fmt.Sprintf("core tool '%s' does not exist yet", step.Tool))
+		}
+	} else if strings.HasPrefix(step.Tool, "core_") {
 		// Core tools can be validated against the schema
 		toolSchema, exists := toolSchemas[step.Tool]
 		if !exists {
@@ -166,6 +180,17 @@ func validateStep(step TestStep, toolSchemas map[string]interface{}, verbose, de
 		// We consider them valid but don't validate args since they're scenario-specific
 	} else if IsTestTool(step.Tool) {
 		// test_* helpers the runner handles itself, never sent to muster serve
+	} else if pending && strings.HasPrefix(step.Tool, "test_") {
+		if near := nearestTestTool(step.Tool); near != "" {
+			result.Valid = false
+			result.Errors = append(result.Errors, ValidationError{
+				Type:       "unknown_tool",
+				Message:    fmt.Sprintf("Test tool '%s' is not registered", step.Tool),
+				Suggestion: fmt.Sprintf("Did you mean '%s'?", near),
+			})
+		} else {
+			result.Notes = append(result.Notes, fmt.Sprintf("test tool '%s' is not registered yet", step.Tool))
+		}
 	} else {
 		// All other tools are invalid
 		result.Valid = false
@@ -238,6 +263,11 @@ func FormatValidationResults(results *ScenarioValidationResults, verbose bool) s
 			}
 			fmt.Fprintf(&output, "  %s %s\n", status, scenarioResult.ScenarioName)
 
+			if verbose {
+				for _, note := range scenarioResult.Notes {
+					fmt.Fprintf(&output, "    ⏳ %s\n", note)
+				}
+			}
 			if !scenarioResult.Valid && len(scenarioResult.Errors) > 0 {
 				for _, err := range scenarioResult.Errors {
 					fmt.Fprintf(&output, "    • %s: %s\n", err.Type, err.Message)
@@ -250,4 +280,41 @@ func FormatValidationResults(results *ScenarioValidationResults, verbose bool) s
 	}
 
 	return output.String()
+}
+
+// typoDistance is the edit distance within which an unregistered test tool
+// name is taken for a typo of a registered one.
+const typoDistance = 2
+
+// nearestTestTool returns the registered test tool within typoDistance of
+// name, or "" when there is none.
+func nearestTestTool(name string) string {
+	best, bestDistance := "", typoDistance+1
+	for _, registered := range testToolNames {
+		if d := editDistance(name, registered); d < bestDistance {
+			best, bestDistance = registered, d
+		}
+	}
+	return best
+}
+
+// editDistance is the Levenshtein distance between a and b.
+func editDistance(a, b string) int {
+	previous := make([]int, len(b)+1)
+	current := make([]int, len(b)+1)
+	for j := range previous {
+		previous[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		current[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			current[j] = min(previous[j]+1, current[j-1]+1, previous[j-1]+cost)
+		}
+		previous, current = current, previous
+	}
+	return previous[len(b)]
 }

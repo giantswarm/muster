@@ -96,7 +96,7 @@ func newOAuthServerConfig(cfg config.OAuthServerConfig, lifetimes oauthTokenLife
 		ClientMetadataHosts:                   cfg.ClientMetadataHosts,
 		TrustedAudiences:                      cfg.TrustedAudiences,
 		DefaultChallengeScopes:                []string{"openid", "profile", "email"},
-		AllowPrivateIPJWKS:                    cfg.Dex.AllowPrivateIPJWKS || cfg.Dex.AllowPrivateIPOIDC, //nolint:staticcheck // SA1019: accepted until forward mode goes
+		AllowPrivateIPJWKS:                    cfg.Dex.AllowsPrivateIPJWKS(), //nolint:staticcheck // SA1019: accepted until forward mode goes
 		// Per-client audience allowlist for brokered RFC 8693 token exchange.
 		// Only consulted when an Exchanger is registered (see
 		// buildOAuthServerOptions); a miss returns invalid_target.
@@ -412,7 +412,7 @@ func logDeprecatedPrivateIPSettings(cfg config.OAuthServerConfig, logger *slog.L
 	if cfg.Dex.AllowPrivateIPOIDC { //nolint:staticcheck // SA1019: accepted until no installation sets it
 		logger.Warn("DEPRECATED: dex.allowPrivateIPOIDC is the former name of dex.allowPrivateIPJWKS; remove it")
 	}
-	if cfg.Dex.AllowPrivateIPJWKS || cfg.Dex.AllowPrivateIPOIDC { //nolint:staticcheck // SA1019: accepted until no installation sets it
+	if cfg.Dex.AllowsPrivateIPJWKS() {
 		logger.Warn("DEPRECATED: dex.allowPrivateIPJWKS lets the forwarded-token JWKS fetch reach any private, loopback or link-local address; the Dex issuer host may resolve to an RFC 1918 or RFC 4193 address without it, so remove it unless Dex resolves to loopback or link-local")
 	}
 	if cfg.TokenExchangeBroker.AllowPrivateIP { //nolint:staticcheck // SA1019: accepted until no installation sets it

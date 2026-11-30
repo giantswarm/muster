@@ -40,7 +40,9 @@ serviceAccount:
 #   - Events (for core_events tool)
 #   - Secrets (for reading credentials: token exchange, OAuth)
 rbac:
-  # Create RBAC resources (ClusterRole, ClusterRoleBinding, and per-namespace Roles for secrets).
+  # Create RBAC resources (ClusterRole, ClusterRoleBinding, per-namespace Roles
+  # for secrets, and the Role for durable-run leader election in muster's
+  # namespace; durable-run writes are the ClusterRole's).
   create: true
   # additionalSecretNamespaces lists namespaces beyond the release namespace where
   # broker target credential secrets may reside.
@@ -158,6 +160,23 @@ mcpServerSecretReferences:
 # controller) creates what they create today.
 mcpServerClientSecrets:
   enabled: true
+
+# Who writes durable definitions and their runs (muster.procedures).
+procedures:
+  # A ValidatingAdmissionPolicy that fails closed: a Procedure acts as the
+  # organization, so only Flux writes Procedures; only muster writes
+  # ProcedureRuns and their status, so nobody can start a run, set its state
+  # or pin it to another revision by hand. The garbage collector and the
+  # namespace controller may always delete either.
+  admissionPolicy:
+    enabled: true
+    # The users who may create, update and delete Procedures: the Flux
+    # controller that applies the organization's repository.
+    definitionWriters:  # @schema item: string
+      - system:serviceaccount:flux-system:kustomize-controller
+    # Users besides muster's ServiceAccount who may create, update and delete
+    # ProcedureRuns, such as a test harness. Only muster may write status.
+    runWriters: []  # @schema item: string
 
 podAnnotations: {}  # @schema additionalProperties: true
 podLabels: {}  # @schema additionalProperties: true
@@ -425,6 +444,52 @@ muster:
   # only; default none). Asking also needs oauth.server with storage.type
   # valkey and oauth.mcpClient.publicUrl.
   approval: {}  # @schema additionalProperties: true
+
+  # Shared observations: muster polls one source once for all its readers.
+  # The interval a source asks for (_meta.nextPollMs) is held between min and
+  # max; a waiting run's deadline can still bring a poll forward. Rendered
+  # only with muster.procedures.enabled.
+  observations:
+    interval:
+      min: 1s
+      max: 10m
+
+  # Durable runs: Procedures, Triggers, Queues and ProcedureRuns in muster's
+  # namespace and each configured organization principal's namespace, driven by
+  # the one replica that holds the Lease "muster" in muster's namespace. Who
+  # may write them is procedures.admissionPolicy.
+  procedures:
+    # Drive durable runs and render what they need: their RBAC, the Lease
+    # Role and procedures.admissionPolicy. Off by default; muster renders
+    # procedures.enabled false into its config, so the engine stays off.
+    enabled: false
+    # Dry-run behaviour for durable Procedures.
+    dryRun:
+      # MCPServer names whose readOnlyHint annotation a dry run trusts.
+      # Tools on any other server count as writes during a dry run.
+      trustedServers: []  # @schema item: string
+    # The Postgres database that keeps the runs' history and every accepted
+    # revision of a Procedure. Without existingSecret, muster keeps both in
+    # memory and loses them when it restarts: a trial, not production. A
+    # configured database is never replaced by memory: muster waits for it.
+    # Set networkPolicy.postgres to the database that the DSNs address.
+    postgres:
+      # A Secret of the release namespace holding the DSNs, for example
+      # postgres://muster:<password>@postgres.db.svc:5432/muster?sslmode=verify-full
+      existingSecret: ""
+      # Key of the DSN of muster's runtime role, which inserts and selects
+      # history rows.
+      secretKey: "dsn"
+      # Key of the DSN of the role that owns the schema and applies its
+      # migrations when muster starts. Optional: without the key in the
+      # Secret, the runtime role applies them and owns the table. Recommended:
+      # a runtime role that owns nothing cannot grant itself the UPDATE and
+      # DELETE the schema revokes.
+      migrateSecretKey: "migrate-dsn"
+      # A mark of that Secret's revision, rendered verbatim as the pod
+      # template's checksum/postgres-secret annotation, so muster restarts
+      # when the DSNs rotate; change it in the same change as the Secret.
+      existingSecretChecksum: ""
 
   # Toolset presets: named selections of the tool catalogue that an agent's
   # X-Muster-Toolset header (or the filter_tools toolset argument) can reference
@@ -1067,6 +1132,52 @@ muster:
           audience: ""
           expirationSeconds: 3600  # @schema minimum: 600
 
+      # Organization principals: the identity an organization's triggers and
+      # runs act as when no person calls them, a confidential client of
+      # muster's Dex (dex.issuerUrl) with the client_credentials grant. muster
+      # accepts the client's own ID token (sub naming the client, aud naming
+      # it) for that organization only: it sees the MCP servers of
+      # `namespace` and no other, every call it makes is bounded by `toolset`
+      # (workflow steps included), and muster refuses it whatever needs a
+      # person (a sign-in, a server reached with the caller's identity, a
+      # change to muster's configuration). A Dex client's own token that no
+      # entry names is refused. clientSecret (optional) names a Secret in
+      # muster's own namespace with the client's ID and secret (keys client-id
+      # and client-secret unless clientIdKey and clientSecretKey say
+      # otherwise): muster reads it to act as the principal itself. The chart
+      # adds it to the protected Secrets, so no MCPServer can reference it.
+      # Example:
+      #   - organization: bumblebee
+      #     namespace: org-bumblebee
+      #     clientId: bumblebee-principal
+      #     toolset: ["server:org-bumblebee/beekeeper", "tool:core_mcpserver_list"]
+      #     clientSecret:
+      #       name: bumblebee-principal
+      organizationPrincipals: []
+
+      # Where muster may send an organization principal's token for a tool
+      # server (an MCPServer's spec.auth.principalAudience): each audience
+      # only to the MCP server URLs listed for it. Whoever writes MCPServers
+      # in an organization's namespace chooses the audience and the URL, so
+      # without this list they could have muster obtain the principal's token
+      # for any audience Dex trusts the principal for and send it to a URL of
+      # their own. An MCPServer whose audience or URL is not listed is Failed
+      # (reason PrincipalAudienceNotAllowed) and gets no token. URLs are
+      # absolute https (http for localhost and for a Service's
+      # <name>.<namespace>.svc or <name>.<namespace>.svc.cluster.local only),
+      # without query or fragment, compared with scheme and host lower-case,
+      # the default port dropped and a trailing slash trimmed. An audience is
+      # neither dex.clientId nor a principal's clientId. Needs
+      # organizationPrincipals.
+      # Example:
+      #   - audience: pro
+      #     urls: ["https://pro.example.com/mcp"]
+      #   - audience: devctl
+      #     urls: ["https://devctl.example.com/mcp"]
+      #   - audience: beekeeper
+      #     urls: ["https://beekeeper.example.com/mcp"]
+      principalAudiences: []
+
       # Brokered RFC 8693 token exchange: muster as a shared token broker.
       # An external confidential client POSTs a token-exchange request with an
       # `audience` parameter to /oauth/token and receives a token issued by the
@@ -1269,20 +1380,54 @@ crds:
   annotations:
     helm.sh/resource-policy: keep
 
-# NetworkPolicy. flavor selects the kind rendered: CiliumNetworkPolicy
-# (uses entity selectors + FQDN egress) or vanilla networking.k8s.io/v1
-# NetworkPolicy (CIDR-only).
+# Egress and ingress for the muster pods. Select kubernetes on clusters
+# without the CiliumNetworkPolicy CRD.
 networkPolicy:
+  # -- Install the network policy for the selected flavor. Off by default: an
+  # installation turns it on once its destinations below are set.
   enabled: false
-  flavor: cilium
+  flavor: cilium  # @schema enum: [cilium, kubernetes]
   labels: {}
   annotations: {}
+  # -- Destination for run history, used only with durable runs and a Postgres Secret.
+  postgres:
+    # -- External database CIDR. When set, this replaces namespace and podLabels.
+    cidr: ""
+    # -- Database pod namespace. An empty value uses the Helm release namespace.
+    namespace: ""
+    # -- Labels of the database pods. The default selects a CloudNativePG cluster.
+    podLabels:  # @schema additionalProperties: {type: string} ; minProperties: 1 ; required: true
+      cnpg.io/cluster: muster-history
+    port: 5432  # @schema type: integer ; minimum: 1 ; maximum: 65535 ; required: true
+  # -- Direct Dex token endpoint for client_credentials when muster uses Dex as its OAuth provider.
+  # Set enabled to false when the issuer is reached through an ingress gateway.
+  principalDex:
+    enabled: true
+    namespace: dex  # @schema minLength: 1 ; required: true
+    podLabels:  # @schema additionalProperties: {type: string} ; minProperties: 1 ; required: true
+      app.kubernetes.io/name: dex
+    port: 5554  # @schema type: integer ; minimum: 1 ; maximum: 65535 ; required: true
+  # @schema item: object ; itemAdditionalProperties: false ; itemRequired: [namespace, podLabels, port]
+  # @schema itemProperties: {namespace: {type: string, minLength: 1}, podLabels: {type: object, minProperties: 1, additionalProperties: {type: string}}, port: {type: integer, minimum: 1, maximum: 65535}}
+  # -- In-cluster MCP servers muster calls with spec.auth.principalAudience.
+  # Give each backend its own namespace, pod labels and TCP target port.
+  principalAudienceServers: []
+  # -- TCP ports muster may reach on every in-cluster peer. Organizations register
+  # MCPServers at runtime, so the chart can't name their pods; these ports cover
+  # the backends behind them. An empty list removes the rule.
+  mcpServerPorts:  # @schema item: integer
+    - 8080
+    - 8443
   cilium:
     # Allow egress to the `cluster` entity on 80/443 — for Dex / OIDC / MCP
     # servers reached via a ClusterIP whose backend listens directly on 80/443.
     # Does NOT cover an ingress gateway (different target ports) — see
     # `ingressGateway` below.
     allowClusterIngress: false
+    # -- Cilium mutual authentication required of the pods that call muster:
+    # empty or "required". When set, kubelet probes from the host and the remote
+    # nodes still reach the aggregator port without it.
+    ingressAuthenticationMode: ""  # @schema enum: ["", required]
     # Egress to the in-cluster ingress gateway that fronts Dex/OIDC and HTTP
     # MCP servers. Needed when the gateway LoadBalancer VIP is a Cilium-managed
     # service IP (LB-IPAM / L2, typical on-prem): kube-proxy-replacement DNATs
@@ -1292,9 +1437,9 @@ networkPolicy:
     # Defaults target the standard Giant Swarm envoy-gateway proxies; set to
     # null to disable, or override the selector for a different ingress.
     ingressGateway:
-      endpointSelector:
+      endpointSelector:  # @schema additionalProperties: {type: string} ; minProperties: 1
         k8s:io.kubernetes.pod.namespace: envoy-gateway-system
-        app.kubernetes.io/name: envoy
+        app.kubernetes.io/component: proxy
       ports:
         - 10080
         - 10443
@@ -1313,7 +1458,23 @@ networkPolicy:
     #               protocol: TCP
     additionalEgress: []
   kubernetes:
+    # -- Set this to the API server address range before using default-deny egress.
+    # The compatibility default allows all IPv4 destinations on every port.
     apiServerCIDR: 0.0.0.0/0
+    # -- TCP ports of apiServerCIDR, usually 443 and 6443. Empty allows every port.
+    # On Cilium an ipBlock doesn't select the cluster's nodes, so it never reaches an
+    # API server on the control-plane nodes: use the cilium flavor there.
+    apiServerPorts: []  # @schema item: integer
+    # -- The in-cluster ingress gateway that fronts Dex, OIDC and HTTP MCP servers,
+    # reached on its target ports after the load balancer's address is translated.
+    # Set to null to remove the rule.
+    ingressGateway:
+      namespace: envoy-gateway-system  # @schema minLength: 1
+      podLabels:  # @schema additionalProperties: {type: string} ; minProperties: 1
+        app.kubernetes.io/component: proxy
+      ports:
+        - 10080
+        - 10443
     # Empty disables the cluster CIDR egress rule. Set to your cluster's
     # pod/service CIDR to allow in-cluster ingress access on 80/443
     # (kubernetes-flavor equivalent of cilium's allowClusterIngress).

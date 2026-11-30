@@ -71,6 +71,7 @@ namespace: "default"            # Kubernetes namespace for CR discovery (default
 | `secretBinding` | `SecretBindingConfig` | `{}` | The admission policy muster requires before it reads a Secret for an MCPServer, and the Secrets it never reads for one. See [Protected Secrets](#protected-secrets). |
 | `approval` | `ApprovalConfig` | `{}` | The round trip of calls that ask ([Tool approval](../how-to/mcp-server-management.md#when-a-call-asks)): `ttl` (pending approval lifetime, default `5m`, max `30m`), `lastObservedMaxAge` (how old a server's last observed settings may be to decide a call during an API server outage, default `30m`, max `1h`; older: refused as `approval settings unavailable`), `installation` (name shown on the approval page) and `trustedClients` (OAuth client ids trusted with a person's approvals: [deciding inline](../how-to/mcp-server-management.md#deciding-inline-from-a-trusted-client) and [sign-in handoff](../how-to/mcp-server-management.md#sign-in-handoff-from-a-trusted-client); default none, list only the portal's own client). `handoffClients` is the earlier name, still read. muster refuses to start on an invalid duration. Read once at start, outside `aggregator`. Helm: `muster.approval`. |
 | `governance` | `GovernanceConfig` | unset | `mode` (`trusted` or `governed`), `governedServers` (`server` key, optional `role`, `safe` tool names agents call unasked) and `roleFloors` (role to tool names added to the built-in floors) of [governance](../how-to/mcp-server-management.md#governance-and-floors). Invalid roles, duplicate servers, floors on a safe list and the removed `servers` shape fail startup. Read once at start, outside `aggregator`. Unset or another `mode`: the governed default. Helm: `muster.governance`. |
+| `procedures` | `ProceduresConfig` | enabled, no database | Durable runs and the Postgres database of their history. See [Durable runs](#durable-runs). |
 
 ### Protected Secrets
 
@@ -84,7 +85,7 @@ secretBinding:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `protectedSecrets` | `[]string` | `[]` | Secrets of `namespace` no MCPServer may read. The chart lists every Secret it mounts and the ingress TLS Secrets. muster also refuses Secrets of the Helm release, TLS, ServiceAccount token, bootstrap token and image pull types. Secrets named here in `aggregator.providerApps` or `tokenExchangeBroker` are not protected: an MCPServer may share one. Helm: `muster.secretBinding.protectedSecrets` (added to the chart's list). |
+| `protectedSecrets` | `[]string` | `[]` | Secrets of `namespace` no MCPServer may read. The chart lists every Secret it mounts, the ingress TLS Secrets and the organization principals' client Secrets, which muster protects whether listed or not ([Organization principals](#organization-principals-organizationprincipals)). muster also refuses Secrets of the Helm release, TLS, ServiceAccount token, bootstrap token and image pull types. Secrets named here in `aggregator.providerApps` or `tokenExchangeBroker` are not protected: an MCPServer may share one. Helm: `muster.secretBinding.protectedSecrets` (added to the chart's list). |
 | `admissionPolicyBinding` | `string` | `""` | The ValidatingAdmissionPolicyBinding of the policy on MCPServer Secret references. In Kubernetes mode muster reads no Secret for an MCPServer unless this binding denies for every MCPServer and its policy exists and fails closed; empty, it reads none. The chart sets it while `mcpServerSecretReferences.enabled`. |
 
 A change takes effect when muster restarts: credentials already pinned stay for the process's lifetime.
@@ -126,6 +127,65 @@ gets no new right.
 - The sign-ins of such a server go with its namespace's servers: a server that
   appears later in a namespace of the same name starts with none of the old
   namespace's tokens, grants, client registrations or flows.
+
+### Durable runs
+
+`observations.interval.min` and `observations.interval.max` bound shared source polling.
+The Helm values are `muster.observations.interval.min` (default `1s`) and
+`muster.observations.interval.max` (default `10m`). An earlier wait deadline triggers a fresh
+read even inside the minimum interval.
+
+In Kubernetes mode muster drives the [durable runs](../explanation/components/durable-runs.md)
+of its own namespace and of every namespace configured in
+[`aggregator.oauth.server.organizationPrincipals`](#organization-principals-organizationprincipals):
+`Procedure`, `ProcedureRun`, `Trigger` and `Queue` objects, on the one replica that holds the
+Lease `muster` in muster's namespace. Runs in an organization namespace act as that
+organization's principal; runs in muster's own namespace act as muster itself when no principal is
+configured for it; muster watches no other namespace, so a run in a namespace without a principal
+is left to whoever drives it (another muster on the same API server, for example). Their history and every accepted revision of a
+Procedure are kept in Postgres.
+
+```yaml
+procedures:
+  enabled: true
+  dryRun:
+    trustedServers: [pro, devctl, beekeeper, klaus]
+  postgres:
+    dsnFile: /etc/muster/secrets/postgres-dsn
+    migrateDsnFile: /etc/muster/secrets/postgres-migrate-dsn
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `enabled` | `bool` | `true` | Drive durable runs. It takes effect in Kubernetes mode only; in filesystem mode there are none. Helm: `muster.procedures.enabled`, `false` by default, which the chart renders here explicitly. |
+| `dryRun.trustedServers` | `[]string` | `[]` | Platform MCP server names whose `readOnlyHint: true` annotations a dry run trusts, by name in the run's namespace (muster's own `muster.list_runs` is always trusted; an MCPServer named `muster` is not). Every tool on any other server is held as a write during dry runs (`hint-not-trusted`), and observation sources on untrusted servers are refused (`SourceRefused`, reason `HintNotTrusted`). Helm: `muster.procedures.dryRun.trustedServers`. |
+| `postgres.dsn` | `string` | `""` | The DSN of muster's runtime role, which inserts and selects history rows. Prefer `dsnFile`. Without `dsn` and `dsnFile`, `MUSTER_POSTGRES_DSN`. |
+| `postgres.dsnFile` | `string` | `""` | A file holding that DSN, such as a mounted Secret key; read at start. A missing or empty file stops the start. Helm: `muster.procedures.postgres.existingSecret` and `secretKey`. |
+| `postgres.migrateDsn` | `string` | `""` | The DSN of the role that owns the history schema and applies its migrations at start; the runtime role then creates nothing. Without it, the runtime role applies them and owns the table. Without `migrateDsn` and `migrateDsnFile`, `MUSTER_POSTGRES_MIGRATE_DSN`. Needs a runtime DSN. |
+| `postgres.migrateDsnFile` | `string` | `""` | A file holding that DSN. A file that does not exist means no migrate DSN (the chart mounts the Secret key optionally); an empty one stops the start. Helm: `muster.procedures.postgres.migrateSecretKey`. |
+
+The migrate DSN is recommended: a runtime role that owns the table could grant itself the
+`UPDATE` and `DELETE` the schema revokes, and one that owns nothing cannot rewrite the history.
+
+Without a DSN, muster keeps the history and the revisions in memory, logs a warning, and loses
+them on restart: enough for a trial. A configured database is never replaced by memory: muster
+serves its other traffic meanwhile and retries the first connection (1 s doubling to 8 s,
+logging each failure) until the database answers, and no replica takes the Lease before its
+database answered. A database whose history schema is newer than this build stops muster.
+
+The replica's identity as the Lease's holder is `K8S_POD_NAME` (the chart sets it), else
+`MUSTER_REPLICA_ID`, else `<hostname>-<pid>`. The election's timing comes from the environment,
+each a Go duration; a follower takes over a Lease not renewed for the lease duration, and the
+leader stops making calls once its renewals have failed for the renew deadline:
+
+| Variable | Default |
+|----------|---------|
+| `MUSTER_LEADER_LEASE_DURATION` | `15s` |
+| `MUSTER_LEADER_RENEW_DEADLINE` | `10s` |
+| `MUSTER_LEADER_RETRY_PERIOD` | `2s` |
+
+The lease duration is whole seconds, and the renew deadline plus the retry period must stay
+below it; muster refuses to start otherwise.
 
 ### Toolset Presets
 
@@ -518,6 +578,127 @@ The token is never filed as a login and never forwarded: an MCPServer with `forw
 | `delegation.actorTokenFile` | `string` | `""` | Path of muster's workload token (a projected ServiceAccount token), read on every exchange. Empty: delegated callers reach no `tokenExchange` MCPServer and, with MCPServer visibility on, see no server. The chart sets it from `muster.oauth.server.delegation.actorToken`. |
 
 With MCPServer visibility on, a delegated caller's servers are listed with a token exchanged for it: an RFC 8693 delegation of the delegated token at muster's Dex (`dex.issuerUrl` + `/token`, muster's `dex.clientId`), with `actor_token` = muster's workload token and `audience` = the visibility audience. The delegated token never reaches the Kubernetes API server. The exchanged token is cached per session and audience until it expires. The delegated token must come from muster's Dex and name muster's Dex client in its `aud`; an exchange that fails shows the caller no server, with the reason.
+
+#### Organization principals (`organizationPrincipals`)
+
+An organization principal is the identity an organization's triggers and runs act as when no person calls them. Each organization that opts in has a confidential client of muster's Dex with the `client_credentials` grant, and muster accepts that client's own ID token for the organization only. The principal is a machine subject: muster never signs it in, never files its token as a login, and never forwards or exchanges a token for it.
+
+```yaml
+aggregator:
+  oauth:
+    server:
+      organizationPrincipals:
+        - organization: bumblebee
+          namespace: org-bumblebee
+          clientId: bumblebee-principal
+          toolset: ["server:org-bumblebee/beekeeper", "tool:core_mcpserver_list"]
+          clientSecret:
+            name: bumblebee-principal
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `organization` | `string` | The organization's name, a DNS label. Required, unique. |
+| `namespace` | `string` | The organization's namespace. The principal sees the MCP servers of this namespace and of no other. Required, unique. |
+| `clientId` | `string` | The Dex client. Required, unique, and not muster's own `dex.clientId`. |
+| `toolset` | `[]string` | Inline selectors (`preset:`, `server:`, `workflow:`, `tool:`) bound to every request of the principal and to every call made as it. Required; `["preset:none"]` gives a principal no tools. |
+| `clientSecret.name` | `string` | Optional. A Secret in muster's own namespace with the client's ID and secret, which muster reads to act as the principal itself. Without it, muster accepts the principal's tokens but cannot act as it. |
+| `clientSecret.clientIdKey`, `clientSecret.clientSecretKey` | `string` | The Secret's keys. Default: `client-id` and `client-secret`. |
+
+Organization principals need the `dex` provider and `dex.issuerUrl`. muster refuses to start with an entry that does not validate. The Helm chart exposes the list as `muster.oauth.server.organizationPrincipals`.
+
+**The token muster accepts.** On `/mcp`, `/sse` and `/message`, muster checks a bearer from muster's Dex before mcp-oauth sees it. A token issued to a principal's client (`azp`, or its single `aud`) is accepted when all of these hold:
+
+- it is signed by a key of muster's Dex, found through its discovery document;
+- it has not expired;
+- its `aud` names the client;
+- its `sub` is the client's own: Dex's `client_credentials` grant encodes the client ID with no connector;
+- it carries no `act`.
+
+Two kinds of client token are refused with `403` and `WWW-Authenticate: Bearer error="insufficient_scope"`:
+
+- a token the principal's client obtained for a person;
+- any Dex client's own token that no entry names.
+
+A client's own token never passes as a person. That holds on the MCP endpoints, on the endpoints that act as a person (`/session-bindings`, `/user-tokens`, `/auth/{server}`), and as the token broker's subject token. Principal verification uses the same Dex signing-key address policy as forwarded ID tokens. A configuration error, including a blocked signing-key address, returns `500` and records the cause in the audit log. A network failure, rate limit or Dex 5xx returns `503` with `Retry-After`.
+
+**What the principal gets.**
+
+- Its subject is `client:<clientId>`. It has one muster session per client, the same on every replica and for every token the client obtains. The session ends when the latest token muster saw expires.
+- It sees the servers of `namespace` and nothing else, in every listing and call: a server elsewhere is absent, as for a person who may not see it. The configuration is the grant: muster does not send the principal's token to the Kubernetes API.
+- Its `toolset` is bound like a Session binding's toolset: `X-Muster-Toolset` can narrow it and never widen it ([Toolsets](toolsets.md#the-toolset-bound-to-a-session)). Unlike a person's toolset, it also bounds the tools a workflow's steps call and every call muster makes as the principal.
+- muster refuses it, with the reason and before anything runs, whatever needs a person:
+  - a server that uses per-session authentication: a person's sign-in, `forwardToken`, `forwardIdentity`, `tokenExchange` or `providerApps`;
+  - every core tool except muster's reads. That covers `core_auth_*` and every tool that changes muster's servers, workflows, services or configuration.
+  - a call whose effective approval is `Ask` (a workflow that asks included): no person can approve it. The listings report such a tool's `approval.unavailable`.
+- Those servers and core tools are absent from its listings and from `servers_requiring_auth`.
+- A refused `call_tool` returns `isError: true`, the reason as text, and `needs-person`, `principal-audience-not-allowed`, or `outside-toolset` in the result's `_meta["muster.giantswarm.io/refusal-kind"]`. muster checks the server’s authentication and destination before the toolset.
+- A refusal fails the same until muster's configuration or the toolset changes. A call to a principal-only server that has no connection on the principal's session (it is down, or muster could not connect to it) is no refusal: it fails with `server <name> is unavailable, so tool "<tool>" did not run: <why>` and no refusal kind, and the same call can run once muster connects the server.
+- The refusal reads, for example: `server org-bumblebee/agent-manager needs a person's sign-in, which needs a person: client:bumblebee-principal, the principal of organization bumblebee, is no person`.
+- A server of `namespace` that sets `spec.auth.principalAudience` is the principal's alone: muster reaches it on the principal's session with the principal's own Dex token for that server's audience (see below), and refuses everyone else.
+- Each downstream server still makes its own authorization decision.
+
+**Audit.**
+
+- `[AUDIT] action=organization_principal_bearer` is logged for each request, accepted or refused, with the organization, the namespace and the toolset.
+- `action=organization_principal_call` is logged for each refused call.
+- `action=client_own_token` is logged for a client token refused on an endpoint for people.
+- The `tool dispatched` line of a call made as the principal carries `principal=client:<clientId>`, `organization` and `namespace`.
+
+**Acting as the principal.** For its own work in an organization, such as a trigger's poll or a run's step, muster acts as the principal:
+
+- It obtains the principal's ID token at Dex with the `client_credentials` grant: `scope=openid`, with the client authenticated with HTTP basic.
+- It holds the same rules to that token as to one it receives.
+- It obtains a new token 5 minutes before the held one expires, or at half the lifetime of a shorter token. No person's token is involved.
+
+muster reads the Secret with one `get` by name, in its own namespace, as it reads its other Secrets: no Role in the organization's namespace is needed. Every `clientSecret.name` is one of muster's protected Secrets, which muster reads for no MCPServer ([Protected Secrets](#protected-secrets)); the Helm chart lists them there too.
+
+**Its token for a tool server (`spec.auth.principalAudience`).** Some tool servers learn which organization calls them only from a token they verify. An MCPServer of the principal's namespace names its own Dex client ID in `spec.auth.principalAudience`, and muster then reaches it only as the principal ([CRD reference](crds.md#server-for-an-organizations-principal)):
+
+- muster obtains the token at Dex as the principal, with the client Secret: `grant_type=client_credentials`, `scope=openid audience:server:client_id:<principalAudience>`. It holds the token to the rules of one it receives, requires `aud` to name the audience, and renews it as above. The inbound token is never forwarded, so this needs `clientSecret`.
+- The token goes in `Authorization: Bearer` on every request of the principal's own connection to the server, the handshake and `tools/list` included. muster connects to the server for no one else and sends it nothing before.
+- Its claims: `iss` is muster's Dex; `aud` is `[<principalAudience>, <clientId>]`; `azp` is `clientId`; `sub` is Dex's encoding of the client (base64url of the protobuf `{user_id: <clientId>}`, no connector); `exp` and `iat`. No `email`, no `act` and no organization claim: the server maps `azp` to the organization in its own configuration, and checks that `sub` is the encoding of `azp`.
+- The server's Dex client must list `clientId` in its `trustedPeers`. Otherwise Dex refuses the scope with `invalid_scope`, and the principal's calls to that server fail with it.
+- muster sends the token only to a URL the platform lists for the audience in `principalAudiences` (below). It refuses any other server before it asks Dex.
+
+Go callers reach the same token with `api.GetOrganizationPrincipals().TokenFor(ctx, namespace, audience, serverURL)`. It refuses a pair that `principalAudiences` does not list.
+
+**Where the token may go (`principalAudiences`).** Namespace writers choose the audience and URL on an MCPServer. Dex’s `trustedPeers` controls which audience a client can request. The platform controls delivery separately by listing the approved endpoint URLs for each audience in muster configuration. Use the final MCP endpoint. muster stops on HTTP redirects and cancels the request if it cannot obtain the token.
+
+```yaml
+aggregator:
+  oauth:
+    server:
+      principalAudiences:
+        - audience: pro
+          urls: ["https://pro.example.com/mcp"]
+        - audience: devctl
+          urls: ["https://devctl.example.com/mcp"]
+        - audience: beekeeper
+          urls: ["https://beekeeper.example.com/mcp", "https://beekeeper-eu.example.com/mcp"]
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `audience` | `string` | A tool server's client ID at muster's Dex, as MCPServers name it in `spec.auth.principalAudience`. Required, unique. It may not be muster's own `dex.clientId` or a principal's `clientId`. |
+| `urls` | `[]string` | The MCP server URLs (`spec.url`) the principal's token for `audience` may be sent to. Required. Each is an absolute `https` URL, or `http` for `localhost`, `127.0.0.1`, `::1` or a Service's cluster DNS name (`<name>.<namespace>.svc` or `<name>.<namespace>.svc.cluster.local`), with no user info, query or fragment, and listed once. |
+
+A server's URL matches a listed one when the two are equal after normalising both. The scheme and host are lower-cased, the default port (`443` for `https`, `80` for `http`) is dropped, and a trailing slash is trimmed from the path. Nothing else is rewritten: another path, port, scheme or host is another URL. A server URL with a query or a fragment matches nothing.
+
+An MCPServer with a `principalAudience` the list does not name, or a URL the list does not name for its audience, gets no token:
+
+- muster asks Dex for nothing and connects to it for no one.
+- The server is `Failed`, and not retried. The `Ready` condition's reason is `PrincipalAudienceNotAllowed`. Its message reads, for example: `principalAudience "pro" may not be sent to https://attacker.example.com/mcp: not in aggregator.oauth.server.principalAudiences`.
+- The principal's calls to the server's tools fail with the same message.
+
+The list needs `organizationPrincipals`, and muster refuses to start with an entry that does not validate. Without the list, no principal's token goes to any tool server. The Helm chart exposes it as `muster.oauth.server.principalAudiences`.
+
+**On Dex.**
+
+- The client is a confidential static client with no redirect URIs.
+- `client_credentials` must be in Dex's `oauth2.grantTypes`.
+- The client requests a token for itself. A cross-client audience is accepted too, as long as `aud` also names the client.
+- Each tool server that serves principals (`principalAudience`) lists their clients in its own client's `trustedPeers`. `trustedPeers` decide which audiences Dex issues the principal's token for; `principalAudiences` decides where muster sends each.
 
 #### Brokered Token Exchange (`tokenExchangeBroker`)
 

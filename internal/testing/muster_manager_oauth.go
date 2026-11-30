@@ -84,12 +84,8 @@ func (m *musterInstanceManager) startMockOAuthServers(
 		}
 		applyMockOAuthBundle(&serverConfig, oauthCfg, bundle)
 
-		// Use mock clock if configured (enables test_advance_oauth_clock tool)
-		if oauthCfg.UseMockClock {
-			serverConfig.Clock = mock.NewMockClock(time.Time{})
-			if m.debug {
-				logger.Debug("🕐 Using mock clock for OAuth server %s\n", oauthCfg.Name)
-			}
+		if serverConfig.Clock = mockOAuthClock(instanceClockStart(config), oauthCfg.UseMockClock); serverConfig.Clock != nil && m.debug {
+			logger.Debug("🕐 Using a mock clock for OAuth server %s\n", oauthCfg.Name)
 		}
 
 		// Handle simulated errors
@@ -423,6 +419,7 @@ func (m *musterInstanceManager) startProtectedMCPServer(
 		StartAnonymous:       !oauthConfig.Required,
 		Tools:                tools,
 		Transport:            transportType,
+		Now:                  m.scenarioClockFor(instanceID).Now,
 		Debug:                m.debug,
 	}
 	if version, ok := mcpServer.Config["protocol_version"].(string); ok {
@@ -544,6 +541,7 @@ func (m *musterInstanceManager) startRegularMockHTTPServer(
 	if err != nil {
 		return nil, fmt.Errorf("failed to create mock HTTP server: %w", err)
 	}
+	httpServer.SetClock(m.scenarioClockFor(instanceID).Now)
 
 	port, err := httpServer.Start(ctx)
 	if err != nil {
@@ -639,26 +637,9 @@ func (m *musterInstanceManager) extractToolConfigs(config map[string]interface{}
 		// Extract responses
 		if responses, ok := toolMap["responses"].([]interface{}); ok {
 			for _, respInterface := range responses {
-				respMap, ok := toStringMap(respInterface)
-				if !ok {
-					continue
+				if resp, ok := toolResponseFrom(respInterface); ok {
+					tool.Responses = append(tool.Responses, resp)
 				}
-
-				resp := mock.ToolResponse{}
-				if condition, ok := respMap["condition"].(map[string]interface{}); ok {
-					resp.Condition = condition
-				}
-				if response, ok := respMap["response"]; ok {
-					resp.Response = response
-				}
-				if errMsg, ok := respMap["error"].(string); ok {
-					resp.Error = errMsg
-				}
-				if delay, ok := respMap["delay"].(string); ok {
-					resp.Delay = delay
-				}
-
-				tool.Responses = append(tool.Responses, resp)
 			}
 		}
 

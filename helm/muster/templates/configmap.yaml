@@ -209,6 +209,14 @@ data:
           delegation:
             actorTokenFile: /var/run/secrets/muster/delegation/token
           {{- end }}
+          {{- with .Values.muster.oauth.server.organizationPrincipals }}
+          organizationPrincipals:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.muster.oauth.server.principalAudiences }}
+          principalAudiences:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           {{- with .Values.muster.oauth.server.trustedProxyCIDRs }}
           trustedProxyCIDRs:
             {{- toYaml . | nindent 12 }}
@@ -300,5 +308,25 @@ data:
     toolsetPresets:
       {{- toYaml . | nindent 6 }}
     {{- end }}
+    {{- if .Values.muster.procedures.enabled }}
+    {{- with .Values.muster.observations }}
+    observations:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- end }}
+    procedures:
+      enabled: {{ .Values.muster.procedures.enabled }}
+      {{- with .Values.muster.procedures.dryRun.trustedServers }}
+      dryRun:
+        trustedServers:
+          {{- toYaml . | nindent 10 }}
+      {{- end }}
+      {{- if include "muster.postgresSecret" . }}
+      postgres:
+        dsnFile: "/etc/muster/secrets/postgres-dsn"
+        {{- if .Values.muster.procedures.postgres.migrateSecretKey }}
+        migrateDsnFile: "/etc/muster/secrets/postgres-migrate-dsn"
+        {{- end }}
+      {{- end }}
     namespace: {{ include "muster.namespace" . | quote }}
     kubernetes: true

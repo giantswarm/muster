@@ -158,6 +158,11 @@ type ToolResponse struct {
 	Error string `yaml:"error,omitempty"`
 	// Delay simulates response latency (e.g., "2s", "500ms")
 	Delay string `yaml:"delay,omitempty"`
+	// Meta is returned as the result's `_meta` (e.g. {nextPollMs: 60000}), so
+	// a scenario scripts what a backend tells its caller next to the answer
+	// itself, such as when to ask again. Rendered with the call's arguments,
+	// like Response.
+	Meta map[string]interface{} `yaml:"meta,omitempty"`
 }
 
 // TestScenario is needed for loadServerConfig function - importing from parent would cause circular dependency

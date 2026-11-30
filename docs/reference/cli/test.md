@@ -88,12 +88,15 @@ muster test [flags]
       --fail-fast                    Stop test execution on first failure
       --generate-schema              Generate API schema from muster serve instance
   -h, --help                         help for test
+      --include-pending              Also run the scenarios marked pending; one that passes fails the run until its marker is removed (a pending scenario named by --scenario runs without this)
       --keep-temp-config             Keep temporary config directory after test execution for debugging
       --mcp-server                   Run as MCP server (stdio transport)
       --mock-config string           Path to mock MCP server configuration file
       --mock-mcp-server              Run as mock MCP server
       --mode string                  Run only the scenarios of one definition source (filesystem, kubernetes); default: both
       --parallel int                 Number of parallel test workers (1-20) (default 1)
+      --postgres-dsn string          Admin DSN of a running Postgres server (a superuser, Postgres 13 or later) the scenarios get their databases on (default: $MUSTER_TEST_POSTGRES_DSN; without either, the harness starts initdb and postgres from $MUSTER_TEST_POSTGRES_BIN or PATH)
+      --postgres-only                Run only the scenarios with pre_configuration.postgres: true
       --readiness-timeout duration   Per-instance deadline for expected resources (tools, workflows, MCP servers) to become available after startup; raise on slow or contended machines such as CI (default 15s)
       --report string                Path to save detailed test report (default: stdout only)
       --scenario string              Run specific test scenario by name

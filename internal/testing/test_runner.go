@@ -286,8 +286,9 @@ func (r *testRunner) collectInstanceLogs(instance *MusterInstance, result *TestS
 	}
 }
 
-// runScenario executes a single test scenario with template variable support
-func (r *testRunner) runScenario(ctx context.Context, scenario TestScenario, config TestConfiguration) TestScenarioResult {
+// executeScenario executes a single test scenario with template variable
+// support; runScenario decides first whether a pending scenario runs.
+func (r *testRunner) executeScenario(ctx context.Context, scenario TestScenario, config TestConfiguration) TestScenarioResult {
 	result := TestScenarioResult{
 		Scenario:    scenario,
 		StartTime:   time.Now(),
@@ -308,9 +309,14 @@ func (r *testRunner) runScenario(ctx context.Context, scenario TestScenario, con
 
 	// A scenario whose mode this process cannot provide is reported as
 	// skipped with the reason -- never as passed, and not as an error either:
-	// the Kubernetes-mode scenarios run where the envtest binaries are
-	// (the test-envtest CI job) and are skipped everywhere else.
-	if reason := modeUnavailableReason(scenario); reason != "" {
+	// the Kubernetes-mode scenarios run where the k8senv binaries are
+	// (the test-envtest CI job) and are skipped everywhere else. The same
+	// goes for the scenarios that need Postgres.
+	reason := modeUnavailableReason(scenario)
+	if reason == "" {
+		reason = r.postgresUnavailableReason(scenario)
+	}
+	if reason != "" {
 		result.Result = ResultSkipped
 		result.Error = reason
 		result.EndTime = time.Now()
@@ -373,6 +379,8 @@ func (r *testRunner) runScenario(ctx context.Context, scenario TestScenario, con
 	if r.debug {
 		logger.Debug("✅ Created muster instance %s (port: %d)\n", instance.ID, instance.Port)
 	}
+	// The names of the scenario's database and roles, for {{ .postgres.* }}.
+	r.storePostgresNames(scenarioContext, instance)
 
 	// Ensure cleanup of instance
 	defer func() {
@@ -569,7 +577,7 @@ func (r *testRunner) runScenario(ctx context.Context, scenario TestScenario, con
 
 // modeUnavailableReason reports why the scenario's mode cannot run in this
 // process, or "" when it can. Only Kubernetes mode has a precondition: the
-// envtest binaries.
+// k8senv control plane and its binaries.
 func modeUnavailableReason(scenario TestScenario) string {
 	if instanceMode(scenario.PreConfiguration) != ModeKubernetes {
 		return ""
@@ -1247,6 +1255,8 @@ func (r *testRunner) updateCounters(suiteResult *TestSuiteResult, scenarioResult
 		suiteResult.SkippedScenarios++
 	case ResultError:
 		suiteResult.ErrorScenarios++
+	case ResultPending:
+		suiteResult.PendingScenarios++
 	}
 }
 

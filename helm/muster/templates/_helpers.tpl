@@ -181,6 +181,28 @@ otherwise: a password in the OAuth Secret is covered by checksum/oauth-secret.
 {{- end -}}
 
 {{/*
+Name of the Secret holding the Postgres DSNs of the durable runs' history
+(muster.procedures.postgres.existingSecret), while durable runs are enabled.
+Empty otherwise: muster then keeps the history in memory.
+*/}}
+{{- define "muster.postgresSecret" -}}
+{{- if .Values.muster.procedures.enabled -}}
+{{- .Values.muster.procedures.postgres.existingSecret -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Value of the pod template's checksum/postgres-secret annotation:
+muster.procedures.postgres.existingSecretChecksum verbatim, for the Postgres
+DSNs in a Secret the chart cannot read. Empty without that Secret.
+*/}}
+{{- define "muster.postgresSecretChecksum" -}}
+{{- if include "muster.postgresSecret" . -}}
+{{- .Values.muster.procedures.postgres.existingSecretChecksum -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Refuse a route to muster while OAuth resource-server protection is off: the
 server then serves every request as the synthetic default-user. The argument
 is the exposing switch, named in the message. The opt-out is
@@ -198,11 +220,11 @@ muster.oauth.server.acknowledgeUnauthenticatedExposure.
 {{/*
 Secrets of muster's namespace no MCPServer may have muster read
 (secretBinding.protectedSecrets, giantswarm/giantswarm#38827): every Secret
-the chart mounts into muster -- the OAuth and Valkey credentials, the extra CA,
-Secrets of .Values.volumes --, the ingress TLS Secrets, and
-muster.secretBinding.protectedSecrets. A JSON list. Secrets muster's
-configuration names (provider Apps, broker targets) are not protected: an
-MCPServer may share one.
+the chart mounts into muster -- the OAuth, Valkey and Postgres credentials, the
+extra CA, Secrets of .Values.volumes --, the ingress TLS Secrets, the client
+Secrets of the organization principals, and muster.secretBinding.protectedSecrets.
+A JSON list. Other Secrets muster's configuration names (provider Apps, broker
+targets) are not protected: an MCPServer may share one.
 */}}
 {{- define "muster.protectedSecrets" -}}
 {{- $names := list -}}
@@ -215,6 +237,9 @@ MCPServer may share one.
 {{- $names = append $names $key.name -}}
 {{- end -}}
 {{- with $s.storage.valkey.existingSecret -}}
+{{- $names = append $names . -}}
+{{- end -}}
+{{- with include "muster.postgresSecret" . -}}
 {{- $names = append $names . -}}
 {{- end -}}
 {{- with .Values.muster.extraCaFile.secret.name -}}
@@ -232,6 +257,9 @@ MCPServer may share one.
 {{- range .Values.ingress.tls -}}
 {{- with .secretName -}}{{- $names = append $names . -}}{{- end -}}
 {{- end -}}
+{{- end -}}
+{{- range $s.organizationPrincipals -}}
+{{- with .clientSecret -}}{{- with .name -}}{{- $names = append $names . -}}{{- end -}}{{- end -}}
 {{- end -}}
 {{- range .Values.muster.secretBinding.protectedSecrets -}}
 {{- $names = append $names . -}}
@@ -305,4 +333,26 @@ any role on any safe list. Prints nothing.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+
+{{/*
+Name of the ValidatingAdmissionPolicy on Procedures and ProcedureRuns and of
+its binding.
+*/}}
+{{- define "muster.proceduresAdmissionName" -}}
+{{- printf "%s-procedures" (include "muster.fullname" .) -}}
+{{- end }}
+
+{{/* The same destinations and feature gates feed both network policy flavors. */}}
+{{- define "muster.runEgressPeers" -}}
+{{- $policy := .Values.networkPolicy -}}
+{{- $peers := $policy.principalAudienceServers -}}
+{{- if include "muster.postgresSecret" . -}}
+{{- $peers = append $peers $policy.postgres -}}
+{{- end -}}
+{{- $oauth := .Values.muster.oauth.server -}}
+{{- if and $oauth.enabled (eq ($oauth.provider | default "dex") "dex") $policy.principalDex.enabled -}}
+{{- $peers = append $peers $policy.principalDex -}}
+{{- end -}}
+{{- $peers | toJson -}}
 {{- end -}}

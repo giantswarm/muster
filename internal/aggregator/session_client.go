@@ -53,10 +53,11 @@ type sessionClient struct {
 }
 
 // newSessionClient builds and initializes a connection of the session to a
-// server that requires per-session authentication, as the session: token
-// exchange, token forwarding or the session's OAuth grant, by the server's
-// auth config. It is not pooled. listen puts the client in listen mode
-// (internalmcp.ResourceListener) before its handshake.
+// server that requires per-session authentication, as the session: the
+// organization principal's token, token exchange, token forwarding or the
+// session's OAuth grant, by the server's auth config. It is not pooled.
+// listen puts the client in listen mode (internalmcp.ResourceListener) before
+// its handshake.
 func (a *AggregatorServer) newSessionClient(ctx context.Context, serverInfo *ServerInfo, sessionID, sub string, listen bool) (*sessionClient, error) {
 	serverName := serverInfo.Name
 	var client MCPClient
@@ -69,8 +70,23 @@ func (a *AggregatorServer) newSessionClient(ctx context.Context, serverInfo *Ser
 			return nil, err
 		}
 	}
+	if p, ok := api.OrganizationPrincipalFromContext(ctx); ok {
+		if err := principalServerRefusal(p, serverInfo); err != nil {
+			return nil, err
+		}
+	}
+	if err := principalOnlyRefusal(ctx, serverInfo); err != nil {
+		return nil, err
+	}
 
-	if ShouldUseTokenExchange(serverInfo) {
+	if ShouldUsePrincipalToken(serverInfo) {
+		principalClient, err := newPrincipalClient(ctx, serverInfo)
+		if err != nil {
+			return nil, err
+		}
+		client = principalClient
+
+	} else if ShouldUseTokenExchange(serverInfo) {
 		var err error
 		client, tokenExpiry, exchangedToken, err = a.exchangeTokenAndCreateClient(ctx, serverInfo, sessionID)
 		if err != nil {

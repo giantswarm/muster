@@ -90,6 +90,10 @@ type ProtectedMCPServerConfig struct {
 	// the protocol_version of a plain mock (addRevisionHooks).
 	ProtocolVersion string
 
+	// Now is the scenario clock the server records calls on (Calls); nil
+	// keeps the system time.
+	Now func() time.Time
+
 	// Debug enables debug logging
 	Debug bool
 }
@@ -120,6 +124,9 @@ type ProtectedMCPServer struct {
 	// all of them and those whose bearer had expired. They survive
 	// Stop/StartOnPort and Redeploy.
 	rejected, rejectedExpired atomic.Int64
+	// recorder records the requests the OAuth middleware lets through and
+	// answers tool faults; it survives Stop/StartOnPort and Redeploy.
+	recorder callRecorder
 }
 
 // Rejections returns how many requests the server answered with 401, and
@@ -137,6 +144,17 @@ func NewProtectedMCPServer(config ProtectedMCPServerConfig) (*ProtectedMCPServer
 
 	s := &ProtectedMCPServer{config: config}
 	s.authRequired.Store(!config.StartAnonymous)
+	s.recorder.now = config.Now
+	if config.OAuthServer != nil {
+		// The mock authorization server's tokens are opaque: whose they are
+		// is in its own record of the token.
+		s.recorder.subjectOf = func(token string) string {
+			if info := config.OAuthServer.GetTokenInfo(token); info != nil {
+				return info.Subject
+			}
+			return ""
+		}
+	}
 	return s, nil
 }
 
@@ -394,6 +412,7 @@ func (s *ProtectedMCPServer) createProtectedHandler() (http.Handler, error) {
 		server.WithResourceCapabilities(false, false),
 		server.WithPromptCapabilities(false),
 		server.WithHooks(hooks),
+		server.WithToolHandlerMiddleware(answerToolFaults),
 	)
 	s.mcpServer = mcpServer
 
@@ -428,10 +447,11 @@ func (s *ProtectedMCPServer) createProtectedHandler() (http.Handler, error) {
 			server.WithHTTPContextFunc(withRequestHeaders))
 	}
 
-	// Create OAuth protection middleware
+	// Create OAuth protection middleware. The recorder sits behind it: a
+	// request answered 401 never reached the backend's MCP server.
 	protectedHandler := &oauthProtectionMiddleware{
 		required:             s.authRequired.Load,
-		handler:              underlyingHandler,
+		handler:              s.recorder.wrap(underlyingHandler),
 		oauthServer:          s.config.OAuthServer,
 		issuer:               s.advertisedIssuer(),
 		requiredScope:        s.config.RequiredScope,

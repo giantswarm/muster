@@ -1,0 +1,256 @@
+name: "sdlc-dry-run-effective-owner"
+description: "In a dry run of the SDLC an item counts against items per person for its own assignee, else its epic's assignee, else the team's triage owner, as the definition's owner expression says: an epic's item assigned to alice counts for alice, not for the epic's owner bob, and alice's second item of that epic is held with limit items per person owner=alice 1/1 (#1941)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "dry-run", "sdlc", "github", "queue", "admission", "limits", "owner", "epic", "kubernetes", "clock", "issue-1941"]
+timeout: "5m"
+pending: >-
+  giantswarm/muster#1941: durable runs (#1934), ordered steps (#1935), observations (#1936),
+  decisions and children (#1937), triggers (#1938) and admission (#1939). Runs act as the organization (#1730).
+  The fake edges specified in #1932 supply board edits and a runner for capacity. PR #1966 loads the fixture.
+  The component reads need giantswarm/pro#269, giantswarm/devctl#3796 and giantswarm/beekeeper#4041.
+
+# The SDLC uses the effective-owner rule from #1949.
+#
+# Given: the SDLC fixture, with items per person patched to 1. Epic 300 is
+#        bob's. Its items 301 (assigned to alice) and 302 (unassigned) start
+#        in Backlog with 303, unassigned and outside any epic. 304,
+#        alice's second item of the epic, is in Backlog. Each item has a
+#        repo of its own. No repository record can be read for now, so
+#        every admitted item's Change waits in PLANNING and the item keeps
+#        its lease.
+# When:  the first poll has finished, the queue has observed the limit, and
+#        301, 302 and 303 move to Up Next for the 09:01 poll.
+# Then:  301, 302 and 303 are admitted, for alice, bob and owner-a. Under
+#        an epic-owner-only rule, 301 and 302 would compete for bob's one slot.
+# When:  304 moves to Up Next, and the trigger polls at 09:02.
+# Then:  304 is held with "limit items per person owner=alice 1/1": it is
+#        alice's occupied slot that holds it. Its epic needs
+#        no new slot, since alice already counts epic 300.
+#
+# Whose work in progress counts decides who gets new work next. The rule
+# is one expression a reader finds in the definition, not code in the
+# queue.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  organizations: [{ name: "team-a" }]
+  main_config:
+    config:
+      observations:
+        interval: { min: "1m", max: "1m" }
+      procedures:
+        dryRun:
+          trustedServers: ["pro", "devctl", "beekeeper", "klaus", "plans", "repos", "agent-manager", "prometheus", "muster"]
+  components: { beekeeper: {}, pro: {}, devctl: {} }
+  fake_github:
+    installations: [{ id: 4201, app: "workspace", account: "example-org" }]
+    repos: [{ name: "example-org/items" }, { name: "example-org/service-a" }, { name: "example-org/service-b" }, { name: "example-org/service-c" }, { name: "example-org/service-d" }]
+    boards:
+      - name: "board"
+        account: "example-org"
+        fields:
+          Status: ["Backlog", "Up Next", "In Progress", "Blocked / Waiting", "Validation", "Done"]
+          Kind: ["Story", "Task", "Feature", "Bug", "Epic"]
+          Team: ["team-a"]
+          Priority: ["P0", "P1", "P2"]
+        items:
+          - { issue: "example-org/items#300", title: "Epic 300", assignee: "bob", fields: { Status: "In Progress", Team: "team-a", Kind: "Epic", Priority: "P1" } }
+          - { issue: "example-org/items#301", title: "Item 301", assignee: "alice", parent: "example-org/items#300", fields: { Status: "Backlog", Team: "team-a", Kind: "Story", Priority: "P1" } }
+          - { issue: "example-org/items#302", title: "Item 302", assignee: "", parent: "example-org/items#300", fields: { Status: "Backlog", Team: "team-a", Kind: "Story", Priority: "P1" } }
+          - { issue: "example-org/items#303", title: "Item 303", assignee: "", fields: { Status: "Backlog", Team: "team-a", Kind: "Task", Priority: "P1" } }
+          - { issue: "example-org/items#304", title: "Item 304", assignee: "alice", parent: "example-org/items#300", fields: { Status: "Backlog", Team: "team-a", Kind: "Story", Priority: "P0" } }
+  fake_runners:
+    - name: "runner-1"
+      organization: "team-a"
+      host: "alice"
+      kind: "local"
+      slots: 4
+      focus: "team:team-a"
+      purposes: ["implement"]
+      harnesses: ["claude"]
+      subscriptions:
+        - { name: "subscription-1", provider: "claude", week_used: 0.30, week_elapsed: 0.50, short_window_used: 0.20, read_at: "2026-11-23T09:00:00Z" }
+      pressure: { cpu_load: 0.2, free_memory_gb: 8, free_disk_gb: 50, github_budget: 4500, busy: false }
+      heartbeat: "10s"
+      answer: "accept"
+  mcp_servers:
+    - name: "plans"
+      namespace: "team-a"
+      config:
+        type: "streamable-http"
+        oauth: { principal_audience: "plans" }
+        tools:
+          - name: "read_spec"
+            description: "Reads an item's spec: acceptance criteria, target repos in order, footprint"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: { issue: { type: "string" } } }
+            responses:
+              - condition: { issue: "https://github.com/example-org/items/issues/301" }
+                response: { criteria: [{ text: "Criterion", proof: "" }], repos: [{ repo: "example-org/service-a", name: "a", after: [] }], footprint: ["cmd/"] }
+              - condition: { issue: "https://github.com/example-org/items/issues/302" }
+                response: { criteria: [{ text: "Criterion", proof: "" }], repos: [{ repo: "example-org/service-b", name: "b", after: [] }], footprint: ["cmd/"] }
+              - condition: { issue: "https://github.com/example-org/items/issues/303" }
+                response: { criteria: [{ text: "Criterion", proof: "" }], repos: [{ repo: "example-org/service-c", name: "c", after: [] }], footprint: ["cmd/"] }
+              - condition: { issue: "https://github.com/example-org/items/issues/304" }
+                response: { criteria: [{ text: "Criterion", proof: "" }], repos: [{ repo: "example-org/service-d", name: "d", after: [] }], footprint: ["cmd/"] }
+    - name: "agent-manager"
+      namespace: "team-a"
+      config:
+        type: "streamable-http"
+        oauth: { principal_audience: "agent-manager" }
+        tools:
+          - name: "list_organization_members"
+            description: "Lists the organization's members"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: {} }
+            responses:
+              - response: { logins: ["owner-a", "alice", "bob"] }
+    - name: "repos"
+      namespace: "team-a"
+      config:
+        type: "streamable-http"
+        oauth: { principal_audience: "repos" }
+        tools:
+          - name: "get_repository"
+            description: "Reads a repository's record; unavailable throughout this scenario"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: { repo: { type: "string" } } }
+            responses:
+              - error: "repository record temporarily unavailable"
+                meta: { nextPollMs: 60000 }
+
+steps:
+  - id: "apply-sdlc"
+    tool: "test_apply"
+    args: { file: "fixtures/sdlc-phase1/sdlc.yaml", namespace: "org-team-a" }
+    expected: { success: true }
+
+  - id: "one-item-per-person"
+    description: "Set only the per-person maximum after checking the limit name"
+    tool: "test_patch_cr"
+    args:
+      kind: "Queue"
+      name: "sdlc-start"
+      namespace: "org-team-a"
+      patch:
+        - { op: "test", path: "/spec/limits/0/name", value: "items per person" }
+        - { op: "replace", path: "/spec/limits/0/max", value: 1 }
+    expected: { success: true }
+
+  - id: "queue-sees-the-new-limit"
+    tool: "test_get_cr"
+    args: { kind: "Queue", name: "sdlc-start", namespace: "org-team-a" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path: { status.observedGeneration: 2 }
+
+  - id: "empty-first-poll"
+    tool: "test_get_cr"
+    args: { kind: "Trigger", name: "sdlc-items", namespace: "org-team-a" }
+    expected: { success: true, wait_for_state: "30s", json_path: { status.lastAnswerAt: "2026-11-23T09:00:00Z" } }
+
+  - id: "301-moves-to-up-next"
+    tool: "test_github_patch"
+    args: { issue: "example-org/items#301", fields: { Status: "Up Next" } }
+    expected: { success: true }
+
+  - id: "302-moves-to-up-next"
+    tool: "test_github_patch"
+    args: { issue: "example-org/items#302", fields: { Status: "Up Next" } }
+    expected: { success: true }
+
+  - id: "303-moves-to-up-next"
+    tool: "test_github_patch"
+    args: { issue: "example-org/items#303", fields: { Status: "Up Next" } }
+    expected: { success: true }
+
+  - id: "poll-at-09-01"
+    tool: "test_advance_clock"
+    args: { duration: "1m", step: "10s" }
+    expected: { success: true }
+
+  - id: "301-counts-for-its-assignee"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-301-1", namespace: "org-team-a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "CHANGES"
+        status.admission.admitted: true
+        status.admission.fields.owner: "alice"
+        status.admission.fields.epic: "https://github.com/example-org/items/issues/300"
+
+  - id: "302-counts-for-the-epics-owner"
+    description: "bob's first item; under the alternative 301 would be bob's too, and one of them held"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-302-1", namespace: "org-team-a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "CHANGES"
+        status.admission.admitted: true
+        status.admission.fields.owner: "bob"
+        status.admission.fields.epic: "https://github.com/example-org/items/issues/300"
+
+  - id: "303-counts-for-the-triage-owner"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-303-1", namespace: "org-team-a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "CHANGES"
+        status.admission.admitted: true
+        status.admission.fields.owner: "owner-a"
+        status.admission.fields.epic: ""
+
+  - id: "three-leases"
+    tool: "test_get_cr"
+    args: { kind: "Queue", name: "sdlc-start", namespace: "org-team-a" }
+    expected:
+      success: true
+      json_path: { status.leased: 3, status.held: 0 }
+
+  - id: "304-moves-to-up-next"
+    tool: "test_github_patch"
+    args: { issue: "example-org/items#304", fields: { Status: "Up Next" } }
+    expected: { success: true }
+
+  - id: "poll-at-09-02"
+    tool: "test_advance_clock"
+    args: { duration: "1m", step: "10s" }
+    expected: { success: true }
+
+  - id: "304-held-as-alices-second"
+    description: "alice already holds her one item slot and counts this epic"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "sdlc-https-github-com-example-org-items-issues-304-1", namespace: "org-team-a" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "QUEUED"
+        status.admission.admitted: false
+        status.admission.fields.owner: "alice"
+        status.admission.hold.reason: "limit items per person owner=alice 1/1"
+        status.admission.hold.limit: "items per person"
+        status.admission.hold.since: "2026-11-23T09:02:00Z"
+
+  - id: "settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "three-leases-one-hold"
+    tool: "test_get_cr"
+    args: { kind: "Queue", name: "sdlc-start", namespace: "org-team-a" }
+    expected:
+      success: true
+      json_path: { status.leased: 3, status.held: 1 }

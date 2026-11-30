@@ -11,11 +11,13 @@
 #   - branch dev-chart push for the muster chart
 #   - the standalone muster-crds chart (build, ATS tests, branch + tag push),
 #     versioned in lockstep with muster off the same git tag
-#   - the envtest-backed job (test-envtest), which needs a real kube-apiserver
-#     from setup-envtest: the RBAC integration tests and the Kubernetes-mode
-#     scenarios of `muster test` (pre_configuration.mode: kubernetes). The
-#     generated go-build job only runs `make test`, where both self-skip
-#     without KUBEBUILDER_ASSETS
+#   - the Kubernetes- and Postgres-backed job (test-envtest), which needs a
+#     real kube-apiserver from setup-envtest: the RBAC integration tests on
+#     envtest and the Kubernetes-mode scenarios of `muster test`
+#     (pre_configuration.mode: kubernetes) on k8senv, which also needs kine;
+#     and a Postgres server for the scenarios with pre_configuration.postgres.
+#     The generated go-build job only runs `make test`, where all of them
+#     self-skip without the binaries and the server
 #   - the chart test job (chart-test), which runs the helm-unittest suites and
 #     the promtool alert-rule tests. Neither is reachable from `make test`:
 #     both need helm plugins and promtool, which the architect go image does
@@ -32,20 +34,43 @@ jobs:
   # there and `muster test` reports its Kubernetes-mode scenarios
   # (pre_configuration.mode: kubernetes) as skipped. This job runs
   # `make test-envtest`, which downloads a real kube-apiserver via
-  # setup-envtest and points KUBEBUILDER_ASSETS at it, so the RBAC integration
-  # tests execute and the Kubernetes-mode scenarios run against one envtest
-  # control plane (`muster test --mode kubernetes`). Reuses the same
+  # setup-envtest and the kine release k8senv pins, so the RBAC integration
+  # tests execute on envtest and the Kubernetes-mode scenarios run on one
+  # k8senv control plane (`muster test --mode kubernetes`). Both binaries are
+  # static, so they run in the Alpine-based architect image. Reuses the same
   # `architect` image/context as go-build -- no extra module auth needed since
   # github.com/giantswarm/muster and its Go module deps are public repos.
+  #
+  # The scenarios with pre_configuration.postgres run here too, every one of
+  # them once: the Kubernetes-mode ones in `--mode kubernetes`, the
+  # filesystem-mode ones in `--mode filesystem --postgres-only`. Their
+  # server is the second container below: Postgres 18, what CloudNativePG
+  # runs on the installations, tuned small and without durability like the
+  # server the harness starts itself. The harness can't start one here:
+  # Postgres refuses to run as root, and the architect image runs as root.
+  # MUSTER_TEST_POSTGRES_DSN names it; `make test` (go-build) has none and
+  # skips those scenarios. The job lists its containers itself for that second
+  # one, so the first is the architect/architect executor's own (the orb's
+  # src/executors/architect.yaml): keep the two in step when the orb moves.
   test-envtest:
-    executor: architect/architect
+    docker:
+    - image: gsoci.azurecr.io/giantswarm/architect:8.6.48
+      entrypoint: /bin/bash
+    - image: postgres:18.7-alpine
+      environment:
+        POSTGRES_PASSWORD: muster-test
+        # The harness connects over loopback, which initdb otherwise configures as trust.
+        POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      command: [postgres, -c, shared_buffers=16MB, -c, max_connections=50, -c, fsync=off, -c, synchronous_commit=off, -c, full_page_writes=off]
+    environment:
+      MUSTER_TEST_POSTGRES_DSN: postgres://postgres:muster-test@127.0.0.1:5432/postgres?sslmode=disable
     resource_class: medium
     steps:
     - checkout
     - architect/tools-info
     - architect/go-cache-restore
     - run:
-        name: Run envtest-backed tests (RBAC integration tests, Kubernetes-mode scenarios)
+        name: Run Kubernetes- and Postgres-backed tests (RBAC integration tests, Kubernetes-mode scenarios on k8senv, Postgres scenarios)
         command: make test-envtest
     - architect/go-cache-save
     - store_artifacts:

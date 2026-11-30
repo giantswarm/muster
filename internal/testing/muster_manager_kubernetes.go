@@ -8,8 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -34,7 +34,7 @@ const (
 	// config directory, watched by the filesystem detector.
 	ModeFilesystem = "filesystem"
 	// ModeKubernetes runs the instance in Kubernetes mode against the run's
-	// envtest API server: definitions are MCPServer and Workflow CRs in the
+	// k8senv API server: definitions are MCPServer and Workflow CRs in the
 	// instance's own namespace, read through informers; the reconciler and the
 	// boot pass drive the services the way they do on an installation.
 	ModeKubernetes = "kubernetes"
@@ -83,32 +83,84 @@ func validateModeConfig(config *MusterPreConfiguration) error {
 	return nil
 }
 
-// kubernetesModeUnavailableReason reports why Kubernetes-mode scenarios cannot
-// run in this process, or "" when they can: the envtest control plane needs
-// the kube-apiserver and etcd binaries KUBEBUILDER_ASSETS points at.
-func kubernetesModeUnavailableReason() string {
-	if !kubernetesModeSupported {
-		return "mode: kubernetes scenarios need the envtest control plane, which this binary was built without (go build -tags envtest) or which does not build on this platform"
+// Environment variables that name the control plane's binaries; without
+// them kube-apiserver is taken from KUBEBUILDER_ASSETS (where setup-envtest
+// puts it) or PATH, and kine from PATH.
+const (
+	envKineBinary          = "MUSTER_TEST_KINE"
+	envKubeAPIServerBinary = "MUSTER_TEST_KUBE_APISERVER"
+)
+
+// controlPlaneBinaryPaths are the binaries the k8senv control plane runs.
+type controlPlaneBinaryPaths struct {
+	kine          string
+	kubeAPIServer string
+}
+
+// controlPlaneBinaries finds kine and kube-apiserver, or says why it cannot.
+func controlPlaneBinaries() (controlPlaneBinaryPaths, string) {
+	var paths controlPlaneBinaryPaths
+	var missing []string
+	paths.kine = findBinary(envKineBinary, "", "kine")
+	if paths.kine == "" {
+		missing = append(missing, fmt.Sprintf("kine (set %s or put it on PATH)", envKineBinary))
 	}
-	assets := os.Getenv("KUBEBUILDER_ASSETS")
-	if assets == "" {
-		return "KUBEBUILDER_ASSETS is not set; mode: kubernetes scenarios need the envtest binaries (make test-envtest, or KUBEBUILDER_ASSETS=$(setup-envtest use -p path))"
+	paths.kubeAPIServer = findBinary(envKubeAPIServerBinary, os.Getenv("KUBEBUILDER_ASSETS"), "kube-apiserver")
+	if paths.kubeAPIServer == "" {
+		missing = append(missing, fmt.Sprintf("kube-apiserver (set %s or KUBEBUILDER_ASSETS, or put it on PATH)", envKubeAPIServerBinary))
 	}
-	for _, binary := range []string{"kube-apiserver", "etcd"} {
-		// The directory comes from the environment on purpose: it is where
-		// setup-envtest put the binaries, and only its presence is checked.
-		if _, err := os.Stat(filepath.Join(assets, binary)); err != nil { //nolint:gosec
-			return fmt.Sprintf("KUBEBUILDER_ASSETS=%s has no %s binary; mode: kubernetes scenarios need the envtest binaries", assets, binary)
+	if len(missing) > 0 {
+		return paths, "mode: kubernetes scenarios need the k8senv control plane's binaries, and these are missing: " + strings.Join(missing, ", ") + "; make test-envtest fetches them"
+	}
+	return paths, ""
+}
+
+// findBinary returns the binary the environment variable names, else name in
+// dir, else name on PATH; "" when none exists.
+func findBinary(envVar, dir, name string) string {
+	if path := os.Getenv(envVar); path != "" {
+		// The path comes from the environment on purpose: it is where the
+		// make target or CI put the binary, and only its presence is checked.
+		if _, err := os.Stat(path); err == nil { //nolint:gosec
+			return path
+		}
+		return ""
+	}
+	if dir != "" {
+		candidate := filepath.Join(dir, name)
+		if _, err := os.Stat(candidate); err == nil { //nolint:gosec
+			return candidate
 		}
 	}
+	if path, err := exec.LookPath(name); err == nil {
+		return path
+	}
 	return ""
+}
+
+// kubernetesModeUnavailableReason reports why Kubernetes-mode scenarios cannot
+// run in this process, or "" when they can.
+func kubernetesModeUnavailableReason() string {
+	if !kubernetesModeSupported {
+		return "mode: kubernetes scenarios need the k8senv control plane, which this binary was built without (go build -tags k8senv) or which does not run on this platform"
+	}
+	_, reason := controlPlaneBinaries()
+	return reason
 }
 
 // renderKubeconfig writes the control plane's admin credentials into a
 // kubeconfig whose server is the instance's proxy.
 func renderKubeconfig(cfg *rest.Config, server string) ([]byte, error) {
-	if len(cfg.CAData) == 0 {
-		return nil, errors.New("envtest config carries no CA data")
+	cluster := map[string]interface{}{"server": server}
+	switch {
+	case len(cfg.CAData) > 0:
+		cluster["certificate-authority-data"] = base64.StdEncoding.EncodeToString(cfg.CAData)
+	case cfg.Insecure:
+		// k8senv's kube-apiserver serves a self-signed certificate it does
+		// not hand out; its own clients skip verification too.
+		cluster["insecure-skip-tls-verify"] = true
+	default:
+		return nil, errors.New("control plane config carries no CA data and does not skip verification")
 	}
 	user := map[string]interface{}{}
 	switch {
@@ -118,27 +170,24 @@ func renderKubeconfig(cfg *rest.Config, server string) ([]byte, error) {
 		user["client-certificate-data"] = base64.StdEncoding.EncodeToString(cfg.CertData)
 		user["client-key-data"] = base64.StdEncoding.EncodeToString(cfg.KeyData)
 	default:
-		return nil, errors.New("envtest config carries neither a bearer token nor a client certificate")
+		return nil, errors.New("control plane config carries neither a bearer token nor a client certificate")
 	}
 	kubeconfig := map[string]interface{}{
 		keyAPIVersion: "v1",
 		"kind":        "Config",
 		"clusters": []interface{}{map[string]interface{}{
-			"name": "envtest",
-			"cluster": map[string]interface{}{
-				"server":                     server,
-				"certificate-authority-data": base64.StdEncoding.EncodeToString(cfg.CAData),
-			},
+			"name":    "test",
+			"cluster": cluster,
 		}},
 		"users": []interface{}{map[string]interface{}{
 			"name": "muster",
 			"user": user,
 		}},
 		"contexts": []interface{}{map[string]interface{}{
-			"name":    "envtest",
-			"context": map[string]interface{}{"cluster": "envtest", "user": "muster"},
+			"name":    "test",
+			"context": map[string]interface{}{"cluster": "test", "user": "muster"},
 		}},
-		"current-context": "envtest",
+		"current-context": "test",
 	}
 	return yaml.Marshal(kubeconfig)
 }
@@ -174,7 +223,7 @@ func instanceNamespace(instanceID string) string {
 type instanceKubernetes struct {
 	namespace      string
 	kubeconfigPath string
-	proxy          *apiServerProxy
+	proxy          *tcpRelay
 	proxyPort      int
 }
 
@@ -187,7 +236,7 @@ func (m *musterInstanceManager) startKubernetes(ctx context.Context, instanceID,
 	if instanceMode(config) != ModeKubernetes {
 		return nil
 	}
-	if err := m.envtest.start(logger, m.debug); err != nil { //nolint:staticcheck // always an error in a build without the envtest tag
+	if err := m.controlPlane.start(logger, m.debug, m.tempDir); err != nil { //nolint:staticcheck // always an error in a build without the k8senv tag
 		return fmt.Errorf("mode %s: %w", ModeKubernetes, err)
 	}
 
@@ -195,7 +244,7 @@ func (m *musterInstanceManager) startKubernetes(ctx context.Context, instanceID,
 	if config.APIServer != nil {
 		delay = config.APIServer.ReachableAfter
 	}
-	proxy, port, err := m.newInstanceAPIServerProxy(instanceID, m.envtest.apiServerAddr(), delay, logger)
+	proxy, port, err := m.newInstanceRelay(instanceID, "api server proxy", m.controlPlane.apiServerAddr(), delay, logger)
 	if err != nil {
 		return err
 	}
@@ -216,10 +265,10 @@ func (m *musterInstanceManager) startKubernetes(ctx context.Context, instanceID,
 	}
 
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ik.namespace}}
-	if err := m.envtest.client.Create(ctx, ns); err != nil {
+	if err := m.controlPlane.client.Create(ctx, ns); err != nil {
 		return fail(fmt.Errorf("failed to create namespace %s: %w", ik.namespace, err))
 	}
-	kubeconfig, err := renderKubeconfig(m.envtest.config, "https://"+ik.proxy.addr())
+	kubeconfig, err := renderKubeconfig(m.controlPlane.config, "https://"+ik.proxy.addr())
 	if err != nil {
 		return fail(err)
 	}
@@ -247,25 +296,6 @@ func (m *musterInstanceManager) startKubernetes(ctx context.Context, instanceID,
 		}
 	})
 	return nil
-}
-
-// newInstanceAPIServerProxy returns a closed proxy to target for the instance
-// on a port from the harness's allocator. Without a delay the proxy's first
-// open serves on the allocator's probe listener itself; with one the probe is
-// released at once, so until the proxy opens a connect is refused rather than
-// accepted and left unanswered.
-func (m *musterInstanceManager) newInstanceAPIServerProxy(instanceID, target string, delay time.Duration, logger TestLogger) (*apiServerProxy, int, error) {
-	port, err := m.findAvailablePort(instanceID, logger)
-	if err != nil {
-		return nil, 0, fmt.Errorf("failed to find available port for the api server proxy: %w", err)
-	}
-	var reserved net.Listener
-	if delay <= 0 {
-		reserved = m.takeReservedListener(port)
-	} else {
-		m.closeReservedListener(port)
-	}
-	return newAPIServerProxy(fmt.Sprintf("127.0.0.1:%d", port), target, reserved), port, nil
 }
 
 // kubernetesFor returns the instance's Kubernetes-mode state, or nil when the
@@ -324,7 +354,7 @@ func (m *musterInstanceManager) applyDefinitions(ctx context.Context, instanceID
 				return fmt.Errorf("failed to parse definition %s: %w", file, err)
 			}
 			obj.SetNamespace(ik.namespace)
-			if err := m.envtest.client.Create(ctx, obj); err != nil {
+			if err := m.controlPlane.client.Create(ctx, obj); err != nil {
 				return fmt.Errorf("failed to create %s %s in namespace %s: %w", obj.GetKind(), obj.GetName(), ik.namespace, err)
 			}
 			if m.debug {
@@ -337,7 +367,7 @@ func (m *musterInstanceManager) applyDefinitions(ctx context.Context, instanceID
 
 // stopKubernetes releases what the instance held on the control plane: the
 // proxy and its port, the CRs of its namespace and the namespace itself
-// (envtest runs no namespace controller, so the namespace stays terminating
+// (the control plane runs no namespace controller, so the namespace stays terminating
 // -- empty, and never reused since every instance ID is unique).
 func (m *musterInstanceManager) stopKubernetes(instanceID string, logger TestLogger) {
 	m.mu.Lock()
@@ -356,12 +386,12 @@ func (m *musterInstanceManager) stopKubernetes(instanceID string, logger TestLog
 	defer cancel()
 	inNamespace := client.InNamespace(ik.namespace)
 	for _, obj := range []client.Object{&musterv1alpha1.MCPServer{}, &musterv1alpha1.Workflow{}} {
-		if err := m.envtest.client.DeleteAllOf(ctx, obj, inNamespace); err != nil && !apierrors.IsNotFound(err) {
+		if err := m.controlPlane.client.DeleteAllOf(ctx, obj, inNamespace); err != nil && !apierrors.IsNotFound(err) {
 			logger.Debug("⚠️  Failed to delete the CRs of namespace %s: %v\n", ik.namespace, err)
 		}
 	}
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ik.namespace}}
-	if err := m.envtest.client.Delete(ctx, ns); err != nil && !apierrors.IsNotFound(err) {
+	if err := m.controlPlane.client.Delete(ctx, ns); err != nil && !apierrors.IsNotFound(err) {
 		logger.Debug("⚠️  Failed to delete namespace %s: %v\n", ik.namespace, err)
 	}
 	if m.debug {
@@ -424,7 +454,7 @@ func (m *musterInstanceManager) PatchCR(ctx context.Context, instanceID, kind, n
 	if err != nil {
 		return nil, fmt.Errorf("failed to render patch: %w", err)
 	}
-	if err := m.envtest.client.Patch(ctx, obj, client.RawPatch(types.MergePatchType, data)); err != nil {
+	if err := m.controlPlane.client.Patch(ctx, obj, client.RawPatch(types.MergePatchType, data)); err != nil {
 		return nil, fmt.Errorf("failed to patch %s %s: %w", obj.GetKind(), name, err)
 	}
 	return obj.Object, nil
@@ -441,7 +471,7 @@ func (m *musterInstanceManager) GetCR(ctx context.Context, instanceID, kind, nam
 		return nil, err
 	}
 	key := client.ObjectKey{Namespace: ik.namespace, Name: name}
-	if err := m.envtest.client.Get(ctx, key, obj); err != nil {
+	if err := m.controlPlane.client.Get(ctx, key, obj); err != nil {
 		return nil, fmt.Errorf("failed to get %s %s: %w", obj.GetKind(), name, err)
 	}
 	return obj.Object, nil
@@ -459,13 +489,13 @@ func (m *musterInstanceManager) MutateMCPServerDefinition(ctx context.Context, i
 			return err
 		}
 		key := client.ObjectKey{Namespace: ik.namespace, Name: name}
-		if err := m.envtest.client.Get(ctx, key, obj); err != nil {
+		if err := m.controlPlane.client.Get(ctx, key, obj); err != nil {
 			return fmt.Errorf("failed to get MCPServer %s: %w", name, err)
 		}
 		if err := mutate(obj.Object); err != nil {
 			return err
 		}
-		if err := m.envtest.client.Update(ctx, obj); err != nil {
+		if err := m.controlPlane.client.Update(ctx, obj); err != nil {
 			return fmt.Errorf("failed to update MCPServer %s: %w", name, err)
 		}
 		return nil

@@ -1,6 +1,7 @@
 package testing
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"os"
@@ -134,6 +135,18 @@ func (l *scenarioLoader) loadScenarioFromFile(filePath string) (TestScenario, er
 	if err := yaml.Unmarshal(content, &scenario); err != nil {
 		return scenario, fmt.Errorf("failed to parse YAML in %s: %w", filePath, err)
 	}
+	// A pending scenario is parsed strictly as well: it is written ahead of
+	// the harness, and a key the scenario format does not know -- a typo, or
+	// a feature nobody agreed on -- must fail now instead of being dropped
+	// and found only when the scenario first runs.
+	if scenario.Pending != "" {
+		decoder := yaml.NewDecoder(bytes.NewReader(content))
+		decoder.KnownFields(true)
+		var strict TestScenario
+		if err := decoder.Decode(&strict); err != nil {
+			return scenario, fmt.Errorf("failed to parse pending scenario %s strictly: %w", filePath, err)
+		}
+	}
 
 	// A named fixture is merged under the scenario's own pre-configuration
 	// here, so everything downstream sees one pre-configuration.
@@ -190,6 +203,12 @@ func (l *scenarioLoader) validateScenario(scenario TestScenario, filePath string
 		}
 	}
 
+	if err := validatePendingMarker(scenario.Pending); err != nil {
+		return err
+	}
+	if err := validateDurableEnvironment(scenario); err != nil {
+		return err
+	}
 	if err := validateStorageConfig(scenario.PreConfiguration); err != nil {
 		return err
 	}
@@ -281,6 +300,7 @@ func (l *scenarioLoader) FilterScenarios(scenarios []TestScenario, config TestCo
 		l.logger.Debug("  • Concept filter: %s\n", string(config.Concept))
 		l.logger.Debug("  • Scenario filter: %s\n", config.Scenario)
 		l.logger.Debug("  • Mode filter: %s\n", config.Mode)
+		l.logger.Debug("  • Postgres only: %t\n", config.PostgresOnly)
 	}
 
 	var filtered []TestScenario
@@ -311,6 +331,11 @@ func (l *scenarioLoader) FilterScenarios(scenarios []TestScenario, config TestCo
 
 		// Apply mode filter (the definition source the instance runs on)
 		if config.Mode != "" && instanceMode(scenario.PreConfiguration) != strings.ToLower(config.Mode) {
+			continue
+		}
+
+		// Apply the Postgres filter
+		if config.PostgresOnly && !needsPostgres(scenario) {
 			continue
 		}
 

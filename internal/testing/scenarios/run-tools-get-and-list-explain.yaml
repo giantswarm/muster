@@ -1,0 +1,282 @@
+name: "run-tools-get-and-list-explain"
+description: "core_procedure_run_get shows a run's state, mode, pinned revision, its wait (on, since, deadline, party and the named conditions that don't hold) and its admission or hold; core_procedure_run_list lists the oldest runs first and filters by procedure and by state"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "run-tools", "get", "list", "explain", "queue", "kubernetes", "clock", "issue-1940"]
+timeout: "5m"
+pending: "giantswarm/muster#1940: proposed extension of the start, cancel and signal tools with get and list over run status (#1934) and admission (#1939)"
+
+# Given: a Queue with one slot per team; procedure "explained" is admitted,
+#        then waits for review: two named conditions, ci-green and approved,
+#        on a person, with a two-day deadline. CI is green, nobody approved.
+#        A second procedure, "other", waits on nothing in particular.
+# When:  a (subject #3) starts at 09:00 and b (#2) at 09:10. After the
+#        procedure accepts revision 2, c (#1) starts at 09:11, followed
+#        by a run of "other".
+# Then:  get a: REVIEW, live, revision 1, admitted since 09:00, waiting on
+#        review since 09:00 until 2026-11-25T09:00:00Z, on a person, and
+#        only "approved" doesn't hold.
+#        get b: QUEUED on revision 1, held by "limit runs per team
+#        team=bumblebee 1/1" since 09:10.
+#        get c: QUEUED on revision 2: the edit applies to new runs only.
+# When:  runs are listed by procedure and by state.
+# Then:  explained lists a, b, c, oldest first. Its QUEUED list holds b
+#        and c, its REVIEW list holds a, and "other" lists one run.
+#
+# The previous coordinator raised "no progress" alarms because nothing had
+# been observed, not because work had stalled. Here one call answers what a
+# run waits for, for whom, since when, until when, and which of its
+# conditions are still open.
+#
+# The answers' shapes (the run's status fields, flattened, and {count,
+# runs} for a list) are this scenario's proposal; the slice may rename them.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "fixture"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "pr"
+            description: "Reads a PR's CI verdict and approval; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: { subject: { type: "string" } } }
+            responses:
+              - { response: { ci: "green", approved: false }, meta: { nextPollMs: 60000 } }
+
+steps:
+  - id: "apply-queue"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Queue"
+        metadata: { name: "reviews" }
+        spec:
+          limits:
+            - { name: "runs per team", key: "entry.fields.team", max: 1 }
+    expected: { success: true }
+
+  - id: "apply-explained"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "explained" }
+        spec:
+          mode: "live"
+          start: "QUEUED"
+          escalate: "ESCALATED"
+          states:
+            QUEUED:
+              steps:
+                - admit: "reviews"
+                  class: "starting"
+                  fields: { team: "bumblebee" }
+              transitions:
+                - to: "REVIEW"
+            REVIEW:
+              steps:
+                - id: "review"
+                  waitUntil:
+                    ci-green: "review.ci == 'green'"
+                    approved: "review.approved"
+                  observe: "fixture.pr"
+                  args: { subject: "${ subject }" }
+                  party: "person"
+                  deadline: "2d"
+                  atDeadline: "escalate"
+              transitions:
+                - end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected: { success: true }
+
+  - id: "apply-other"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "other" }
+        spec:
+          mode: "live"
+          start: "WAITING"
+          escalate: "ESCALATED"
+          states:
+            WAITING:
+              steps:
+                - id: "merged"
+                  waitUntil: "merged.approved"
+                  observe: "fixture.pr"
+                  args: { subject: "${ subject }" }
+                  deadline: "7d"
+                  atDeadline: "escalate"
+              transitions:
+                - end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected: { success: true }
+
+  - id: "start_a"
+    tool: "core_procedure_run_start"
+    args: { procedure: "explained", subject: "giantswarm/alpha#3" }
+    expected: { success: true }
+
+  - id: "a-in-review"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "{{ .start_a.run }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "REVIEW", status.wait.on: "review", status.wait.since: "2026-11-23T09:00:00Z" }
+
+  - id: "ten-minutes-pass"
+    tool: "test_advance_clock"
+    args: { duration: "10m" }
+    expected: { success: true }
+
+  - id: "start_b"
+    tool: "core_procedure_run_start"
+    args: { procedure: "explained", subject: "giantswarm/alpha#2" }
+    expected: { success: true }
+
+  - id: "b-held"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "{{ .start_b.run }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "QUEUED", status.admission.admitted: false }
+
+  - id: "edit-to-revision-2"
+    tool: "test_patch_cr"
+    args:
+      kind: "Procedure"
+      name: "explained"
+      patch: { spec: { description: "Waits for review of one Change" } }
+    expected: { success: true }
+
+  - id: "revision-2-current"
+    tool: "test_get_cr"
+    args: { kind: "Procedure", name: "explained" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.currentRevision: 2 }
+
+  - id: "minute-0911"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "start_c"
+    tool: "core_procedure_run_start"
+    args: { procedure: "explained", subject: "giantswarm/alpha#1" }
+    expected: { success: true }
+
+  - id: "start_other"
+    tool: "core_procedure_run_start"
+    args: { procedure: "other", subject: "giantswarm/beta#1" }
+    expected: { success: true }
+
+  - id: "settled"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "get-a-explains-its-wait"
+    tool: "core_procedure_run_get"
+    args: { run: "{{ .start_a.run }}" }
+    expected:
+      success: true
+      json_path:
+        procedure: "explained"
+        subject: "giantswarm/alpha#3"
+        state: "REVIEW"
+        mode: "live"
+        revision.generation: 1
+        admission.queue: "reviews"
+        admission.admitted: true
+        admission.since: "2026-11-23T09:00:00Z"
+        wait.on: "review"
+        wait.since: "2026-11-23T09:00:00Z"
+        wait.deadline: "2026-11-25T09:00:00Z"
+        wait.party: "person"
+        wait.unmet: ["approved"]
+
+  - id: "get-b-explains-its-hold"
+    tool: "core_procedure_run_get"
+    args: { run: "{{ .start_b.run }}" }
+    expected:
+      success: true
+      json_path:
+        state: "QUEUED"
+        mode: "live"
+        revision.generation: 1
+        admission.admitted: false
+        admission.hold.reason: "limit runs per team team=bumblebee 1/1"
+        admission.hold.limit: "runs per team"
+        admission.hold.since: "2026-11-23T09:10:00Z"
+
+  - id: "get-c-pinned-to-revision-2"
+    tool: "core_procedure_run_get"
+    args: { run: "{{ .start_c.run }}" }
+    expected:
+      success: true
+      json_path:
+        state: "QUEUED"
+        revision.generation: 2
+        admission.hold.reason: "limit runs per team team=bumblebee 1/1"
+
+  - id: "list-by-procedure"
+    description: "Oldest first"
+    tool: "core_procedure_run_list"
+    args: { procedure: "explained" }
+    expected:
+      success: true
+      json_path:
+        count: 3
+        runs.0.name: "{{ .start_a.run }}"
+        runs.0.state: "REVIEW"
+        runs.1.name: "{{ .start_b.run }}"
+        runs.2.name: "{{ .start_c.run }}"
+
+  - id: "list-other-procedure"
+    tool: "core_procedure_run_list"
+    args: { procedure: "other" }
+    expected:
+      success: true
+      json_path: { count: 1, runs.0.name: "{{ .start_other.run }}", runs.0.state: "WAITING" }
+
+  - id: "list-queued"
+    tool: "core_procedure_run_list"
+    args: { procedure: "explained", state: "QUEUED" }
+    expected:
+      success: true
+      json_path:
+        count: 2
+        runs.0.name: "{{ .start_b.run }}"
+        runs.0.admission.hold.reason: "limit runs per team team=bumblebee 1/1"
+        runs.1.name: "{{ .start_c.run }}"
+
+  - id: "list-in-review"
+    tool: "core_procedure_run_list"
+    args: { procedure: "explained", state: "REVIEW" }
+    expected:
+      success: true
+      json_path: { count: 1, runs.0.name: "{{ .start_a.run }}", runs.0.wait.unmet: ["approved"] }
+
+  - id: "list-all"
+    tool: "core_procedure_run_list"
+    args: {}
+    expected:
+      success: true
+      json_path: { count: 4 }

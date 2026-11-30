@@ -303,6 +303,19 @@ func (a *AggregatorServer) ask(ctx context.Context, target api.ApprovalTarget, e
 	if name == "" {
 		name = target.Name
 	}
+	if p, ok := api.OrganizationPrincipalFromContext(ctx); ok {
+		// Approving needs a person, and no person can decide a principal's
+		// request: refuse it as needing one instead of answering with a
+		// link nobody may open.
+		a.auditApproval(ctx, "approval_refused", target, "", "", "the caller is an organization principal", effective)
+		return nil, nil, principalCannotBeAsked(p, name, effective)
+	}
+	if api.IsMusterCaller(ctx) {
+		// muster calling as itself (a durable run in its own namespace) is
+		// no person either. A tool error is a refusal the run does not retry.
+		a.auditApproval(ctx, "approval_refused", target, "", "", "the caller is muster itself", effective)
+		return nil, mcp.NewToolResultError(fmt.Sprintf("%s asks before it runs (%s from %s), which needs a person to approve it: muster calling as itself is no person. It did not run.", name, effective.Setting, effective.Source)), nil
+	}
 	if reason := a.approvalUnavailable(ctx); reason != "" {
 		a.auditApproval(ctx, "approval_refused", target, "", "", reason, effective)
 		return nil, nil, fmt.Errorf("approval_unavailable: %s asks before it runs (%s from %s), and %s, so it cannot run", name, effective.Setting, effective.Source, reason)
@@ -374,6 +387,17 @@ func (a *AggregatorServer) ask(ctx context.Context, target api.ApprovalTarget, e
 	approval.DefaultMetrics().Pending().Track(request)
 	a.auditApproval(ctx, "approval_requested", target, request.ID, hash, "", effective)
 	return nil, a.recordApprovalChallenge(ctx, request), nil
+}
+
+// principalCannotBeAsked refuses a call that asks, made as an organization
+// principal: approving it needs a person, and the principal is none.
+func principalCannotBeAsked(p api.OrganizationPrincipal, name string, effective api.ToolApproval) error {
+	return &api.OrganizationPrincipalCallRefusal{
+		Tool: name,
+		Kind: api.OrganizationPrincipalCallNeedsPerson,
+		Reason: fmt.Sprintf("tool %q asks before it runs (%s from %s), which needs a person to approve it: %s, the principal of organization %s, is no person",
+			name, effective.Setting, effective.Source, p.Subject(), p.Organization),
+	}
 }
 
 // storeUnreachable refuses a call that asks while the approval store does

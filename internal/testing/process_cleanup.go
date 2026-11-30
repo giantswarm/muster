@@ -14,10 +14,10 @@ import (
 )
 
 // CleanupStaleMusterTestProcesses terminates the muster serve instances an
-// earlier `muster test` run left behind. A run that ends normally destroys its
-// instances itself; one that crashed, was SIGKILLed, or lost its terminal
-// leaves them running with their ports bound, and the next run would collide
-// with them.
+// earlier `muster test` run left behind, and the Postgres server it started.
+// A run that ends normally destroys its instances and stops its server
+// itself; one that crashed, was SIGKILLed, or lost its terminal leaves them
+// running with their ports bound, and the next run would collide with them.
 //
 // An instance is stale when the harness that started it is gone: every
 // instance is a direct child of its `muster test` process, so an instance
@@ -115,7 +115,7 @@ func staleTestInstances(procs []processInfo, selfPID int) []processInfo {
 
 	var stale []processInfo
 	for _, p := range procs {
-		if p.PID == selfPID || !isTestInstance(p) {
+		if p.PID == selfPID || (!isTestInstance(p) && !isTestPostgres(p)) {
 			continue
 		}
 		if parent, ok := byPID[p.PPID]; ok && isTestHarness(parent) {
@@ -135,6 +135,19 @@ func isTestInstance(p processInfo) bool {
 	}
 	configPath, ok := flagValue(p.Args, "--config-path")
 	return ok && underTestTempDir(configPath)
+}
+
+// isTestPostgres reports whether p is a Postgres server the test harness
+// started (startLocalPostgres): a postgres binary whose data directory (-D)
+// lies under a muster-test-<digits> directory. Its parent is the harness, as
+// an instance's is; its backends retitle themselves ("postgres: checkpointer")
+// and are not matched -- they end with it.
+func isTestPostgres(p processInfo) bool {
+	if len(p.Args) == 0 || filepath.Base(p.Args[0]) != "postgres" {
+		return false
+	}
+	dataDir, ok := flagValue(p.Args, "-D")
+	return ok && underTestTempDir(dataDir)
 }
 
 // isTestHarness reports whether p is a `muster test` process, the parent every

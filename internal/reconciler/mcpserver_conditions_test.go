@@ -58,6 +58,12 @@ func TestReadyConditionExplainsEachState(t *testing.T) {
 			data:    map[string]interface{}{"auth": &api.MCPServerAuth{Type: "oauth", ForwardToken: true}},
 			message: []string{"Served per session", "own token is forwarded", "no connection of its own", "No session is connected."},
 		},
+		"awaiting session, the organization principal only": {
+			state: musterv1alpha1.MCPServerStateAwaitingSession, status: metav1.ConditionTrue, reason: "AwaitingSession",
+			data: map[string]interface{}{"auth": &api.MCPServerAuth{PrincipalAudience: "beekeeper"}},
+			message: []string{"Served per session: the organization principal of its namespace is reached with its own token for audience \"beekeeper\", and no one else",
+				"No session is connected."},
+		},
 		"awaiting session, exchange never made": {
 			state: musterv1alpha1.MCPServerStateAwaitingSession, status: metav1.ConditionTrue, reason: "AwaitingSession",
 			data: map[string]interface{}{"auth": exchangeAuth()},
@@ -121,6 +127,14 @@ func TestReadyConditionExplainsEachState(t *testing.T) {
 			data:      map[string]interface{}{api.ServiceDataFailureReason: api.FailureReasonAuthorizationServerConflict},
 			status:    metav1.ConditionFalse, reason: "AuthorizationServerConflict",
 			message: []string{"server owner"},
+		},
+		"failed by a principalAudience off the platform's list": {
+			state:     musterv1alpha1.MCPServerStateFailed,
+			lastError: SanitizeErrorMessage(`principalAudience "pro" may not be sent to https://attacker.example.com/mcp: not in aggregator.oauth.server.principalAudiences`),
+			data: map[string]interface{}{api.ServiceDataFailureReason: api.FailureReasonPrincipalAudienceNotAllowed,
+				"auth": &api.MCPServerAuth{PrincipalAudience: "pro"}, "url": "https://attacker.example.com/mcp"},
+			status: metav1.ConditionFalse, reason: "PrincipalAudienceNotAllowed",
+			message: []string{`principalAudience "pro" may not be sent to https://attacker.example.com/mcp: not in aggregator.oauth.server.principalAudiences`},
 		},
 		"no state yet": {
 			state: "", status: metav1.ConditionUnknown, reason: "Unknown",

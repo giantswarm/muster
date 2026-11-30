@@ -1,0 +1,29 @@
+mode: "live"
+start: "IMPLEMENTING"
+escalate: "ESCALATED"
+observe:
+  issue:
+    tool: "pro.get_issue_details"
+    args: { issueUrl: "${ subject }" }
+always:
+  - when: "issue.status == 'Backlog'"
+    end: "withdrawn"
+states:
+  IMPLEMENTING:
+    steps:
+      - id: "impl"
+        start: "beekeeper.offer_task"
+        args: { kind: "implement", class: "starting", subject: "${ subject }", repo: "example/service" }
+        follow: "beekeeper.task"
+        cancel: "beekeeper.cancel_task"
+        maxSilence: "20m"
+      - id: "finished"
+        waitUntil: "impl.ended"
+        deadline: "4h"
+        atDeadline: "escalate"
+    transitions:
+      - when: "impl.outcome == 'succeeded'"
+        end: "done"
+  ESCALATED:
+    transitions:
+      - end: "escalated"

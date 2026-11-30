@@ -213,6 +213,8 @@ func (r *structuredReporter) updateSuiteCounters(scenarioResult TestScenarioResu
 		r.suiteResult.SkippedScenarios++
 	case ResultError:
 		r.suiteResult.ErrorScenarios++
+	case ResultPending:
+		r.suiteResult.PendingScenarios++
 	}
 
 	r.suiteResult.TotalScenarios = len(r.suiteResult.ScenarioResults)

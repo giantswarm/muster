@@ -1,0 +1,187 @@
+package config
+
+import (
+	"fmt"
+	"net"
+	"net/url"
+	"strings"
+
+	"github.com/giantswarm/mcp-oauth/providers/dex"
+	"k8s.io/apimachinery/pkg/util/validation"
+)
+
+// PrincipalAudienceConfig lets muster send an organization principal's token
+// for one audience (an MCPServer's spec.auth.principalAudience) to the listed
+// MCP server URLs, and to no other. The platform sets it in muster's
+// configuration, which no one who writes MCPServers in an organization's
+// namespace can change: without it, such a writer could have muster obtain
+// the principal's token for any audience Dex trusts the principal for and send
+// it to a URL of their choice.
+type PrincipalAudienceConfig struct {
+	// Audience is a tool server's client ID at muster's Dex. Required,
+	// unique, and neither muster's own Dex client nor a principal's.
+	Audience string `yaml:"audience"`
+
+	// URLs are the MCP server URLs (spec.url) the principal's token for
+	// Audience may be sent to: absolute https URLs (http only for a loopback
+	// host or a Service's cluster DNS name), with no user info, query or
+	// fragment. A server's URL matches one when the two are equal normalised
+	// (normalizeServerURL). Required.
+	URLs []string `yaml:"urls"`
+}
+
+// PrincipalAudienceListed reports whether audiences let muster send an
+// organization principal's token for audience to the MCP server at
+// serverURL: an entry for audience lists serverURL, the two compared
+// normalised (normalizeServerURL). A server URL that does not normalise, one
+// with a query for example, is listed nowhere.
+func PrincipalAudienceListed(audiences []PrincipalAudienceConfig, audience, serverURL string) bool {
+	if audience == "" {
+		return false
+	}
+	server, err := normalizeServerURL(serverURL)
+	if err != nil {
+		return false
+	}
+	for _, entry := range audiences {
+		if entry.Audience != audience {
+			continue
+		}
+		for _, listed := range entry.URLs {
+			if normalized, err := normalizeServerURL(listed); err == nil && normalized == server {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// normalizeServerURL returns raw in the form principalAudiences compares URLs
+// in: scheme and host lower-case, no default port (80 for http, 443 for
+// https), and the path without a trailing slash. It fails on a URL that is not
+// absolute http(s), or that carries user info, a query or a fragment.
+func normalizeServerURL(raw string) (string, error) {
+	if strings.ContainsAny(raw, "?#") {
+		return "", fmt.Errorf("%q has a query or a fragment", raw)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	if (scheme != "https" && scheme != "http") || host == "" || u.Opaque != "" {
+		return "", fmt.Errorf("%q is not an absolute http(s) URL", raw)
+	}
+	if u.User != nil {
+		return "", fmt.Errorf("%q has user info", raw)
+	}
+	port := u.Port()
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	switch {
+	case port != "":
+		host = net.JoinHostPort(host, port)
+	case strings.Contains(host, ":"):
+		host = "[" + host + "]" // an IPv6 address
+	}
+	return scheme + "://" + host + strings.TrimSuffix(u.EscapedPath(), "/"), nil
+}
+
+// validatePrincipalAudienceURL checks a listed URL: it normalises, and it is
+// https, or http for a host whose traffic stays on the node or in the cluster:
+// a loopback host, as muster's own baseUrl may be in development, or a
+// Kubernetes Service's cluster DNS name (isClusterServiceHost), as the
+// platform's own tool servers are reached in the cluster.
+func validatePrincipalAudienceURL(raw string) error {
+	if _, err := normalizeServerURL(raw); err != nil {
+		return err
+	}
+	u, _ := url.Parse(raw)
+	if strings.EqualFold(u.Scheme, "https") {
+		return nil
+	}
+	host := strings.ToLower(u.Hostname())
+	switch host {
+	case "localhost", "127.0.0.1", "::1":
+		return nil
+	}
+	if isClusterServiceHost(host) {
+		return nil
+	}
+	return fmt.Errorf("%q is not an https URL (http is allowed for localhost, 127.0.0.1, ::1 and a Service's <name>.<namespace>.svc or <name>.<namespace>.svc.cluster.local only)", raw)
+}
+
+// isClusterServiceHost reports whether host, lower-case, is a Kubernetes
+// Service's DNS name in the cluster: <name>.<namespace>.svc or
+// <name>.<namespace>.svc.cluster.local, the name a DNS-1035 and the namespace a
+// DNS-1123 label. Nothing else is: no shorter or longer name, no other cluster
+// domain, no IP address, no trailing dot.
+func isClusterServiceHost(host string) bool {
+	rest, ok := strings.CutSuffix(host, ".svc.cluster.local")
+	if !ok {
+		rest, ok = strings.CutSuffix(host, ".svc")
+	}
+	if !ok {
+		return false
+	}
+	name, namespace, ok := strings.Cut(rest, ".")
+	if !ok || strings.Contains(namespace, ".") {
+		return false
+	}
+	return len(validation.IsDNS1035Label(name)) == 0 && len(validation.IsDNS1123Label(namespace)) == 0
+}
+
+// ValidatePrincipalAudiences checks aggregator.oauth.server.principalAudiences:
+// each entry names a Dex client ID, once, that is neither muster's own Dex
+// client (musterClientID), whose tokens are people's, nor a principal's client,
+// whose token the principal already gets for itself; and it lists at least one
+// URL, each valid (validatePrincipalAudienceURL) and listed once. The entries
+// bound where organization principals' tokens go, so they need principals.
+func ValidatePrincipalAudiences(audiences []PrincipalAudienceConfig, principals []OrganizationPrincipalConfig, musterClientID string) error {
+	if len(audiences) == 0 {
+		return nil
+	}
+	if len(principals) == 0 {
+		return fmt.Errorf("principalAudiences: need organizationPrincipals, whose tokens they let muster send")
+	}
+	principalOf := make(map[string]string, len(principals))
+	for _, p := range principals {
+		principalOf[p.ClientID] = p.Organization
+	}
+	seen := make(map[string]bool, len(audiences))
+	for i, entry := range audiences {
+		if entry.Audience == "" {
+			return fmt.Errorf("principalAudiences[%d]: audience is required", i)
+		}
+		if err := dex.ValidateAudience(entry.Audience); err != nil {
+			return fmt.Errorf("principalAudiences %s: audience is no Dex client ID: %w", entry.Audience, err)
+		}
+		if seen[entry.Audience] {
+			return fmt.Errorf("principalAudiences %s: audience is listed twice", entry.Audience)
+		}
+		seen[entry.Audience] = true
+		if entry.Audience == musterClientID {
+			return fmt.Errorf("principalAudiences %s: audience is muster's own Dex client, whose tokens are people's", entry.Audience)
+		}
+		if organization, ok := principalOf[entry.Audience]; ok {
+			return fmt.Errorf("principalAudiences %s: audience is the client of the principal of organization %s", entry.Audience, organization)
+		}
+		if len(entry.URLs) == 0 {
+			return fmt.Errorf("principalAudiences %s: urls is required", entry.Audience)
+		}
+		urls := make(map[string]bool, len(entry.URLs))
+		for _, raw := range entry.URLs {
+			if err := validatePrincipalAudienceURL(raw); err != nil {
+				return fmt.Errorf("principalAudiences %s: %w", entry.Audience, err)
+			}
+			normalized, _ := normalizeServerURL(raw)
+			if urls[normalized] {
+				return fmt.Errorf("principalAudiences %s: %q is listed twice", entry.Audience, raw)
+			}
+			urls[normalized] = true
+		}
+	}
+	return nil
+}

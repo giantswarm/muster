@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
@@ -185,4 +186,41 @@ func TestStartSessionAuthServerAfterConfigurationUpdate(t *testing.T) {
 	assert.Equal(t, services.StateAwaitingSession, svc.GetState())
 	assert.Nil(t, svc.GetMCPClient())
 	assert.Equal(t, int32(1), hookCalls.Load(), "the restart with the new definition must register the server pending auth")
+}
+
+// TestStartPrincipalOnlyServerSendsNothing: a server that serves the
+// organization principal only refuses every request without the principal's
+// token, initialize included. muster opens no connection to it at start --
+// not even the anonymous probe a forwardToken server gets -- and the server
+// settles in Awaiting Session, registered for the principal's session.
+func TestStartPrincipalOnlyServerSendsNothing(t *testing.T) {
+	var requests atomic.Int32
+	mcpServer := server.NewMCPServer("beekeeper", "1.0.0")
+	streamable := server.NewStreamableHTTPServer(mcpServer, server.WithStateful(true))
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		streamable.ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
+
+	var hookRan atomic.Bool
+	def := &api.MCPServer{
+		Name: "beekeeper",
+		Type: api.MCPServerTypeStreamableHTTP,
+		URL:  ts.URL + "/mcp",
+		Auth: &api.MCPServerAuth{PrincipalAudience: "beekeeper"},
+	}
+	listPrincipalAudience(t, "beekeeper", def.URL)
+	svc, err := NewService(def, WithAuthRequiredHook(func(*api.MCPServer, *mcpserver.AuthRequiredError) { hookRan.Store(true) }))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = svc.Stop(context.Background()) })
+
+	err = svc.Start(t.Context())
+
+	require.True(t, api.IsAuthRequiredError(err), "awaiting the principal, not a failed start: %v", err)
+	assert.Equal(t, services.StateAwaitingSession, svc.GetState())
+	assert.Zero(t, requests.Load(), "no anonymous request reaches the server")
+	assert.Nil(t, svc.GetMCPClient())
+	assert.True(t, hookRan.Load(), "the aggregator gets its pending-auth entry")
+	assert.Equal(t, 0, svc.GetConsecutiveFailures())
 }

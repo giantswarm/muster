@@ -195,9 +195,10 @@ func (h *TestToolsHandler) handleGetMockServerRejections(_ context.Context, args
 }
 
 // handleAdvanceClock moves the instance's clock forward: muster serve's own
-// clock (through the control socket MUSTER_TEST_CLOCK selected) and the
-// clock of every mock authorization server of the instance, together, so
-// that TTLs, backoffs and the catalogue age on both sides agree. Timers the
+// clock (through the control socket MUSTER_TEST_CLOCK selected), the
+// clock of every mock authorization server of the instance and the clock the
+// mock MCP servers stamp recorded calls with, together, so that TTLs,
+// backoffs, the catalogue age and a recorded call's `at` agree. Timers the
 // clock reaches -- the reconnect backoff, the orchestrator's retry and health
 // ticks, the aggregator's capability poll, the core catalogue's age -- fire
 // at once when they have become due; nothing waits.
@@ -227,6 +228,8 @@ func (h *TestToolsHandler) handleAdvanceClock(_ context.Context, args map[string
 		return nil, fmt.Errorf("muster serve exposes no controllable clock (a release that ignores %s cannot be advanced): %w", clock.EnvControlSocket, err)
 	}
 	h.currentInstance.ClockOffset = total
+	// The mocks record calls on the same clock.
+	h.instanceManager.scenarioClockFor(h.currentInstance.ID).setOffset(total)
 
 	advanced := []string{}
 	for name := range h.currentInstance.MockOAuthServers {

@@ -1,0 +1,140 @@
+name: "durable-run-idle-costs-nothing"
+description: "A run waiting on an observation that doesn't change costs one poll per interval and nothing else: no status write, no history row, no tool call; the run's resource is unchanged after thirty intervals (#1934)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "durable-runs", "cost", "idle", "postgres", "kubernetes", "clock", "learnings", "issue-1934"]
+timeout: "5m"
+pending: "giantswarm/muster#1934: durable runs do not exist yet"
+
+# Given: one run waiting on a check the source asks to poll every minute.
+# When:  thirty minutes pass, a minute at a time, and the answer never
+#        changes.
+# Then:  the check was polled once on entering the wait and once a minute
+#        after: 31 polls. The run's resourceVersion is what it was when it
+#        started waiting: no freshness write, no heartbeat write, no
+#        rescheduling write. Its history has no row for the unchanged polls.
+#
+# The previous coordinator's loop used most of a CPU core and spawned
+# thousands of processes a minute while doing nothing. A waiting run here
+# is a small object that nothing touches until its answer changes.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "fixture"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "check"
+            description: "Reads a subject's status; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { subject: { type: "string" } }
+            responses:
+              - response: { status: "running" }
+                meta: { nextPollMs: 60000 }
+
+steps:
+  - id: "apply-definition"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "idle" }
+        spec:
+          mode: "live"
+          start: "WAITING"
+          escalate: "ESCALATED"
+          states:
+            WAITING:
+              steps:
+                - id: "check"
+                  waitUntil: "check.status == 'done'"
+                  observe: "fixture.check"
+                  args: { subject: "${ subject }" }
+                  deadline: "1d"
+                  atDeadline: "escalate"
+              transitions:
+                - end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "start_run"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "idle-1" }
+        spec: { procedure: "idle", subject: "fixture/1" }
+    expected:
+      success: true
+
+  - id: "waits"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "idle-1" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status.state: "WAITING" }
+
+  - id: "settled-on-entry"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "run_waiting"
+    description: "The resource as it is once the wait began"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "idle-1" }
+    expected:
+      success: true
+
+  - id: "thirty-minutes-pass"
+    tool: "test_advance_clock"
+    args: { duration: "30m", step: "1m" }
+    expected:
+      success: true
+
+  - id: "settled-after"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "one-poll-a-minute"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "check" }
+    expected:
+      success: true
+      json_path:
+        count: 31
+        calls.30.at: "2026-11-23T09:30:00Z"
+
+  - id: "resource-untouched"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "idle-1" }
+    expected:
+      success: true
+      json_path:
+        metadata.resourceVersion: "{{ .run_waiting.metadata.resourceVersion }}"
+        status.state: "WAITING"
+
+  - id: "no-history-for-unchanged-polls"
+    description: "The wait began at 09:00; nothing was recorded after it"
+    tool: "test_query_postgres"
+    args:
+      sql: "SELECT count(*) AS rows FROM procedure_run_history WHERE run_uid = $1 AND at > '2026-11-23T09:00:00Z'"
+      params: ["{{ .start_run.metadata.uid }}"]
+    expected:
+      success: true
+      json_path: { rows.0.rows: 0 }

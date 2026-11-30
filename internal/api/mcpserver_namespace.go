@@ -122,7 +122,8 @@ func MCPServerExposedPrefix(key, toolPrefix string) string {
 // forwardToken, forwardIdentity, tokenExchange, family and auth.type sigv4
 // are refused, so it adds no audience to any login, receives no person's
 // token except through its own sign-in, signs nothing as muster and joins no
-// family.
+// family. principalAudience is allowed: it sends the server the token of its
+// namespace's own organization principal, never a person's or muster's.
 func ValidateServerNamespace(namespace, musterNamespace string, family *MCPServerFamily, auth *MCPServerAuth) error {
 	if namespace == "" || namespace == musterNamespace {
 		return nil

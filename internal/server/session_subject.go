@@ -30,6 +30,9 @@ func (s *OAuthHTTPServer) SessionSubject(ctx context.Context, bearer string) (st
 	if userInfo == nil || userInfo.ID == "" {
 		return "", errors.New("the token yields no subject")
 	}
+	if s.isClientOwnToken(userInfo) {
+		return "", errors.New("a Dex client's own token names no person")
+	}
 	switch {
 	case s.isDelegated(userInfo), userInfo.TokenSource == providers.TokenSourceSSO:
 		return userInfo.ID, nil

@@ -75,6 +75,10 @@ func (a *AggregatorServer) applyApprovals(ctx context.Context, tools []mcp.Tool)
 	out := a.resolveApprovals(ctx, tools)
 	a.checkSafeLists(ctx)
 	reason := a.approvalUnavailable(ctx)
+	if _, isPrincipal := api.OrganizationPrincipalFromContext(ctx); isPrincipal {
+		// A principal's call that asks is refused (principalCannotBeAsked).
+		reason = "approving needs a person, and the caller is an organization principal"
+	}
 	if reason == "" && anyAsks(out) {
 		// A store that is registered but cannot be reached refuses every
 		// call that asks; the listing says so too.

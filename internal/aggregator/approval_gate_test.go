@@ -674,3 +674,42 @@ func TestApplyApprovals_ReportsAStoreOutage(t *testing.T) {
 	read, _ := api.ToolApprovalOf(tools[1])
 	assert.Empty(t, read.Unavailable)
 }
+
+// An organization principal is no person, so no one can decide its request:
+// a call of its that asks is refused as needing a person, and nothing is
+// pending; a tool that runs unasked still runs. The gate is called directly:
+// which servers the principal sees has its own tests.
+func TestGate_PrincipalCannotBeAsked(t *testing.T) {
+	rig := newGateRig(t)
+	ctx := principalContext()
+
+	args := map[string]any{"pr": 42.0}
+	_, answer, err := rig.server.gateServerTool(ctx, "x_github_merge_pull_request", "github", "merge_pull_request", args)
+	requireRefusal(t, err, "x_github_merge_pull_request", api.OrganizationPrincipalCallNeedsPerson, "which needs a person to approve it")
+	assert.Nil(t, answer)
+
+	dispatched, answer, err := rig.server.gateServerTool(ctx, "x_github_get_issue", "github", "get_issue", args)
+	require.NoError(t, err)
+	assert.Nil(t, answer)
+	assert.Equal(t, args, dispatched)
+
+	tools := rig.server.applyApprovals(ctx, []mcp.Tool{approvalSoloTool("github", "merge_pull_request"), approvalSoloTool("github", "get_issue")})
+	merge, _ := api.ToolApprovalOf(tools[0])
+	assert.Contains(t, merge.Unavailable, "organization principal")
+	read, _ := api.ToolApprovalOf(tools[1])
+	assert.Empty(t, read.Unavailable)
+}
+
+// muster calling as itself (a durable run in its own namespace) is no person
+// either: a call of its that asks answers a refusal, with no link.
+func TestGate_MusterCannotBeAsked(t *testing.T) {
+	rig := newGateRig(t)
+	ctx := api.WithMusterCaller(context.Background())
+
+	_, answer, err := rig.server.gateServerTool(ctx, "x_github_merge_pull_request", "github", "merge_pull_request", map[string]any{"pr": 42.0})
+	require.NoError(t, err)
+	require.NotNil(t, answer)
+	assert.True(t, answer.IsError)
+	assert.Empty(t, approvalLink(answer))
+	assert.Contains(t, answer.Content[0].(mcp.TextContent).Text, "muster calling as itself is no person")
+}

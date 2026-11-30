@@ -270,6 +270,23 @@ func (a *APIAdapter) DeregisterServer(name string) error {
 // Register registers this adapter with the API package
 func (a *APIAdapter) Register() {
 	api.RegisterAggregator(a)
+	api.RegisterServerToolResolver(a)
+}
+
+// ResolveServerTool implements api.ServerToolResolver.
+func (a *APIAdapter) ResolveServerTool(namespace, server, tool string) (api.ServerTool, bool) {
+	if a.service == nil {
+		return api.ServerTool{}, false
+	}
+	manager := a.service.GetManager()
+	if manager == nil {
+		return api.ServerTool{}, false
+	}
+	aggregatorServer := manager.GetAggregatorServer()
+	if aggregatorServer == nil {
+		return api.ServerTool{}, false
+	}
+	return aggregatorServer.ResolveServerTool(namespace, server, tool)
 }
 
 // AuthorizationServerConflict implements api.AuthorizationServerConflictChecker.
@@ -310,4 +327,16 @@ func (a *APIAdapter) ServerTools(ctx context.Context, server string) ([]mcp.Tool
 		return nil, false
 	}
 	return a.service.GetManager().GetAggregatorServer().ServerTools(ctx, server)
+}
+
+// PollEvents dispatches the events extension on the organization's connection.
+func (a *APIAdapter) PollEvents(ctx context.Context, server, name string, args map[string]any, cursor string) (map[string]any, error) {
+	if a.service == nil || a.service.GetManager() == nil {
+		return nil, fmt.Errorf("aggregator is unavailable")
+	}
+	s := a.service.GetManager().GetAggregatorServer()
+	if s == nil {
+		return nil, fmt.Errorf("aggregator server is unavailable")
+	}
+	return s.PollEvents(ctx, server, name, args, cursor)
 }

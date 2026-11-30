@@ -44,6 +44,10 @@ const (
 	ResultSkipped TestResult = "SKIPPED"
 	// ResultError indicates an error occurred during test execution
 	ResultError TestResult = "ERROR"
+	// ResultPending indicates a scenario marked pending: the specification
+	// of a feature that does not exist yet. It is not run unless asked for,
+	// and when it runs and fails it stays pending.
+	ResultPending TestResult = "PENDING"
 )
 
 // ExecutionMode represents the mode of test execution
@@ -83,6 +87,8 @@ type TestConfiguration struct {
 	// Mode filter: run only the scenarios whose pre_configuration.mode is
 	// this ("filesystem" or "kubernetes"); empty runs both.
 	Mode string `yaml:"mode,omitempty"`
+	// PostgresOnly runs only the scenarios with pre_configuration.postgres.
+	PostgresOnly bool `yaml:"postgres_only,omitempty"`
 	// Parallel is the number of parallel test workers
 	Parallel int `yaml:"parallel"`
 	// StartupParallel bounds how many scenarios may be in their
@@ -106,6 +112,9 @@ type TestConfiguration struct {
 	// ServeBinary is the muster binary the run's instances serve with, set
 	// by the runner before the run header is reported.
 	ServeBinary *ServeBinary `yaml:"serve_binary,omitempty"`
+	// IncludePending runs the scenarios marked pending too. A pending
+	// scenario named by Scenario runs without it.
+	IncludePending bool `yaml:"include_pending,omitempty"`
 }
 
 // TestScenario defines a single test scenario
@@ -130,6 +139,13 @@ type TestScenario struct {
 	Tags []string `yaml:"tags,omitempty"`
 	// Skip indicates whether this scenario should be skipped
 	Skip bool `yaml:"skip,omitempty"`
+	// Pending marks the scenario as the specification of a feature that
+	// does not exist yet: "<slice>: <reason>", the issue whose pull request
+	// makes it pass and why it cannot pass before. A pending scenario is
+	// decoded strictly and validated, but not run unless the run includes
+	// pending scenarios or names it; its core_* tools need not exist yet.
+	// One that runs and passes fails the run until the marker is removed.
+	Pending string `yaml:"pending,omitempty"`
 	// PreConfiguration defines muster instance setup
 	PreConfiguration *MusterPreConfiguration `yaml:"pre_configuration,omitempty"`
 	// InstanceLogs asserts on the stdout/stderr the muster serve instance
@@ -212,9 +228,10 @@ type MusterPreConfiguration struct {
 	// Mode selects where the instance reads its definitions from:
 	// "filesystem" (default) writes them into the instance's config
 	// directory; "kubernetes" applies them as MCPServer and Workflow CRs to
-	// the run's envtest API server and runs muster serve in Kubernetes mode
-	// against it -- informers, reconciler and boot pass included. Needs the
-	// envtest binaries (KUBEBUILDER_ASSETS); without them the scenario is
+	// the run's k8senv API server and runs muster serve in Kubernetes mode
+	// against it -- informers, reconciler and boot pass included. Needs a
+	// binary built with -tags k8senv and the kine and kube-apiserver
+	// binaries (see controlPlaneBinaries); without them the scenario is
 	// reported as skipped.
 	Mode string `yaml:"mode,omitempty"`
 
@@ -228,6 +245,9 @@ type MusterPreConfiguration struct {
 	// production defaults, for scenarios that move time with
 	// test_advance_clock instead. See IntervalsShort and IntervalsProduction.
 	Intervals string `yaml:"intervals,omitempty"`
+
+	// The durable-runs environment; see types_durable.go.
+	DurableEnvironment `yaml:",inline"`
 }
 
 // APIServerConfig describes how the API server behaves towards a
@@ -335,6 +355,10 @@ type MCPServerConfig struct {
 	Labels map[string]string `yaml:"labels,omitempty"`
 	// Config contains the server-specific configuration (can include tools for mock servers)
 	Config map[string]interface{} `yaml:"config"`
+	// Namespace applies the server's MCPServer in the namespace of the named
+	// organization (pre_configuration.organizations) instead of the
+	// instance's own, so only that organization's principal sees its tools.
+	Namespace string `yaml:"namespace,omitempty"`
 }
 
 // WorkflowConfig represents a workflow configuration
@@ -415,7 +439,7 @@ type MusterInstance struct {
 	// Mode is the definition source the instance runs on: ModeFilesystem or
 	// ModeKubernetes.
 	Mode string
-	// Namespace is the instance's own namespace on the run's envtest API
+	// Namespace is the instance's own namespace on the run's k8senv API
 	// server in Kubernetes mode, "" in filesystem mode.
 	Namespace string
 	// KubeconfigPath is the kubeconfig muster serve was given in Kubernetes
@@ -428,10 +452,15 @@ type MusterInstance struct {
 	// or IntervalsProduction.
 	Intervals string
 	// ClockSocketPath is the Unix socket muster serve exposes its clock
-	// control on (MUSTER_TEST_CLOCK); test_advance_clock talks to it.
+	// control on (MUSTER_TEST_CLOCK); test_advance_clock and test_wait_idle
+	// talk to it.
 	ClockSocketPath string
+	// ClockStart is the instant pre_configuration.clock.start froze the
+	// instance's clock at; zero when it follows the system time.
+	ClockStart time.Time
 	// ClockOffset is how far the scenario has advanced the instance's clock.
-	// A restarted process is advanced by it again, so time never goes back.
+	// A restarted process starts at it (MUSTER_TEST_CLOCK_OFFSET), so time
+	// never goes back.
 	ClockOffset time.Duration
 }
 
@@ -807,6 +836,13 @@ type TestStep struct {
 	// muster the person is done on the page, so a muster sign-in that did not
 	// complete makes the retry wait for it.
 	Elicitation mcp.ElicitationResponseAction `yaml:"elicitation,omitempty"`
+	// Replica is the replica of the instance the step's call goes to when
+	// pre_configuration.replicas runs more than one; 0, the first, when
+	// unset.
+	Replica int `yaml:"replica,omitempty"`
+	// AsPrincipal calls muster as the principal of the named organization
+	// (pre_configuration.organizations) instead of as a person.
+	AsPrincipal string `yaml:"as_principal,omitempty"`
 }
 
 // TestExpectation defines what result is expected from a test step
@@ -855,6 +891,9 @@ type TestSuiteResult struct {
 	SkippedScenarios int `json:"skipped_scenarios"`
 	// ErrorScenarios is the number of scenarios that had errors
 	ErrorScenarios int `json:"error_scenarios"`
+	// PendingScenarios is the number of scenarios marked pending that were
+	// not run or ran and failed
+	PendingScenarios int `json:"pending_scenarios"`
 	// ScenarioResults contains individual scenario results
 	ScenarioResults []TestScenarioResult `json:"scenario_results"`
 	// Configuration used for this test run

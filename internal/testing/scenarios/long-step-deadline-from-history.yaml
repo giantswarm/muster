@@ -1,0 +1,205 @@
+name: "long-step-deadline-from-history"
+description: "A deadline taken from history, {quantile: 0.9, times: 2, atLeast: 30m}, is the floor while no earlier run has passed that wait, and two times the 0.9 quantile of earlier runs' time in it once some have (#1937)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "long-steps", "wait", "deadline", "history", "quantile", "postgres", "clock", "kubernetes", "issue-1937"]
+timeout: "5m"
+pending: "giantswarm/muster#1937: deadlines taken from history do not exist yet"
+
+# Given: a procedure that waits for CI with the deadline
+#        {quantile: 0.9, times: 2, atLeast: 30m}. No run of it has ended.
+# When:  three runs start at 09:00.
+# Then:  there is no history, so each deadline is the floor: 09:30.
+# When:  their CI is done and the 09:25 poll sees it.
+# Then:  all three end done; each spent 25 minutes in the wait. These are
+#        the history: earlier runs are seeded by running them, not by
+#        writing rows.
+# When:  a fourth run starts at 09:25.
+# Then:  its deadline is 09:25 plus two times the 0.9 quantile of 25, 25
+#        and 25 minutes: 10:15. Equal samples keep the answer the same
+#        whichever way the slice interpolates the quantile.
+#
+# A fixed deadline is either too short for a slow repo's CI or so long that
+# a stuck pipeline waits hours unnoticed; the previous coordinator's CI and
+# release waits went on 8 to 61 hours after the event. A deadline from the
+# wait's own history follows what is normal for it.
+#
+# The samples are the wait's time from its since to the moment it passed,
+# per procedure, state and step; a run that escalated at the deadline gives
+# no sample. That is this scenario's reading of "taken from history".
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "fixture"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "ci"
+            description: "Reads a subject's CI verdict; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { subject: { type: "string" } }
+            responses:
+              - response: { status: "pending" }
+                meta: { nextPollMs: 60000 }
+
+steps:
+  - id: "apply-procedure"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "learned-deadline" }
+        spec:
+          mode: "live"
+          start: "VERIFYING"
+          escalate: "ESCALATED"
+          states:
+            VERIFYING:
+              steps:
+                - id: "ci"
+                  waitUntil: "ci.status == 'done'"
+                  observe: "fixture.ci"
+                  args: { subject: "${ subject }" }
+                  deadline: { quantile: 0.9, times: 2, atLeast: "30m" }
+                  atDeadline: "escalate"
+              transitions:
+                - end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "start-a1"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "learned-a1" }
+        spec: { procedure: "learned-deadline", subject: "fixture/a1" }
+    expected:
+      success: true
+
+  - id: "start-a2"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "learned-a2" }
+        spec: { procedure: "learned-deadline", subject: "fixture/a2" }
+    expected:
+      success: true
+
+  - id: "start-a3"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "learned-a3" }
+        spec: { procedure: "learned-deadline", subject: "fixture/a3" }
+    expected:
+      success: true
+
+  - id: "no-history-takes-the-floor"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        count: 3
+        items.0.status.wait.since: "2026-11-23T09:00:00Z"
+        items.0.status.wait.deadline: "2026-11-23T09:30:00Z"
+        items.1.status.wait.deadline: "2026-11-23T09:30:00Z"
+        items.2.status.wait.deadline: "2026-11-23T09:30:00Z"
+
+  - id: "to-0924"
+    tool: "test_advance_clock"
+    args: { duration: "24m", step: "1m" }
+    expected:
+      success: true
+
+  - id: "ci-done"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "fixture"
+      tool: "ci"
+      responses:
+        - response: { status: "done" }
+          meta: { nextPollMs: 60000 }
+    expected:
+      success: true
+
+  - id: "poll-at-0925"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected:
+      success: true
+
+  - id: "earlier-runs-end-done"
+    tool: "test_list_crs"
+    args: { kind: "ProcedureRun" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        count: 3
+        items.0.status.outcome: "done"
+        items.1.status.outcome: "done"
+        items.2.status.outcome: "done"
+
+  - id: "three-samples-of-25-minutes"
+    description: "Each run entered the wait at 09:00 and ended at 09:25"
+    tool: "test_query_postgres"
+    args:
+      sql: >-
+        SELECT count(*) AS runs FROM procedure_run_history
+        WHERE kind = 'ended' AND outcome = 'done' AND at = '2026-11-23T09:25:00Z'::timestamptz
+    expected:
+      success: true
+      json_path: { "rows.0.runs": 3 }
+
+  - id: "ci-of-the-next-run-pending"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "fixture"
+      tool: "ci"
+      responses:
+        - response: { status: "pending" }
+          meta: { nextPollMs: 60000 }
+    expected:
+      success: true
+
+  - id: "start-b"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "learned-b" }
+        spec: { procedure: "learned-deadline", subject: "fixture/b" }
+    expected:
+      success: true
+
+  - id: "history-sets-the-deadline"
+    description: "09:25 + 2 x 25m; the floor of 30m is below it"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "learned-b" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "VERIFYING"
+        status.wait.on: "ci"
+        status.wait.since: "2026-11-23T09:25:00Z"
+        status.wait.deadline: "2026-11-23T10:15:00Z"

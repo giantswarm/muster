@@ -245,14 +245,23 @@ type musterInstanceManager struct {
 	// Protected MCP server tracking (OAuth-protected mock MCP servers)
 	protectedMCPServers map[string]map[string]*mock.ProtectedMCPServer // instanceID -> serverName -> server
 
+	// scenarioClocks are the instances' clocks the mock MCP servers record
+	// calls on, by instance ID (see scenarioClockFor).
+	scenarioClocks map[string]*scenarioClock
+
 	// Valkey stand-ins for instances with storage type valkey, by instance ID.
 	valkeys map[string]*instanceValkey
 
-	// envtest is the run's control plane for Kubernetes-mode instances,
+	// controlPlane is the run's API server for Kubernetes-mode instances,
 	// started on the first of them; kubernetes holds what each such instance
 	// owns on it (namespace, proxy, kubeconfig), by instance ID.
-	envtest    *envtestControlPlane
-	kubernetes map[string]*instanceKubernetes
+	controlPlane *controlPlane
+	kubernetes   map[string]*instanceKubernetes
+
+	// postgres is the run's Postgres server for instances with
+	// pre_configuration.postgres, started (or connected to) on the first of
+	// them, and the database each such instance owns on it.
+	postgres *postgresServer
 
 	// serveBinary is the muster binary every instance of the run serves
 	// with, resolved once on first use (see ServeBinary).
@@ -303,8 +312,9 @@ func NewMusterInstanceManagerWithConfig(debug bool, basePort int, logger TestLog
 		mockOAuthServers:    make(map[string]map[string]*mock.OAuthServer),
 		protectedMCPServers: make(map[string]map[string]*mock.ProtectedMCPServer),
 		valkeys:             make(map[string]*instanceValkey),
-		envtest:             &envtestControlPlane{},
+		controlPlane:        &controlPlane{},
 		kubernetes:          make(map[string]*instanceKubernetes),
+		postgres:            newPostgresServer(os.Getenv(PostgresDSNEnv)),
 	}, nil
 }
 
@@ -385,6 +395,7 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 	// cleanupSetup undoes everything CreateInstance started so far; used by
 	// every failure path from here on.
 	cleanupSetup := func() {
+		m.stopPostgres(instanceID, logger)
 		m.stopKubernetes(instanceID, logger)
 		m.stopMockHTTPServers(ctx, instanceID, logger)
 		m.stopMockOAuthServers(ctx, instanceID, logger)
@@ -398,6 +409,13 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 	// names the namespace, and before the process, whose start a
 	// reachable_after delay is measured from.
 	if err := m.startKubernetes(ctx, instanceID, configPath, config, logger); err != nil {
+		cleanupSetup()
+		return nil, err
+	}
+
+	// Postgres: the instance's database on the run's server and the relay
+	// its DSN points at, before the process that reads the DSN.
+	if err := m.startPostgres(ctx, instanceID, configPath, config, logger); err != nil {
 		cleanupSetup()
 		return nil, err
 	}
@@ -416,7 +434,7 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 	}
 
 	// Start muster serve process with log capture
-	timing := instanceTiming{intervals: instanceIntervals(config), clockSocket: clockSocketPath(m.tempDir, port)}
+	timing := instanceTiming{intervals: instanceIntervals(config), clockSocket: clockSocketPath(m.tempDir, port), clockStart: instanceClockStart(config)}
 	managedProc, err := m.startMusterProcess(ctx, configPath, port, metricsPort, timing, logger)
 	if err != nil {
 		cleanupSetup()
@@ -463,6 +481,7 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 	}
 	instance.Intervals = timing.intervals
 	instance.ClockSocketPath = timing.clockSocket
+	instance.ClockStart = timing.clockStart
 	if v := m.valkeyFor(instanceID); v != nil {
 		instance.ValkeyAddr = v.addr()
 	}
@@ -532,6 +551,9 @@ func (m *musterInstanceManager) DestroyInstance(ctx context.Context, instance *M
 
 	// Release the Kubernetes-mode state: proxy and its port, the namespace's CRs
 	m.stopKubernetes(instance.ID, logger)
+
+	// Drop the instance's database and role; releases its relay's port
+	m.stopPostgres(instance.ID, logger)
 
 	// Release the reserved ports
 	m.releasePort(instance.Port, instance.ID, logger)
@@ -1363,7 +1385,7 @@ func (m *musterInstanceManager) startMusterProcess(ctx context.Context, configPa
 		childGOMAXPROCS = "2"
 	}
 	env := slices.DeleteFunc(os.Environ(), func(e string) bool {
-		return strings.HasPrefix(e, "GOMAXPROCS=")
+		return strings.HasPrefix(e, "GOMAXPROCS=") || isHarnessPostgresEnv(e)
 	})
 	cmd.Env = append(env, "GOMAXPROCS="+childGOMAXPROCS)
 	// A crash or a SIGQUIT (dumpGoroutines) prints every goroutine, not only
@@ -1391,6 +1413,9 @@ func (m *musterInstanceManager) startMusterProcess(ctx context.Context, configPa
 	if kubeconfig := filepath.Join(configPath, "kubeconfig"); fileExists(kubeconfig) {
 		cmd.Env = append(cmd.Env, "KUBECONFIG="+kubeconfig)
 	}
+	// Likewise the DSNs of the instance's database (startPostgres); the
+	// harness's own environment never names one (isHarnessPostgresEnv).
+	cmd.Env = append(cmd.Env, postgresEnv(configPath)...)
 
 	// Configure the process attributes (platform-specific)
 	configureProcAttr(cmd)
@@ -1569,6 +1594,8 @@ func (m *musterInstanceManager) stopMockHTTPServers(ctx context.Context, instanc
 	if exists {
 		delete(m.mockHTTPServers, instanceID)
 	}
+	// The clock the mocks recorded on goes with them.
+	delete(m.scenarioClocks, instanceID)
 	m.mu.Unlock()
 
 	if !exists || len(servers) == 0 {
@@ -2352,8 +2379,11 @@ func mockToolSchema(toolMap map[string]interface{}) mcp.Tool {
 
 // Cleanup cleans up all temporary directories created by this manager
 func (m *musterInstanceManager) Cleanup() error {
-	if err := m.envtest.stop(); err != nil {
-		m.logger.Debug("⚠️  Failed to stop the envtest control plane: %v\n", err)
+	if err := m.controlPlane.stop(); err != nil {
+		m.logger.Debug("⚠️  Failed to stop the control plane: %v\n", err)
+	}
+	if err := m.stopPostgresServer(); err != nil {
+		m.logger.Info("⚠️  %v\n", err)
 	}
 	if m.tempDir != "" && !m.keepTempConfig {
 		return os.RemoveAll(m.tempDir)

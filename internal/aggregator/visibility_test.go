@@ -96,6 +96,9 @@ func TestVisibility_ServerTheCallerMayNotSeeIsAbsent(t *testing.T) {
 		assert.Nil(t, res)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "tool not found")
+		assert.ErrorIs(t, err, api.ErrNotVisible, "a hidden server's tool is told from a missing one")
+		_, err = a.CallToolInternal(ctx, "x_nobody_has_this_tool", nil)
+		assert.NotErrorIs(t, err, api.ErrNotVisible, "a tool no server has is not a hidden one")
 		_, err = a.CallToolInternal(ctx, "x_org-a_github_create_issue", nil)
 		assert.NoError(t, err, "a visible server's tool still runs")
 

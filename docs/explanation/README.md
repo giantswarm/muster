@@ -11,11 +11,14 @@ How muster works and why it is built the way it is. These pages are background r
 - [Service orchestration and workflows](orchestration.md): the lifecycle of a registered server and how workflows execute.
 - [Observability](observability.md): what muster contributes to a trace, the metrics it exports and the structure of its logs.
 - [Design principles](design-principles.md): the rules the codebase follows.
+- [Admission cases](admission-cases.md): the cases that decide which queued procedure runs take a lease and why the others wait, written before admission is built.
+- [Beekeeper placement cases](beekeeper-placement-cases.md): the table-driven cases for how Beekeeper places agent tasks on runners and why a task waits, behind the pending `beekeeper-*` scenarios.
 
 ## Components
 
 - [Aggregator](components/aggregator.md): registry, tool factory, event handler and the stores behind a session.
 - [Workflows](components/workflows.md): definitions, execution engine and templating.
+- [Durable runs](components/durable-runs.md): runs that outlive the process driving them, and their history in Postgres.
 
 ## Decisions
 

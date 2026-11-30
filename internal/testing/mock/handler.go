@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"sync"
 	"time"
 
 	"github.com/giantswarm/muster/v5/internal/template"
@@ -19,6 +20,9 @@ type ToolHandler struct {
 	templateEngine *template.Engine
 	debug          bool
 	rendezvous     *rendezvous // nil unless the tool declares one
+	// mu guards config.Responses, which setResponses replaces while calls
+	// are answered.
+	mu sync.RWMutex
 }
 
 // NewToolHandler creates a new mock tool handler
@@ -36,6 +40,28 @@ func NewToolHandler(config ToolConfig, templateEngine *template.Engine, debug bo
 
 // HandleCall processes a tool call and returns the configured response
 func (h *ToolHandler) HandleCall(args map[string]interface{}) (interface{}, error) {
+	result, _, err := h.answer(args)
+	return result, err
+}
+
+// setResponses replaces the tool's responses: the calls after it are
+// answered from responses, and the tool list does not change.
+func (h *ToolHandler) setResponses(responses []ToolResponse) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.config.Responses = responses
+}
+
+// responses returns the responses the tool answers from.
+func (h *ToolHandler) responses() []ToolResponse {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.config.Responses
+}
+
+// answer processes a tool call and returns the configured response and the
+// `_meta` that goes with it, nil when the response sets none.
+func (h *ToolHandler) answer(args map[string]interface{}) (interface{}, map[string]interface{}, error) {
 	if h.debug {
 		fmt.Fprintf(os.Stderr, "🔧 Mock tool '%s' called with args: %v\n", h.config.Name, args)
 	}
@@ -47,7 +73,7 @@ func (h *ToolHandler) HandleCall(args map[string]interface{}) (interface{}, erro
 			timeout = d
 		}
 		if err := h.rendezvous.wait(timeout); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
@@ -59,8 +85,9 @@ func (h *ToolHandler) HandleCall(args map[string]interface{}) (interface{}, erro
 	}
 
 	// Find the first matching response
+	responses := h.responses()
 	var selectedResponse *ToolResponse
-	for _, response := range h.config.Responses {
+	for _, response := range responses {
 		if h.matchesCondition(response.Condition, mergedArgs) {
 			selectedResponse = &response
 			break
@@ -68,12 +95,12 @@ func (h *ToolHandler) HandleCall(args map[string]interface{}) (interface{}, erro
 	}
 
 	// If no specific response matched, use the first one as fallback
-	if selectedResponse == nil && len(h.config.Responses) > 0 {
-		selectedResponse = &h.config.Responses[0]
+	if selectedResponse == nil && len(responses) > 0 {
+		selectedResponse = &responses[0]
 	}
 
 	if selectedResponse == nil {
-		return nil, fmt.Errorf("no response configured for tool %s", h.config.Name)
+		return nil, nil, fmt.Errorf("no response configured for tool %s", h.config.Name)
 	}
 
 	// Handle delay if specified
@@ -93,7 +120,7 @@ func (h *ToolHandler) HandleCall(args map[string]interface{}) (interface{}, erro
 			if h.debug {
 				fmt.Fprintf(os.Stderr, "❌ Failed to render error message for tool '%s': %v\n", h.config.Name, err)
 			}
-			return nil, fmt.Errorf("failed to render error message: %w", err)
+			return nil, nil, fmt.Errorf("failed to render error message: %w", err)
 		}
 		errorStr, ok := errorMessage.(string)
 		if !ok {
@@ -102,7 +129,7 @@ func (h *ToolHandler) HandleCall(args map[string]interface{}) (interface{}, erro
 		if h.debug {
 			fmt.Fprintf(os.Stderr, "❌ Mock tool '%s' returning error: %s\n", h.config.Name, errorStr)
 		}
-		return nil, fmt.Errorf("%s", errorStr)
+		return nil, nil, fmt.Errorf("%s", errorStr)
 	}
 
 	// Render the response using the template engine with merged args
@@ -111,7 +138,11 @@ func (h *ToolHandler) HandleCall(args map[string]interface{}) (interface{}, erro
 		if h.debug {
 			fmt.Fprintf(os.Stderr, "❌ Failed to render response for tool '%s': %v\n", h.config.Name, err)
 		}
-		return nil, fmt.Errorf("failed to render response: %w", err)
+		return nil, nil, fmt.Errorf("failed to render response: %w", err)
+	}
+	meta, err := h.renderMeta(selectedResponse.Meta, mergedArgs)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	if obj, ok := renderedResponse.(map[string]interface{}); ok && h.rendezvous != nil {
@@ -122,7 +153,32 @@ func (h *ToolHandler) HandleCall(args map[string]interface{}) (interface{}, erro
 		fmt.Fprintf(os.Stderr, "✅ Mock tool '%s' returning response: %v\n", h.config.Name, renderedResponse)
 	}
 
-	return renderedResponse, nil
+	return renderedResponse, meta, nil
+}
+
+// renderMeta renders a response's `_meta` with the call's arguments, as the
+// response itself is rendered.
+func (h *ToolHandler) renderMeta(meta, args map[string]interface{}) (map[string]interface{}, error) {
+	if len(meta) == 0 {
+		return nil, nil
+	}
+	rendered, err := h.templateEngine.Replace(meta, args)
+	if err != nil {
+		return nil, fmt.Errorf("failed to render meta of tool %s: %w", h.config.Name, err)
+	}
+	renderedMeta, ok := rendered.(map[string]interface{})
+	if !ok {
+		return nil, fmt.Errorf("meta of tool %s rendered to %T, not an object", h.config.Name, rendered)
+	}
+	return renderedMeta, nil
+}
+
+// withMeta sets a response's `_meta` on the result that answers the call.
+func withMeta(result *mcp.CallToolResult, meta map[string]interface{}) *mcp.CallToolResult {
+	if result != nil && len(meta) > 0 {
+		result.Meta = mcp.NewMetaFromMap(meta)
+	}
+	return result
 }
 
 // mergeWithDefaults merges provided args with default values from input schema
@@ -197,71 +253,73 @@ func (h *ToolHandler) createMCPHandler() func(context.Context, mcp.CallToolReque
 		args := request.GetArguments()
 
 		// Handle the tool call
-		result, err := h.HandleCall(args)
+		result, meta, err := h.answer(args)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-
-		// echo_token tools return the bearer token they were called with and its
-		// decoded claims, so scenarios can assert a backend accepted a
-		// broker-minted token end-to-end; echo_headers tools return the named
-		// request headers the backend saw, so scenarios can assert a
-		// definition's spec.headers reach it on a session's connection, and
-		// the claims of those that carry a JWT (whose token a header held).
-		if h.config.EchoToken || len(h.config.EchoHeaders) > 0 {
-			echo := map[string]interface{}{"response": result}
-			if h.config.EchoToken {
-				if tok := receivedTokenFrom(ctx); tok != nil {
-					echo["received_token"] = tok.Raw
-					if tok.Claims != nil {
-						echo["claims"] = tok.Claims
-					}
-				}
-			}
-			if len(h.config.EchoHeaders) > 0 {
-				received := map[string]string{}
-				claims := map[string]*tokenClaims{}
-				if headers := requestHeadersFrom(ctx); headers != nil {
-					for _, name := range h.config.EchoHeaders {
-						if value := headers.Get(name); value != "" {
-							received[name] = value
-							if c := unverifiedClaims(value); c != nil {
-								claims[name] = c
-							}
-						}
-					}
-				}
-				echo["received_headers"] = received
-				if len(claims) > 0 {
-					echo["received_header_claims"] = claims
-				}
-			}
-			if jsonBytes, mErr := json.Marshal(echo); mErr == nil {
-				return mcp.NewToolResultText(string(jsonBytes)), nil
-			}
-		}
-
-		// Convert result to MCP format
-		if result != nil {
-			// Check if result is a map or slice - if so, JSON marshal it
-			switch result.(type) {
-			case map[string]interface{}, []interface{}, map[interface{}]interface{}:
-				// JSON marshal structured data
-				if jsonBytes, err := json.Marshal(result); err == nil {
-					return mcp.NewToolResultText(string(jsonBytes)), nil
-				}
-				// Fallback to string representation if JSON marshaling fails
-				resultStr := fmt.Sprintf("%v", result)
-				return mcp.NewToolResultText(resultStr), nil
-			default:
-				// For primitive types, convert to string
-				resultStr := fmt.Sprintf("%v", result)
-				return mcp.NewToolResultText(resultStr), nil
-			}
-		}
-
-		return mcp.NewToolResultText(""), nil
+		return withMeta(h.echoOrResult(ctx, result), meta), nil
 	}
+}
+
+// echoOrResult is the result answering a call of the protected mock's tool
+// with result: the echo of what the call carried for an echo_token or
+// echo_headers tool, else result itself (resultText).
+//
+// echo_token tools return the bearer token they were called with and its
+// decoded claims, so scenarios can assert a backend accepted a broker-minted
+// token end-to-end; echo_headers tools return the named request headers the
+// backend saw, so scenarios can assert a definition's spec.headers reach it
+// on a session's connection, and the claims of those that carry a JWT (whose
+// token a header held).
+func (h *ToolHandler) echoOrResult(ctx context.Context, result interface{}) *mcp.CallToolResult {
+	if !h.config.EchoToken && len(h.config.EchoHeaders) == 0 {
+		return resultText(result)
+	}
+	echo := map[string]interface{}{"response": result}
+	if h.config.EchoToken {
+		if tok := receivedTokenFrom(ctx); tok != nil {
+			echo["received_token"] = tok.Raw
+			if tok.Claims != nil {
+				echo["claims"] = tok.Claims
+			}
+		}
+	}
+	if len(h.config.EchoHeaders) > 0 {
+		received := map[string]string{}
+		claims := map[string]*tokenClaims{}
+		if headers := requestHeadersFrom(ctx); headers != nil {
+			for _, name := range h.config.EchoHeaders {
+				if value := headers.Get(name); value != "" {
+					received[name] = value
+					if c := unverifiedClaims(value); c != nil {
+						claims[name] = c
+					}
+				}
+			}
+		}
+		echo["received_headers"] = received
+		if len(claims) > 0 {
+			echo["received_header_claims"] = claims
+		}
+	}
+	if jsonBytes, err := json.Marshal(echo); err == nil {
+		return mcp.NewToolResultText(string(jsonBytes))
+	}
+	return resultText(result)
+}
+
+// resultText is the result answering a call with a mock tool's rendered
+// response: an object or a list as its JSON, anything else as its text.
+func resultText(result interface{}) *mcp.CallToolResult {
+	switch result.(type) {
+	case nil:
+		return mcp.NewToolResultText("")
+	case map[string]interface{}, []interface{}, map[interface{}]interface{}:
+		if jsonBytes, err := json.Marshal(result); err == nil {
+			return mcp.NewToolResultText(string(jsonBytes))
+		}
+	}
+	return mcp.NewToolResultText(fmt.Sprintf("%v", result))
 }
 
 // GetName returns the tool name

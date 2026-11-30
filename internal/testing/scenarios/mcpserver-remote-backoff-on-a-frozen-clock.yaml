@@ -1,0 +1,204 @@
+name: "mcpserver-remote-backoff-on-a-frozen-clock"
+description: "On a clock frozen at pre_configuration.clock.start, a remote MCPServer whose endpoint answers 504 is scheduled to retry at exactly the start plus the production backoff; each advance fires the retry, test_wait_idle returns once it is done, the next retry is due at the exact instant the backoff names, and a restarted muster serve resumes at the scenario's instant"
+category: "behavioral"
+concept: "mcpserver"
+tags: ["mcpserver", "backoff", "clock", "frozen-clock", "idle"]
+timeout: "4m"
+
+# Given: a remote MCP server behind a "gateway", Connected, on the production
+#        schedule (30 s initial backoff, 30 s retry tick) and a clock frozen
+#        at 2026-11-23T09:00:00Z: it reads that instant plus what the
+#        scenario advanced it by, and its timers fire only when it moves.
+# When:  the gateway answers the next two requests with 504 and the service
+#        is restarted; the clock is advanced by each scheduled wait in turn,
+#        and the scenario waits for muster serve to be idle after each.
+# Then:  the retry schedule carries exact instants -- the first failure at the
+#        start schedules 09:00:30Z, the second, fired by the advance, 09:01:30Z
+#        -- and once test_wait_idle returns, the attempt the advance fired is
+#        done: the status shows it without polling. The third attempt, once
+#        the gateway serves again, connects the server. A restarted muster
+#        serve resumes the scenario's clock: its first failure is at 09:01:30.
+#
+# On a clock that follows the system time nextRetryAfter is the moment of the
+# failure plus the backoff, a different string on every run; the frozen
+# start makes it the same string every time.
+
+pre_configuration:
+  intervals: "production"
+  clock:
+    start: "2026-11-23T09:00:00Z"
+
+  mcp_servers:
+    - name: "behind-gateway"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "probe"
+            description: "Answers when the upstream is reachable"
+            input_schema:
+              type: "object"
+              properties: {}
+            responses:
+              - response: { alive: true }
+
+steps:
+  - id: "connected"
+    tool: "core_service_status"
+    args:
+      name: "behind-gateway"
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        state: "connected"
+    timeout: "45s"
+
+  - id: "gateway-outage"
+    tool: "test_set_mock_server_outage"
+    args:
+      server: "behind-gateway"
+      status: 504
+      requests: 2
+    expected:
+      success: true
+    timeout: "15s"
+
+  - id: "attempt-1-fails-at-the-start"
+    tool: "core_service_restart"
+    args:
+      name: "behind-gateway"
+    expected:
+      success: false
+      error_contains: ["status 504"]
+    timeout: "30s"
+
+  - id: "idle-after-the-first-failure"
+    tool: "test_wait_idle"
+    args:
+      timeout: "30s"
+    expected:
+      success: true
+      json_path:
+        idle: true
+    timeout: "45s"
+
+  - id: "retry-due-30s-after-the-frozen-start"
+    description: "The failure happened at the start, not at the system time: the retry is due at exactly the start plus the 30 s initial backoff"
+    tool: "core_service_status"
+    args:
+      name: "behind-gateway"
+    expected:
+      success: true
+      json_path:
+        metadata.consecutiveFailures: 1
+        metadata.nextRetryAfter: "2026-11-23T09:00:30Z"
+    timeout: "30s"
+
+  - id: "30s-pass"
+    description: "The retry tick and the backoff fall due together; the second attempt runs"
+    tool: "test_advance_clock"
+    args:
+      duration: "30s"
+    expected:
+      success: true
+      json_path:
+        offset: "30s"
+    timeout: "15s"
+
+  - id: "idle-after-the-second-attempt"
+    tool: "test_wait_idle"
+    args:
+      timeout: "30s"
+    expected:
+      success: true
+    timeout: "45s"
+
+  - id: "attempt-2-failed-at-09-00-30"
+    description: "No polling: test_wait_idle returned only once the attempt the advance fired was done. It failed at 09:00:30 and doubled the backoff to 1 min"
+    tool: "core_service_status"
+    args:
+      name: "behind-gateway"
+    expected:
+      success: true
+      json_path:
+        metadata.consecutiveFailures: 2
+        metadata.nextRetryAfter: "2026-11-23T09:01:30Z"
+    timeout: "30s"
+
+  - id: "1m-passes"
+    description: "The gateway serves again; the third attempt is due"
+    tool: "test_advance_clock"
+    args:
+      duration: "1m"
+    expected:
+      success: true
+    timeout: "15s"
+
+  - id: "idle-after-the-third-attempt"
+    tool: "test_wait_idle"
+    args: {}
+    expected:
+      success: true
+    timeout: "45s"
+
+  - id: "connected-again"
+    tool: "core_service_status"
+    args:
+      name: "behind-gateway"
+    expected:
+      success: true
+      json_path:
+        state: "connected"
+        metadata.consecutiveFailures: 0
+      not_contains: ["nextRetryAfter"]
+    timeout: "30s"
+
+  - id: "muster-restarted"
+    description: "The new process starts at the start plus the 1m30s the scenario advanced, never on the system time"
+    tool: "test_restart_instance"
+    args: {}
+    expected:
+      success: true
+    timeout: "60s"
+
+  - id: "connected-after-the-restart"
+    tool: "core_service_status"
+    args:
+      name: "behind-gateway"
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        state: "connected"
+    timeout: "45s"
+
+  - id: "gateway-outage-after-the-restart"
+    tool: "test_set_mock_server_outage"
+    args:
+      server: "behind-gateway"
+      status: 504
+      requests: 1
+    expected:
+      success: true
+    timeout: "15s"
+
+  - id: "attempt-fails-at-09-01-30-in-the-new-life"
+    tool: "core_service_restart"
+    args:
+      name: "behind-gateway"
+    expected:
+      success: false
+      error_contains: ["status 504"]
+    timeout: "30s"
+
+  - id: "retry-due-on-the-scenario-clock-after-the-restart"
+    description: "The restarted process failed at 09:01:30 -- the frozen start plus the offset it was started at -- and schedules its first retry 30 s later"
+    tool: "core_service_status"
+    args:
+      name: "behind-gateway"
+    expected:
+      success: true
+      json_path:
+        metadata.consecutiveFailures: 1
+        metadata.nextRetryAfter: "2026-11-23T09:02:00Z"
+    timeout: "30s"

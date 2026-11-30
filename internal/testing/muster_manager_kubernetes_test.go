@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
@@ -62,20 +63,27 @@ func TestValidateModeConfig(t *testing.T) {
 
 func TestKubernetesModeUnavailableReason(t *testing.T) {
 	if !kubernetesModeSupported {
-		t.Skip("built without the envtest tag")
+		t.Skip("built without the k8senv tag")
 	}
-	t.Setenv("KUBEBUILDER_ASSETS", "")
-	require.Contains(t, kubernetesModeUnavailableReason(), "KUBEBUILDER_ASSETS is not set")
-
 	empty := t.TempDir()
+	t.Setenv("PATH", empty)
+	t.Setenv("KUBEBUILDER_ASSETS", "")
+	t.Setenv(envKineBinary, "")
+	t.Setenv(envKubeAPIServerBinary, "")
+	reason := kubernetesModeUnavailableReason()
+	require.Contains(t, reason, "kine (set "+envKineBinary)
+	require.Contains(t, reason, "kube-apiserver (set "+envKubeAPIServerBinary)
+
+	kine := filepath.Join(empty, "kine")
+	require.NoError(t, os.WriteFile(kine, []byte("#!/bin/sh\n"), 0o700)) //nolint:gosec
+	require.NotContains(t, kubernetesModeUnavailableReason(), "kine (set", "kine is found on PATH")
+
 	t.Setenv("KUBEBUILDER_ASSETS", empty)
-	require.Contains(t, kubernetesModeUnavailableReason(), "has no kube-apiserver binary")
-
 	require.NoError(t, os.WriteFile(filepath.Join(empty, "kube-apiserver"), []byte("#!/bin/sh\n"), 0o700)) //nolint:gosec
-	require.Contains(t, kubernetesModeUnavailableReason(), "has no etcd binary")
+	require.Empty(t, kubernetesModeUnavailableReason(), "kube-apiserver is found in KUBEBUILDER_ASSETS")
 
-	require.NoError(t, os.WriteFile(filepath.Join(empty, "etcd"), []byte("#!/bin/sh\n"), 0o700)) //nolint:gosec
-	require.Empty(t, kubernetesModeUnavailableReason())
+	t.Setenv(envKineBinary, filepath.Join(empty, "missing-kine"))
+	require.Contains(t, kubernetesModeUnavailableReason(), "kine (set", "a named binary that does not exist is missing")
 }
 
 func TestModeUnavailableReasonOnlyForKubernetesMode(t *testing.T) {
@@ -123,12 +131,17 @@ func TestRenderKubeconfigPointsAtTheProxy(t *testing.T) {
 	user := kubeconfig["users"].([]interface{})[0].(map[string]interface{})["user"].(map[string]interface{})
 	require.Equal(t, base64.StdEncoding.EncodeToString([]byte("cert")), user["client-certificate-data"])
 	require.Equal(t, base64.StdEncoding.EncodeToString([]byte("key")), user["client-key-data"])
-	require.Equal(t, "envtest", kubeconfig["current-context"])
+	require.Equal(t, "test", kubeconfig["current-context"])
 
 	token := &rest.Config{Host: cfg.Host, BearerToken: "t0k3n", TLSClientConfig: rest.TLSClientConfig{CAData: []byte("ca")}}
 	data, err = renderKubeconfig(token, "https://127.0.0.1:1")
 	require.NoError(t, err)
 	require.Contains(t, string(data), "token: t0k3n")
+
+	insecure := &rest.Config{Host: cfg.Host, BearerToken: "t0k3n", TLSClientConfig: rest.TLSClientConfig{Insecure: true}}
+	data, err = renderKubeconfig(insecure, "https://127.0.0.1:1")
+	require.NoError(t, err)
+	require.Contains(t, string(data), "insecure-skip-tls-verify: true", "k8senv's self-signed API server is not verified")
 
 	_, err = renderKubeconfig(&rest.Config{Host: cfg.Host}, "https://127.0.0.1:1")
 	require.ErrorContains(t, err, "no CA data")
@@ -167,12 +180,14 @@ func TestKubernetesToolsRefuseAFilesystemInstance(t *testing.T) {
 
 func TestStartKubernetesWithoutAssetsFailsNamingTheReason(t *testing.T) {
 	if !kubernetesModeSupported {
-		t.Skip("built without the envtest tag")
+		t.Skip("built without the k8senv tag")
 	}
 	t.Setenv("KUBEBUILDER_ASSETS", "")
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv(envKineBinary, "")
 	m := newStorageTestManager(t)
 	err := m.startKubernetes(context.Background(), "inst", t.TempDir(), &MusterPreConfiguration{Mode: ModeKubernetes}, m.logger)
-	require.ErrorContains(t, err, "KUBEBUILDER_ASSETS is not set")
+	require.ErrorContains(t, err, "kine (set "+envKineBinary)
 	require.Nil(t, m.kubernetesFor("inst"), "nothing is left behind")
 }
 
@@ -205,7 +220,7 @@ func TestInstanceAPIServerProxyWhileTheHarnessForks(t *testing.T) {
 	deadline := time.Now().Add(time.Second)
 	for i := 0; time.Now().Before(deadline); i++ {
 		id := fmt.Sprintf("inst-%d", i)
-		proxy, port, err := m.newInstanceAPIServerProxy(id, upstream, 0, m.logger)
+		proxy, port, err := m.newInstanceRelay(id, "api server proxy", upstream, 0, m.logger)
 		require.NoError(t, err)
 		require.NoError(t, proxy.open(), "open %d", i)
 		proxy.shutdown()
@@ -215,7 +230,7 @@ func TestInstanceAPIServerProxyWhileTheHarnessForks(t *testing.T) {
 
 func TestInstanceAPIServerProxyWithDelayRefusesUntilOpen(t *testing.T) {
 	m := newStorageTestManager(t)
-	proxy, port, err := m.newInstanceAPIServerProxy("inst", startEchoServer(t), time.Minute, m.logger)
+	proxy, port, err := m.newInstanceRelay("inst", "api server proxy", startEchoServer(t), time.Minute, m.logger)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		proxy.shutdown()
@@ -267,18 +282,19 @@ func TestMutateMCPServerDefinitionOnTheFilesystem(t *testing.T) {
 	require.ErrorContains(t, err, "failed to read MCPServer definition")
 }
 
-// TestKubernetesModeEnvtest runs the Kubernetes-mode plumbing against a real
-// envtest control plane: namespace and kubeconfig per instance, definitions
+// TestKubernetesModeK8senv runs the Kubernetes-mode plumbing against a real
+// k8senv control plane: namespace and kubeconfig per instance, definitions
 // applied as CRs, patch, get, the mode-aware mutation and the proxy's cut and
-// restore. Skipped without KUBEBUILDER_ASSETS (run via make test-envtest).
-func TestKubernetesModeEnvtest(t *testing.T) {
+// restore. Skipped without the k8senv tag and binaries (run via make
+// test-envtest).
+func TestKubernetesModeK8senv(t *testing.T) {
 	if reason := kubernetesModeUnavailableReason(); reason != "" {
 		t.Skip(reason)
 	}
 	m := newStorageTestManager(t)
 	ctx := context.Background()
 	configPath := t.TempDir()
-	const instanceID = "test-kubernetes-mode-envtest-1"
+	const instanceID = "test-kubernetes-mode-k8senv-1"
 	require.Equal(t, filepath.Join(configPath, "muster"), m.definitionsRoot(configPath, instanceID), "filesystem mode renders into muster's config directory")
 	require.NoError(t, m.startKubernetes(ctx, instanceID, configPath, &MusterPreConfiguration{Mode: ModeKubernetes}, m.logger))
 	definitionsRoot := m.definitionsRoot(configPath, instanceID)
@@ -329,7 +345,7 @@ func TestKubernetesModeEnvtest(t *testing.T) {
 
 	// The kubeconfig reaches the control plane through the proxy, and only
 	// while the proxy is open.
-	viaProxy, err := client.New(mustRESTConfigFromKubeconfig(t, ik.kubeconfigPath), client.Options{Scheme: m.envtest.client.Scheme()})
+	viaProxy, err := client.New(mustRESTConfigFromKubeconfig(t, ik.kubeconfigPath), client.Options{Scheme: m.controlPlane.client.Scheme()})
 	require.NoError(t, err)
 	var cr musterv1alpha1.MCPServer
 	require.NoError(t, viaProxy.Get(ctx, client.ObjectKey{Namespace: ik.namespace, Name: "srv"}, &cr))
@@ -344,7 +360,7 @@ func TestKubernetesModeEnvtest(t *testing.T) {
 
 	m.stopKubernetes(instanceID, m.logger)
 	require.Nil(t, m.kubernetesFor(instanceID))
-	err = m.envtest.client.Get(ctx, client.ObjectKey{Namespace: ik.namespace, Name: "srv"}, &cr)
+	err = m.controlPlane.client.Get(ctx, client.ObjectKey{Namespace: ik.namespace, Name: "srv"}, &cr)
 	require.Error(t, err, "the CRs of a destroyed instance are gone from the shared control plane")
 }
 
@@ -355,34 +371,7 @@ func mustRESTConfigFromKubeconfig(t *testing.T, path string) *rest.Config {
 	t.Helper()
 	data, err := os.ReadFile(path) //nolint:gosec
 	require.NoError(t, err)
-	var kubeconfig struct {
-		Clusters []struct {
-			Cluster struct {
-				Server string `yaml:"server"`
-				CA     string `yaml:"certificate-authority-data"`
-			} `yaml:"cluster"`
-		} `yaml:"clusters"`
-		Users []struct {
-			User struct {
-				Cert string `yaml:"client-certificate-data"`
-				Key  string `yaml:"client-key-data"`
-			} `yaml:"user"`
-		} `yaml:"users"`
-	}
-	require.NoError(t, yaml.Unmarshal(data, &kubeconfig))
-	require.Len(t, kubeconfig.Clusters, 1)
-	require.Len(t, kubeconfig.Users, 1)
-	decode := func(s string) []byte {
-		out, err := base64.StdEncoding.DecodeString(s)
-		require.NoError(t, err)
-		return out
-	}
-	return &rest.Config{
-		Host: kubeconfig.Clusters[0].Cluster.Server,
-		TLSClientConfig: rest.TLSClientConfig{
-			CAData:   decode(kubeconfig.Clusters[0].Cluster.CA),
-			CertData: decode(kubeconfig.Users[0].User.Cert),
-			KeyData:  decode(kubeconfig.Users[0].User.Key),
-		},
-	}
+	cfg, err := clientcmd.RESTConfigFromKubeConfig(data)
+	require.NoError(t, err)
+	return cfg
 }

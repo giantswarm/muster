@@ -1,0 +1,235 @@
+name: "procedure-always-interrupts-a-wait"
+description: "A procedure-level always transition, limited to states with in or notIn, fires while a step waits: an item moved back to Backlog cancels the run mid-wait, onCancel runs once, and leaving the state calls the cancel tool of the task its start step began, once, with its handle; an always limited to another state doesn't fire (#1935)"
+category: "behavioral"
+concept: "procedure"
+tags: ["procedure", "definition-language", "always", "cancel", "onCancel", "long-steps", "kubernetes", "issue-1935"]
+timeout: "5m"
+pending: "giantswarm/muster#1935 and giantswarm/muster#1937: always transitions and long steps with start, follow, cancel and onCancel do not exist yet"
+
+# Given: a procedure observing its board item. always: in QUEUED, a status
+#        other than "Up Next" ends the run withdrawn; outside QUEUED,
+#        "Backlog" cancels it ("moved back to Backlog"). onCancel unclaims
+#        the item. QUEUED goes on to WORKING, which offers an implement
+#        task (start, follow, cancel) and waits up to 4 hours for it.
+# When:  the item is in "Up Next"; the run reaches WORKING and waits, the
+#        task running. Thirty one-minute polls pass.
+# Then:  nothing fires; nothing is cancelled.
+# When:  a person moves the item to "Backlog" at 09:30; the next poll sees
+#        it at 09:31.
+# Then:  both always conditions hold, but the first is limited to QUEUED;
+#        the second fires while WORKING still waits. The run ends cancelled
+#        with the reason. onCancel unclaimed the item once; leaving WORKING
+#        cancelled task-1 once. No second task was offered.
+#
+# A person moving an item back must stop its work at once, not when the
+# wait's deadline comes four hours later. A task left running after its
+# run ended would be an agent session nobody follows.
+
+pre_configuration:
+  mode: kubernetes
+  intervals: production
+  postgres: true
+  clock: { start: "2026-11-23T09:00:00Z" }
+  mcp_servers:
+    - name: "pro"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "get_issue_details"
+            description: "Reads a board item; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { issueUrl: { type: "string" } }
+            responses:
+              - response: { status: "Up Next", closed: false }
+                meta: { nextPollMs: 60000 }
+          - name: "unclaim_issue"
+            description: "Removes this installation's claim from an item"
+            input_schema:
+              type: "object"
+              properties: { issueUrl: { type: "string" } }
+            responses:
+              - response: { unclaimed: true }
+    - name: "beekeeper"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "offer_task"
+            description: "Offers an agent task and answers its handle"
+            input_schema:
+              type: "object"
+              properties: { kind: { type: "string" }, subject: { type: "string" } }
+            responses:
+              - response: { handle: "task-1" }
+          - name: "task"
+            description: "Reads an agent task; asks to be polled every minute"
+            annotations: { read_only_hint: true }
+            input_schema:
+              type: "object"
+              properties: { handle: { type: "string" } }
+            responses:
+              - response: { handle: "task-1", state: "Running", ended: false }
+                meta: { nextPollMs: 60000 }
+          - name: "cancel_task"
+            description: "Cancels an agent task"
+            input_schema:
+              type: "object"
+              properties: { handle: { type: "string" } }
+            responses:
+              - response: { cancelled: true }
+
+steps:
+  - id: "apply-procedure"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Procedure"
+        metadata: { name: "interrupted" }
+        spec:
+          mode: "live"
+          start: "QUEUED"
+          escalate: "ESCALATED"
+          observe:
+            issue:
+              tool: "pro.get_issue_details"
+              args: { issueUrl: "${ subject }" }
+          always:
+            - in: ["QUEUED"]
+              when: "issue.status != 'Up Next'"
+              end: "withdrawn"
+            - notIn: ["QUEUED"]
+              when: "issue.status == 'Backlog'"
+              cancel: "moved back to Backlog"
+          onCancel:
+            - call: "pro.unclaim_issue"
+              args: { issueUrl: "${ subject }" }
+          states:
+            QUEUED:
+              transitions:
+                - to: "WORKING"
+            WORKING:
+              steps:
+                - id: "impl"
+                  start: "beekeeper.offer_task"
+                  args: { kind: "implement", subject: "${ subject }" }
+                  follow: "beekeeper.task"
+                  cancel: "beekeeper.cancel_task"
+                  maxSilence: "20m"
+                - id: "finished"
+                  waitUntil: "impl.ended"
+                  deadline: "4h"
+                  atDeadline: "escalate"
+              transitions:
+                - end: "done"
+            ESCALATED:
+              transitions:
+                - end: "escalated"
+    expected:
+      success: true
+
+  - id: "start-run"
+    tool: "test_apply"
+    args:
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "ProcedureRun"
+        metadata: { name: "interrupted-7" }
+        spec: { procedure: "interrupted", subject: "github.com/example/roadmap/issues/7" }
+    expected:
+      success: true
+
+  - id: "waits-on-its-task"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "interrupted-7" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.state: "WORKING"
+        status.results.impl.handle: "task-1"
+        status.results.impl.state: "Running"
+        status.wait.on: "finished"
+        status.wait.deadline: "2026-11-23T13:00:00Z"
+
+  - id: "thirty-minutes-of-work"
+    tool: "test_advance_clock"
+    args: { duration: "30m", step: "1m" }
+    expected:
+      success: true
+
+  - id: "settled-while-working"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "nothing-cancelled-yet"
+    tool: "test_get_mock_calls"
+    args: { server: "beekeeper", tool: "cancel_task" }
+    expected:
+      success: true
+      json_path: { count: 0 }
+
+  - id: "moved-back-to-backlog"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "pro"
+      tool: "get_issue_details"
+      responses:
+        - response: { status: "Backlog", closed: false }
+          meta: { nextPollMs: 60000 }
+    expected:
+      success: true
+
+  - id: "next-poll"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected:
+      success: true
+
+  - id: "cancelled-mid-wait"
+    description: "The notIn rule fired; the rule limited to QUEUED didn't"
+    tool: "test_get_cr"
+    args: { kind: "ProcedureRun", name: "interrupted-7" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status.ended: true
+        status.outcome: "cancelled"
+        status.cancelReason: "moved back to Backlog"
+        status.visited: ["QUEUED", "WORKING"]
+
+  - id: "settled-after-cancel"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+
+  - id: "task-cancelled-once-with-its-handle"
+    tool: "test_get_mock_calls"
+    args: { server: "beekeeper", tool: "cancel_task" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+        calls.0.arguments.handle: "task-1"
+        calls.0.at: "2026-11-23T09:31:00Z"
+
+  - id: "on-cancel-ran-once"
+    tool: "test_get_mock_calls"
+    args: { server: "pro", tool: "unclaim_issue" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+        calls.0.arguments.issueUrl: "github.com/example/roadmap/issues/7"
+
+  - id: "one-task-offered"
+    tool: "test_get_mock_calls"
+    args: { server: "beekeeper", tool: "offer_task" }
+    expected:
+      success: true
+      json_path: { count: 1 }

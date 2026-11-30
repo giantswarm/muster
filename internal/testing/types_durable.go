@@ -1,0 +1,169 @@
+package testing
+
+import (
+	"fmt"
+	"time"
+)
+
+// DurableEnvironment is the part of a pre-configuration that durable runs
+// need: a Postgres database, several replicas of the instance, organizations
+// with their namespaces, Kubernetes objects applied before the start, a
+// frozen clock and an upgrade. Scenarios written ahead of the features they
+// specify (pending: ...) use these keys; a scenario that runs may use only
+// those whose harness side exists (see validateDurableEnvironment).
+type DurableEnvironment struct {
+	// Postgres gives the scenario a database of its own on the run's
+	// Postgres server, whose DSN muster serve gets in MUSTER_POSTGRES_DSN; a
+	// run without Postgres skips the scenario.
+	Postgres bool `yaml:"postgres,omitempty"`
+	// Replicas is the number of muster serve processes the instance runs
+	// against the same API server and Postgres database; 1 when unset.
+	Replicas int `yaml:"replicas,omitempty"`
+	// Organizations are the organizations the scenario acts in, each with a
+	// namespace and a principal muster acts as.
+	Organizations []OrganizationConfig `yaml:"organizations,omitempty"`
+	// Resources are Kubernetes objects applied, in order, before muster
+	// serve starts.
+	Resources []ResourceConfig `yaml:"resources,omitempty"`
+	// Clock configures the scenario's injected clock.
+	Clock *ClockConfig `yaml:"clock,omitempty"`
+	// UpgradeFrom is the binary the instance starts on, for a scenario that
+	// upgrades it with test_upgrade_instance: UpgradeFromSelf or
+	// UpgradeFromPrevious.
+	UpgradeFrom string `yaml:"upgrade_from,omitempty"`
+
+	// Components are the programs that run for real next to muster serve
+	// (Beekeeper, pro and devctl), by name. Their shape is open until the
+	// harness runs them: pending scenarios may use any.
+	Components map[string]interface{} `yaml:"components,omitempty"`
+	// FakeGitHub is the fake GitHub API pro and devctl read and write:
+	// installations, repositories, the board. Open until built.
+	FakeGitHub map[string]interface{} `yaml:"fake_github,omitempty"`
+	// FakeRunners are fake runners that speak Beekeeper's runner API. Open
+	// until built.
+	FakeRunners []map[string]interface{} `yaml:"fake_runners,omitempty"`
+}
+
+// OrganizationConfig is one organization of a scenario.
+type OrganizationConfig struct {
+	// Name is the organization's name; its namespace is org-<name>.
+	Name string `yaml:"name"`
+	// ClientID is the Dex client the organization's principal signs in as;
+	// <name>-principal when unset.
+	ClientID string `yaml:"client_id,omitempty"`
+	// Toolset is the principal's toolset as inline selectors
+	// ("tool:<name>", "preset:<name>", ...); ["preset:full"] when unset.
+	Toolset []string `yaml:"toolset,omitempty"`
+}
+
+// ResourceConfig is one Kubernetes object a scenario applies before muster
+// serve starts.
+type ResourceConfig struct {
+	// Namespace is the namespace the object is applied to; the instance's
+	// namespace when unset and the object is namespaced.
+	Namespace string `yaml:"namespace,omitempty"`
+	// Manifest is the object, as it would be written to a file.
+	Manifest map[string]interface{} `yaml:"manifest"`
+}
+
+// ClockConfig configures a scenario's injected clock.
+type ClockConfig struct {
+	// Start freezes the clock at this instant in every replica, mock and
+	// restart: it then moves only by test_advance_clock, so every time muster
+	// stores is exact.
+	Start time.Time `yaml:"start,omitempty"`
+}
+
+const (
+	// UpgradeFromSelf starts the instance on the build under test, reporting
+	// a lower version: the rollout the first release with a feature must
+	// survive.
+	UpgradeFromSelf = "self"
+	// UpgradeFromPrevious starts the instance on the binary muster test
+	// --upgrade-from names, the previous release.
+	UpgradeFromPrevious = "previous"
+)
+
+// durableFeature is a key of the durable-runs environment and the slice that
+// gives it a harness side; a running scenario that uses one whose slice has
+// not landed fails validation instead of running without it.
+type durableFeature struct {
+	key   string
+	slice string
+	used  func(*MusterPreConfiguration) bool
+}
+
+const (
+	// sliceScenarioRunner is the slice that gives the durable-runs
+	// environment its harness side.
+	sliceScenarioRunner = "giantswarm/muster#1933"
+	// sliceOrganizationPrincipal is the slice that gives organizations
+	// their principal.
+	sliceOrganizationPrincipal = "giantswarm/muster#1730"
+)
+
+// durableFeaturesNotImplemented lists the keys that only pending scenarios
+// may use for now.
+var durableFeaturesNotImplemented = []durableFeature{
+	{"pre_configuration.replicas", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return p.Replicas > 1 }},
+	{"pre_configuration.organizations", sliceOrganizationPrincipal, func(p *MusterPreConfiguration) bool { return len(p.Organizations) > 0 }},
+	{"pre_configuration.resources", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.Resources) > 0 }},
+	{"pre_configuration.upgrade_from", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return p.UpgradeFrom != "" }},
+	{"pre_configuration.components", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.Components) > 0 }},
+	{"pre_configuration.fake_github", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.FakeGitHub) > 0 }},
+	{"pre_configuration.fake_runners", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.FakeRunners) > 0 }},
+}
+
+// validateDurableEnvironment checks the durable-runs keys of a scenario: their
+// values always, and for a scenario that runs, that the harness can provide
+// them.
+func validateDurableEnvironment(scenario TestScenario) error {
+	pre := scenario.PreConfiguration
+	if pre != nil {
+		if pre.Replicas < 0 {
+			return fmt.Errorf("pre_configuration.replicas must be positive, got %d", pre.Replicas)
+		}
+		switch pre.UpgradeFrom {
+		case "", UpgradeFromSelf, UpgradeFromPrevious:
+		default:
+			return fmt.Errorf("pre_configuration.upgrade_from must be %q or %q, got %q", UpgradeFromSelf, UpgradeFromPrevious, pre.UpgradeFrom)
+		}
+		for i, org := range pre.Organizations {
+			if org.Name == "" {
+				return fmt.Errorf("pre_configuration.organizations[%d] needs a name", i)
+			}
+		}
+		for i, res := range pre.Resources {
+			if len(res.Manifest) == 0 {
+				return fmt.Errorf("pre_configuration.resources[%d] needs a manifest", i)
+			}
+		}
+		if pre.Clock != nil && pre.Clock.Start.IsZero() {
+			return fmt.Errorf("pre_configuration.clock needs a start (an RFC 3339 instant)")
+		}
+	}
+	if scenario.Pending != "" {
+		return nil
+	}
+	if pre != nil {
+		for _, server := range pre.MCPServers {
+			if server.Namespace != "" {
+				return fmt.Errorf("mcp server %q: namespace is not implemented yet (%s): mark the scenario pending until it is", server.Name, sliceScenarioRunner)
+			}
+		}
+		for _, f := range durableFeaturesNotImplemented {
+			if f.used(pre) {
+				return fmt.Errorf("%s is not implemented yet (%s): mark the scenario pending until it is", f.key, f.slice)
+			}
+		}
+	}
+	for i, step := range append(append([]TestStep{}, scenario.Steps...), scenario.Cleanup...) {
+		if step.Replica != 0 {
+			return fmt.Errorf("step %d (%s): replica is not implemented yet (%s): mark the scenario pending until it is", i+1, step.ID, sliceScenarioRunner)
+		}
+		if step.AsPrincipal != "" {
+			return fmt.Errorf("step %d (%s): as_principal is not implemented yet (%s): mark the scenario pending until it is", i+1, step.ID, sliceOrganizationPrincipal)
+		}
+	}
+	return nil
+}

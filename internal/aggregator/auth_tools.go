@@ -185,6 +185,12 @@ func (p *AuthToolProvider) login(ctx context.Context, sessionID, sub, serverName
 		}
 	}
 
+	if err := principalOnlyRefusal(ctx, serverInfo); err != nil {
+		// No sign-in reaches a server that serves the organization principal.
+		recordLoginFailure(ctx, p.aggregator.authMetrics, serverName, sub, "principal_only")
+		return &api.CallToolResult{Content: []any{err.Error()}, IsError: true}
+	}
+
 	if !serverInfo.RequiresSessionAuth() {
 		// Server is already connected or doesn't require auth
 		if serverInfo.IsConnected() {
@@ -539,6 +545,10 @@ func (p *AuthToolProvider) handleAuthLogout(ctx context.Context, args map[string
 			Content: []any{fmt.Sprintf("Server '%s' not found.", serverName)},
 			IsError: true,
 		}, nil
+	}
+
+	if err := principalOnlyRefusal(ctx, serverInfo); err != nil {
+		return &api.CallToolResult{Content: []any{err.Error()}, IsError: true}, nil
 	}
 
 	// SSO servers are connected/disconnected automatically -- manual logout is not supported.
