@@ -272,10 +272,15 @@ func (h *ToolHandler) createMCPHandler() func(context.Context, mcp.CallToolReque
 // on a session's connection, and the claims of those that carry a JWT (whose
 // token a header held).
 func (h *ToolHandler) echoOrResult(ctx context.Context, result interface{}) *mcp.CallToolResult {
-	if !h.config.EchoToken && len(h.config.EchoHeaders) == 0 {
+	if !h.config.EchoToken && !h.config.EchoAuthorization && len(h.config.EchoHeaders) == 0 {
 		return resultText(result)
 	}
 	echo := map[string]interface{}{"response": result}
+	if h.config.EchoAuthorization {
+		if received := receivedTokenFrom(ctx); received != nil {
+			echo["authorization"] = received.Authorization
+		}
+	}
 	if h.config.EchoToken {
 		if tok := receivedTokenFrom(ctx); tok != nil {
 			echo["received_token"] = tok.Raw
