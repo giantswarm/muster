@@ -1464,9 +1464,7 @@ steps:
 
 The runner sends the principal's signed Dex ID token to muster's MCP endpoint.
 A mock with `config.oauth.principal_audience` requires a token for that
-audience and records the verified `azp` in `calls[].principal`. Scenarios that
-exercise token forwarding need a muster build that supports
-`spec.auth.principalAudience`.
+audience and records the verified `azp` in `calls[].principal`.
 
 Pending scenarios can describe programs to start alongside muster and the
 APIs those programs use. These blocks accept the proposed configuration.

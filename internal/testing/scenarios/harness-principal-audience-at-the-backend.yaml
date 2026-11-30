@@ -3,7 +3,6 @@ description: "The recording server verifies the token for its audience and recor
 category: behavioral
 concept: service
 tags: ["organizations", "principal", "harness", "kubernetes"]
-pending: "giantswarm/muster#1961: muster must acquire and send an ID token for the server's audience"
 pre_configuration:
   mode: kubernetes
   organizations: [{name: harness-audience}]
