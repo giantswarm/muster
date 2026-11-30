@@ -105,10 +105,19 @@ type beekeeperBackend struct {
 
 func newBeekeeperBackend(t *testing.T, legacy bool) *beekeeperBackend {
 	t.Helper()
+	return newBeekeeperBackendServing(t, legacy, mcp.NewTool("offer_task"))
+}
+
+// newBeekeeperBackendServing is newBeekeeperBackend offering tools instead,
+// each answering "offered".
+func newBeekeeperBackendServing(t *testing.T, legacy bool, tools ...mcp.Tool) *beekeeperBackend {
+	t.Helper()
 	backend := mcpgoserver.NewMCPServer("beekeeper", "0.0.1")
-	backend.AddTool(mcp.NewTool("offer_task"), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		return mcp.NewToolResultText("offered"), nil
-	})
+	for _, tool := range tools {
+		backend.AddTool(tool, func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return mcp.NewToolResultText("offered"), nil
+		})
+	}
 	streamable := mcpgoserver.NewStreamableHTTPServer(backend, mcpgoserver.WithStateful(true))
 	b := &beekeeperBackend{authorizations: map[string][]string{}}
 	b.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

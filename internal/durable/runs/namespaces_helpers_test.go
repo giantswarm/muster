@@ -32,7 +32,7 @@ func (f *fakeTools) serveIn(namespace, ref string, readOnly bool, fn answerFunc)
 	f.scopedAnswer[namespace][ref] = fn
 }
 
-func (f *fakeTools) Resolve(namespace, server, tool string) (api.ServerTool, bool) {
+func (f *fakeTools) Resolve(_ context.Context, namespace, server, tool string) (api.ServerTool, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	ref := server + "." + tool

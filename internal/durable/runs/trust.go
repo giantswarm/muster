@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/giantswarm/muster/v5/internal/api"
@@ -32,9 +33,9 @@ func (c *Controller) trusts(server string, tool api.ServerTool) bool {
 
 // trustsRef resolves ref, a definition's <MCPServer>.<tool>, in namespace ns
 // and reports whether a dry run believes its readOnlyHint.
-func (c *Controller) trustsRef(ns, ref string) bool {
+func (c *Controller) trustsRef(ctx context.Context, ns, ref string) bool {
 	server, name := splitTool(ref)
-	tool, ok := c.cfg.Tools.Resolve(ns, server, name)
+	tool, ok := c.cfg.Tools.Resolve(ctx, ns, server, name)
 	return ok && c.trusts(server, tool)
 }
 
@@ -63,12 +64,12 @@ func notReadOnly(ref string) error {
 // annotated read-only, and, when requireTrusted is set (a dry run's source),
 // one whose readOnlyHint a dry run does not believe. An unserved tool passes:
 // its read fails as unavailable.
-func (c *Controller) checkSource(ns, ref string, requireTrusted bool) error {
+func (c *Controller) checkSource(ctx context.Context, ns, ref string, requireTrusted bool) error {
 	if ref == "" {
 		return nil
 	}
 	server, name := splitTool(ref)
-	tool, listed := c.cfg.Tools.Resolve(ns, server, name)
+	tool, listed := c.cfg.Tools.Resolve(ctx, ns, server, name)
 	if !listed {
 		return nil
 	}

@@ -70,10 +70,18 @@ A run moves like this:
   `readOnlyHint: true` from its MCP server. If no server serves the tool, the run holds
   (`ToolNotServed`, above) and tries again on the shared poll schedule. A tool with
   `readOnlyHint: false` (or without the hint) is refused in both live and dry runs
-  (`SourceRefused`, reason `NotReadOnly`), and never called. In a dry run, a tool declaring
-  `readOnlyHint: true` on a server outside `procedures.dryRun.trustedServers` is also refused
-  (`SourceRefused`, reason `HintNotTrusted`) while its wait deadline is held. muster's own
-  `muster.list_runs` is always trusted; an MCPServer that happens to be named `muster` is not.
+  (`SourceRefused`, reason `NotReadOnly`), and never called. A server that serves the
+  namespace's organization principal (`spec.auth.principalAudience`) lists its tools to that
+  principal only, so muster reads the hint from the principal's own listing, through the
+  principal's live connection to the server, opened first when this muster holds none. A tool
+  that listing lacks, every tool of a server that needs a person's sign-in, and every tool of a
+  server muster cannot reach as the principal at that moment (Dex or the server unavailable, a
+  failed connect in its backoff) counts as not read-only; a later poll reads the hint again. In
+  a dry run, a tool declaring `readOnlyHint: true` on a server outside
+  `procedures.dryRun.trustedServers` is also refused (`SourceRefused`, reason
+  `HintNotTrusted`) while its wait deadline is held.
+  muster's own `muster.list_runs` is always trusted; an MCPServer that happens to be named
+  `muster` is not.
 - **Dry runs.** A run starts in `dryRun` mode when its Procedure's revision has `mode: dryRun`
   (the default), or when its parent run is dry (`spec.dryRun: true`). Switching a Procedure from
   `dryRun` to `live` affects only runs started afterwards; Triggers start one live run for each

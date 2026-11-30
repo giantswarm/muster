@@ -126,7 +126,7 @@ func TestAPITools(t *testing.T) {
 	api.RegisterServerToolResolver(nil)
 	api.RegisterAggregator(nil)
 	api.RegisterOrganizationPrincipals(nil)
-	_, ok := tools.Resolve(ns, "fixture", "check")
+	_, ok := tools.Resolve(t.Context(), ns, "fixture", "check")
 	assert.False(t, ok, "nothing resolves without an aggregator")
 	_, err := tools.CallTool(t.Context(), "x_fixture_check", nil)
 	assert.Equal(t, call.Transient, call.Classify(nil, err), "a call before the aggregator is up is retried")
@@ -144,15 +144,15 @@ func TestAPITools(t *testing.T) {
 	})
 	agg := &stubAggregator{}
 	api.RegisterAggregator(agg)
-	tool, ok := tools.Resolve(ns, "fixture", "check")
+	tool, ok := tools.Resolve(t.Context(), ns, "fixture", "check")
 	assert.True(t, ok)
 	assert.True(t, tool.ReadOnly)
 	assert.False(t, tool.IsDestructive(), "the tool's annotations come along")
 	assert.True(t, tool.IsIdempotent())
 	assert.Equal(t, "x_fixture_check", tool.Exposed)
-	_, ok = tools.Resolve(ns, "fixture", "missing")
+	_, ok = tools.Resolve(t.Context(), ns, "fixture", "missing")
 	assert.False(t, ok)
-	_, ok = tools.Resolve(ns, "signin", "op")
+	_, ok = tools.Resolve(t.Context(), ns, "signin", "op")
 	assert.False(t, ok, "muster itself does not resolve session-auth servers")
 	res, err := tools.CallTool(t.Context(), tool.Exposed, nil)
 	require.NoError(t, err)
@@ -174,13 +174,13 @@ func TestAPITools(t *testing.T) {
 	assert.False(t, hasPrincipal)
 	assert.Empty(t, subject)
 
-	tool, ok = tools.Resolve("org-a", "notes", "add")
+	tool, ok = tools.Resolve(t.Context(), "org-a", "notes", "add")
 	assert.True(t, ok)
 	assert.False(t, tool.ReadOnly)
 	assert.Equal(t, "x_org-a_notes_add", tool.Exposed)
 	// A session-auth server in an organization namespace resolves, not
 	// read-only, so a live call reaches CallToolInternal's needs-person refusal.
-	tool, ok = tools.Resolve("org-a", "signin", "add")
+	tool, ok = tools.Resolve(t.Context(), "org-a", "signin", "add")
 	assert.True(t, ok)
 	assert.False(t, tool.ReadOnly)
 	assert.Equal(t, "x_org-a_signin_add", tool.Exposed)
@@ -218,6 +218,65 @@ func TestAPITools(t *testing.T) {
 	agg.err = errors.New("connection refused")
 	_, err = tools.CallTool(t.Context(), tool.Exposed, nil)
 	assert.Equal(t, call.Transient, call.Classify(nil, err))
+}
+
+// A session-auth server that serves the organization principal resolves as
+// the principal lists it, looked up with the context ActAs returns; anything
+// else about a session-auth server resolves as before: not read-only in a
+// namespace with a principal, unresolved without one.
+func TestAPIToolsResolveAsThePrincipalListsIt(t *testing.T) {
+	previousResolver, previousPrincipals := api.GetServerToolResolver(), api.GetOrganizationPrincipals()
+	t.Cleanup(func() {
+		api.RegisterServerToolResolver(previousResolver)
+		api.RegisterOrganizationPrincipals(previousPrincipals)
+	})
+	yes := true
+	ph := &testPrincipals{p: orgPrincipal("org-a")}
+	api.RegisterOrganizationPrincipals(ph)
+	shared := stubResolver{
+		"org-a/pro.list_issues": {Exposed: "x_org-a_pro_list_issues", SessionAuth: true},
+		"org-a/pro.close_issue": {Exposed: "x_org-a_pro_close_issue", SessionAuth: true},
+		"org-a/pro.gone":        {Exposed: "x_org-a_pro_gone", SessionAuth: true},
+		"org-b/pro.list_issues": {Exposed: "x_org-b_pro_list_issues", SessionAuth: true},
+	}
+	lister := &principalLister{stubResolver: shared, listed: map[string]api.ServerTool{
+		"org-a/pro.list_issues": {Exposed: "x_org-a_pro_list_issues", ReadOnly: true, IdempotentHint: &yes, SessionAuth: true},
+		"org-a/pro.close_issue": {Exposed: "x_org-a_pro_close_issue", SessionAuth: true},
+	}}
+	api.RegisterServerToolResolver(lister)
+	tools := APITools{}
+	notReadOnly := func(exposed string) api.ServerTool { return api.ServerTool{Exposed: exposed, SessionAuth: true} }
+
+	tool, ok := tools.Resolve(t.Context(), "org-a", "pro", "list_issues")
+	require.True(t, ok)
+	assert.True(t, tool.ReadOnly, "the principal's listing says read-only")
+	assert.True(t, tool.IsIdempotent(), "the listing's other annotations come along")
+	assert.Equal(t, "x_org-a_pro_list_issues", tool.Exposed)
+	assert.Equal(t, []string{"client:org-a-principal"}, lister.lookups(), "looked up as the principal")
+
+	tool, ok = tools.Resolve(t.Context(), "org-a", "pro", "close_issue")
+	require.True(t, ok)
+	assert.Equal(t, notReadOnly("x_org-a_pro_close_issue"), tool, "the principal's listing says not read-only")
+
+	tool, ok = tools.Resolve(t.Context(), "org-a", "pro", "gone")
+	require.True(t, ok, "a tool the listing lacks still reaches CallToolInternal")
+	assert.Equal(t, notReadOnly("x_org-a_pro_gone"), tool)
+
+	_, ok = tools.Resolve(t.Context(), "org-b", "pro", "list_issues")
+	assert.False(t, ok, "a namespace without a principal resolves no session-auth server")
+
+	ph.err = errors.New("dex refused")
+	before := len(lister.lookups())
+	tool, ok = tools.Resolve(t.Context(), "org-a", "pro", "list_issues")
+	require.True(t, ok)
+	assert.Equal(t, notReadOnly("x_org-a_pro_list_issues"), tool, "a principal that cannot act lists nothing read-only")
+	assert.Len(t, lister.lookups(), before, "nothing is looked up without the principal's context")
+	ph.err = nil
+
+	api.RegisterServerToolResolver(shared)
+	tool, ok = tools.Resolve(t.Context(), "org-a", "pro", "list_issues")
+	require.True(t, ok)
+	assert.Equal(t, notReadOnly("x_org-a_pro_list_issues"), tool, "a resolver that lists no principal's tools resolves as before")
 }
 
 func TestHistoryRevisionsKeepTheSpec(t *testing.T) {
