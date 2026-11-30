@@ -443,6 +443,14 @@ traffic and campaign for the Lease; `spec.leaseTransitions` counts the handovers
 The election and the fence run on the process's own clock, not on the clock a test advances:
 what they guard against is measured on the other replicas' clocks.
 
+A TLA+ model of the election and the fence,
+[`internal/durable/leader/tla`](https://github.com/giantswarm/muster/tree/main/internal/durable/leader/tla),
+checks these timings: with them, at most one replica passes the fence, and only while the Lease
+names it. It also shows that the order of calls across a handover is not kept by the timings. A
+call that takes longer than the 5-second gap, or a request still on its way after a graceful
+handover, can reach its tool after a call of the new leader. The idempotency key is what keeps
+such an effect single.
+
 | Metric | Meaning |
 |---|---|
 | `muster_procedure_controller_leader{lease}` | 1 while this replica leads and its fence is open, else 0. Every replica reports, so "no replica leads" is visible. |
