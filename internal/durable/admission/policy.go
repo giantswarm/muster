@@ -42,8 +42,9 @@ type Source struct {
 }
 
 type Reading struct {
-	At     time.Time
-	Result map[string]any
+	Principal string
+	At        time.Time
+	Result    map[string]any
 }
 
 func Compile(spec api.QueueSpec) (*Policy, error) {

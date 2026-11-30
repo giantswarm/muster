@@ -26,7 +26,7 @@ func (c *Controller) admissionStep(ctx context.Context, run *api.ProcedureRun, m
 			req, err := c.block(ctx, run, m, "QueueMismatch", fmt.Sprintf("step %s names Queue %s, run already uses %s", a.Step, a.Queue, prev.Queue))
 			return false, req, err
 		}
-		return c.checkpoint(ctx, run, m, engine.ApplyAdmission(rev, engineRun(run), a, api.QueueEntry{}, c.now()))
+		return c.checkpoint(ctx, run, m, engine.ApplyAdmission(rev, engineRun(run), a, api.QueueLease{}, c.now()))
 	}
 	now := metav1.NewTime(c.now().UTC().Truncate(time.Second))
 	st := run.Status.DeepCopy()
@@ -120,9 +120,16 @@ func (c *Controller) reconcileQueue(ctx context.Context, key types.NamespacedNam
 	// Once the matching run has ended, even an active child lease cannot
 	// recreate its reservation. That lease still counts in its own right.
 	next.Reservations = liveReservations(next.Reservations, q.Spec, runs.Items)
+	next.ObservedGeneration = q.Generation
 	next.LedgerVersion = q.Status.LedgerVersion
-	if !equality.Semantic.DeepEqual(q.Status.Leases, next.Leases) || !equality.Semantic.DeepEqual(q.Status.Reservations, next.Reservations) {
+	if !sameGrants(q.Status.Leases, next.Leases) || !equality.Semantic.DeepEqual(q.Status.Reservations, next.Reservations) {
 		next.LedgerVersion++
+	}
+	// Only new grants get this batch's versions. Existing leases retain
+	// exactly the evidence they were admitted with through later evaluations.
+	for _, grant := range next.Leases[len(snap.Leases):] {
+		grant.Inputs.Queue = q.Generation
+		grant.Inputs.Ledger = next.LedgerVersion
 	}
 	for uid, h := range next.Holds {
 		if old, ok := q.Status.Holds[uid]; ok && h.Limit == old.Limit && h.Gate == old.Gate && (h.Limit != "" || h.Gate != "" || old.Reason == h.Reason) {
@@ -184,8 +191,12 @@ func queueSnapshot(q *api.Queue, runs []api.ProcedureRun) admission.Snapshot {
 		}
 	}
 	// Keep the committed grant, even if its run has not checkpointed it yet.
+	// Its gate answers stay only until the run has them in its history.
 	for _, e := range q.Status.Leases {
-		if _, ok := active[e.UID]; ok {
+		if a, ok := active[e.UID]; ok {
+			if a.Admitted {
+				e.Readings = nil
+			}
 			s.Leases = append(s.Leases, e)
 			delete(active, e.UID)
 		}
@@ -193,13 +204,22 @@ func queueSnapshot(q *api.Queue, runs []api.ProcedureRun) admission.Snapshot {
 	for _, r := range runs {
 		if a, ok := active[string(r.UID)]; ok {
 			if a.Admitted {
-				s.Leases = append(s.Leases, a.QueueEntry)
+				s.Leases = append(s.Leases, api.QueueLease{QueueEntry: a.QueueEntry, Inputs: a.Inputs})
 			} else {
 				s.Queued = append(s.Queued, a.QueueEntry)
 			}
 		}
 	}
 	return s
+}
+
+// sameGrants compares leases without their gate answers: dropping an answer
+// the run has recorded leaves the ledger as it was.
+func sameGrants(a, b []api.QueueLease) bool {
+	return slices.EqualFunc(a, b, func(x, y api.QueueLease) bool {
+		x.Readings, y.Readings = nil, nil
+		return equality.Semantic.DeepEqual(x, y)
+	})
 }
 
 func liveReservations(rs []api.QueueReservation, spec api.QueueSpec, runs []api.ProcedureRun) []api.QueueReservation {

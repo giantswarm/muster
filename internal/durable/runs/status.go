@@ -3,6 +3,7 @@ package runs
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -26,6 +27,9 @@ const (
 	// ConditionSourceRefused: an observation source's tool is not read-only
 	// or its readOnlyHint is not trusted in a dry run.
 	ConditionSourceRefused = "SourceRefused"
+	// ConditionSourceNotServed: a source the run's state reads, a named
+	// observation or a task's follow, names a tool no server serves now.
+	ConditionSourceNotServed = "SourceNotServed"
 	// ConditionAccepted: the Procedure's currentRevision is accepted.
 	ConditionAccepted = "Accepted"
 	// ConditionDefinitionRefused: the Procedure's generation doesn't compile.
@@ -43,8 +47,8 @@ const (
 	ReasonAccepted          = "Accepted"
 	ReasonInvalid           = "Invalid"
 	ReasonUnmappedState     = "UnmappedState"
-	// ReasonToolNotServed: a step's tool is not served now; the run tries
-	// again and the condition goes once it is.
+	// ReasonToolNotServed: a step's or a source's tool is not served now;
+	// the run tries again and the condition goes once it is.
 	ReasonToolNotServed = "ToolNotServed"
 )
 
@@ -95,6 +99,17 @@ func (c *Controller) failed(kind itemKind, key types.NamespacedName, reason stri
 func (c *Controller) checkpoint(ctx context.Context, run *musterv1alpha1.ProcedureRun, m *runMemory,
 	st musterv1alpha1.ProcedureRunStatus,
 ) (bool, Requeue, error) {
+	if st.Ended {
+		// What a run waited for no longer holds it once it has ended.
+		if cond := meta.FindStatusCondition(st.Conditions, ConditionBlocked); cond != nil && cond.Reason == ReasonToolNotServed {
+			st.Conditions = slices.Clone(st.Conditions)
+			meta.RemoveStatusCondition(&st.Conditions, ConditionBlocked)
+		}
+		if meta.FindStatusCondition(st.Conditions, ConditionSourceNotServed) != nil {
+			st.Conditions = slices.Clone(st.Conditions)
+			meta.RemoveStatusCondition(&st.Conditions, ConditionSourceNotServed)
+		}
+	}
 	if equality.Semantic.DeepEqual(run.Status, st) {
 		return false, RequeueNone, nil
 	}

@@ -63,7 +63,12 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 	taskAnswers := map[string]time.Time{}
 	dryRun := run.Status.Mode == v1.ProcedureModeDryRun
 	var sourceRefused *triggers.SourceRefusedError
+	notServed := ""
 	for _, a := range actions {
+		if notServed == "" && a.Tool != "" && !c.served(run.Namespace, a.Tool) {
+			notServed = fmt.Sprintf("tool %s of source %s is not served in namespace %s; the run reads it again until it is",
+				a.Tool, a.Step, run.Namespace)
+		}
 		var limit time.Time
 		if waitSources[a.Step] {
 			limit = deadline
@@ -94,6 +99,7 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 			q = sourceSchedule{query: a.QueryKey(), reading: r, healthy: err == nil}
 			var refused *triggers.SourceRefusedError
 			if err == nil {
+				a.Principal = r.Principal
 				current.Status = engine.SourceReading(rev, current, a, r.Result, now)
 			} else if errors.As(err, &refused) {
 				q.refused = refused
@@ -124,6 +130,13 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 			m.sourceWake = q.next
 		}
 	}
+	// Only this path sets SourceNotServed, so it always knows whether the
+	// condition still holds.
+	if notServed != "" {
+		setCondition(&current.Status.Conditions, ConditionSourceNotServed, metav1.ConditionTrue, ReasonToolNotServed, notServed, run.Generation, now)
+	} else {
+		meta.RemoveStatusCondition(&current.Status.Conditions, ConditionSourceNotServed)
+	}
 	// One writer per reconcile: an inline wait's observe sets SourceRefused
 	// from its own read and these sources together; otherwise this does.
 	m.sourceRefused = sourceRefused
@@ -133,6 +146,9 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 	healthy, failed := true, false
 	for name := range waitSources {
 		q, attempted := readings[name]
+		// A refused follow is read no more: the wait counts it as failed, so
+		// it is unobserved and stalls past its deadline, as a failing one.
+		attempted = attempted || engine.FollowRefused(current, name)
 		healthy = healthy && q.healthy
 		failed = failed || (attempted && !q.healthy)
 	}
@@ -152,6 +168,18 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 	if (len(waitSources) == 0 && !engine.InlineWait(rev, current) || !m.sourceWake.IsZero()) && deadline.After(now) && (m.sourceWake.IsZero() || deadline.Before(m.sourceWake)) {
 		m.sourceWake = deadline
 	}
+	// A failed source may set no wake of its own (a refused follow is read
+	// no more), so the wait is woken at its deadline and again once past the
+	// grace, when it stalls.
+	if failed && !deadline.IsZero() {
+		at := deadline
+		if !at.After(now) {
+			at = deadline.Add(engine.DeadlineGrace)
+		}
+		if at.After(now) && (m.sourceWake.IsZero() || at.Before(m.sourceWake)) {
+			m.sourceWake = at
+		}
+	}
 	if !equality.Semantic.DeepEqual(current.Status, run.Status) {
 		wrote, req, err := c.checkpoint(ctx, run, m, current.Status)
 		if !wrote {
@@ -160,6 +188,13 @@ func (c *Controller) refreshSources(ctx context.Context, run *v1.ProcedureRun, m
 		return wrote, req, err
 	}
 	return false, RequeueNone, nil
+}
+
+// served reports whether a server of the namespace serves the tool now.
+func (c *Controller) served(ns, ref string) bool {
+	server, name := splitTool(ref)
+	_, ok := c.cfg.Tools.Resolve(ns, server, name)
+	return ok
 }
 
 func readingTime(at time.Time) *metav1.Time {

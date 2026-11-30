@@ -31,7 +31,11 @@ A run moves like this:
   names one as `<namespace>/<name>` is refused (`DefinitionRefused`, naming the step).
 - **A tool not served.** When no server serves a step's tool now, the run holds with the
   condition `Blocked`, reason `ToolNotServed`, naming the tool and the step, and tries again with
-  backoff: its server may come back. The condition goes once the tool is served.
+  backoff: its server may come back. The condition goes once the tool is served, or once the run
+  has moved past that step or ended. A source the state reads, a named observation or a task's
+  follow, whose tool no server serves sets the condition `SourceNotServed`, reason
+  `ToolNotServed`, naming the tool and the source; the run keeps reading it on its poll schedule,
+  and the condition goes once the tool is served or the run has ended.
 - **Waits.** A `waitUntil` step fixes its deadline when it begins. It can read several named
   observations or poll its own `observe` tool. An optional `id` names the wait. Without one,
   status and history use its definition path, for example `states.ELIGIBLE.steps.0`.
@@ -178,7 +182,11 @@ Runs in an organization's namespace act as that organization's configured
   namespaces, they see the servers of muster's own namespace only, so a follow or an answer
   tool served from the organization's namespace is refused as not visible. The run records that
   refusal in `status.refusals` with its reason, as it does a call's, and does not read it again
-  until its arguments change; it neither polls on nor takes the question's default.
+  until its arguments change; it neither polls on nor takes the question's default. A wait that
+  depends on a refused follow is unobserved, and `Stalled` (`DeadlinePassed`) past its deadline.
+  A task's handle and a question's decision don't change, so the read stays refused while the
+  run is in that state: serve the tool where muster's own namespace sees it, then cancel the run
+  and start it again.
 - **Transient vs. permanent failures.** A transient Dex failure (`ErrOrganizationPrincipalUnavailable`)
   retries with backoff on the process's own clock. Any other `ActAs` failure (such as a missing
   client Secret or a Dex client refusal), any call refusal enforced for the principal
@@ -194,7 +202,10 @@ Runs in an organization's namespace act as that organization's configured
   muster installations on one API server leave each other's runs alone. A run in such a namespace
   gets no status from this muster; if one ever reaches it untouched (no finalizer, empty status),
   it is marked `Blocked` (`Reason: NoOrganizationPrincipal`), and a run that any writer has
-  started is never written.
+  started is never written. So before an organization principal is removed from the
+  configuration, cancel its namespace's open runs and let them end: afterwards muster no longer
+  drives that namespace, and a run still holding muster's finalizer there is deleted only once
+  the finalizer is removed by hand.
 
 ## Writing a definition
 
@@ -290,8 +301,12 @@ Source polls follow the tool's `_meta.nextPollMs`. Queue evaluations wake on cha
 inputs.
 
 The Queue commits a batch of leases and reservations with one status update.
-A run consumes the grant for its UID and checkpoints its admission history
-before continuing. A new leader can finish either side of that handover.
+The Queue's `status.observedGeneration` identifies the policy generation it evaluated.
+A lease freezes its entry, queue and ledger versions and the timestamps of the tool
+gates it passed. The run copies those versions to `status.admission.inputs` and
+records each gate's answer in an `observed` history row before the `admitted`
+decision. A new leader can deliver the committed grant with the original answers.
+The lease drops the answers once its run has recorded them, without a new ledger version.
 A `release` step or the end of the run frees the slot, including the end of
 a dry run. The current hold is in `status.admission.hold` on the run.
 
@@ -313,9 +328,9 @@ history in memory, which is enough for a local trial and lost on restart.
 | `seq` | The row's position in its run's history, from 1, without gaps. |
 | `at` | When the event happened, on muster's clock. |
 | `namespace`, `run_name`, `procedure`, `revision`, `mode` | The run, its definition, the revision of the definition it is pinned to, and whether it runs live or dry. |
-| `kind` | `entered`, `called`, `held`, `observed`, `decided`, `answered`, `signalled`, `migrated` or `ended`. |
+| `kind` | `entered`, `called`, `held`, `observed`, `decided`, `answered`, `signalled`, `migrated`, `waitPassed`, `child`, `childUpdated`, `childrenCancelled` or `ended`. An `observed` row is a tool's answer; a wait that holds or reaches its deadline is `decided`, and a change in a parent's view of its children is `childUpdated`. |
 | `state`, `step`, `attempt` | Where in the definition the event happened; `NULL` when it belongs to none. |
-| `tool`, `server`, `listed`, `destructive_hint`, `idempotent_hint`, `idempotency_key`, `principal` | For a call or held write: the tool, MCP server name, whether the tool was listed in the catalogue, its MCP hints (defaulting to destructive and non-idempotent when unannotated), the key that makes a retry a no-op, and the subject it was (or, held, would have been) made as. |
+| `tool`, `server`, `listed`, `destructive_hint`, `idempotent_hint`, `idempotency_key`, `principal` | For a call or held write: the tool, MCP server name, whether the tool was listed in the catalogue, its MCP hints (defaulting to destructive and non-idempotent when unannotated), the key that makes a retry a no-op, and the subject it was (or, held, would have been) made as. An `observed` row names its tool and the subject that read it. The `principal` of a call or read is the organization principal's Dex subject (`client:<id>`), empty when muster made it as itself. |
 | `outcome` | The result in one word: `ok`, `refusal`, `transient`, `not-read-only`, `hint-not-trusted`, `not-listed`, `default`, or the end a run reached. |
 | `arguments`, `observation_versions` | The event's data as JSON, kept small: a call's arguments, the values an observation changed to, a decision's inputs; and for a held write, the digests of the named observations it depended on. |
 
@@ -377,7 +392,12 @@ recorded next to the rule's as evidence only. Either can read an earlier tool re
 
 A `run` step retains its children in first-seen order and exposes their names, states,
 outcomes and visited states in the step result. Each new `forEach` element gets a stable
-child name. A normal end lets children finish. A `cancel` transition or the run annotation
+child name such as `fan-out-change-fixture-p2-x-1`. Children use the same normalized
+Procedure, subject and ordinal as other runs. Long names keep a readable prefix, a
+digest and the ordinal within 63 characters. A different parent or step requesting
+the same subject gets a new ordinal. On restart, muster uses the parent UID and
+creation key to recover the same child, including children with older digest names.
+A normal end lets children finish. A `cancel` transition or the run annotation
 `muster.giantswarm.io/cancel-reason`, whose value is the reason, cancels owned tasks,
 requests cancellation of each live child, then runs the definition's `onCancel` calls in
 order. `status.leaving` remains visible until muster has checkpointed these effects. A

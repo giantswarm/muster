@@ -39,3 +39,11 @@ func readAnswered(st *v1.ProcedureRunStatus, a Action) {
 	slot := a.readSlot()
 	st.Refusals = slices.DeleteFunc(st.Refusals, func(f v1.ProcedureRefusal) bool { return f.Slot == slot })
 }
+
+// FollowRefused reports whether the run recorded the follow of its task as
+// refused. Such a follow is not read again, so a wait that depends on it
+// can't be observed.
+func FollowRefused(run Run, task string) bool {
+	slot := Action{task: task}.readSlot()
+	return slices.ContainsFunc(run.Status.Refusals, func(f v1.ProcedureRefusal) bool { return f.Slot == slot })
+}

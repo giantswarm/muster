@@ -66,6 +66,7 @@ func (s Source) Bounds(delay time.Duration) time.Duration {
 
 // Reading is one source answer and the source's suggested delay.
 type Reading struct {
+	Principal                            string // subject that made the read, empty for muster
 	Result                               map[string]any
 	At                                   time.Time
 	Interval                             time.Duration

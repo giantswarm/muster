@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -214,6 +215,7 @@ func (h *harness) pollGates() {
 
 func TestSDLCDryRunQueuesClaimsAndStopsAtOfferedTask(t *testing.T) {
 	h := setupSDLCHarness(t, []string{"pro", "plans", "agent-manager", "repos", "devctl", "beekeeper", "klaus"})
+	principal := registerPrincipals(t).p.Subject()
 	h.serve("pro.get_issue_details", true, text(`{
 		"issue":"org-a/items#601","number":601,"status":"Up Next","closed":false,
 		"assignee":"alice","priority":{"index":1},"openBlockedBy":[],"updatedAt":"2026-11-23T09:00:00Z"
@@ -240,7 +242,11 @@ func TestSDLCDryRunQueuesClaimsAndStopsAtOfferedTask(t *testing.T) {
 	// Poll the capacity gate and admit the dry run.
 	require.NoError(t, h.c.reconcileQueue(h.ctx, key("sdlc-start")))
 	h.pollGates()
+	// The grant uses an earlier gate answer. Its reader may be gone when
+	// another leader delivers the grant to this run.
+	h.clock.Step(time.Second)
 	require.NoError(t, h.c.reconcileQueue(h.ctx, key("sdlc-start")))
+	h.restart()
 	h.reconcile("sdlc-601")
 
 	parent := h.get("sdlc-601")
@@ -277,6 +283,23 @@ func TestSDLCDryRunQueuesClaimsAndStopsAtOfferedTask(t *testing.T) {
 	assert.Equal(t, "CHANGES", parent.Status.DryRun.StoppedAt.State)
 	assert.Equal(t, "changes", parent.Status.DryRun.StoppedAt.Step)
 	assert.Equal(t, engine.DryRunWhyUnknownResult, parent.Status.DryRun.StoppedAt.Why)
+	require.NotNil(t, parent.Status.Admission.Inputs)
+	assert.Equal(t, t0.Format(time.RFC3339), parent.Status.Admission.Inputs.Gates["capacity"])
+	assert.Equal(t, t0.Add(time.Second), parent.Status.Admission.Since.UTC())
+	rows, err := h.memory.List(h.ctx, string(parent.UID))
+	require.NoError(t, err)
+	var capacityRows int
+	for _, row := range rows {
+		if row.Kind == "called" || row.Kind == "observed" {
+			assert.Equal(t, principal, row.Principal, "%s %s %s", row.Kind, row.Step, row.Tool)
+		}
+		if row.Kind == "observed" && row.Tool == "beekeeper.capacity" {
+			capacityRows++
+			assert.Equal(t, "capacity", row.Step)
+			assert.JSONEq(t, `{"available":true,"reason":""}`, string(row.Arguments))
+		}
+	}
+	assert.Equal(t, 1, capacityRows)
 	assert.Zero(t, h.tools.count("pro.claim_issue"))
 	assert.Zero(t, h.tools.count("pro.update_issue_field"))
 	assert.Zero(t, h.tools.count("beekeeper.context_bundle"))

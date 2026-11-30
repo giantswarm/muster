@@ -74,6 +74,7 @@ func TestAdmissionRecoversCommittedLeaseAndWakesOnRelease(t *testing.T) {
 	h.reconcile("a")
 	h.reconcile("b")
 	require.Equal(t, "WORKING", h.get("a").Status.State)
+	require.Equal(t, &api.QueueInputs{Entry: 1, Queue: 1, Ledger: h.ledger().Status.LedgerVersion}, h.get("a").Status.Admission.Inputs)
 	held := h.get("b")
 	require.Equal(t, "limit items per person owner=alice 1/1", held.Status.Admission.Hold.Reason)
 	require.Equal(t, h.ledger().Status.LedgerVersion, held.Status.Admission.Hold.Inputs.Ledger)
@@ -132,6 +133,7 @@ func TestAdmissionFenceMissingQueueAndGeneration(t *testing.T) {
 	held2 := h.get("r").Status.Admission.Hold
 	require.Equal(t, held.Since, held2.Since)
 	require.Equal(t, int64(2), held2.Inputs.Queue)
+	require.Equal(t, int64(2), h.ledger().Status.ObservedGeneration)
 	q = h.ledger()
 	q.Generation++
 	q.Spec.Limits[0].Max = ptr.To(1)
@@ -202,6 +204,7 @@ states:
 	require.NoError(t, h.c.reconcileQueue(h.ctx, key("starts")))
 	h.reconcile("a")
 	require.Equal(t, "WORKING", h.get("a").Status.State)
+	require.Equal(t, &api.QueueInputs{Entry: 2, Queue: 2, Ledger: h.ledger().Status.LedgerVersion}, h.get("a").Status.Admission.Inputs)
 }
 
 func TestGateSharesReadsAndPreservesLastSuccessfulTime(t *testing.T) {
@@ -213,7 +216,9 @@ func TestGateSharesReadsAndPreservesLastSuccessfulTime(t *testing.T) {
 	require.Empty(t, h.c.gateReadings(q2, want, false))
 	h.c.pollGate(h.ctx, sourceItem(ns, src))
 	for _, k := range []item{q1, q2} {
-		require.Equal(t, t0, h.c.gateReadings(k, want, false)[src].At)
+		r := h.c.gateReadings(k, want, false)[src]
+		require.Equal(t, t0, r.At)
+		require.Empty(t, r.Principal)
 	}
 	require.Equal(t, 1, h.tools.count("fixture.check"))
 	h.clock.Step(time.Minute)
@@ -330,4 +335,22 @@ func TestTriggeredAndChildRunsWaitInTheQueueLikeAnyRun(t *testing.T) {
 	require.True(t, h.get("plain-one-1").Status.Ended)
 	require.Equal(t, "WORKING", h.get(kids[0]).Status.State)
 	require.Equal(t, 2, h.tools.count("fixture.mark"))
+}
+
+func TestEmptyQueueObservesPolicyEdits(t *testing.T) {
+	h := newHarness(t)
+	h.createQueue(1)
+	reconcile := func() *api.Queue {
+		require.NoError(t, h.c.reconcileQueue(h.ctx, key("starts")))
+		return h.ledger()
+	}
+	q := reconcile()
+	require.Equal(t, q.Generation, q.Status.ObservedGeneration)
+	q.Generation++
+	q.Spec.Limits[0].Max = ptr.To(0)
+	require.NoError(t, h.client.Update(h.ctx, q))
+	q = reconcile()
+	require.EqualValues(t, 2, q.Status.ObservedGeneration)
+	require.Zero(t, q.Status.LedgerVersion)
+	require.Equal(t, q.ResourceVersion, reconcile().ResourceVersion)
 }

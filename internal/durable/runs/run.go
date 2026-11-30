@@ -311,6 +311,11 @@ func (c *Controller) advance(ctx context.Context, run *musterv1alpha1.ProcedureR
 			return c.block(ctx, run, m, ReasonInvalidStatus, err.Error())
 		}
 		reasons := []string{ReasonInvalidStatus}
+		if action.Kind != engine.Call && (action.Kind != engine.Observe || action.Tool == "") {
+			// Only a step that calls or polls a tool is held by it not being
+			// served; the run has moved past one that was.
+			reasons = append(reasons, ReasonToolNotServed)
+		}
 		if run.Status.Admission == nil || action.Queue == "" || action.Queue == run.Status.Admission.Queue {
 			reasons = append(reasons, "QueueMismatch")
 		}

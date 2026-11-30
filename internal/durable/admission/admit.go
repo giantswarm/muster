@@ -2,24 +2,28 @@ package admission
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"time"
 
+	ext "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/giantswarm/muster/v5/internal/durable/history"
 	api "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
 
 // Snapshot holds active leases, live reservations and unadmitted requests
 // from one namespace and Queue. Ended or released runs are excluded.
 type Snapshot struct {
-	Queued, Leases []api.QueueEntry
-	Reservations   []api.QueueReservation
-	Readings       map[Source]Reading
-	Now            time.Time
+	Queued       []api.QueueEntry
+	Leases       []api.QueueLease
+	Reservations []api.QueueReservation
+	Readings     map[Source]Reading
+	Now          time.Time
 }
 
 type candidate struct {
@@ -35,7 +39,7 @@ func (p *Policy) Admit(s Snapshot) api.QueueStatus {
 	out := api.QueueStatus{Leases: slices.Clone(s.Leases), Reservations: slices.Clone(s.Reservations)}
 	leases := make([]map[string]any, 0, len(s.Leases))
 	for _, e := range s.Leases {
-		leases = append(leases, entryVars(e))
+		leases = append(leases, entryVars(e.QueueEntry))
 	}
 	counts := p.countLeases(leases, s.Reservations)
 	queue := make([]candidate, 0, len(s.Queued))
@@ -52,7 +56,8 @@ func (p *Policy) Admit(s Snapshot) api.QueueStatus {
 		c := queue[0]
 		queue = queue[1:]
 		vars := map[string]any{varEntry: c.vars, "leases": leases}
-		hold, rs := p.check(c, vars, counts, s.Readings, s.Now)
+		grant := api.QueueLease{QueueEntry: c.entry, Inputs: &api.QueueInputs{Entry: c.entry.Version}}
+		hold, rs := p.check(c, vars, counts, s.Readings, s.Now, &grant)
 		if hold != nil {
 			if out.Holds == nil {
 				out.Holds = map[string]api.QueueHold{}
@@ -63,9 +68,9 @@ func (p *Policy) Admit(s Snapshot) api.QueueStatus {
 			out.Waiting = append(out.Waiting, c.entry.Run)
 			continue
 		}
-		c.entry.Since = now
-		out.Leases = append(out.Leases, c.entry)
-		leases = append(leases, entryVars(c.entry))
+		grant.Since = now
+		out.Leases = append(out.Leases, grant)
+		leases = append(leases, entryVars(grant.QueueEntry))
 		for i := range counts {
 			counts[i].add(c.vars)
 		}
@@ -133,7 +138,7 @@ func rankCompare(a, b any) int {
 	return strings.Compare(fmt.Sprint(a), fmt.Sprint(b))
 }
 
-func (p *Policy) check(c candidate, vars map[string]any, counts []limitCounts, readings map[Source]Reading, now time.Time) (*api.QueueHold, []api.QueueReservation) {
+func (p *Policy) check(c candidate, vars map[string]any, counts []limitCounts, readings map[Source]Reading, now time.Time, grant *api.QueueLease) (*api.QueueHold, []api.QueueReservation) {
 	if c.entry.InputError != "" {
 		return &api.QueueHold{Reason: c.entry.InputError}, nil
 	}
@@ -151,20 +156,19 @@ func (p *Policy) check(c candidate, vars map[string]any, counts []limitCounts, r
 		}
 		created = append(created, newRS...)
 	}
-	versions := map[string]string{}
 	for _, g := range p.gates {
 		if !g.applies(c.entry.Class) {
 			continue
 		}
-		reason := g.closed(vars, readings, versions, now)
+		reason := g.closed(vars, readings, grant, now)
 		if reason != "" {
-			return &api.QueueHold{Gate: g.Name, Reason: "gate " + g.Name + ": " + reason, Inputs: api.QueueInputs{Gates: versions}}, nil
+			return &api.QueueHold{Gate: g.Name, Reason: "gate " + g.Name + ": " + reason, Inputs: *grant.Inputs}, nil
 		}
 	}
 	return nil, created
 }
 
-func (g gate) closed(vars map[string]any, readings map[Source]Reading, versions map[string]string, now time.Time) string {
+func (g gate) closed(vars map[string]any, readings map[Source]Reading, grant *api.QueueLease, now time.Time) string {
 	if g.Tool != "" {
 		key, err := g.source(vars)
 		if err != nil {
@@ -175,10 +179,21 @@ func (g gate) closed(vars map[string]any, readings map[Source]Reading, versions 
 			return "no reading yet"
 		}
 		at := r.At.UTC().Format(time.RFC3339Nano)
-		versions[g.Name] = at
+		if grant.Inputs.Gates == nil {
+			grant.Inputs.Gates = map[string]string{}
+		}
+		grant.Inputs.Gates[g.Name] = at
 		if now.Sub(r.At) > g.age {
 			return fmt.Sprintf("last reading at %s is older than %s", at, g.MaxAge)
 		}
+		raw, err := json.Marshal(r.Result)
+		if err != nil {
+			return err.Error()
+		}
+		grant.Readings = append(grant.Readings, api.QueueGateReading{
+			Gate: g.Name, Tool: g.Tool, Principal: r.Principal,
+			Answer: &ext.JSON{Raw: history.BoundedArguments(raw)},
+		})
 		vars = maps.Clone(vars)
 		vars["result"] = r.Result
 	}

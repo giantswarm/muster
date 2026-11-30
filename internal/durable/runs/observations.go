@@ -224,6 +224,9 @@ func (s *sourceReads) observe(ctx context.Context, src triggers.Source, p api.Or
 	if err == nil {
 		s.polls.Add(ctx, 1, sourceLabels(key.Namespace, spec))
 		r, err = s.read(ctx, src)
+		if p.ClientID != "" {
+			r.Principal = p.Subject()
+		}
 		if err != nil {
 			s.c.failed(kindObservation, key, errPoll, err)
 		}

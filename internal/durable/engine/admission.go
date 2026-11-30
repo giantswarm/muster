@@ -103,7 +103,7 @@ func (a Action) AdmissionRequest() (class string, fields map[string]any, inputEr
 // ApplyAdmission checkpoints a grant, or a release, with its history row and
 // advances past the step. A repeated admit in continuing work keeps the
 // original lease.
-func ApplyAdmission(rev *Revision, run Run, action Action, entry api.QueueEntry, now time.Time) api.ProcedureRunStatus {
+func ApplyAdmission(rev *Revision, run Run, action Action, grant api.QueueLease, now time.Time) api.ProcedureRunStatus {
 	r := &runner{rev: rev, run: copyRun(run), now: now}
 	st := &r.run.Status
 	switch {
@@ -113,7 +113,11 @@ func ApplyAdmission(rev *Revision, run Run, action Action, entry api.QueueEntry,
 			r.record(api.ProcedureRunHistoryEntry{Kind: string(history.KindDecided), State: st.State, Step: admissionStep, Outcome: "released", Arguments: encodeJSON(map[string]any{"queue": action.Queue, "since": st.Admission.Since})})
 		}
 	case st.Admission == nil || !st.Admission.Admitted:
-		st.Admission = &api.RunAdmission{Queue: action.Queue, QueueEntry: entry, Admitted: true}
+		st.Admission = &api.RunAdmission{Queue: action.Queue, QueueEntry: grant.QueueEntry, Inputs: grant.Inputs, Admitted: true}
+		for _, reading := range grant.Readings {
+			r.record(api.ProcedureRunHistoryEntry{Kind: string(history.KindObserved), State: st.State, Step: reading.Gate,
+				Tool: reading.Tool, Principal: reading.Principal, Arguments: reading.Answer})
+		}
 		r.record(api.ProcedureRunHistoryEntry{Kind: string(history.KindDecided), State: st.State, Step: admissionStep, Outcome: "admitted", Arguments: encodeJSON(map[string]any{"queue": action.Queue, "since": st.Admission.Since})})
 	}
 	if !action.Implicit && action.operation != nil {

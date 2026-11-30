@@ -98,6 +98,15 @@ type Entry struct {
 // only; a larger one is summarised before it is recorded.
 const MaxArgumentsBytes = 16 << 10
 
+// BoundedArguments keeps the same size limit in the history and in the
+// Queue ledger that holds a gate answer until its run can record it.
+func BoundedArguments(raw json.RawMessage) json.RawMessage {
+	if len(raw) <= MaxArgumentsBytes {
+		return raw
+	}
+	return json.RawMessage(fmt.Sprintf(`{"tooLarge":true,"bytes":%d}`, len(raw)))
+}
+
 // ErrInvalidEntry is wrapped by the error Append returns for an entry that
 // cannot be recorded as given.
 var ErrInvalidEntry = errors.New("invalid history entry")

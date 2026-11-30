@@ -255,3 +255,52 @@ func TestAToolNotServedBlocksTheRunUntilItIs(t *testing.T) {
 		})
 	}
 }
+
+func TestASourceNotServedSaysSoUntilItIs(t *testing.T) {
+	h := newHarness(t)
+	h.applyProcedure("a", 1, `
+mode: live
+start: WAITING
+escalate: ESCALATED
+observe:
+  check:
+    tool: fixture.check
+    args: { subject: "${ subject }" }
+states:
+  WAITING:
+    steps:
+      - id: ready
+        waitUntil: "check.status == 'done'"
+        deadline: 1h
+        atDeadline: escalate
+    transitions:
+      - end: done
+  ESCALATED:
+    transitions:
+      - end: escalated
+`)
+	h.tools.mu.Lock()
+	readOnly := h.tools.readOnly["fixture.check"]
+	delete(h.tools.readOnly, "fixture.check")
+	h.tools.mu.Unlock()
+	h.createRun("missing", "a", "fixture/1")
+
+	h.reconcile("missing")
+	got := condition(h.get("missing").Status.Conditions, ConditionSourceNotServed)
+	require.NotNil(t, got, "the run's status says why its source is not read")
+	assert.Equal(t, ReasonToolNotServed, got.Reason)
+	assert.Contains(t, got.Message, "tool fixture.check of source check is not served")
+	assert.Nil(t, condition(h.get("missing").Status.Conditions, ConditionBlocked), "a source not served holds no step")
+	assert.Zero(t, h.tools.total())
+	h.clock.Step(DefaultPollInterval)
+	h.reconcile("missing")
+	assert.NotNil(t, condition(h.get("missing").Status.Conditions, ConditionSourceNotServed), "still not served")
+
+	h.tools.mu.Lock()
+	h.tools.readOnly["fixture.check"] = readOnly
+	h.tools.mu.Unlock()
+	h.clock.Step(DefaultPollInterval)
+	h.reconcile("missing")
+	assert.Nil(t, condition(h.get("missing").Status.Conditions, ConditionSourceNotServed), "served again: the condition goes")
+	assert.Equal(t, 1, h.tools.count("fixture.check"))
+}

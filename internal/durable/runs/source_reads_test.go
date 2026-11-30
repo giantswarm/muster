@@ -96,6 +96,24 @@ func TestSharedSourcesReadAsThePrincipal(t *testing.T) {
 		h.createRun(name, procedure, "fixture/item")
 		h.reconcile(name)
 	}
+	// The history names the reader of each answer, including private task
+	// follows that muster made in the same namespace.
+	for _, tc := range []struct{ run, tool, principal string }{
+		{"work-1", "pro.get_issue_details", "client:robot"},
+		{"work-1", "beekeeper.task", ""},
+		{"ci-1", "fixture.ci", "client:robot"},
+	} {
+		rows, err := h.memory.List(h.ctx, "uid-"+tc.run)
+		require.NoError(t, err)
+		found := false
+		for _, row := range rows {
+			if row.Kind == "observed" && row.Tool == tc.tool {
+				require.Equal(t, tc.principal, row.Principal)
+				found = true
+			}
+		}
+		require.True(t, found, tc.tool)
+	}
 	for ref, as := range map[string]string{
 		"pro.get_issue_details": "client:robot", "fixture.ci": "client:robot",
 		"beekeeper.task": "", "klaus.decision": "",

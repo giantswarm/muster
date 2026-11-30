@@ -46,12 +46,12 @@ states:
 	require.Equal(t, "repair", class)
 	require.Equal(t, map[string]any{"owner": "a-group"}, fields)
 	e := api.QueueEntry{UID: "uid", Run: "r", Class: class, Fields: encodeJSON(fields), Since: metav1.NewTime(t0)}
-	run.Status = ApplyAdmission(rev, run, a, e, t0)
+	run.Status = ApplyAdmission(rev, run, a, api.QueueLease{QueueEntry: e}, t0)
 	require.True(t, run.Status.Admission.Admitted)
 	require.Equal(t, "entered:QUEUED:,observed:QUEUED:item,decided:QUEUED:admission", kinds(run.Status))
 	a = next(t, rev, run)
 	require.Equal(t, Release, a.Kind)
-	run.Status = ApplyAdmission(rev, run, a, api.QueueEntry{}, t0.Add(time.Minute))
+	run.Status = ApplyAdmission(rev, run, a, api.QueueLease{}, t0.Add(time.Minute))
 	require.True(t, run.Status.Admission.Released)
 	// Named sources refresh at the controller boundary before the run moves on.
 	run.Status = SettleRun(rev, run, t0.Add(time.Minute))
@@ -73,7 +73,7 @@ func TestTriggerQueuePrecedesEvenAnImmediateEnd(t *testing.T) {
 	reads, err := Sources(rev, run)
 	require.NoError(t, err)
 	require.Empty(t, reads, "a queued run reads nothing")
-	run.Status = ApplyAdmission(rev, run, a, api.QueueEntry{UID: run.UID}, t0)
+	run.Status = ApplyAdmission(rev, run, a, api.QueueLease{QueueEntry: api.QueueEntry{UID: run.UID}}, t0)
 	require.True(t, run.Status.Ended)
 	require.Zero(t, run.Status.Step)
 }

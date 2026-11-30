@@ -219,6 +219,8 @@ type ProcedureRunStatus struct {
 	Tasks     map[string]ProcedureTask   `json:"tasks,omitempty"`
 	// Children lists the run names in creation order, by step.
 	Children map[string][]string `json:"children,omitempty"`
+	// ChildNames maps each child creation key to its assigned object name.
+	ChildNames map[string]string `json:"childNames,omitempty"`
 	// SourceKeys identifies the evaluated read associated with each stored answer.
 	SourceKeys map[string]string `json:"sourceKeys,omitempty"`
 	// Observations holds the last successful reading of each named source.

@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/types"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/giantswarm/muster/v5/internal/durable/engine"
 )
@@ -216,14 +219,14 @@ func TestParentFollowsNewChildrenAndCancelsOnlyOnCancellation(t *testing.T) {
 			h.clock.Step(time.Minute)
 			h.reconcile("parent")
 			children := h.get("parent").Status.Children["changes"]
-			require.Len(t, children, 3)
+			require.Equal(t, []string{"fan-out-change-fixture-p-a-1", "fan-out-change-fixture-p-b-1", "fan-out-change-fixture-p-c-1"}, children)
 			for _, child := range children {
 				// The controller-runtime fake doesn't assign UIDs like an API server.
 				cr := h.get(child)
 				cr.UID = types.UID(child)
 				require.NoError(t, h.client.Update(h.ctx, cr))
 				h.reconcile(child)
-				assert.Equal(t, "parent", cr.Labels[parentLabel])
+				assert.Equal(t, "parent", cr.Labels["muster.giantswarm.io/parent"])
 			}
 			h.restart()
 			h.reconcile("parent")
@@ -254,4 +257,33 @@ func TestParentFollowsNewChildrenAndCancelsOnlyOnCancellation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestChildStartYieldsToTheFenceAndToAnotherCreator(t *testing.T) {
+	h := newHarness(t)
+	h.fixture("fan-out-change", "fan-out-change")
+	h.fixture("fan-out", "fan-out")
+	h.serve("fixture.item", true, text(`{"repos":["a"],"withdrawn":false}`))
+	h.serve("fixture.check", true, text(`{"status":"running"}`))
+	h.createRun("parent", "fan-out", "fixture/p")
+	// onList runs once, after the parent lists the child Procedure's runs.
+	var onList func()
+	h.intercept(interceptor.Funcs{List: func(ctx context.Context, c ctrlclient.WithWatch, list ctrlclient.ObjectList, opts ...ctrlclient.ListOption) error {
+		err := c.List(ctx, list, opts...)
+		lo := (&ctrlclient.ListOptions{}).ApplyOptions(opts)
+		if hook := onList; hook != nil && lo.FieldSelector != nil && lo.FieldSelector.String() == "spec.procedure=fan-out-change" {
+			onList = nil
+			hook()
+		}
+		return err
+	}})
+	onList = func() { h.fence.set(errors.New("fenced")) }
+	assert.Equal(t, RequeueNone, h.reconcile("parent"), "a replica that lost the lead stops quietly")
+	assert.Empty(t, h.get("parent").Status.Children)
+
+	h.fence.set(nil)
+	onList = func() { h.createRun("fan-out-change-fixture-p-a-1", "fan-out-change", "fixture/p/a") }
+	h.reconcile("parent")
+	assert.Equal(t, []string{"fan-out-change-fixture-p-a-2"}, h.get("parent").Status.Children["changes"],
+		"another creator took the first ordinal between the list and the create")
 }
