@@ -33,8 +33,9 @@ const requestStateIssuer = "urn:muster:caller"
 
 // Kinds of state muster seals into a requestState.
 const (
-	stateKindSignIn  = "signIn"
-	stateKindBackend = "backend"
+	stateKindSignIn   = "signIn"
+	stateKindBackend  = "backend"
+	stateKindApproval = "approval"
 )
 
 // errInvalidRequestState is a requestState muster did not seal for this
@@ -42,12 +43,20 @@ const (
 var errInvalidRequestState = errors.New("invalid requestState")
 
 // sealedRequestState is what muster seals into the requestState of an
-// input_required answer: the sign-in it waits for (signInRequestState) or a
-// backend's input request (backendInputState).
+// input_required answer: the sign-in it waits for (signInRequestState), a
+// backend's input request (backendInputState) or the approval request it
+// asked the person to decide (approvalRequestState).
 type sealedRequestState struct {
-	Kind    string              `json:"kind"`
-	SignIn  *signInRequestState `json:"signIn,omitempty"`
-	Backend *backendInputState  `json:"backend,omitempty"`
+	Kind     string                `json:"kind"`
+	SignIn   *signInRequestState   `json:"signIn,omitempty"`
+	Backend  *backendInputState    `json:"backend,omitempty"`
+	Approval *approvalRequestState `json:"approval,omitempty"`
+}
+
+// approvalRequestState names the approval request an approval prompt links
+// to. The retry finds the decision itself; the id only ties the state to it.
+type approvalRequestState struct {
+	ID string `json:"id"`
 }
 
 // requestStateKeyLabel separates the requestState key derived from muster's
@@ -186,9 +195,11 @@ func (a *AggregatorServer) openRequestState(ctx context.Context, request mcp.Cal
 func (s sealedRequestState) valid() bool {
 	switch s.Kind {
 	case stateKindSignIn:
-		return s.SignIn != nil && s.Backend == nil
+		return s.SignIn != nil && s.Backend == nil && s.Approval == nil
 	case stateKindBackend:
-		return s.Backend != nil && s.SignIn == nil && s.Backend.Server != "" && s.Backend.Tool != ""
+		return s.Backend != nil && s.SignIn == nil && s.Approval == nil && s.Backend.Server != "" && s.Backend.Tool != ""
+	case stateKindApproval:
+		return s.Approval != nil && s.SignIn == nil && s.Backend == nil && s.Approval.ID != ""
 	default:
 		return false
 	}

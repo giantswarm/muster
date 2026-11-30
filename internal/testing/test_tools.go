@@ -334,6 +334,8 @@ var testToolNames = []string{
 	TestToolWaitIdle,
 	TestToolMeasureMetaTool,
 	TestToolValkeyFootprint,
+	TestToolDecideApproval,
+	TestToolApprovalAPI,
 }
 
 // testTools is testToolNames as a set.
@@ -440,6 +442,10 @@ func (h *TestToolsHandler) HandleTestTool(ctx context.Context, toolName string, 
 		return h.handleRestartInstance(ctx, args)
 	case TestToolStopValkey:
 		return h.handleStopValkey(ctx, args)
+	case TestToolDecideApproval:
+		return h.handleDecideApproval(ctx, args)
+	case TestToolApprovalAPI:
+		return h.handleApprovalAPI(ctx, args)
 	case TestToolStartValkey:
 		return h.handleStartValkey(ctx, args)
 	case TestToolSetAPIServerReachable:

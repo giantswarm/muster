@@ -301,3 +301,124 @@ func TestActorRequestStateIsBoundToItsSession(t *testing.T) {
 	_, err = aggregator.openRequestState(actorContext("two"), request)
 	requireInvalidParams(t, err)
 }
+
+func TestSealedRequestStateValid(t *testing.T) {
+	for name, tc := range map[string]struct {
+		state sealedRequestState
+		valid bool
+	}{
+		"an approval with an id":               {sealedRequestState{Kind: stateKindApproval, Approval: &approvalRequestState{ID: "a1"}}, true},
+		"an approval with an empty id":         {sealedRequestState{Kind: stateKindApproval, Approval: &approvalRequestState{}}, false},
+		"an approval without its member":       {sealedRequestState{Kind: stateKindApproval}, false},
+		"an approval carrying a signIn":        {sealedRequestState{Kind: stateKindApproval, Approval: &approvalRequestState{ID: "a1"}, SignIn: &signInRequestState{}}, false},
+		"an approval carrying a backend":       {sealedRequestState{Kind: stateKindApproval, Approval: &approvalRequestState{ID: "a1"}, Backend: &backendInputState{Server: "s", Tool: "t"}}, false},
+		"a signIn carrying an approval":        {sealedRequestState{Kind: stateKindSignIn, SignIn: &signInRequestState{}, Approval: &approvalRequestState{ID: "a1"}}, false},
+		"a backend carrying an approval":       {sealedRequestState{Kind: stateKindBackend, Backend: &backendInputState{Server: "s", Tool: "t"}, Approval: &approvalRequestState{ID: "a1"}}, false},
+		"an approval kind with a signIn only":  {sealedRequestState{Kind: stateKindApproval, SignIn: &signInRequestState{}}, false},
+		"an unknown kind with an approval set": {sealedRequestState{Kind: "other", Approval: &approvalRequestState{ID: "a1"}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, tc.valid, tc.state.valid())
+		})
+	}
+}
+
+func TestApprovalRequestStateBinding(t *testing.T) {
+	a := elicitingAggregator(t)
+	ctx := withTestCaller(t.Context())
+	call := mcp.CallToolRequest{}
+	call.Params.Name = "x_github_merge_pull_request"
+	call.Params.Arguments = map[string]any{"pr": 1.0}
+	state := sealedRequestState{Kind: stateKindApproval, Approval: &approvalRequestState{ID: "a1"}}
+	sealed := sealedFor(t, a, ctx, call, state)
+
+	retry := func(ctx context.Context, mutate func(*mcp.CallToolRequest)) (*sealedRequestState, error) {
+		req := call
+		req.Params.RequestState = sealed
+		if mutate != nil {
+			mutate(&req)
+		}
+		return a.openRequestState(ctx, req)
+	}
+
+	opened, err := retry(ctx, nil)
+	require.NoError(t, err)
+	require.Equal(t, &state, opened)
+
+	sealedWrongKind, err := a.requestStates.Seal(requestStateCaller(ctx), mustBinding(t, ctx, call), []byte(`{"kind":"approval","signIn":{}}`), requestStateTTL)
+	require.NoError(t, err)
+
+	for name, tc := range map[string]struct {
+		ctx    context.Context
+		mutate func(*mcp.CallToolRequest)
+	}{
+		"another person":   {ctx: oauthhandler.ContextWithUserInfo(withTestCaller(t.Context()), &providers.UserInfo{Issuer: testCaller().Issuer, ID: "john", ClientID: testCaller().ClientID})},
+		"another client":   {ctx: oauthhandler.ContextWithUserInfo(withTestCaller(t.Context()), &providers.UserInfo{Issuer: testCaller().Issuer, ID: testCaller().ID, ClientID: "client-2"})},
+		"another session":  {ctx: api.WithSessionID(withTestCaller(t.Context()), "session-2")},
+		"other arguments":  {ctx: ctx, mutate: func(req *mcp.CallToolRequest) { req.Params.Arguments = map[string]any{"pr": 2.0} }},
+		"a tampered state": {ctx: ctx, mutate: func(req *mcp.CallToolRequest) { req.Params.RequestState = sealed[:len(sealed)-4] + "AAAA" }},
+		"the wrong kind":   {ctx: ctx, mutate: func(req *mcp.CallToolRequest) { req.Params.RequestState = sealedWrongKind }},
+		"a state not ours": {ctx: ctx, mutate: func(req *mcp.CallToolRequest) { req.Params.RequestState = `{"kind":"approval","approval":{"id":"a1"}}` }},
+	} {
+		t.Run(name+" is refused with invalid params", func(t *testing.T) {
+			_, err := retry(tc.ctx, tc.mutate)
+			requireInvalidParams(t, err)
+		})
+	}
+}
+
+func approvalAnswer(action mcp.ElicitationResponseAction) mcp.InputResponses {
+	return mcp.InputResponses{approvalInputKey: mcp.NewElicitationInputResponse(mcp.ElicitationResult{ElicitationResponse: mcp.ElicitationResponse{Action: action}})}
+}
+
+// An approval answer is muster's own only on a retry that carries muster's
+// approval state or none; another kind's state keeps its round trip.
+func TestApprovalAnswerFollowsTheStateKind(t *testing.T) {
+	a := elicitingAggregator(t)
+	ctx := withTestCaller(t.Context())
+	call := mcp.CallToolRequest{}
+	call.Params.Name = "x_github_merge_pull_request"
+
+	for name, tc := range map[string]struct {
+		state    *sealedRequestState
+		answered bool
+	}{
+		"no state":       {state: nil, answered: true},
+		"approval state": {state: &sealedRequestState{Kind: stateKindApproval, Approval: &approvalRequestState{ID: "a1"}}, answered: true},
+		"backend state":  {state: &sealedRequestState{Kind: stateKindBackend, Backend: &backendInputState{Server: "github", Tool: "merge"}}, answered: false},
+		"sign-in state":  {state: &sealedRequestState{Kind: stateKindSignIn, SignIn: &signInRequestState{Server: "github", Link: testAuthURL}}, answered: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := call
+			req.Params.InputResponses = approvalAnswer(mcp.ElicitationResponseActionDecline)
+			if tc.state != nil {
+				req.Params.RequestState = sealedFor(t, a, ctx, call, *tc.state)
+			}
+			ran := false
+			next := func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				ran = true
+				return mcp.NewToolResultText("backend ran"), nil
+			}
+			result, err := a.urlElicitation()(next)(ctx, req)
+			require.NoError(t, err)
+			require.Equal(t, !tc.answered, ran)
+			if tc.answered {
+				require.True(t, result.IsError)
+			}
+		})
+	}
+
+	t.Run("an approval state with a sign-in answer does not panic", func(t *testing.T) {
+		req := call
+		req.Params.RequestState = sealedFor(t, a, ctx, call, sealedRequestState{Kind: stateKindApproval, Approval: &approvalRequestState{ID: "a1"}})
+		req.Params.InputResponses = mcp.InputResponses{signInInputKey: mcp.NewElicitationInputResponse(mcp.ElicitationResult{ElicitationResponse: mcp.ElicitationResponse{Action: mcp.ElicitationResponseActionDecline}})}
+		next := func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return mcp.NewToolResultText("ok"), nil
+		}
+		require.NotPanics(t, func() {
+			result, err := a.urlElicitation()(next)(ctx, req)
+			require.NoError(t, err)
+			require.NotNil(t, result)
+		})
+	})
+}

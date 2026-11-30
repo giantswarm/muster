@@ -1,0 +1,92 @@
+name: "tool-approval-nested-workflow-own-setting"
+description: "A nested workflow's own agent setting holds for the workflow that calls it, although every step of it is Allow: an agent's Ask on the child reports the parent as asking, its Block reports the parent blocked"
+category: "behavioral"
+concept: "workflow"
+tags: ["approval", "workflow", "agent"]
+timeout: "3m"
+
+# Given: github's get_issue is Allow. Workflow child reads an issue; workflow
+#        parent calls child.
+# When:  describe_tool reports parent for an agent whose tools list sets
+#        workflow:child to Ask, then to Block.
+# Then:  parent is reported ask, then block, both from the agent's entry.
+
+pre_configuration:
+  mcp_servers:
+    - name: "github"
+      config:
+        approval:
+          rule: "Ask"
+          tools:
+            get_issue: "Allow"
+        tools:
+          - name: "get_issue"
+            description: "Get an issue"
+            annotations: { read_only_hint: true }
+            responses: [{ response: { issue: 1 } }]
+
+  workflows:
+    - name: "child"
+      config:
+        name: "child"
+        description: "Read an issue."
+        steps:
+          - id: "find"
+            tool: "x_github_get_issue"
+            args: {}
+    - name: "parent"
+      config:
+        name: "parent"
+        description: "Run child."
+        steps:
+          - id: "child"
+            tool: "workflow_child"
+            args: {}
+
+steps:
+  - id: "wait-for-github"
+    tool: "core_mcpserver_list"
+    args: {}
+    expected:
+      success: true
+      wait_for_state: "30s"
+      contains: ["github"]
+
+  - id: "parent-allowed-without-entries"
+    tool: "test_call_meta_tool"
+    args:
+      tool: "describe_tool"
+      arguments:
+        name: "workflow_parent"
+        agentTools: { tools: ["workflow:parent", "workflow:child", "server:github"] }
+    expected:
+      success: true
+      wait_for_state: "20s"
+      json_path:
+        approval.setting: "allow"
+
+  - id: "child-ask-makes-parent-ask"
+    tool: "test_call_meta_tool"
+    args:
+      tool: "describe_tool"
+      arguments:
+        name: "workflow_parent"
+        agentTools: { tools: ["workflow:parent", { "workflow:child": "Ask" }, "server:github"] }
+    expected:
+      success: true
+      json_path:
+        approval.setting: "ask"
+        approval.source: "agent"
+
+  - id: "child-block-blocks-parent"
+    tool: "test_call_meta_tool"
+    args:
+      tool: "describe_tool"
+      arguments:
+        name: "workflow_parent"
+        agentTools: { tools: ["workflow:parent", { "workflow:child": "Block" }, "server:github"] }
+    expected:
+      success: true
+      json_path:
+        approval.setting: "block"
+        approval.source: "agent"
