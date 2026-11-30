@@ -14,7 +14,7 @@ import (
 	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/requeststate"
 	"github.com/giantswarm/mcp-oauth/security"
-	"github.com/giantswarm/mcp-toolkit/urlelicitation"
+	urlelicitationmcpgo "github.com/giantswarm/mcp-toolkit/urlelicitation/mcpgo"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
@@ -119,7 +119,7 @@ func requestStateCaller(ctx context.Context) *providers.UserInfo {
 // requestStateBinding includes the scope of muster's grants and visibility:
 // the resolved subject and session, in addition to the originating call.
 func requestStateBinding(ctx context.Context, request mcp.CallToolRequest) (string, error) {
-	binding, err := urlelicitation.RequestBinding(request)
+	binding, err := urlelicitationmcpgo.RequestBinding(request)
 	if err != nil {
 		return "", err
 	}

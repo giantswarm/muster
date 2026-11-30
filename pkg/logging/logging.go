@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	mcptoolkitlogging "github.com/giantswarm/mcp-toolkit/logging"
+	mcptoolkitlogging "github.com/giantswarm/mcp-toolkit/telemetry/logging"
 	"github.com/go-logr/logr"
 	ctrl "sigs.k8s.io/controller-runtime"
 

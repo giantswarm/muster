@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/giantswarm/mcp-toolkit/tooldesc"
+	tooldescmcpgo "github.com/giantswarm/mcp-toolkit/tooldesc/mcpgo"
 	"github.com/giantswarm/mcp-toolkit/tooldesc/tooldesctest"
 	"github.com/stretchr/testify/require"
 
@@ -27,8 +28,8 @@ func TestToolDescriptionBudgets(t *testing.T) {
 	meta, core := aggregator.RegisteredToolsForTest()
 	require.Len(t, meta, len(metatools.MetaToolNames))
 	require.NotEmpty(t, core)
-	require.NoError(t, tooldesc.Check(meta, tooldesc.DefaultBudget))
-	require.NoError(t, tooldesc.Check(core, tooldesc.DefaultBudget))
+	require.NoError(t, tooldescmcpgo.Check(meta, tooldesc.DefaultBudget))
+	require.NoError(t, tooldescmcpgo.Check(core, tooldesc.DefaultBudget))
 }
 
 // registerCoreProviders registers every core tool provider over an empty
@@ -63,7 +64,9 @@ func registerCoreProviders(t *testing.T) {
 // TOOLS_DOC_UPDATE=1 rewrites it (make tools-doc).
 func TestToolsDocIsCurrent(t *testing.T) {
 	meta, _ := aggregator.RegisteredToolsForTest()
-	tooldesctest.AssertDoc(t, meta, metaToolsDocHeader, "../../docs/reference/meta-tools.md")
+	page, err := tooldescmcpgo.RenderDoc(meta, metaToolsDocHeader)
+	require.NoError(t, err)
+	tooldesctest.AssertDocFile(t, "../../docs/reference/meta-tools.md", page)
 }
 
 const metaToolsDocHeader = "# Meta-tools\n\n" +
