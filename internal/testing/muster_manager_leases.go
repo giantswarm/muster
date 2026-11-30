@@ -104,6 +104,22 @@ func (m *musterInstanceManager) leaseHolder(ctx context.Context, namespace, name
 	return holder, true, nil
 }
 
+// leaseReadError is what a Lease wait returns when a read fails. Once ctx is
+// done or its deadline has passed, the wait stopped: the context's error,
+// the read's kept beside it. In that window client-go's rate limiter refuses
+// the read before ctx.Done closes, with an error that does not wrap
+// context.DeadlineExceeded. Before it, the read's error stands alone.
+func leaseReadError(ctx context.Context, stopped string, err error) error {
+	ended := ctx.Err()
+	if deadline, ok := ctx.Deadline(); ended == nil && ok && !time.Now().Before(deadline) {
+		ended = context.DeadlineExceeded
+	}
+	if ended == nil {
+		return err
+	}
+	return fmt.Errorf("%s: %w (last read: %w)", stopped, ended, err)
+}
+
 // awaitLeaseHolder waits until want holds the Lease name in namespace. A
 // muster without leader election creates no Lease: when none appears within
 // leaseAppearGrace the wait ends without an error. A Lease that exists must
@@ -112,13 +128,14 @@ func (m *musterInstanceManager) awaitLeaseHolder(ctx context.Context, namespace,
 	if namespace == "" || want == "" {
 		return nil
 	}
+	stopped := fmt.Sprintf("stopped waiting for %s to hold Lease %s", want, name)
 	start := time.Now()
 	ticker := time.NewTicker(leasePollInterval)
 	defer ticker.Stop()
 	for {
 		holder, found, err := m.leaseHolder(ctx, namespace, name)
 		if err != nil {
-			return err
+			return leaseReadError(ctx, stopped, err)
 		}
 		elapsed := time.Since(start)
 		switch {
@@ -137,7 +154,7 @@ func (m *musterInstanceManager) awaitLeaseHolder(ctx context.Context, namespace,
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("stopped waiting for %s to hold Lease %s: %w", want, name, ctx.Err())
+			return fmt.Errorf("%s: %w", stopped, ctx.Err())
 		case <-ticker.C:
 		}
 	}
