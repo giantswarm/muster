@@ -322,6 +322,14 @@ func (s *Service) start(ctx, connectCtx context.Context) error {
 		return s.discardAnonymousProbe(ctx)
 	}
 
+	// A server whose configuration pins an authorization server for a
+	// person's sign-in is not usable with the token-less probe client either,
+	// even when the backend lists its tools anonymously and refuses only the
+	// calls: Auth Required, exactly as after a 401.
+	if s.isRemoteServer() && s.definition.Auth.RequiresUserSignIn() {
+		return s.discardAnonymousSignInProbe(ctx)
+	}
+
 	// Use appropriate state based on server type:
 	// - Remote servers (streamable-http, sse): "connected" is more intuitive
 	// - Local servers (stdio): "running" describes the process state

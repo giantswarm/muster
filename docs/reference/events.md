@@ -107,9 +107,9 @@ MCPServers are external MCP (Model Context Protocol) servers that provide tools 
 
 #### MCPServerAuthRequired
 - **Type**: Normal
-- **Meaning**: A server answered muster's token-less probe with 401 and a person signs in to it through muster before it connects
+- **Meaning**: A person signs in to the server through muster before it connects: it answered muster's token-less probe with 401, or it pins `auth.authorizationServer` and muster discarded the probe it accepted anonymously
 - **Message Example**: "MCPServer github requires OAuth authentication to connect"
-- **Triggered When**: The probe meets a 401 on a server without `forwardToken` or `tokenExchange`; the last signed-in session's grant to such a server is lost
+- **Triggered When**: The probe meets a 401 on a server without `forwardToken` or `tokenExchange`; a server pinning `auth.authorizationServer` (without `forwardToken` or `tokenExchange`) accepts the token-less probe, as backends that list tools anonymously and refuse only the calls do; the last signed-in session's grant to such a server is lost
 - **Next Steps**: `muster auth login --server <name>`, `core_auth_login`, or the Dev Portal's Sign in
 
 ### Tool Discovery Events
