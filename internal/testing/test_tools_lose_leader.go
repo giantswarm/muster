@@ -68,11 +68,12 @@ func (l leaderLoss) awaitNewHolder(ctx context.Context, old string) (string, err
 	defer deadline.Stop()
 	ticker := time.NewTicker(l.poll)
 	defer ticker.Stop()
+	stopped := "stopped waiting for another replica to take Lease " + l.lease
 	var last string
 	for {
 		holder, found, err := l.holder(ctx)
 		if err != nil {
-			return "", err
+			return "", leaseReadError(ctx, stopped, err)
 		}
 		if found && holder != "" && holder != old {
 			return holder, nil
@@ -80,7 +81,7 @@ func (l leaderLoss) awaitNewHolder(ctx context.Context, old string) (string, err
 		last = holder
 		select {
 		case <-ctx.Done():
-			return "", fmt.Errorf("stopped waiting for another replica to take Lease %s: %w", l.lease, ctx.Err())
+			return "", fmt.Errorf("%s: %w", stopped, ctx.Err())
 		case <-deadline.C:
 			return "", fmt.Errorf("no other replica took Lease %s within %s of killing %s (holder: %q)", l.lease, l.timeout, old, last)
 		case <-ticker.C:
