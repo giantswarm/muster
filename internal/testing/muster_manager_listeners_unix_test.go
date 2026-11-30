@@ -127,7 +127,7 @@ func TestStartMusterProcessWhileTheHarnessForks(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv(helperServeAPIPortEnv, fmt.Sprint(port))
-		proc, err := m.startMusterProcess(ctx, configPath, port, metricsPort, instanceTiming{}, m.logger)
+		proc, err := m.startMusterProcess(ctx, serveSpec{configPath: configPath, port: port, metricsPort: metricsPort}, m.logger)
 		if err != nil {
 			t.Fatalf("start %d: %v", i, err)
 		}

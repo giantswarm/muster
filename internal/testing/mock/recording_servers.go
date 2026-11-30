@@ -17,6 +17,22 @@ func (s *HTTPServer) SetClock(now func() time.Time) {
 	s.recorder.setClock(now)
 }
 
+// SetPrincipalVerifier makes the server check the bearer of every request
+// with verify, as a tool server of an organization checks the principal's
+// token for its own audience: a bearer that does not verify is answered 401
+// before anything sees it, a verified one is recorded as its azp, and a
+// request without one passes anonymously.
+func (s *HTTPServer) SetPrincipalVerifier(verify PrincipalVerifier) {
+	s.recorder.setPrincipalVerifier(verify)
+}
+
+// SetReplicaResolver makes the server record which replica of the instance
+// each request came from: replicaOf maps the request's remote address to the
+// replica's name, "" when it cannot tell.
+func (s *HTTPServer) SetReplicaResolver(replicaOf func(remoteAddr string) string) {
+	s.recorder.setReplicaResolver(replicaOf)
+}
+
 // SetToolFault makes fault answer the next times calls of tool (every call
 // until ClearToolFaults when times is zero or less); tool "" covers every
 // tool of the server. message is what the fault answers with, a default of
@@ -53,6 +69,12 @@ func (s *ProtectedMCPServer) Calls() []RecordedCall {
 // SetClock makes the server stamp the calls it records with now.
 func (s *ProtectedMCPServer) SetClock(now func() time.Time) {
 	s.recorder.setClock(now)
+}
+
+// SetReplicaResolver makes the server record which replica each request came
+// from, see HTTPServer.SetReplicaResolver.
+func (s *ProtectedMCPServer) SetReplicaResolver(replicaOf func(remoteAddr string) string) {
+	s.recorder.setReplicaResolver(replicaOf)
 }
 
 // SetToolFault arms a tool fault, see HTTPServer.SetToolFault.

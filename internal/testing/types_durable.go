@@ -93,22 +93,13 @@ type durableFeature struct {
 	used  func(*MusterPreConfiguration) bool
 }
 
-const (
-	// sliceScenarioRunner is the slice that gives the durable-runs
-	// environment its harness side.
-	sliceScenarioRunner = "giantswarm/muster#1933"
-	// sliceOrganizationPrincipal is the slice that gives organizations
-	// their principal.
-	sliceOrganizationPrincipal = "giantswarm/muster#1730"
-)
+// sliceScenarioRunner is the slice that gives the durable-runs environment
+// its harness side.
+const sliceScenarioRunner = "giantswarm/muster#1933"
 
 // durableFeaturesNotImplemented lists the keys that only pending scenarios
 // may use for now.
 var durableFeaturesNotImplemented = []durableFeature{
-	{"pre_configuration.replicas", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return p.Replicas > 1 }},
-	{"pre_configuration.organizations", sliceOrganizationPrincipal, func(p *MusterPreConfiguration) bool { return len(p.Organizations) > 0 }},
-	{"pre_configuration.resources", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.Resources) > 0 }},
-	{"pre_configuration.upgrade_from", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return p.UpgradeFrom != "" }},
 	{"pre_configuration.components", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.Components) > 0 }},
 	{"pre_configuration.fake_github", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.FakeGitHub) > 0 }},
 	{"pre_configuration.fake_runners", sliceScenarioRunner, func(p *MusterPreConfiguration) bool { return len(p.FakeRunners) > 0 }},
@@ -122,6 +113,9 @@ func validateDurableEnvironment(scenario TestScenario) error {
 	if pre != nil {
 		if pre.Replicas < 0 {
 			return fmt.Errorf("pre_configuration.replicas must be positive, got %d", pre.Replicas)
+		}
+		if pre.Replicas > 1 && instanceMode(pre) != ModeKubernetes {
+			return fmt.Errorf("pre_configuration.replicas needs mode: %s: the replicas share the instance's namespace and elect their leader on a Lease", ModeKubernetes)
 		}
 		switch pre.UpgradeFrom {
 		case "", UpgradeFromSelf, UpgradeFromPrevious:
@@ -146,10 +140,11 @@ func validateDurableEnvironment(scenario TestScenario) error {
 		return nil
 	}
 	if pre != nil {
-		for _, server := range pre.MCPServers {
-			if server.Namespace != "" {
-				return fmt.Errorf("mcp server %q: namespace is not implemented yet (%s): mark the scenario pending until it is", server.Name, sliceScenarioRunner)
-			}
+		if err := validateOrganizations(pre); err != nil {
+			return err
+		}
+		if len(pre.Resources) > 0 && instanceMode(pre) != ModeKubernetes {
+			return fmt.Errorf("pre_configuration.resources needs mode: %s: they are applied to the instance's API server", ModeKubernetes)
 		}
 		for _, f := range durableFeaturesNotImplemented {
 			if f.used(pre) {
@@ -158,12 +153,74 @@ func validateDurableEnvironment(scenario TestScenario) error {
 		}
 	}
 	for i, step := range append(append([]TestStep{}, scenario.Steps...), scenario.Cleanup...) {
-		if step.Replica != 0 {
-			return fmt.Errorf("step %d (%s): replica is not implemented yet (%s): mark the scenario pending until it is", i+1, step.ID, sliceScenarioRunner)
+		if err := validateStepReplica(step, instanceReplicaCount(pre)); err != nil {
+			return fmt.Errorf("step %d (%s): %w", i+1, step.ID, err)
 		}
-		if step.AsPrincipal != "" {
-			return fmt.Errorf("step %d (%s): as_principal is not implemented yet (%s): mark the scenario pending until it is", i+1, step.ID, sliceOrganizationPrincipal)
+		if err := validateStepPrincipal(step, pre); err != nil {
+			return fmt.Errorf("step %d (%s): %w", i+1, step.ID, err)
 		}
+	}
+	return nil
+}
+
+// validateStepReplica checks a step's replica against the replicas the
+// instance runs. It routes the step's call to muster; a test tool that acts
+// on one replica takes it as its own replica argument instead.
+func validateStepReplica(step TestStep, replicas int) error {
+	if step.Replica == nil {
+		return nil
+	}
+	index := *step.Replica
+	if index < 0 || index >= replicas {
+		return fmt.Errorf("replica %d is out of range: the instance runs %d (pre_configuration.replicas)", index, replicas)
+	}
+	if IsTestTool(step.Tool) && step.Tool != TestToolCallMetaTool {
+		if step.Tool != TestToolGetCR && step.Tool != TestToolScrapeMetrics {
+			return fmt.Errorf("%s does not support step replica: give it args.replica where it acts on one replica", step.Tool)
+		}
+		if _, ok := step.Args["replica"]; ok {
+			return fmt.Errorf("%s: set replica only once, on the step or in args", step.Tool)
+		}
+	}
+	return nil
+}
+
+// validateOrganizations checks the organizations of a running scenario:
+// Kubernetes mode, which gives each its namespace; names unique; and every
+// mcp_servers[].namespace naming one of them.
+func validateOrganizations(pre *MusterPreConfiguration) error {
+	if len(pre.Organizations) > 0 && instanceMode(pre) != ModeKubernetes {
+		return fmt.Errorf("pre_configuration.organizations needs mode: %s: each organization is a namespace", ModeKubernetes)
+	}
+	seen := map[string]bool{}
+	for _, org := range pre.Organizations {
+		if seen[org.Name] {
+			return fmt.Errorf("pre_configuration.organizations names %q twice", org.Name)
+		}
+		seen[org.Name] = true
+	}
+	for _, server := range pre.MCPServers {
+		if server.Namespace != "" && !seen[server.Namespace] {
+			return fmt.Errorf("mcp server %q: namespace %q names no organization of pre_configuration.organizations", server.Name, server.Namespace)
+		}
+	}
+	return nil
+}
+
+// validateStepPrincipal checks a step's as_principal: an organization of the
+// scenario, on a call to muster, not combined with as_user.
+func validateStepPrincipal(step TestStep, pre *MusterPreConfiguration) error {
+	if step.AsPrincipal == "" {
+		return nil
+	}
+	if _, ok := findOrganization(pre, step.AsPrincipal); !ok {
+		return fmt.Errorf("as_principal %q names no organization of pre_configuration.organizations", step.AsPrincipal)
+	}
+	if IsTestTool(step.Tool) && step.Tool != TestToolCallMetaTool {
+		return fmt.Errorf("as_principal calls muster as the principal; %s is a test tool", step.Tool)
+	}
+	if step.AsUser != "" {
+		return fmt.Errorf("as_principal and as_user both name the caller: set one")
 	}
 	return nil
 }

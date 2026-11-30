@@ -156,14 +156,14 @@ func (c *controllable) respond(line string) string {
 		if err != nil {
 			return "error: " + err.Error()
 		}
-		logging.Info("Clock", "Clock advanced by %s, offset now %s", d, total)
+		logging.Debug("Clock", "Clock advanced by %s, offset now %s", d, total)
 		return "ok " + total.String()
 	}
 	return "error: unknown command " + strconv.Quote(verb)
 }
 
-// RemoteAdvance advances the clock of the process serving its control
-// endpoint on path by d and returns that process's total offset.
+// RemoteAdvance makes one jump of d on the process serving path and returns
+// its total offset. Every due timer fires once at the landing instant.
 func RemoteAdvance(path string, d time.Duration) (time.Duration, error) {
 	return requestDuration(path, "advance "+d.String())
 }

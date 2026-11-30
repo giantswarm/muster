@@ -30,6 +30,11 @@ type mockCallsFixture struct {
 
 func newMockCallsFixture(t *testing.T) *mockCallsFixture {
 	t.Helper()
+	return newMockCallsFixtureAt(t, time.Time{})
+}
+
+func newMockCallsFixtureAt(t *testing.T, start time.Time) *mockCallsFixture {
+	t.Helper()
 	cfg := filepath.Join(t.TempDir(), "fixture.yaml")
 	require.NoError(t, os.WriteFile(cfg, []byte(`tools:
   - name: open
@@ -47,7 +52,7 @@ func newMockCallsFixture(t *testing.T) *mockCallsFixture {
 		logger:          NewSilentLogger(false, false),
 		mockHTTPServers: map[string]map[string]*mock.HTTPServer{mockCallsInstance: {"fixture": srv}},
 	}
-	srv.SetClock(manager.scenarioClockFor(mockCallsInstance).Now)
+	srv.SetClock(manager.scenarioClockFor(mockCallsInstance, start).Now)
 	_, err = srv.Start(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = srv.Stop(context.Background()) })
@@ -59,7 +64,7 @@ func newMockCallsFixture(t *testing.T) *mockCallsFixture {
 	_, err = caller.Initialize(t.Context(), mcp.InitializeRequest{})
 	require.NoError(t, err)
 
-	instance := &MusterInstance{ID: mockCallsInstance, ExpectedMCPServers: []string{"fixture", "stdio-mock"}}
+	instance := &MusterInstance{ID: mockCallsInstance, ClockStart: start, ExpectedMCPServers: []string{"fixture", "stdio-mock"}}
 	h := NewTestToolsHandler(manager, instance, false, NewSilentLogger(false, false))
 	return &mockCallsFixture{h: h, manager: manager, srv: srv, caller: caller}
 }
@@ -99,7 +104,7 @@ func TestGetMockCallsAnswersWhatTheFakeRecorded(t *testing.T) {
 	f := newMockCallsFixture(t)
 	f.call(t, "open", "run-1/open/1", map[string]any{"title": "fix: x"})
 	f.call(t, "open", "run-1/open/1", map[string]any{"title": "fix: x"})
-	f.manager.scenarioClockFor(mockCallsInstance).setOffset(time.Hour)
+	f.manager.scenarioClockFor(mockCallsInstance, time.Time{}).setOffset(time.Hour)
 	f.call(t, "open", "run-2/open/1", map[string]any{"title": "fix: y"})
 	f.call(t, "check", "", nil)
 
@@ -265,13 +270,13 @@ func TestExtractToolConfigsReadsResponseMeta(t *testing.T) {
 
 func TestScenarioClockFollowsTheOffsetAndGoesWithTheMocks(t *testing.T) {
 	m := &musterInstanceManager{logger: NewSilentLogger(false, false)}
-	c := m.scenarioClockFor("i")
-	assert.Same(t, c, m.scenarioClockFor("i"))
+	c := m.scenarioClockFor("i", time.Time{})
+	assert.Same(t, c, m.scenarioClockFor("i", time.Time{}))
 	c.setOffset(2 * time.Hour)
 	assert.True(t, c.Now().After(time.Now().Add(119*time.Minute)))
 
 	m.stopMockHTTPServers(context.Background(), "i", nil)
-	assert.NotSame(t, c, m.scenarioClockFor("i"), "a destroyed instance's clock is gone")
+	assert.NotSame(t, c, m.scenarioClockFor("i", time.Time{}), "a destroyed instance's clock is gone")
 }
 
 func TestRestartInstanceCrashMustBeABoolean(t *testing.T) {

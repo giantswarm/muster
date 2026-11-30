@@ -72,6 +72,8 @@ func TestEveryStepFieldIsActedOn(t *testing.T) {
 		"AsUser":      "test_runner.go",
 		"Headers":     "test_runner.go", // stashed in the step ctx; the client's header func sends them
 		"Elicitation": "test_runner.go", // stashed in the step ctx; the client declares elicitation.url and answers with it
+		"Replica":     "test_runner.go", // ClientForReplica picks the connection to that replica
+		"AsPrincipal": "test_runner.go", // ClientForPrincipal connects with the principal's Dex token
 	}
 
 	// rejectedAtLoadTime holds the fields that are deliberately inert: accepted
@@ -80,10 +82,6 @@ func TestEveryStepFieldIsActedOn(t *testing.T) {
 	// into "ignored".
 	rejectedAtLoadTime := map[string]string{
 		"Retry": "see TestRetryIsRejectedAtLoadTime",
-		// Part of the format for pending scenarios; a running scenario that
-		// sets one fails validation until the harness acts on it.
-		"Replica":     "see TestRunningScenarioRefusesUnbuiltDurableFeatures",
-		"AsPrincipal": "see TestRunningScenarioRefusesUnbuiltDurableFeatures",
 	}
 
 	stepType := reflect.TypeOf(TestStep{})

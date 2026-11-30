@@ -78,6 +78,14 @@ func NewTestFrameworkForMode(mode ExecutionMode, verbose, debug bool, basePort i
 	}, nil
 }
 
+// UseUpgradeFromBinary names the binary scenarios with upgrade_from:
+// previous start on, the previous release (muster test --upgrade-from).
+func (tf *TestFramework) UseUpgradeFromBinary(path string) {
+	if manager, ok := tf.InstanceManager.(*musterInstanceManager); ok {
+		manager.UseUpgradeFromBinary(path)
+	}
+}
+
 // UsePostgresDSN gives the run's scenarios their databases on the running
 // Postgres server the admin DSN dsn names, in place of PostgresDSNEnv or a
 // server the harness starts. Call it before Run.

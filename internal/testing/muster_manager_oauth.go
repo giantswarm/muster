@@ -259,6 +259,7 @@ func (m *musterInstanceManager) startMockHTTPServersWithOAuth(
 	}
 	m.mu.Unlock()
 
+	now := m.scenarioClockFor(instanceID, instanceClockStart(config)).Now
 	for _, mcpServer := range config.MCPServers {
 		// Check if this is a mock server that needs HTTP transport
 		serverType, _ := mcpServer.Config["type"].(string)
@@ -287,14 +288,14 @@ func (m *musterInstanceManager) startMockHTTPServersWithOAuth(
 		if oauthConfig != nil && oauthConfig.tokenCapable() {
 			// Start as a protected MCP server; with required false it answers
 			// anonymously until test_set_mock_server_auth flips it.
-			info, err := m.startProtectedMCPServer(ctx, instanceID, mcpServer, transportType, oauthConfig, oauthServers, logger)
+			info, err := m.startProtectedMCPServer(ctx, instanceID, mcpServer, transportType, oauthConfig, oauthServers, now, logger)
 			if err != nil {
 				return nil, fmt.Errorf("failed to start protected MCP server %s: %w", mcpServer.Name, err)
 			}
 			result[mcpServer.Name] = info
 		} else {
 			// Start as a regular mock HTTP server
-			info, err := m.startRegularMockHTTPServer(ctx, instanceID, configPath, mcpServer, transportType, logger)
+			info, err := m.startRegularMockHTTPServer(ctx, instanceID, configPath, mcpServer, transportType, now, logger)
 			if err != nil {
 				return nil, fmt.Errorf("failed to start mock HTTP server %s: %w", mcpServer.Name, err)
 			}
@@ -383,6 +384,7 @@ func (m *musterInstanceManager) startProtectedMCPServer(
 	transportType mock.HTTPTransportType,
 	oauthConfig *MCPServerOAuthConfig,
 	oauthServers map[string]*MockOAuthServerInfo,
+	now func() time.Time,
 	logger TestLogger,
 ) (*MockHTTPServerInfo, error) {
 	// Find the referenced OAuth server; its profile gives this resource its
@@ -419,7 +421,7 @@ func (m *musterInstanceManager) startProtectedMCPServer(
 		StartAnonymous:       !oauthConfig.Required,
 		Tools:                tools,
 		Transport:            transportType,
-		Now:                  m.scenarioClockFor(instanceID).Now,
+		Now:                  now,
 		Debug:                m.debug,
 	}
 	if version, ok := mcpServer.Config["protocol_version"].(string); ok {
@@ -509,6 +511,7 @@ func (m *musterInstanceManager) startRegularMockHTTPServer(
 	instanceID, configPath string,
 	mcpServer MCPServerConfig,
 	transportType mock.HTTPTransportType,
+	now func() time.Time,
 	logger TestLogger,
 ) (*MockHTTPServerInfo, error) {
 	serverType, _ := mcpServer.Config["type"].(string)
@@ -541,7 +544,7 @@ func (m *musterInstanceManager) startRegularMockHTTPServer(
 	if err != nil {
 		return nil, fmt.Errorf("failed to create mock HTTP server: %w", err)
 	}
-	httpServer.SetClock(m.scenarioClockFor(instanceID).Now)
+	httpServer.SetClock(now)
 
 	port, err := httpServer.Start(ctx)
 	if err != nil {

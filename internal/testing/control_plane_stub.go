@@ -39,4 +39,6 @@ func (cp *controlPlane) apiServerAddr() string {
 	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(cp.config.Host, "https://"), "http://"), "/")
 }
 
+func (cp *controlPlane) scenarioIssuer() *callerIssuer { return nil }
+
 func (cp *controlPlane) stop() error { return nil }

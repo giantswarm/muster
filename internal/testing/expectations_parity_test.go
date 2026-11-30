@@ -278,7 +278,7 @@ func TestWaitForStatePollsBothStepKinds(t *testing.T) {
 		}}
 
 		step := TestStep{ID: "waits", Tool: "test_scrape_metrics", Expected: expectedEventually}
-		response, err := runner.callTestToolWithWait(context.Background(), invoker, step, nil, runner.logger)
+		response, err := runner.callTestToolWithWait(context.Background(), invoker.HandleTestTool, step, nil, runner.logger)
 		if err != nil {
 			t.Fatalf("callTestToolWithWait: %v", err)
 		}
@@ -351,7 +351,7 @@ func TestWaitForStateAcceptsAFirstResponseThatAlreadyPasses(t *testing.T) {
 		}}
 
 		step := TestStep{ID: "already-connected", Tool: "test_scrape_metrics", Expected: expected}
-		response, err := runner.callTestToolWithWait(context.Background(), invoker, step, nil, runner.logger)
+		response, err := runner.callTestToolWithWait(context.Background(), invoker.HandleTestTool, step, nil, runner.logger)
 		if err != nil {
 			t.Fatalf("callTestToolWithWait: %v", err)
 		}
@@ -376,7 +376,7 @@ func (c *pollingStubClient) CallTool(_ context.Context, _ string, _ map[string]i
 	return c.onCall()
 }
 
-// pollingStubInvoker is a testToolInvoker that returns a scripted response per
+// pollingStubInvoker returns a scripted response per
 // call, for exercising the test-tool wait_for_state polling loop.
 type pollingStubInvoker struct {
 	onCall func() (interface{}, error)

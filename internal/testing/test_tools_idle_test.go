@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -24,11 +25,28 @@ type fakeIdleEndpoint struct {
 
 func newFakeIdleEndpoint(t *testing.T, answer func(n int) string) *fakeIdleEndpoint {
 	t.Helper()
+	e := &fakeIdleEndpoint{}
+	e.socket = newTestClockSocket(t, func(line string) string {
+		if line != "idle" {
+			return "error: unexpected command " + line
+		}
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		n := e.asked
+		e.asked++
+		return answer(n)
+	})
+	return e
+}
+
+// newTestClockSocket serves one clock control request per connection.
+func newTestClockSocket(t *testing.T, answer func(string) string) string {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "idle")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	e := &fakeIdleEndpoint{socket: filepath.Join(dir, "clock.sock")}
-	ln, err := net.Listen("unix", e.socket)
+	socket := filepath.Join(dir, "clock.sock")
+	ln, err := net.Listen("unix", socket)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
@@ -37,17 +55,13 @@ func newFakeIdleEndpoint(t *testing.T, answer func(n int) string) *fakeIdleEndpo
 			if err != nil {
 				return
 			}
-			if line, err := bufio.NewReader(conn).ReadString('\n'); err == nil && line == "idle\n" {
-				e.mu.Lock()
-				n := e.asked
-				e.asked++
-				e.mu.Unlock()
-				_, _ = fmt.Fprintln(conn, answer(n))
+			if line, err := bufio.NewReader(conn).ReadString('\n'); err == nil {
+				_, _ = fmt.Fprintln(conn, answer(strings.TrimSpace(line)))
 			}
 			_ = conn.Close()
 		}
 	}()
-	return e
+	return socket
 }
 
 func (e *fakeIdleEndpoint) requests() int {
@@ -59,7 +73,7 @@ func (e *fakeIdleEndpoint) requests() int {
 func TestWaitIdleNeedsTwoIdleAnswersInARow(t *testing.T) {
 	answers := []string{"ok busy reconcile: 1 in flight", "ok idle", "ok busy capability poll: 1 in flight", "ok idle", "ok idle"}
 	e := newFakeIdleEndpoint(t, func(n int) string { return answers[min(n, len(answers)-1)] })
-	waited, err := waitIdle(context.Background(), e.socket, 10*time.Second, time.Millisecond)
+	waited, err := waitIdle(context.Background(), map[string]string{"replica-0": e.socket}, 10*time.Second, time.Millisecond)
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, waited, time.Duration(0))
 	require.Equal(t, 5, e.requests(), "a busy answer between two idle ones starts the count again")
@@ -69,7 +83,7 @@ func TestWaitIdleFailsAtTheTimeoutNamingWhatWasBusy(t *testing.T) {
 	e := newFakeIdleEndpoint(t, func(int) string {
 		return "ok busy reconcile: 1 in flight; timer of workqueue.waitingLoop: due, not fired"
 	})
-	_, err := waitIdle(context.Background(), e.socket, 20*time.Millisecond, time.Millisecond)
+	_, err := waitIdle(context.Background(), map[string]string{"replica-0": e.socket}, 20*time.Millisecond, time.Millisecond)
 	require.ErrorContains(t, err, "not idle after 20ms")
 	require.ErrorContains(t, err, "reconcile: 1 in flight; timer of workqueue.waitingLoop: due, not fired")
 }
@@ -78,17 +92,17 @@ func TestWaitIdleStopsWithItsContext(t *testing.T) {
 	e := newFakeIdleEndpoint(t, func(int) string { return "ok busy reconcile: 1 in flight" })
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := waitIdle(ctx, e.socket, time.Minute, time.Millisecond)
+	_, err := waitIdle(ctx, map[string]string{"replica-0": e.socket}, time.Minute, time.Millisecond)
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorContains(t, err, "reconcile: 1 in flight")
 }
 
 func TestWaitIdleWithoutAnIdleVerb(t *testing.T) {
-	_, err := waitIdle(context.Background(), filepath.Join(t.TempDir(), "none.sock"), time.Second, time.Millisecond)
+	_, err := waitIdle(context.Background(), map[string]string{"replica-0": filepath.Join(t.TempDir(), "none.sock")}, time.Second, time.Millisecond)
 	require.ErrorContains(t, err, "answers no idle verb")
 
 	e := newFakeIdleEndpoint(t, func(int) string { return "error: unknown command \"idle\"" })
-	_, err = waitIdle(context.Background(), e.socket, time.Second, time.Millisecond)
+	_, err = waitIdle(context.Background(), map[string]string{"replica-0": e.socket}, time.Second, time.Millisecond)
 	require.ErrorContains(t, err, "unknown command")
 }
 

@@ -422,7 +422,7 @@ type MusterInstance struct {
 	// MockOAuthServers contains references to mock OAuth servers started for this instance
 	MockOAuthServers map[string]*MockOAuthServerInfo
 	// MusterOAuthAccessToken is the access token for authenticating with muster's OAuth server.
-	// This is set when a mock OAuth server is configured with UseAsMusterOAuthServer=true.
+	// Kubernetes scenarios use their ServiceAccount token unless muster uses a mock OAuth server.
 	// The test framework uses this token to authenticate with muster without a browser flow.
 	MusterOAuthAccessToken string
 	MusterOAuthSubject     string
@@ -462,6 +462,18 @@ type MusterInstance struct {
 	// A restarted process starts at it (MUSTER_TEST_CLOCK_OFFSET), so time
 	// never goes back.
 	ClockOffset time.Duration
+	// ReplicaID is the MUSTER_REPLICA_ID of the instance's own process,
+	// replica-0 in Kubernetes mode (the identity it holds a Lease as), ""
+	// in filesystem mode.
+	ReplicaID string
+	// ServeBinaryPath is the binary the instance's own process runs when it
+	// is not the binary under test (pre_configuration.upgrade_from until
+	// test_upgrade_instance), "" for the binary under test.
+	ServeBinaryPath string
+	// Replicas are the instance's further muster serve processes,
+	// replica 1 onwards, when pre_configuration.replicas runs more than one;
+	// the instance's own fields above are replica 0's.
+	Replicas []*ReplicaInstance
 }
 
 // MockHTTPServerInfo contains information about a running mock HTTP server
@@ -839,7 +851,7 @@ type TestStep struct {
 	// Replica is the replica of the instance the step's call goes to when
 	// pre_configuration.replicas runs more than one; 0, the first, when
 	// unset.
-	Replica int `yaml:"replica,omitempty"`
+	Replica *int `yaml:"replica,omitempty"`
 	// AsPrincipal calls muster as the principal of the named organization
 	// (pre_configuration.organizations) instead of as a person.
 	AsPrincipal string `yaml:"as_principal,omitempty"`

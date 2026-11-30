@@ -97,8 +97,8 @@ func (c *controllable) AfterFunc(d time.Duration, f func()) Timer {
 }
 
 // NewTicker returns a ticker whose first tick is due d from now and each
-// following one d after the last; a clock advanced by many intervals yields
-// one tick, not one per interval skipped. It panics on a non-positive d.
+// following one d after the last delivery. One Advance delivers at most
+// one tick at its landing instant. It panics on a non-positive d.
 func (c *controllable) NewTicker(d time.Duration) k8sclock.Ticker {
 	if d <= 0 {
 		panic("clock: non-positive interval for NewTicker")
@@ -124,10 +124,9 @@ func (c *controllable) Sleep(d time.Duration) {
 	<-c.After(d)
 }
 
-// Advance moves the clock forward by d and returns the total offset. Every
-// timer, ticker and AfterFunc that has become due fires, in deadline order,
-// before Advance returns. A negative d is refused: the clock only moves
-// forward.
+// Advance moves the clock forward by d in one jump and returns the total
+// offset. Due timers fire once at the landing instant. AfterFunc callbacks
+// run asynchronously and can arm more timers at that instant.
 func (c *controllable) Advance(d time.Duration) (time.Duration, error) {
 	if d < 0 {
 		return c.Offset(), fmt.Errorf("clock: cannot move backwards by %s", -d)

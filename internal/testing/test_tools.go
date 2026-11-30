@@ -148,14 +148,15 @@ const (
 	// run's API server: the API server gone mid-run, and back. Requires
 	// pre_configuration.mode: kubernetes.
 	TestToolSetAPIServerReachable = "test_set_apiserver_reachable"
-	// TestToolPatchCR applies a JSON merge patch to a CR the scenario applied
-	// (kind MCPServer or Workflow, in the instance's namespace) -- e.g.
-	// {spec: {suspended: true}} -- so the reconciler is driven by a real CR
-	// update. Returns the stored object. Requires mode kubernetes.
+	// TestToolPatchCR applies a JSON merge patch to an object of any kind
+	// (MCPServer when unnamed; in the instance's namespace unless the step
+	// names one) -- e.g. {spec: {suspended: true}} -- so the reconciler is
+	// driven by a real update. Returns the stored object. Requires mode
+	// kubernetes.
 	TestToolPatchCR = "test_patch_cr"
-	// TestToolGetCR reads a CR of the instance's namespace as the API server
-	// stores it, status included, so a scenario can assert on what muster
-	// wrote there. Requires mode kubernetes.
+	// TestToolGetCR reads an object of any kind as the API server stores
+	// it, status included, so a scenario can assert on what muster wrote
+	// there. Requires mode kubernetes.
 	TestToolGetCR = "test_get_cr"
 
 	// TestToolRedeployMockServer replaces a mock MCP server's process behind
@@ -171,13 +172,33 @@ const (
 	// presented a bearer past its exp: the backend's own count of what a
 	// caller sent it with a dead token.
 	TestToolGetMockServerRejections = "test_get_mock_server_rejections"
-	// TestToolAdvanceClock moves muster serve's clock and every mock
-	// authorization server's clock forward together.
+	// TestToolAdvanceClock moves replica and mock clocks in one jump, firing
+	// each due timer once even across many fast harness ticks. Pass step to
+	// fire timers at each interval and wait for idle after each landing.
+	// Requests exceeding 5000 landings are refused up front.
 	TestToolAdvanceClock = "test_advance_clock"
 	// TestToolWaitIdle waits until muster serve has nothing queued, running
 	// or due on its clock, so a scenario can assert that nothing more
 	// happens.
 	TestToolWaitIdle = "test_wait_idle"
+	// TestToolLoseLeader SIGKILLs the replica holding the leader Lease,
+	// waits until another replica holds it and brings the killed one back
+	// as a follower. Requires pre_configuration.replicas.
+	TestToolLoseLeader = "test_lose_leader"
+	// TestToolUpgradeInstance rolls every replica of an instance started on
+	// pre_configuration.upgrade_from onto the binary under test, one at a
+	// time, the new process ready before the old one stops.
+	TestToolUpgradeInstance = "test_upgrade_instance"
+	// TestToolApply creates or replaces Kubernetes objects: a manifest, or
+	// every document of a file relative to internal/testing/. Requires mode
+	// kubernetes.
+	TestToolApply = "test_apply"
+	// TestToolListCRs lists the objects of any kind, by namespace and
+	// labels. Requires mode kubernetes.
+	TestToolListCRs = "test_list_crs"
+	// TestToolDeleteCR deletes an object of any kind. Requires mode
+	// kubernetes.
+	TestToolDeleteCR = "test_delete_cr"
 )
 
 // TestToolsHandler handles test-specific tools that operate on mock infrastructure.
@@ -191,8 +212,14 @@ type TestToolsHandler struct {
 	currentUser     string                   // Name of the currently active user ("default" if not set)
 	mintedTokens    map[string]string        // Named tokens minted by test_mint_token / test_broker_token_exchange
 	loginSubjects   map[string]string
-	debug           bool
-	logger          TestLogger
+	// replicaClients are the connections steps with replica: n call
+	// through, by user and replica (see ClientForReplica).
+	replicaClients map[string]MCPTestClient
+	// principalClients are the connections steps with as_principal call
+	// through, by organization and replica (see ClientForPrincipal).
+	principalClients map[string]*principalClient
+	debug            bool
+	logger           TestLogger
 }
 
 // NewTestToolsHandler creates a new test tools handler.
@@ -251,6 +278,7 @@ func (h *TestToolsHandler) GetCurrentUserName() string {
 // CloseAllUserClients closes all user MCP clients except the default one.
 // The default client is managed by the test runner.
 func (h *TestToolsHandler) CloseAllUserClients() {
+	h.dropSideClients()
 	for name, client := range h.userClients {
 		if name != defaultTestUser && client != nil {
 			if h.debug {
@@ -332,6 +360,11 @@ var testToolNames = []string{
 	TestToolSetMockToolResponses,
 	TestToolAdvanceClock,
 	TestToolWaitIdle,
+	TestToolLoseLeader,
+	TestToolUpgradeInstance,
+	TestToolApply,
+	TestToolListCRs,
+	TestToolDeleteCR,
 	TestToolMeasureMetaTool,
 	TestToolValkeyFootprint,
 	TestToolDecideApproval,
@@ -418,8 +451,18 @@ func (h *TestToolsHandler) HandleTestTool(ctx context.Context, toolName string, 
 		return h.handleAdvanceClock(ctx, args)
 	case TestToolWaitIdle:
 		return h.handleWaitIdle(ctx, args)
+	case TestToolLoseLeader:
+		return h.handleLoseLeader(ctx, args)
+	case TestToolUpgradeInstance:
+		return h.handleUpgradeInstance(ctx, args)
+	case TestToolApply:
+		return h.handleApply(ctx, args)
+	case TestToolListCRs:
+		return h.handleListCRs(ctx, args)
+	case TestToolDeleteCR:
+		return h.handleDeleteCR(ctx, args)
 	case TestToolCallMetaTool:
-		return h.handleCallMetaTool(ctx, args)
+		return h.handleCallMetaTool(ctx, h.GetCurrentClient(), args)
 	case TestToolScrapeMetrics:
 		return h.handleScrapeMetrics(ctx, args)
 	case TestToolGetServerInfo:
@@ -1612,12 +1655,16 @@ func (h *TestToolsHandler) handleScrapeMetrics(ctx context.Context, args map[str
 	if h.currentInstance == nil {
 		return nil, fmt.Errorf("no muster instance available to scrape")
 	}
-	if h.currentInstance.MetricsPort == 0 {
-		return nil, fmt.Errorf("muster instance %s has no metrics port", h.currentInstance.ID)
+	target, err := h.replicaTarget(args)
+	if err != nil {
+		return nil, err
+	}
+	if target.MetricsPort == 0 {
+		return nil, fmt.Errorf("muster instance %s has no metrics port", target.ID)
 	}
 
 	filter, _ := args["filter"].(string)
-	endpoint := fmt.Sprintf("http://127.0.0.1:%d/metrics", h.currentInstance.MetricsPort)
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/metrics", target.MetricsPort)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -2438,7 +2485,7 @@ func intArg(args map[string]interface{}, name string) (int, bool) {
 // Args:
 //   - tool: Required. Name of the meta-tool to invoke (e.g. "filter_tools").
 //   - arguments: Optional. Arguments object passed to the meta-tool.
-func (h *TestToolsHandler) handleCallMetaTool(ctx context.Context, args map[string]interface{}) (interface{}, error) {
+func (h *TestToolsHandler) handleCallMetaTool(ctx context.Context, client MCPTestClient, args map[string]interface{}) (interface{}, error) {
 	toolName, ok := args["tool"].(string)
 	if !ok || toolName == "" {
 		return nil, fmt.Errorf("tool argument is required")
@@ -2449,7 +2496,6 @@ func (h *TestToolsHandler) handleCallMetaTool(ctx context.Context, args map[stri
 		toolArgs = raw
 	}
 
-	client := h.GetCurrentClient()
 	if client == nil {
 		return nil, fmt.Errorf("no MCP client available")
 	}

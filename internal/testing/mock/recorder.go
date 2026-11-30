@@ -40,10 +40,15 @@ type RecordedCall struct {
 	Key string
 	// Meta is the message's whole params._meta.
 	Meta map[string]interface{}
-	// Principal is the sub of the bearer the request carried, unverified:
+	// Principal is the verified azp for a principal-audience server.
+	// For other servers it is the sub of the bearer the request carried:
 	// a JWT's sub claim, or the subject the mock authorization server issued
 	// an opaque token to. "" when the request was anonymous.
 	Principal string
+	// Replica is the MUSTER_REPLICA_ID of the muster serve process the
+	// request came from, when the instance runs replicas and the harness can
+	// tell (see SetReplicaResolver); "" otherwise.
+	Replica string
 	// At is when the server received the message, on the scenario clock.
 	At time.Time
 	// Answered is AnsweredOK, or the Fault that answered the call.
@@ -62,7 +67,49 @@ type callRecorder struct {
 	// subjectOf names whose an opaque bearer is; nil when the server cannot
 	// tell. Set at construction only.
 	subjectOf func(token string) string
-	faults    faultTable
+	// replicaOf names the replica whose connection a request came in on,
+	// from the request's remote address; nil when the instance runs none.
+	replicaOf func(remoteAddr string) string
+	// verifier checks a principal's token for the server
+	// (config.oauth.principal_audience); nil when it checks none.
+	verifier PrincipalVerifier
+	faults   faultTable
+}
+
+// setPrincipalVerifier makes the server verify principals' tokens with v and
+// record their azp as the principal.
+func (c *callRecorder) setPrincipalVerifier(v PrincipalVerifier) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.verifier = v
+}
+
+// principalVerifier is the verifier principalGate asks, nil for none.
+func (c *callRecorder) principalVerifier() PrincipalVerifier {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.verifier
+}
+
+// setReplicaResolver makes the recorder name the replica each request came
+// from with replicaOf.
+func (c *callRecorder) setReplicaResolver(replicaOf func(remoteAddr string) string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.replicaOf = replicaOf
+}
+
+// replica names the replica r came from, "" when the recorder has no
+// resolver or the resolver cannot tell. The resolver runs outside the lock
+// (it reads /proc) while the request, and so its connection, is still open.
+func (c *callRecorder) replica(r *http.Request) string {
+	c.mu.Lock()
+	replicaOf := c.replicaOf
+	c.mu.Unlock()
+	if replicaOf == nil {
+		return ""
+	}
+	return replicaOf(r.RemoteAddr)
 }
 
 // setClock makes the recorder stamp calls with now.
@@ -95,6 +142,14 @@ func (c *callRecorder) recorded() []RecordedCall {
 // principal is the unverified subject of the bearer r carries, "" for an
 // anonymous request or a token the server cannot read.
 func (c *callRecorder) principal(r *http.Request) string {
+	// A server that verifies principals' tokens records the verified azp;
+	// a request without a bearer reached it anonymously.
+	if azp, ok := verifiedPrincipal(r); ok {
+		return azp
+	}
+	if c.principalVerifier() != nil {
+		return ""
+	}
 	token := ExtractBearerToken(r.Header.Get("Authorization"))
 	if token == "" {
 		return ""
@@ -126,6 +181,7 @@ func (c *callRecorder) wrap(next http.Handler) http.Handler {
 			Method:    msg.Method,
 			Meta:      msg.Params.Meta,
 			Principal: c.principal(r),
+			Replica:   c.replica(r),
 			Answered:  AnsweredOK,
 		}
 		call.Key, _ = msg.Params.Meta[api.IdempotencyKeyRequestMetaKey].(string)

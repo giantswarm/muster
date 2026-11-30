@@ -24,10 +24,12 @@
 // When MUSTER_TEST_CLOCK names a Unix socket -- the integration test harness
 // sets it for every instance it runs -- the process clock is controllable and
 // the process serves a control endpoint on that socket (StartControl).
-// Advancing it moves Now forward and fires every timer, ticker and AfterFunc
-// that has become due at once. A scenario about a two-minute backoff cap or a
-// five-minute catalogue age then runs on the production schedule in
-// milliseconds, instead of on intervals shortened through environment knobs.
+// A plain scenario advance makes one jump. Each due timer fires once at the
+// landing instant, even when the jump spans many ticks of the harness's retry,
+// health and resync timers. To fire each interval's timers at its own instant,
+// pass step to test_advance_clock. The runner waits for idle after each step
+// so callbacks can re-arm. It refuses calls requiring more than 5000 landings
+// before advancing any clock.
 // The offset is process-wide and only ever grows, as wall time does.
 //
 // Two more variables shape that clock, and act only together with

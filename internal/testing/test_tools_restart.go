@@ -35,6 +35,8 @@ func (h *TestToolsHandler) handleRestartInstance(ctx context.Context, args map[s
 		pidBefore = h.currentInstance.Process.Pid
 	}
 
+	// The replicas' connections go with their processes.
+	h.dropSideClients()
 	if err := h.instanceManager.restartInstance(ctx, h.currentInstance, h.logger, crash); err != nil {
 		return nil, fmt.Errorf("restart failed: %w", err)
 	}
@@ -59,6 +61,7 @@ func (h *TestToolsHandler) handleRestartInstance(ctx context.Context, args map[s
 		"pid_after":         pidAfter,
 		"crash":             crash,
 		"reconnected_users": reconnected,
+		"replicas":          replicaNames(replicaViews(h.currentInstance)),
 	}, nil
 }
 

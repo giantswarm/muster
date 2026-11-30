@@ -59,6 +59,21 @@ func NewTemplateProcessor(context *ScenarioContext) *TemplateProcessor {
 	}
 }
 
+// resolveStep resolves inputs and expected JSON values against earlier steps.
+// The returned maps belong to this execution, including its wait_for_state polls.
+func (tp *TemplateProcessor) resolveStep(step TestStep) (TestStep, error) {
+	var err error
+	step.Args, err = tp.ResolveArgs(step.Args)
+	if err != nil {
+		return step, fmt.Errorf("resolve args: %w", err)
+	}
+	step.Expected.JSONPath, err = tp.ResolveArgs(step.Expected.JSONPath)
+	if err != nil {
+		return step, fmt.Errorf("resolve expected.json_path: %w", err)
+	}
+	return step, nil
+}
+
 // ResolveArgs processes a map of arguments and resolves any template variables
 func (tp *TemplateProcessor) ResolveArgs(args map[string]interface{}) (map[string]interface{}, error) {
 	if args == nil {

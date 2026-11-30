@@ -34,6 +34,7 @@ var (
 	testMode            string
 	testPostgresOnly    bool
 	testPostgresDSN     string
+	testUpgradeFrom     string
 	testConfigPath      string
 	testReportPath      string
 	testFailFast        bool
@@ -200,6 +201,7 @@ func init() {
 	testCmd.Flags().BoolVar(&testPostgresOnly, "postgres-only", false, "Run only the scenarios with pre_configuration.postgres: true")
 
 	// The run's Postgres server, for the scenarios with pre_configuration.postgres
+	testCmd.Flags().StringVar(&testUpgradeFrom, "upgrade-from", "", "The previous release's muster binary, which scenarios with pre_configuration.upgrade_from: previous start on before test_upgrade_instance rolls them onto this build (without it those scenarios are skipped)")
 	testCmd.Flags().StringVar(&testPostgresDSN, "postgres-dsn", "", "Admin DSN of a running Postgres server (a superuser, Postgres 13 or later) the scenarios get their databases on (default: $"+testing.PostgresDSNEnv+"; without either, the harness starts initdb and postgres from $"+testing.PostgresBinEnv+" or PATH)")
 
 	// Test configuration and reporting
@@ -441,6 +443,9 @@ func runTest(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to create test framework: %w", err)
 	}
 	defer func() { _ = framework.Cleanup() }()
+	if testUpgradeFrom != "" {
+		framework.UseUpgradeFromBinary(testUpgradeFrom)
+	}
 	if testPostgresDSN != "" {
 		framework.UsePostgresDSN(testPostgresDSN)
 	}

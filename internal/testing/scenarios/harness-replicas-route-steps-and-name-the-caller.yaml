@@ -1,0 +1,124 @@
+name: "harness-replicas-route-steps-and-name-the-caller"
+description: "With pre_configuration.replicas: 2 the instance runs two muster serve processes on one namespace: a step with replica: 1 calls the second, the fake records which replica each call came from, the clock and the idle wait span both, and one replica alone can be cut off the API server and given it back (#1933)"
+category: "behavioral"
+concept: "service"
+tags: ["replicas", "harness", "kubernetes", "clock", "durable-runs", "issue-1933"]
+timeout: "3m"
+
+# Given: two replicas of one instance in Kubernetes mode (replica-0 and
+#        replica-1, each with its own ports, clock and API server relay) and
+#        a fake that both reach.
+# When:  a step calls the fake's tool through replica 0, the next through
+#        replica 1.
+# Then:  the fake recorded two calls, the first from replica-0, the second
+#        from replica-1.
+# When:  the clock moves, both replicas idle, replica 1 is cut off the API
+#        server and then reaches it again.
+# Then:  both replicas' clocks moved together, the idle wait covers both,
+#        the cut names replica-1 alone, and replica 1 still serves calls.
+#
+# Durable-runs scenarios assert that a stale leader made no call; they can
+# only do that when the fake tells the replicas' calls apart. This scenario
+# holds the harness to that, before muster elects a leader at all.
+
+pre_configuration:
+  mode: kubernetes
+  replicas: 2
+  mcp_servers:
+    - name: "replica-fake"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "touch"
+            description: "Answers who touched it"
+            input_schema:
+              type: "object"
+              properties: { by: { type: "string" } }
+            responses:
+              - response: { touched: true }
+
+steps:
+  - id: "call-through-replica-0"
+    tool: "x_replica-fake_touch"
+    args: { by: "zero" }
+    expected:
+      success: true
+      contains: ["touched"]
+
+  - id: "call-through-replica-1"
+    tool: "x_replica-fake_touch"
+    replica: 1
+    args: { by: "one" }
+    expected:
+      success: true
+      contains: ["touched"]
+
+  - id: "fake-names-each-caller"
+    tool: "test_get_mock_calls"
+    args: { server: "replica-fake", tool: "touch" }
+    expected:
+      success: true
+      json_path:
+        count: 2
+        calls.0.arguments.by: "zero"
+        calls.0.replica: "replica-0"
+        calls.1.arguments.by: "one"
+        calls.1.replica: "replica-1"
+
+  - id: "clock-moves-both"
+    tool: "test_advance_clock"
+    args: { duration: "10m" }
+    expected:
+      success: true
+      json_path: { offset: "10m0s" }
+
+  - id: "both-idle"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected:
+      success: true
+      json_path: { idle: true }
+
+  - id: "cut-replica-1"
+    tool: "test_set_apiserver_reachable"
+    args: { replica: 1, reachable: false }
+    expected:
+      success: true
+      json_path: { replicas: ["replica-1"] }
+
+  - id: "replica-1-cannot-read"
+    tool: "test_get_cr"
+    replica: 1
+    args: { kind: "MCPServer", name: "replica-fake" }
+    expected:
+      success: false
+      error_contains: ["through replica 1"]
+
+  - id: "replica-0-can-read"
+    tool: "test_get_cr"
+    replica: 0
+    args: { kind: "MCPServer", name: "replica-fake" }
+    expected:
+      success: true
+      json_path: { name: "replica-fake" }
+
+  - id: "replica-1-reaches-it-again"
+    tool: "test_set_apiserver_reachable"
+    args: { replica: 1, reachable: true }
+    expected:
+      success: true
+
+  - id: "replica-1-still-serves"
+    tool: "x_replica-fake_touch"
+    replica: 1
+    args: { by: "one-again" }
+    expected:
+      success: true
+      contains: ["touched"]
+
+  - id: "replica-1-exports-metrics"
+    tool: "test_scrape_metrics"
+    replica: 1
+    args: {}
+    expected:
+      success: true

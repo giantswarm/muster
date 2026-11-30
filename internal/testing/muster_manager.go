@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"time"
 
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
 	"github.com/giantswarm/muster/v5/internal/listenfds"
 	"github.com/giantswarm/muster/v5/internal/netdiag"
 	"github.com/giantswarm/muster/v5/internal/testing/mock"
@@ -36,6 +38,8 @@ const (
 	// Keys of the CR-shaped definitions the harness renders.
 	keyAPIVersion = "apiVersion"
 	keyMetadata   = "metadata"
+	keyNamespace  = "namespace"
+	kindMCPServer = "MCPServer"
 	// musterAPIVersion is the apiVersion of every definition the harness writes.
 	musterAPIVersion = "muster.giantswarm.io/v1alpha1"
 )
@@ -179,6 +183,7 @@ type managedProcess struct {
 	logCapture *logCapture
 	exited     chan struct{} // closed once the process has exited
 	waitErr    error         // result of cmd.Wait(); read only after exited is closed
+	replicaID  string        // its MUSTER_REPLICA_ID, "" for none
 }
 
 // defaultReadinessTimeout bounds how long WaitForReady waits for an instance's
@@ -268,6 +273,23 @@ type musterInstanceManager struct {
 	serveBinaryOnce sync.Once
 	serveBinary     ServeBinary
 	serveBinaryErr  error
+
+	// upgradeFromPath is the binary upgrade_from: previous starts on (muster
+	// test --upgrade-from); selfUpgrade the checkout built once per run with
+	// a lower version for upgrade_from: self.
+	upgradeFromPath string
+	selfUpgradeOnce sync.Once
+	selfUpgrade     ServeBinary
+	selfUpgradeErr  error
+
+	// organizations are the instances' organizations (their principals'
+	// secrets), by instance ID; namespaceHolds the organization namespaces
+	// an instance holds while it runs, shared by name across the run.
+	organizations  map[string]*instanceOrganizations
+	namespaceHolds map[string]chan struct{}
+
+	// objectKinds maps discovered resource names to their preferred kinds.
+	objectKinds map[string]schema.GroupVersionKind
 }
 
 // NewMusterInstanceManagerWithLogger creates a new muster instance manager with custom logger
@@ -329,6 +351,10 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 	// Generate unique instance ID
 	instanceID := fmt.Sprintf("test-%s-%d", sanitizeFileName(scenarioName), time.Now().UnixNano())
 
+	// Organizations sign in at muster's mock Dex, added when the scenario
+	// declares none.
+	config = withOrganizationDex(config)
+
 	// Find available port (with atomic reservation)
 	port, err := m.findAvailablePort(instanceID, logger)
 	if err != nil {
@@ -370,6 +396,12 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 		_ = os.RemoveAll(configPath)
 		return nil, fmt.Errorf("failed to start mock OAuth servers: %w", err)
 	}
+	if err := m.registerPrincipals(instanceID, config); err != nil {
+		m.stopMockOAuthServers(ctx, instanceID, logger)
+		releasePorts()
+		_ = os.RemoveAll(configPath)
+		return nil, err
+	}
 
 	// Start mock HTTP servers for URL-based mock MCP servers BEFORE generating config files
 	// Pass OAuth server info so protected MCP servers can reference them
@@ -379,6 +411,19 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 		releasePorts()
 		_ = os.RemoveAll(configPath)
 		return nil, fmt.Errorf("failed to start mock HTTP servers: %w", err)
+	}
+
+	// With replicas the mocks record which one each request came from.
+	if instanceReplicaCount(config) > 1 {
+		m.recordReplicasOnMocks(instanceID)
+	}
+	// A server with a principal audience checks the principal's token.
+	if err := m.verifyPrincipalsOnMocks(instanceID, config); err != nil {
+		m.stopMockHTTPServers(ctx, instanceID, logger)
+		m.stopMockOAuthServers(ctx, instanceID, logger)
+		releasePorts()
+		_ = os.RemoveAll(configPath)
+		return nil, err
 	}
 
 	// The Valkey stand-in comes before the configuration, which names its
@@ -413,6 +458,12 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 		return nil, err
 	}
 
+	musterOAuthToken, err := m.defaultClientBearer(ctx, instanceID, port, mockOAuthServerInfo)
+	if err != nil {
+		cleanupSetup()
+		return nil, err
+	}
+
 	// Postgres: the instance's database on the run's server and the relay
 	// its DSN points at, before the process that reads the DSN.
 	if err := m.startPostgres(ctx, instanceID, configPath, config, logger); err != nil {
@@ -432,10 +483,29 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 		cleanupSetup()
 		return nil, fmt.Errorf("failed to apply definitions: %w", err)
 	}
+	// pre_configuration.resources, in order, before muster serve lists them.
+	if err := m.applyResources(ctx, instanceID, config, logger); err != nil {
+		cleanupSetup()
+		return nil, err
+	}
 
-	// Start muster serve process with log capture
-	timing := instanceTiming{intervals: instanceIntervals(config), clockSocket: clockSocketPath(m.tempDir, port), clockStart: instanceClockStart(config)}
-	managedProc, err := m.startMusterProcess(ctx, configPath, port, metricsPort, timing, logger)
+	// Start muster serve process with log capture: replica 0 in Kubernetes
+	// mode, on the binary upgrade_from names when the scenario upgrades.
+	spec := serveSpec{
+		configPath:  configPath,
+		port:        port,
+		metricsPort: metricsPort,
+		timing:      instanceTiming{intervals: instanceIntervals(config), clockSocket: clockSocketPath(m.tempDir, port), clockStart: instanceClockStart(config)},
+	}
+	if m.kubernetesFor(instanceID) != nil {
+		spec.replicaID = replicaName(0)
+	}
+	if spec.binary, err = m.upgradeFromBinary(config); err != nil {
+		cleanupSetup()
+		return nil, err
+	}
+	timing := spec.timing
+	managedProc, err := m.startMusterProcess(ctx, spec, logger)
 	if err != nil {
 		cleanupSetup()
 		return nil, fmt.Errorf("failed to start muster process: %w", err)
@@ -449,19 +519,6 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 	// Extract expected resources from configuration
 	expectedTools, expectedFamilyMembers := m.extractExpectedToolsWithHTTPMocks(config, mockHTTPServerInfo)
 	expectedMCPServers := m.extractExpectedMCPServers(config)
-
-	// Extract muster OAuth access token if any mock OAuth server is used as muster's OAuth server
-	var musterOAuthToken string
-	for name, oauthInfo := range mockOAuthServerInfo {
-		if oauthInfo.UseAsMusterOAuthServer {
-			musterOAuthToken, err = m.testResourceBearer(instanceID, name, port)
-			if err != nil {
-				cleanupSetup()
-				return nil, err
-			}
-			break
-		}
-	}
 
 	instance := &MusterInstance{
 		ID:                     instanceID,
@@ -482,6 +539,8 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 	instance.Intervals = timing.intervals
 	instance.ClockSocketPath = timing.clockSocket
 	instance.ClockStart = timing.clockStart
+	instance.ReplicaID = spec.replicaID
+	instance.ServeBinaryPath = spec.binary
 	if v := m.valkeyFor(instanceID); v != nil {
 		instance.ValkeyAddr = v.addr()
 	}
@@ -495,6 +554,12 @@ func (m *musterInstanceManager) CreateInstance(ctx context.Context, scenarioName
 
 	if m.debug {
 		logger.Debug("🚀 Started muster instance %s on port %d (PID: %d)\n", instanceID, port, managedProc.cmd.Process.Pid)
+	}
+
+	// Replica 1 onwards, once replica 0 is ready and leading.
+	if err := m.startFurtherReplicas(ctx, instance, config, logger); err != nil {
+		_ = m.DestroyInstance(context.WithoutCancel(ctx), instance, logger)
+		return nil, fmt.Errorf("failed to start the replicas of %s: %w", instanceID, err)
 	}
 
 	return instance, nil
@@ -512,6 +577,9 @@ func (m *musterInstanceManager) DestroyInstance(ctx context.Context, instance *M
 		logger.Debug("🛑 Destroying muster instance %s (PID: %d)\n", instance.ID, instance.Process.Pid)
 	}
 
+	// Replica 1 onwards first, so replica 0 is the last to go.
+	furtherLogs := m.stopFurtherReplicas(instance, logger)
+
 	// Get the managed process
 	m.mu.RLock()
 	managedProc, exists := m.processes[instance.ID]
@@ -528,7 +596,7 @@ func (m *musterInstanceManager) DestroyInstance(ctx context.Context, instance *M
 		// Collect logs before cleanup
 		if managedProc.logCapture != nil {
 			managedProc.logCapture.close()
-			instance.Logs = managedProc.logCapture.getLogs()
+			instance.Logs = mergeReplicaLogs(append([]*InstanceLogs{managedProc.logCapture.getLogs()}, furtherLogs...))
 		}
 
 		// Clean up from processes map
@@ -554,6 +622,10 @@ func (m *musterInstanceManager) DestroyInstance(ctx context.Context, instance *M
 
 	// Drop the instance's database and role; releases its relay's port
 	m.stopPostgres(instance.ID, logger)
+
+	m.mu.Lock()
+	delete(m.organizations, instance.ID)
+	m.mu.Unlock()
 
 	// Release the reserved ports
 	m.releasePort(instance.Port, instance.ID, logger)
@@ -1337,11 +1409,15 @@ func (m *musterInstanceManager) releasePort(port int, instanceID string, logger 
 // supported, muster serve inherits the probe listeners held open for them (see
 // findAvailablePort) and binds neither port itself; elsewhere the probes are
 // closed immediately before exec and muster serve binds the ports.
-func (m *musterInstanceManager) startMusterProcess(ctx context.Context, configPath string, port, metricsPort int, timing instanceTiming, logger TestLogger) (*managedProcess, error) {
-	// Get the path to the muster binary
-	musterPath, err := m.getMusterBinaryPath()
-	if err != nil {
-		return nil, fmt.Errorf("failed to find muster binary: %w", err)
+func (m *musterInstanceManager) startMusterProcess(ctx context.Context, spec serveSpec, logger TestLogger) (*managedProcess, error) {
+	configPath, port, metricsPort, timing := spec.configPath, spec.port, spec.metricsPort, spec.timing
+	// The binary under test, unless the spec names another (upgrade_from).
+	musterPath := spec.binary
+	if musterPath == "" {
+		var err error
+		if musterPath, err = m.getMusterBinaryPath(); err != nil {
+			return nil, fmt.Errorf("failed to find muster binary: %w", err)
+		}
 	}
 
 	// muster serve should use the muster subdirectory as config path
@@ -1407,12 +1483,18 @@ func (m *musterInstanceManager) startMusterProcess(ctx context.Context, configPa
 	)
 
 	// A Kubernetes-mode instance reads its API server from the kubeconfig the
-	// harness wrote next to its configuration (startKubernetes); muster's
-	// config detection honours KUBECONFIG. Read from the directory rather than
-	// passed in, so a restart runs on the same one.
-	if kubeconfig := filepath.Join(configPath, "kubeconfig"); fileExists(kubeconfig) {
+	// harness wrote next to its configuration (startKubernetes), a further
+	// replica from its own (newReplicaRelay); muster's config detection
+	// honours KUBECONFIG.
+	kubeconfig := spec.kubeconfig
+	if kubeconfig == "" {
+		kubeconfig = filepath.Join(configPath, "kubeconfig")
+	}
+	if fileExists(kubeconfig) {
 		cmd.Env = append(cmd.Env, "KUBECONFIG="+kubeconfig)
 	}
+	// Its identity as a replica and the leader-election timing.
+	cmd.Env = append(cmd.Env, leaderEnv(spec.replicaID)...)
 	// Likewise the DSNs of the instance's database (startPostgres); the
 	// harness's own environment never names one (isHarnessPostgresEnv).
 	cmd.Env = append(cmd.Env, postgresEnv(configPath)...)
@@ -1450,7 +1532,7 @@ func (m *musterInstanceManager) startMusterProcess(ctx context.Context, configPa
 	}
 
 	// Start the process; it holds the inherited sockets from here on.
-	err = cmd.Start()
+	err := cmd.Start()
 	for _, f := range inherited {
 		_ = f.Close()
 	}
@@ -1463,6 +1545,7 @@ func (m *musterInstanceManager) startMusterProcess(ctx context.Context, configPa
 		cmd:        cmd,
 		logCapture: logCapture,
 		exited:     make(chan struct{}),
+		replicaID:  spec.replicaID,
 	}
 
 	// A single goroutine owns cmd.Wait() so termination can be observed via the
@@ -1648,7 +1731,10 @@ func (m *musterInstanceManager) configureOAuthForInstance(
 	// CAs. This is needed for token exchange to work, where muster needs
 	// to call remote OAuth servers (e.g., cluster-b-idp) that use
 	// self-signed certs.
-	combinedCAFile := m.collectAndWriteCACertificates(instanceID, musterConfigPath, config, logger)
+	combinedCAFile, err := m.collectAndWriteCACertificates(instanceID, musterConfigPath, logger)
+	if err != nil {
+		return err
+	}
 	if combinedCAFile != "" && m.debug {
 		logger.Debug("🔒 Combined CA certificate written to %s\n", combinedCAFile)
 	}
@@ -1662,7 +1748,7 @@ func (m *musterInstanceManager) configureOAuthForInstance(
 	// This enables testing of SSO token forwarding with muster's OAuth server protection
 	for _, oauthCfg := range config.MockOAuthServers {
 		if oauthCfg.UseAsMusterOAuthServer {
-			oauthServerConfig := m.buildMusterOAuthServerConfig(oauthCfg, port, instanceID, oauthMCPClientConfig, logger)
+			oauthServerConfig := m.buildMusterOAuthServerConfig(oauthCfg, port, instanceID, len(config.Organizations) > 0, logger)
 			if oauthServerConfig != nil {
 				oauthConfig["server"] = oauthServerConfig
 			}
@@ -1682,6 +1768,10 @@ func (m *musterInstanceManager) configureOAuthForInstance(
 		}
 	}
 
+	if ik := m.kubernetesFor(instanceID); ik != nil && ik.callerIssuer != nil {
+		oauthConfig["server"] = ik.callerIssuer.oauthConfig(fmt.Sprintf("http://localhost:%d", port))
+	}
+
 	aggregatorConfig["oauth"] = oauthConfig
 
 	if len(config.ProviderApps) > 0 {
@@ -1694,26 +1784,24 @@ func (m *musterInstanceManager) configureOAuthForInstance(
 	return nil
 }
 
-// collectAndWriteCACertificates collects CA certificates from all TLS-enabled OAuth servers
+// collectAndWriteCACertificates collects CA certificates from the caller issuer and TLS-enabled mock OAuth servers
 // and writes them to a combined CA file that muster can trust.
 // This is essential for token exchange scenarios where muster needs to call remote OAuth
 // servers (like cluster-b-idp) that use self-signed certificates.
 func (m *musterInstanceManager) collectAndWriteCACertificates(
 	instanceID string,
 	musterConfigPath string,
-	config *MusterPreConfiguration,
 	logger TestLogger,
-) string {
+) (string, error) {
 	m.mu.RLock()
 	oauthServers := m.mockOAuthServers[instanceID]
 	m.mu.RUnlock()
 
-	if len(oauthServers) == 0 {
-		return ""
-	}
-
 	// Collect all CA certificates
 	var combinedCAPEM []byte
+	if ik := m.kubernetesFor(instanceID); ik != nil && ik.callerIssuer != nil {
+		combinedCAPEM = append(combinedCAPEM, ik.callerIssuer.ca...)
+	}
 	for serverName, server := range oauthServers {
 		if server.IsTLS() {
 			caPEM := server.GetCACertPEM()
@@ -1727,19 +1815,16 @@ func (m *musterInstanceManager) collectAndWriteCACertificates(
 	}
 
 	if len(combinedCAPEM) == 0 {
-		return ""
+		return "", nil
 	}
 
 	// Write combined CA file
 	caFile := filepath.Join(musterConfigPath, "mock-oauth-ca.pem")
 	if err := os.WriteFile(caFile, combinedCAPEM, 0644); err != nil { //nolint:gosec
-		if m.debug {
-			logger.Debug("⚠️  Failed to write combined CA file: %v\n", err)
-		}
-		return ""
+		return "", fmt.Errorf("write issuer CA bundle: %w", err)
 	}
 
-	return caFile
+	return caFile, nil
 }
 
 // buildMusterOAuthServerConfig builds the OAuth server configuration for muster
@@ -1748,7 +1833,7 @@ func (m *musterInstanceManager) buildMusterOAuthServerConfig(
 	oauthCfg MockOAuthServerConfig,
 	port int,
 	instanceID string,
-	oauthProxyConfig map[string]interface{},
+	hasOrganizations bool,
 	logger TestLogger,
 ) map[string]interface{} {
 	// Get the mock OAuth server info (should already be started)
@@ -1772,6 +1857,10 @@ func (m *musterInstanceManager) buildMusterOAuthServerConfig(
 		"issuerUrl":    issuerURL,
 		"clientId":     oauthCfg.ClientID,
 		"clientSecret": oauthCfg.ClientSecret,
+	}
+	if hasOrganizations && oauthCfg.Issuer == "" {
+		// The harness-generated issuer serves its signed keys on loopback.
+		dexConfig["allowPrivateIPJWKS"] = true
 	}
 	if oauthCfg.DexConnectorID != "" {
 		dexConfig["connectorId"] = oauthCfg.DexConnectorID
@@ -1832,10 +1921,22 @@ func (m *musterInstanceManager) generateConfigFilesWithMocks(configPath string, 
 		keyEnabled:  true,
 	}
 
-	// Configure OAuth if mock OAuth servers are defined
-	if config != nil && len(config.MockOAuthServers) > 0 {
+	// Kubernetes callers and scenarios with mock providers authenticate through OAuth.
+	if config != nil && (len(config.MockOAuthServers) > 0 || usesScenarioCaller(config)) {
 		if err := m.configureOAuthForInstance(aggregatorConfig, config, port, instanceID, musterConfigPath, logger); err != nil {
 			return err
+		}
+	}
+	// The organizations' principals, on muster's OAuth server.
+	if config != nil && len(config.Organizations) > 0 {
+		oauth, _ := aggregatorConfig["oauth"].(map[string]interface{})
+		server, ok := oauth["server"].(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("organizations need muster's OAuth server on a mock Dex (use_as_muster_oauth_server)")
+		}
+		server["organizationPrincipals"] = organizationPrincipalsConfig(config)
+		if audiences := principalAudiencesConfig(config, mockHTTPServers); len(audiences) > 0 {
+			server["principalAudiences"] = audiences
 		}
 	}
 
@@ -2049,6 +2150,13 @@ func (m *musterInstanceManager) generateConfigFilesWithMocks(configPath string, 
 							}
 						}
 
+						// oauth.principal_audience: muster calls the server as the
+						// principal of its namespace with a token for this audience
+						// (spec.auth.principalAudience, giantswarm/muster#1730).
+						if audience, ok := oauthConfig["principal_audience"].(string); ok && audience != "" {
+							authConfig["principalAudience"] = audience
+						}
+
 						if len(authConfig) > 0 {
 							spec["auth"] = authConfig
 						}
@@ -2056,7 +2164,7 @@ func (m *musterInstanceManager) generateConfigFilesWithMocks(configPath string, 
 
 					mcpServerCRD := map[string]interface{}{
 						keyAPIVersion: musterAPIVersion,
-						"kind":        "MCPServer",
+						"kind":        kindMCPServer,
 						keyMetadata:   mcpServerMetadata(mcpServer),
 						"spec":        spec,
 					}
@@ -2095,7 +2203,7 @@ func (m *musterInstanceManager) generateConfigFilesWithMocks(configPath string, 
 					applyMockSpecOptions(stdioSpec, mcpServer.Config)
 					mcpServerCRD := map[string]interface{}{
 						keyAPIVersion: musterAPIVersion,
-						"kind":        "MCPServer",
+						"kind":        kindMCPServer,
 						keyMetadata:   mcpServerMetadata(mcpServer),
 						"spec":        stdioSpec,
 					}
@@ -2130,7 +2238,7 @@ func (m *musterInstanceManager) generateConfigFilesWithMocks(configPath string, 
 					}
 					mcpServerCRD := map[string]interface{}{
 						keyAPIVersion: musterAPIVersion,
-						"kind":        "MCPServer",
+						"kind":        kindMCPServer,
 						keyMetadata:   mcpServerMetadata(mcpServer),
 						"spec":        spec,
 					}
@@ -2154,8 +2262,8 @@ func (m *musterInstanceManager) generateConfigFilesWithMocks(configPath string, 
 			for _, workflow := range config.Workflows {
 				// Create Workflow CRD structure with proper conversion
 				metadata := map[string]interface{}{
-					"name":      workflow.Name,
-					"namespace": "default",
+					"name":       workflow.Name,
+					keyNamespace: "default",
 				}
 				if len(workflow.Labels) > 0 {
 					labels := make(map[string]interface{}, len(workflow.Labels))
@@ -2405,7 +2513,9 @@ func (m *musterInstanceManager) Cleanup() error {
 // suspended: true never gates either: muster must not start it, so neither
 // its state nor its tools can become ready.
 func serverExpectsReadiness(mcpServer MCPServerConfig) bool {
-	if mockServerSuspended(mcpServer.Config) {
+	// An organization's server is its principal's alone: the harness's own
+	// session never sees it.
+	if mockServerSuspended(mcpServer.Config) || mcpServer.Namespace != "" || principalAudienceOf(mcpServer.Config) != "" {
 		return false
 	}
 	expectReady, ok := mcpServer.Config["expect_ready"].(bool)
@@ -2694,8 +2804,12 @@ func (m *musterInstanceManager) convertWorkflowConfigToCRDSpec(config map[string
 // select by.
 func mcpServerMetadata(mcpServer MCPServerConfig) map[string]interface{} {
 	metadata := map[string]interface{}{
-		"name":      mcpServer.Name,
-		"namespace": "default",
+		"name":       mcpServer.Name,
+		keyNamespace: "default",
+	}
+	// An organization's server lives in its namespace (applyDefinitions).
+	if mcpServer.Namespace != "" {
+		metadata[keyNamespace] = organizationNamespace(mcpServer.Namespace)
 	}
 	if len(mcpServer.Labels) > 0 {
 		labels := make(map[string]interface{}, len(mcpServer.Labels))

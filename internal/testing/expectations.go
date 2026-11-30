@@ -228,6 +228,42 @@ func (r *testRunner) expectationFailure(expected TestExpectation, view responseV
 	return ""
 }
 
+// resolveJSONPath traverses object keys and array segments separated by dots.
+// An array segment is a zero-based index or key=value, the first matching object.
+func (r *testRunner) resolveJSONPath(obj map[string]interface{}, path string) (interface{}, bool) {
+	var current interface{} = obj
+	for segment := range strings.SplitSeq(path, ".") {
+		var ok bool
+		switch v := current.(type) {
+		case map[string]interface{}:
+			current, ok = v[segment]
+		case []interface{}:
+			current, ok = arrayElement(v, segment)
+		}
+		if !ok {
+			return nil, false
+		}
+	}
+	return current, true
+}
+
+func arrayElement(items []interface{}, segment string) (interface{}, bool) {
+	if key, value, selector := strings.Cut(segment, "="); selector {
+		for _, item := range items {
+			obj, _ := item.(map[string]interface{})
+			if field, ok := obj[key]; ok && field != nil && fmt.Sprint(field) == value {
+				return item, true
+			}
+		}
+		return nil, false
+	}
+	i, err := strconv.Atoi(segment)
+	if err != nil || i < 0 || i >= len(items) {
+		return nil, false
+	}
+	return items[i], true
+}
+
 // sortedPaths returns a map's keys in order, so a failure reason is the same
 // on every run.
 func sortedPaths[V any](m map[string]V) []string {
