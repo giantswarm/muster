@@ -298,7 +298,7 @@ func (we *WorkflowExecutor) run(ctx context.Context, workflow *api.Workflow, st 
 			st.noteLast(step.ID, outcome.result)
 		}
 		attempt := st.attempt()
-		st.Next, st.Attempt = i+1, 0
+		st.Next, st.Attempt, st.Waiting = i+1, 0, nil
 		if outcome.end {
 			st.Next = len(workflow.Steps)
 		}

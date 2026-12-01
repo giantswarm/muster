@@ -36,9 +36,7 @@ func (a *Adapter) ExecuteWorkflow(ctx context.Context, workflowName string, args
 	}
 
 	if task := api.WorkflowTaskFrom(ctx); task.Claim() {
-		if result := a.startTask(ctx, task, workflow, args); result != nil {
-			return result, nil
-		}
+		return a.startTask(ctx, task, workflow, args), nil
 	}
 
 	run, end := a.runs.start(ctx, workflow, args)

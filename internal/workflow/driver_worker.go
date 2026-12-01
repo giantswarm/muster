@@ -177,9 +177,15 @@ func (d *driver) resume(ctx context.Context, c runstore.Claimed) {
 		}
 	}
 
-	eventType := runstore.EventResumed
-	if c.Was == runstore.StatusQueued && st.StepSeq == 0 && st.Next == 0 {
-		eventType = runstore.EventStarted
+	// A waiting run that woke goes on quietly: most wakes are a check that
+	// does not hold, and the run waits again. What it does next -- wait for
+	// something else, end -- is its next event.
+	var events []runstore.Event
+	switch {
+	case c.Was == runstore.StatusQueued && st.StepSeq == 0 && st.Next == 0:
+		events = []runstore.Event{d.event(run, runstore.EventStarted, nil)}
+	case c.Was != runstore.StatusWaiting:
+		events = []runstore.Event{d.event(run, runstore.EventResumed, nil)}
 	}
 	st.InFlight, st.WaitingForTools = st.Next < len(workflow.Steps), nil
 	recorded := st.Input
@@ -187,7 +193,7 @@ func (d *driver) resume(ctx context.Context, c runstore.Claimed) {
 		d.fail(ctx, run, &workflow, st, err.Error())
 		return
 	}
-	if _, err := d.cfg.store.Checkpoint(ctx, d.cfg.owner, run, nil, []runstore.Event{d.event(run, eventType, nil)}); err != nil {
+	if _, err := d.cfg.store.Checkpoint(ctx, d.cfg.owner, run, nil, events); err != nil {
 		logging.Warn("WorkflowRuns", "Failed to resume run %s: %v", run.ID, err)
 		return // its lease expires, and it is claimed again
 	}

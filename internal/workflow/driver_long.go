@@ -59,6 +59,13 @@ func (d *driver) suspend(ctx context.Context, c *checkpointer, st *runState, end
 	}
 	wait := end.suspended.wait
 	wake := cancelWhenBound(c.workflow, st, end.suspended.wakeAt)
+	// A run that waits again for what it waited for -- a check that did not
+	// hold -- adds no event.
+	var events []runstore.Event
+	if !sameWait(st.Waiting, &wait) {
+		data, _ := runstore.Cap(wait)
+		events = []runstore.Event{d.event(run, runstore.EventWaiting, data)}
+	}
 	st.Waiting, st.InFlight = &wait, false
 	rows := c.rows(st, end.records, st.attempt())
 	state, err := d.encodeState(st, c.recorded)
@@ -66,8 +73,7 @@ func (d *driver) suspend(ctx context.Context, c *checkpointer, st *runState, end
 		return d.finish(ctx, c, st, runEnd{err: err, failed: true, failure: err.Error()})
 	}
 	run.State, run.Status, run.WakeAt, run.LeaseOwner, run.LeaseUntil = state, runstore.StatusWaiting, wake, "", nil
-	data, _ := runstore.Cap(wait)
-	cancel, err := d.cfg.store.Checkpoint(context.WithoutCancel(ctx), d.cfg.owner, run, rows, []runstore.Event{d.event(run, runstore.EventWaiting, data)})
+	cancel, err := d.cfg.store.Checkpoint(context.WithoutCancel(ctx), d.cfg.owner, run, rows, events)
 	switch {
 	case errors.Is(err, runstore.ErrLeaseLost):
 		return end
@@ -82,6 +88,13 @@ func (d *driver) suspend(ctx context.Context, c *checkpointer, st *runState, end
 		d.wakeRun(ctx, run.ID)
 	}
 	return end
+}
+
+// sameWait reports whether a run waits for what it waited for before: the
+// same step, for the same thing, until the same deadline.
+func sameWait(before, now *api.WorkflowRunWait) bool {
+	return before != nil && before.Step == now.Step && before.For == now.For && before.ChildRunID == now.ChildRunID &&
+		((before.Deadline == nil) == (now.Deadline == nil)) && (before.Deadline == nil || before.Deadline.Equal(*now.Deadline))
 }
 
 // cancelWhenBound bounds a waiting run's wake time by the next check of

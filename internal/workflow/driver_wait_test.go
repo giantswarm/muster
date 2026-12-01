@@ -97,19 +97,26 @@ func TestWaitChecksItsStepsUntilTheyHold(t *testing.T) {
 	settle(t, d)
 	assert.Len(t, caller.keys(), 1, "nothing is checked before the run is due")
 
+	clk.Step(time.Minute)
+	settle(t, d)
+	kept = keptRun(t, store, run.ID)
+	assert.Equal(t, runstore.StatusWaiting, kept.Status, "a check that does not hold waits again")
+	assert.Equal(t, driverT0.Add(2*time.Minute), *kept.WakeAt)
+
 	green.Store(true)
 	clk.Step(time.Minute)
 	settle(t, d)
 	kept = keptRun(t, store, run.ID)
 	assert.Equal(t, runstore.StatusCompleted, kept.Status)
 	assert.Equal(t, []string{
-		"x_ci@" + run.ID + "/status_1/1", "x_ci@" + run.ID + "/status_2/1", "x_merge@" + run.ID + "/merge/1",
+		"x_ci@" + run.ID + "/status_1/1", "x_ci@" + run.ID + "/status_2/1", "x_ci@" + run.ID + "/status_3/1",
+		"x_merge@" + run.ID + "/merge/1",
 	}, caller.keys(), "every check's read is a call of its own")
 	assert.Equal(t, []string{"status", "ci", "merge"}, stepIDs(t, store, run.ID), "only the check that ended the wait is kept")
-	assert.Equal(t, map[string]interface{}{"satisfied": true, "timedOut": false, "checks": float64(2), "since": driverT0.Format(time.RFC3339Nano)},
+	assert.Equal(t, map[string]interface{}{"satisfied": true, "timedOut": false, "checks": float64(3), "since": driverT0.Format(time.RFC3339Nano)},
 		stepResult(t, store, run.ID, 2))
-	assert.Equal(t, []runstore.EventType{runstore.EventStarted, runstore.EventWaiting, runstore.EventResumed, runstore.EventCompleted},
-		eventTypes(t, store, run.ID))
+	assert.Equal(t, []runstore.EventType{runstore.EventStarted, runstore.EventWaiting, runstore.EventCompleted},
+		eventTypes(t, store, run.ID), "the checks that did not hold add no events")
 }
 
 func TestWaitThatTimesOutFailsItsRunUnlessItMayFail(t *testing.T) {
