@@ -195,6 +195,7 @@ nav:
       - operations/README.md
       - Installation: operations/installation.md
       - Security: operations/security.md
+      - Outbound calls: operations/outbound.md
   - Contributing:
       - contributing/README.md
       - Development setup: contributing/development-setup.md

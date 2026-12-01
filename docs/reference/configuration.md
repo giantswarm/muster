@@ -682,7 +682,7 @@ aggregator:
 | Field | Type | Description |
 |-------|------|-------------|
 | `audience` | `string` | A tool server's client ID at muster's Dex, as MCPServers name it in `spec.auth.principalAudience`. Required, unique. It may not be muster's own `dex.clientId` or a principal's `clientId`. |
-| `urls` | `[]string` | The MCP server URLs (`spec.url`) the principal's token for `audience` may be sent to. Required. Each is an absolute `https` URL, or `http` for `localhost`, `127.0.0.1`, `::1` or a Service's cluster DNS name (`<name>.<namespace>.svc` or `<name>.<namespace>.svc.cluster.local`), with no user info, query or fragment, and listed once. |
+| `urls` | `[]string` | The MCP server URLs (`spec.url`) the principal's token for `audience` may be sent to. Required. Each is an absolute `https` URL, or `http` for `localhost`, `127.0.0.1`, `::1`, a Service's cluster DNS name (`<name>.<namespace>.svc` or `<name>.<namespace>.svc.cluster.local`) or a host of `outbound.privateHosts`, with no user info, query or fragment, and listed once. |
 
 A server's URL matches a listed one when the two are equal after normalising both. The scheme and host are lower-cased, the default port (`443` for `https`, `80` for `http`) is dropped, and a trailing slash is trimmed from the path. Nothing else is rewritten: another path, port, scheme or host is another URL. A server URL with a query or a fragment matches nothing.
 

@@ -848,6 +848,11 @@ type OAuthServerConfig struct {
 	// token for it. See PrincipalAudienceConfig.
 	PrincipalAudiences []PrincipalAudienceConfig `yaml:"principalAudiences,omitempty"`
 
+	// OutboundPrivateHosts mirrors outbound.privateHosts: a principal
+	// audience's URL may be plain http for one of them. Populated at wiring
+	// time, never from YAML.
+	OutboundPrivateHosts []string `yaml:"-"`
+
 	// ExtraCAFile mirrors the process-level --extra-ca-file flag. mcp-oauth's
 	// permissive JWKS / token-exchange clients (used for private-IP trusted
 	// issuers and forwarded-ID-token validation) no longer read a CA installed

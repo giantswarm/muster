@@ -141,6 +141,7 @@ func (s *HTTPServer) createHandler() http.Handler {
 		// protected mock sees them too.
 		return server.NewStreamableHTTPServer(s.mockServer.mcp(),
 			server.WithStateful(true),
+			server.WithAllowedHosts(OrganizationHost),
 			server.WithHTTPContextFunc(withRequestHeaders))
 	}
 }

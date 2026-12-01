@@ -444,6 +444,7 @@ func (s *ProtectedMCPServer) createProtectedHandler() (http.Handler, error) {
 		// tools, the same as on the plain mock.
 		underlyingHandler = server.NewStreamableHTTPServer(mcpServer,
 			server.WithStateful(true),
+			server.WithAllowedHosts(OrganizationHost),
 			server.WithHTTPContextFunc(withRequestHeaders))
 	}
 

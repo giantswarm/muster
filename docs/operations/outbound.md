@@ -48,6 +48,12 @@ A listed hostname may resolve to RFC 1918 and RFC 4193 addresses and may be
 reached over plain http. Loopback, link-local and unspecified addresses stay
 refused. Hostnames match exactly: no port, no wildcard.
 
+An organization's destination inside the cluster is a private destination
+too: a tool server an organization principal reaches at a Service's DNS name
+(`principalAudiences`, `http://<name>.<namespace>.svc`) is refused until its
+hostname is listed here. A principal audience's URL may also be plain http for
+a listed host.
+
 ## No credential on a redirect to another origin
 
 net/http keeps custom headers such as `X-API-Key` on every redirect. On every

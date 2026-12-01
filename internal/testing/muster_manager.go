@@ -1498,6 +1498,8 @@ func (m *musterInstanceManager) startMusterProcess(ctx context.Context, spec ser
 	// Likewise the DSNs of the instance's database (startPostgres); the
 	// harness's own environment never names one (isHarnessPostgresEnv).
 	cmd.Env = append(cmd.Env, postgresEnv(configPath)...)
+	// The proxy of organizations' destinations (applyOrganizationEgress).
+	cmd.Env = append(cmd.Env, organizationEgressEnv(musterConfigPath)...)
 
 	// Configure the process attributes (platform-specific)
 	configureProcAttr(cmd)
@@ -1956,6 +1958,14 @@ func (m *musterInstanceManager) generateConfigFilesWithMocks(configPath string, 
 	if config != nil && config.MainConfig != nil {
 		for key, value := range config.MainConfig.Config {
 			mainConfig[key] = value
+		}
+	}
+
+	// Organizations' mocks are reached through the harness's proxy under a
+	// listed private address (organizationEgress).
+	if usesOrganizationServers(config) {
+		if err := applyOrganizationEgress(mainConfig, musterConfigPath); err != nil {
+			return err
 		}
 	}
 

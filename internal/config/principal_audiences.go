@@ -91,10 +91,12 @@ func normalizeServerURL(raw string) (string, error) {
 
 // validatePrincipalAudienceURL checks a listed URL: it normalises, and it is
 // https, or http for a host whose traffic stays on the node or in the cluster:
-// a loopback host, as muster's own baseUrl may be in development, or a
+// a loopback host, as muster's own baseUrl may be in development, a
 // Kubernetes Service's cluster DNS name (isClusterServiceHost), as the
-// platform's own tool servers are reached in the cluster.
-func validatePrincipalAudienceURL(raw string) error {
+// platform's own tool servers are reached in the cluster, or a host the
+// installation lists as a private destination of organizations
+// (outbound.privateHosts), which may be reached over plain http.
+func validatePrincipalAudienceURL(raw string, privateHosts []string) error {
 	if _, err := normalizeServerURL(raw); err != nil {
 		return err
 	}
@@ -110,7 +112,12 @@ func validatePrincipalAudienceURL(raw string) error {
 	if isClusterServiceHost(host) {
 		return nil
 	}
-	return fmt.Errorf("%q is not an https URL (http is allowed for localhost, 127.0.0.1, ::1 and a Service's <name>.<namespace>.svc or <name>.<namespace>.svc.cluster.local only)", raw)
+	for _, listed := range privateHosts {
+		if strings.EqualFold(strings.TrimSuffix(listed, "."), host) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%q is not an https URL (http is allowed for localhost, 127.0.0.1, ::1, a Service's <name>.<namespace>.svc or <name>.<namespace>.svc.cluster.local and a host of outbound.privateHosts only)", raw)
 }
 
 // isClusterServiceHost reports whether host, lower-case, is a Kubernetes
@@ -139,7 +146,7 @@ func isClusterServiceHost(host string) bool {
 // whose token the principal already gets for itself; and it lists at least one
 // URL, each valid (validatePrincipalAudienceURL) and listed once. The entries
 // bound where organization principals' tokens go, so they need principals.
-func ValidatePrincipalAudiences(audiences []PrincipalAudienceConfig, principals []OrganizationPrincipalConfig, musterClientID string) error {
+func ValidatePrincipalAudiences(audiences []PrincipalAudienceConfig, principals []OrganizationPrincipalConfig, musterClientID string, privateHosts []string) error {
 	if len(audiences) == 0 {
 		return nil
 	}
@@ -173,7 +180,7 @@ func ValidatePrincipalAudiences(audiences []PrincipalAudienceConfig, principals 
 		}
 		urls := make(map[string]bool, len(entry.URLs))
 		for _, raw := range entry.URLs {
-			if err := validatePrincipalAudienceURL(raw); err != nil {
+			if err := validatePrincipalAudienceURL(raw, privateHosts); err != nil {
 				return fmt.Errorf("principalAudiences %s: %w", entry.Audience, err)
 			}
 			normalized, _ := normalizeServerURL(raw)
