@@ -75,6 +75,9 @@ steps:
       success: true
       wait_for_state: "30s"
 
+  # A run event becomes readable once no older transaction is still open,
+  # so the poll is repeated until all four are there; polling from the same
+  # cursor again is harmless.
   - id: "poll-parent-and-child"
     tool: "test_events"
     args:
@@ -82,6 +85,7 @@ steps:
       params: { name: "core_workflow_run", arguments: {}, cursor: "{{ poll-from-now.cursor }}" }
     expected:
       success: true
+      wait_for_state: "30s"
       json_path:
         events.0.data.workflow: "events-parent"
         events.0.data.type: "started"
