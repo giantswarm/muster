@@ -699,17 +699,3 @@ func TestGate_PrincipalCannotBeAsked(t *testing.T) {
 	read, _ := api.ToolApprovalOf(tools[1])
 	assert.Empty(t, read.Unavailable)
 }
-
-// muster calling as itself (its own work in its own namespace) is no person
-// either: a call of its that asks answers a refusal, with no link.
-func TestGate_MusterCannotBeAsked(t *testing.T) {
-	rig := newGateRig(t)
-	ctx := api.WithMusterCaller(context.Background())
-
-	_, answer, err := rig.server.gateServerTool(ctx, "x_github_merge_pull_request", "github", "merge_pull_request", map[string]any{"pr": 42.0})
-	require.NoError(t, err)
-	require.NotNil(t, answer)
-	assert.True(t, answer.IsError)
-	assert.Empty(t, approvalLink(answer))
-	assert.Contains(t, answer.Content[0].(mcp.TextContent).Text, "muster calling as itself is no person")
-}

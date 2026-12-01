@@ -634,9 +634,8 @@ decide. Agents' own settings and grants:
 [an agent's approval settings](../reference/mcp-tools.md#an-agents-approval-settings).
 
 - An approval expires after `approval.ttl` (5 minutes) and is used up by one run.
-- No person can approve a call made by an organization principal or by muster
-  itself, so one that asks is refused, with no link: the principal's as
-  `needs-person`
+- No person can approve a call made by an organization principal, so one that
+  asks is refused as `needs-person`, with no link
   ([organization principals](../reference/configuration.md#organization-principals-organizationprincipals)).
 - Caps: 10 pending per person, 3 per client; the refusal names the cap. Arguments
   at most 64 KiB. Resources and prompts are not gated.
