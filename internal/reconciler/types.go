@@ -217,9 +217,12 @@ type ManagerConfig struct {
 
 	// MCPServerNamespaceSelector selects the namespaces besides Namespace
 	// whose MCPServer objects are served; nil, none. Set, the watch of
-	// MCPServer objects covers every namespace. Workflow objects stay in
-	// Namespace.
+	// MCPServer objects covers every namespace.
 	MCPServerNamespaceSelector labels.Selector
+
+	// WorkflowNamespaces are the namespaces besides Namespace whose
+	// Workflow objects are watched: those with an organization principal.
+	WorkflowNamespaces []string
 
 	// MCPServerSelector selects the served MCPServer objects by their labels;
 	// nil, every one.

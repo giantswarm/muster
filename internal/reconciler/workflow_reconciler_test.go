@@ -15,6 +15,10 @@ import (
 // MockWorkflowManager implements WorkflowManager for testing.
 type MockWorkflowManager struct {
 	workflows map[string]*api.Workflow
+	// organizations are the namespaces with an organization principal.
+	organizations map[string]bool
+	// changed counts WorkflowsChanged.
+	changed int
 }
 
 // NewMockWorkflowManager creates a new mock Workflow manager.
@@ -38,6 +42,18 @@ func (m *MockWorkflowManager) GetWorkflow(name string) (*api.Workflow, error) {
 		return nil, fmt.Errorf("Workflow %s not found", name)
 	}
 	return wf, nil
+}
+
+func (m *MockWorkflowManager) GetWorkflowIn(_, name string) (*api.Workflow, error) {
+	return m.GetWorkflow(name)
+}
+
+func (m *MockWorkflowManager) IsOrganizationNamespace(namespace string) bool {
+	return m.organizations[namespace]
+}
+
+func (m *MockWorkflowManager) WorkflowsChanged() {
+	m.changed++
 }
 
 // AddWorkflow adds a Workflow to the mock (for test setup).

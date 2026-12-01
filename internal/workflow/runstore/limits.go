@@ -21,7 +21,7 @@ type Limit struct {
 // whenever an admitted run of its workflow that shares one of its keys
 // ends, if each of its limits has room then; until then it is held, and no
 // replica claims it. Held runs are admitted oldest first, at most
-// admitBatch per ended run.
+// admitBatch per ended run, and are due at once.
 const admitBatch = 100
 
 // heldReason says which limit holds a run back: "concurrency alice 2/2".

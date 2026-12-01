@@ -189,7 +189,9 @@ func lockDeliveryWorkflows(ctx context.Context, tx pgx.Tx, id string, deliveries
 		return err
 	}
 	for _, d := range deliveries {
-		runs = append(runs, d.Starts...)
+		for _, start := range d.Starts {
+			runs = append(runs, start.Run)
+		}
 	}
 	return lockWorkflows(ctx, tx, runs...)
 }
@@ -217,13 +219,13 @@ func deliverOne(ctx context.Context, tx pgx.Tx, id string, d Delivery, at time.T
 		return err
 	}
 	for _, start := range d.Starts {
-		open, err := openRun(ctx, tx, start, id)
+		open, err := openRun(ctx, tx, start.Run, id)
 		if err != nil {
 			return err
 		}
 		if open == nil {
-			run := start.Clone()
-			if err := insertRun(ctx, tx, run, nil); err != nil {
+			run := start.Run.Clone()
+			if err := insertRun(ctx, tx, run, start.Events); err != nil {
 				return err
 			}
 			out.Started = append(out.Started, run)

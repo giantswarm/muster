@@ -189,7 +189,7 @@ func taskOf(run *api.WorkflowRun) mcp.Task {
 		status, message = mcp.TaskStatusFailed, run.Error
 	case api.WorkflowRunCancelled:
 		status, message = mcp.TaskStatusCancelled, run.Error
-	case api.WorkflowRunWaiting:
+	case api.WorkflowRunWaiting, api.WorkflowRunQueued:
 		if run.Waiting != nil {
 			message = "waiting for " + run.Waiting.For
 		}

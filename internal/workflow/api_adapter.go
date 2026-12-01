@@ -123,9 +123,13 @@ func (a *Adapter) newDriver(store runstore.Store, retention time.Duration) *driv
 		store:        runstore.Observed(store, a.runEvents.notify),
 		executor:     a.executor,
 		namespace:    a.namespace,
+		namespaces:   a.workflowNamespaces,
 		retention:    retention,
 		missingTools: a.findMissingTools,
 		lookup:       a.lookupWorkflow,
+		workflows: func(ctx context.Context) []api.Workflow {
+			return a.listWorkflowsIn(ctx, a.organizationNamespaces())
+		},
 	})
 }
 
@@ -193,37 +197,37 @@ func (a *Adapter) Register() {
 	logging.Debug("WorkflowAdapter", "Registered workflow adapter with API layer")
 }
 
-// GetWorkflows returns information about all workflows.
+// GetWorkflows returns the workflows of muster's namespace: those the core
+// catalogue serves as workflow_<name> tools.
 //
 // Availability is computed against the process-global tool view (no session
 // context). Session-aware availability is computed in the tool-dispatch path
 // (handleList) via getWorkflows.
 func (a *Adapter) GetWorkflows() []api.Workflow {
-	return a.getWorkflows(context.Background())
+	return a.withAvailability(context.Background(), a.listWorkflowsIn(context.Background(), []string{a.namespace}))
 }
 
-// getWorkflows returns all workflows with availability evaluated for the
-// calling session carried by ctx.
+// getWorkflows returns the workflows the caller of ctx sees -- muster's and
+// those of the organizations whose servers it sees -- with availability
+// evaluated for the calling session carried by ctx.
 func (a *Adapter) getWorkflows(ctx context.Context) []api.Workflow {
-	workflowCRDs, err := a.client.ListWorkflows(ctx, a.namespace)
-	if err != nil {
-		logging.Error("WorkflowAdapter", err, "Failed to list workflows")
-		return []api.Workflow{}
-	}
+	return a.withAvailability(ctx, a.listWorkflowsIn(ctx, a.workflowNamespaces(ctx)))
+}
 
+// withAvailability sets each workflow's availability for the caller of
+// ctx.
+func (a *Adapter) withAvailability(ctx context.Context, workflows []api.Workflow) []api.Workflow {
 	// Every workflow's availability check resolves the same session tool set.
 	// Install a request-scoped memo so that expensive resolution happens once
 	// for the whole list instead of once per workflow (the O(workflows)
 	// rebuild that made this endpoint take ~30 s for ~280 workflows).
 	ctx = api.WithSessionToolMemo(ctx)
-
-	workflows := make([]api.Workflow, 0, len(workflowCRDs))
-	for _, workflowCRD := range workflowCRDs {
-		workflow := a.convertCRDToWorkflow(&workflowCRD)
-		workflow.Available = a.isWorkflowAvailable(ctx, workflow)
-		workflows = append(workflows, *workflow)
+	for i := range workflows {
+		workflows[i].Available = a.isWorkflowAvailable(ctx, &workflows[i])
 	}
-
+	if workflows == nil {
+		return []api.Workflow{}
+	}
 	return workflows
 }
 
@@ -249,9 +253,10 @@ func (a *Adapter) getWorkflow(ctx context.Context, name string) (*api.Workflow, 
 	return workflow, nil
 }
 
-// lookupWorkflow returns a workflow's definition, as a run keeps it.
-func (a *Adapter) lookupWorkflow(ctx context.Context, name string) (*api.Workflow, error) {
-	workflowCRD, err := a.client.GetWorkflow(ctx, name, a.namespace)
+// lookupWorkflow returns the definition of a workflow of namespace
+// (muster's when empty), as a run keeps it.
+func (a *Adapter) lookupWorkflow(ctx context.Context, namespace, name string) (*api.Workflow, error) {
+	workflowCRD, err := a.client.GetWorkflow(ctx, name, a.namespaceOf(namespace))
 	if err != nil {
 		return nil, api.NewWorkflowNotFoundError(name)
 	}
@@ -549,7 +554,6 @@ func (a *Adapter) ReloadWorkflows() error {
 func (a *Adapter) convertCRDToWorkflow(workflowCRD *musterv1alpha1.Workflow) *api.Workflow {
 	workflow := &api.Workflow{
 		Name:         workflowCRD.Name,
-		Namespace:    workflowCRD.Namespace,
 		Description:  workflowCRD.Spec.Description,
 		Labels:       workflowCRD.Labels,
 		Tags:         api.ParseTags(workflowCRD.Annotations[api.TagsAnnotation]),
@@ -560,6 +564,10 @@ func (a *Adapter) convertCRDToWorkflow(workflowCRD *musterv1alpha1.Workflow) *ap
 		LastModified: workflowCRD.CreationTimestamp.Time,
 	}
 
+	if workflowCRD.Namespace != a.namespace {
+		// An organization's; muster's own carry none.
+		workflow.Namespace = workflowCRD.Namespace
+	}
 	if len(workflowCRD.Spec.Output) > 0 {
 		workflow.Output = a.convertRawExtensionMap(workflowCRD.Spec.Output)
 	}
@@ -1106,6 +1114,12 @@ func (a *Adapter) GetTools() []api.ToolMetadata {
 					Required:    true,
 					Description: "Name of the workflow",
 				},
+				{
+					Name:        api.FieldNamespace,
+					Type:        api.ArgTypeString,
+					Required:    false,
+					Description: "Namespace of an organization's workflow; muster's when omitted",
+				},
 			},
 		},
 		{
@@ -1366,6 +1380,9 @@ func (a *Adapter) handleList(ctx context.Context, args map[string]interface{}) (
 			api.FieldName: wf.Name,
 			"available":   wf.Available,
 		}
+		if wf.Namespace != "" {
+			workflowInfo[api.FieldNamespace] = wf.Namespace
+		}
 
 		// Only include description if it's not empty
 		if wf.Description != "" {
@@ -1378,9 +1395,15 @@ func (a *Adapter) handleList(ctx context.Context, args map[string]interface{}) (
 		result = append(result, workflowInfo)
 	}
 
-	// Sort workflows by name for consistent ordering
+	// Sort workflows by name, then namespace, for consistent ordering
 	sort.Slice(result, func(i, j int) bool {
-		return result[i]["name"].(string) < result[j]["name"].(string)
+		ni, nj := result[i]["name"].(string), result[j]["name"].(string)
+		if ni != nj {
+			return ni < nj
+		}
+		si, _ := result[i][api.FieldNamespace].(string)
+		sj, _ := result[j][api.FieldNamespace].(string)
+		return si < sj
 	})
 
 	// Wrap the result in a "workflows" field to match expected format
@@ -1403,7 +1426,8 @@ func (a *Adapter) handleGet(ctx context.Context, args map[string]interface{}) (*
 		}, nil
 	}
 
-	workflow, err := a.getWorkflow(ctx, name)
+	namespace, _ := args[api.FieldNamespace].(string)
+	workflow, err := a.visibleWorkflow(ctx, namespace, name)
 	if err != nil {
 		return api.HandleErrorWithPrefix(err, "Failed to get workflow"), nil
 	}

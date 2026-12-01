@@ -113,6 +113,18 @@ func (c *checkpointer) checkCancelWhen(ctx context.Context, st *runState) *runEn
 	if cw == nil {
 		return nil
 	}
+	if cw.Event != nil {
+		holds, err := c.cancelOnEvent(ctx, st)
+		switch {
+		case err != nil:
+			err = fmt.Errorf("cancelWhen: %w", err)
+			return &runEnd{err: err, failed: true, failure: err.Error()}
+		case holds:
+			failure := fmt.Sprintf("workflow run %s was cancelled: its cancelWhen held for an occurrence of %s", c.run.ID, cw.Event.Name)
+			return &runEnd{err: errors.New(failure), cancelled: true, failure: failure}
+		}
+		return nil
+	}
 	now := c.d.now()
 	interval := api.CheckInterval(cw.Every, len(cw.Steps) > 0)
 	due := c.woke || st.CancelChecked == nil || !now.Before(st.CancelChecked.Add(interval))

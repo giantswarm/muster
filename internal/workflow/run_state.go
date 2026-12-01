@@ -68,6 +68,13 @@ type runState struct {
 	// often it was.
 	CancelChecked *time.Time `json:"cancelChecked,omitempty"`
 	CancelChecks  int        `json:"cancelChecks,omitempty"`
+	// CancelSubscription is the subscription of cancelWhen's event, and
+	// CancelSeq the last delivered run event cancelWhen looked at.
+	CancelSubscription string `json:"cancelSubscription,omitempty"`
+	CancelSeq          int64  `json:"cancelSeq,omitempty"`
+	// DeliveredSeq is the last delivered run event the run read: a wait on
+	// an event that begins looks at the occurrences after it.
+	DeliveredSeq int64 `json:"deliveredSeq,omitempty"`
 
 	// signalView is Signals as templates see them (signalValues).
 	signalView map[string]interface{}

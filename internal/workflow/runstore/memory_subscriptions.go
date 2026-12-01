@@ -90,14 +90,14 @@ func (m *Memory) Deliver(_ context.Context, owner, id string, s Settlement) (Del
 			wake(run, id, s.At)
 		}
 		for _, start := range d.Starts {
-			if open := m.openRunOf(start); open != nil {
+			if open := m.openRunOf(start.Run); open != nil {
 				deliver(open)
 				out.Received++
 				continue
 			}
-			m.insert(start, nil)
-			deliver(m.runs[start.ID])
-			out.Started = append(out.Started, m.runs[start.ID].Clone())
+			m.insert(start.Run, start.Events)
+			deliver(m.runs[start.Run.ID])
+			out.Started = append(out.Started, m.runs[start.Run.ID].Clone())
 		}
 		for _, run := range m.runs {
 			if !run.Status.Ended() && subscribed(run, id) && !received[run.ID] {

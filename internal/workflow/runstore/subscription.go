@@ -101,10 +101,17 @@ type Delivery struct {
 	// Data is the data of the delivered event the occurrence appends to
 	// runs.
 	Data json.RawMessage
-	// Starts are the runs it starts, queued. Each is created unless an
-	// open run of its workflow in its namespace has its subject: that run
-	// gets the delivered event instead. A run created gets it too.
-	Starts []*Run
+	// Starts are the runs it starts. Each is created unless an open run of
+	// its workflow in its namespace has its subject: that run gets the
+	// delivered event instead. A run created gets it too.
+	Starts []Start
+}
+
+// Start is a run an occurrence starts, queued (or failed, when its input
+// does not validate), and the events it is created with.
+type Start struct {
+	Run    *Run
+	Events []Event
 }
 
 // Settlement is how a poll of a subscription ended: what the subscription

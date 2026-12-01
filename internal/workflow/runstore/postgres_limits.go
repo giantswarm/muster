@@ -73,7 +73,9 @@ func admitHeld(ctx context.Context, tx pgx.Tx, before *Run) error {
 		if _, err := admitIn(ctx, tx, run); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE `+runsTable+` SET held = $2 WHERE id = $1`, run.ID, null(run.Held)); err != nil {
+		// An admitted run is due at once.
+		if _, err := tx.Exec(ctx, `UPDATE `+runsTable+` SET held = $2,
+			wake_at = CASE WHEN $2::text IS NULL THEN NULL ELSE wake_at END WHERE id = $1`, run.ID, null(run.Held)); err != nil {
 			return fmt.Errorf("failed to admit workflow run %s: %w", run.ID, err)
 		}
 	}

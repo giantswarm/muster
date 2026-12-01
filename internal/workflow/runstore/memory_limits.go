@@ -51,8 +51,11 @@ func (m *Memory) ended(before, after *Run) {
 		if i == admitBatch {
 			break
 		}
-		// A held run does not count itself.
+		// A held run does not count itself; an admitted one is due at once.
 		r.Held, _ = admits(r, func(key string) (int, error) { return m.admittedCount(key), nil })
+		if r.Held == "" {
+			r.WakeAt = nil
+		}
 	}
 }
 

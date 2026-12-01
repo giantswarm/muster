@@ -112,6 +112,9 @@ func (we *WorkflowExecutor) check(ctx context.Context, wf string, steps []api.Wo
 // run wait. Only the records of the check that ended it are kept.
 func (we *WorkflowExecutor) runWait(ctx context.Context, rt longRun, wf string, step api.WorkflowStep, progress **stepProgress, execCtx *executionContext, st *runState) (stepOutcome, error) {
 	w := step.Wait
+	if w.Event != nil {
+		return we.runEventWait(ctx, rt, step, progress, execCtx, st)
+	}
 	now := rt.now()
 	p := *progress
 	if p == nil {

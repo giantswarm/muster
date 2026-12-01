@@ -159,6 +159,13 @@ func (s eventsService) PollEvents(ctx context.Context, req api.MCPEventPollReque
 	return result, nil
 }
 
+// PollMCPEvents answers an events/poll as the caller of ctx, as muster
+// answers its clients' (api.MCPEventPoller): the Workflows' subscriptions
+// poll through it.
+func (a *AggregatorServer) PollMCPEvents(ctx context.Context, req api.MCPEventPollRequest) (*api.MCPEventPollResult, error) {
+	return eventsService{a: a}.PollEvents(ctx, req)
+}
+
 // relayedResultMeta keeps the application entries of a server's result
 // _meta; the protocol's own (io.modelcontextprotocol/serverInfo) describe
 // that server, not muster.

@@ -78,9 +78,9 @@ func testDeliver(t *testing.T, s Store) {
 	out, err := s.Deliver(ctx, "replica-a", sub.ID, Settlement{
 		Cursor: &cursor, NextPoll: t0.Add(30 * time.Second), Success: true, At: t0.Add(time.Second), Condition: SubscriptionObserving,
 		Deliveries: []Delivery{
-			{EventID: "e1", Data: data, Starts: []*Run{first}},
-			{EventID: "e2", Data: data, Starts: []*Run{dup}},
-			{EventID: "e1", Data: data, Starts: []*Run{itemRun("item-9")}},
+			{EventID: "e1", Data: data, Starts: []Start{{Run: first}}},
+			{EventID: "e2", Data: data, Starts: []Start{{Run: dup}}},
+			{EventID: "e1", Data: data, Starts: []Start{{Run: itemRun("item-9")}}},
 		},
 	})
 	require.NoError(t, err)

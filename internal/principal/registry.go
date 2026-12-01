@@ -3,8 +3,10 @@ package principal
 import (
 	"crypto/x509"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -134,4 +136,9 @@ func (r *Registry) AudienceRefusal(audience, serverURL string) error {
 func (r *Registry) PrincipalOf(namespace string) (api.OrganizationPrincipal, bool) {
 	p, ok := r.byNamespace[namespace]
 	return p, ok
+}
+
+// Namespaces implements api.OrganizationPrincipalHandler.
+func (r *Registry) Namespaces() []string {
+	return slices.Sorted(maps.Keys(r.byNamespace))
 }

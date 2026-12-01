@@ -27,6 +27,7 @@ const runEventPollInterval = time.Second
 var runEventTypes = []runstore.EventType{
 	runstore.EventStarted, runstore.EventWaiting, runstore.EventResumed,
 	runstore.EventCompleted, runstore.EventFailed, runstore.EventCancelled,
+	runstore.EventHeld,
 }
 
 // runEventStatus is the status a run is in after each event.
@@ -37,6 +38,7 @@ var runEventStatus = map[runstore.EventType]runstore.Status{
 	runstore.EventCompleted: runstore.StatusCompleted,
 	runstore.EventFailed:    runstore.StatusFailed,
 	runstore.EventCancelled: runstore.StatusCancelled,
+	runstore.EventHeld:      runstore.StatusQueued,
 }
 
 // runEventSource serves core_workflow_run (api.MCPEventSource): the run
@@ -66,6 +68,7 @@ type runEventData struct {
 	Status    string `json:"status"`
 	At        string `json:"at"`
 	Error     string `json:"error,omitempty"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 // ListEventTypes implements api.MCPEventSource: every caller may follow
@@ -158,7 +161,11 @@ func (s runEventSource) WatchEvents(ctx context.Context, _ string, args map[stri
 }
 
 // selectedRunEventTypes reads the types argument: every type when empty.
+// A run's signals and deliveries are its own business, never followed.
 func selectedRunEventTypes(names []string) ([]runstore.EventType, error) {
+	if len(names) == 0 {
+		return slices.Clone(runEventTypes), nil
+	}
 	types := make([]runstore.EventType, 0, len(names))
 	for _, name := range names {
 		t := runstore.EventType(name)
@@ -174,12 +181,13 @@ func selectedRunEventTypes(names []string) ([]runstore.EventType, error) {
 func runEventOccurrence(e runstore.Event) (api.MCPEventOccurrence, error) {
 	at := e.At.UTC().Format(time.RFC3339Nano)
 	var details struct {
-		Error string `json:"error"`
+		Error  string `json:"error"`
+		Reason string `json:"reason"`
 	}
 	_ = json.Unmarshal(e.Data, &details)
 	data, err := json.Marshal(runEventData{
 		RunID: e.RunID, Workflow: e.Workflow, Namespace: e.Namespace, Subject: e.Subject, ParentID: e.ParentID,
-		Type: string(e.Type), Status: string(runEventStatus[e.Type]), At: at, Error: details.Error,
+		Type: string(e.Type), Status: string(runEventStatus[e.Type]), At: at, Error: details.Error, Reason: details.Reason,
 	})
 	if err != nil {
 		return api.MCPEventOccurrence{}, fmt.Errorf("failed to encode run event %d: %w", e.Seq, err)
@@ -202,7 +210,7 @@ func runEventTypesText() string {
 func runEventType() api.MCPEventType {
 	return api.MCPEventType{
 		Name: RunEventName,
-		Description: "A Workflow run started, waited, resumed, completed, failed or was cancelled. " +
+		Description: "A Workflow run started, waited, resumed, completed, failed, was cancelled or was held by a concurrency limit. " +
 			"Covers the runs core_workflow_run_list shows you; the cursor is the position after an event, null starts from now.",
 		Delivery:      []string{api.MCPEventDeliveryPoll, api.MCPEventDeliveryPush},
 		InputSchema:   json.RawMessage(runEventInputSchema),
@@ -221,7 +229,7 @@ const runEventInputSchema = `{
 		"types": {
 			"type": "array",
 			"description": "Only these events; every one when empty",
-			"items": {"type": "string", "enum": ["started", "waiting", "resumed", "completed", "failed", "cancelled"]}
+			"items": {"type": "string", "enum": ["started", "waiting", "resumed", "completed", "failed", "cancelled", "held"]}
 		}
 	}
 }`
@@ -235,9 +243,10 @@ const runEventPayloadSchema = `{
 		"namespace": {"type": "string"},
 		"subject": {"type": "string", "description": "What the run is about, when it has a subject"},
 		"parentId": {"type": "string", "description": "The run that started this one, when one did"},
-		"type": {"type": "string", "enum": ["started", "waiting", "resumed", "completed", "failed", "cancelled"]},
-		"status": {"type": "string", "description": "The run's status after the event", "enum": ["running", "waiting", "completed", "failed", "cancelled"]},
+		"type": {"type": "string", "enum": ["started", "waiting", "resumed", "completed", "failed", "cancelled", "held"]},
+		"status": {"type": "string", "description": "The run's status after the event", "enum": ["queued", "running", "waiting", "completed", "failed", "cancelled"]},
 		"at": {"type": "string", "format": "date-time"},
-		"error": {"type": "string", "description": "Why the run failed, on a failed event"}
+		"error": {"type": "string", "description": "Why the run failed, on a failed event"},
+		"reason": {"type": "string", "description": "Which concurrency limit holds the run, on a held event"}
 	}
 }`

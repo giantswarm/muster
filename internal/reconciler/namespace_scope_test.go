@@ -17,8 +17,8 @@ import (
 const testMusterNamespace = "agent-platform"
 
 // TestDetectorScopesTheWatchPerResourceType: MCPServer objects are watched in
-// all namespaces only with a namespace selector; Workflow objects, like every
-// other type, stay in muster's namespace.
+// all namespaces only with a namespace selector; Workflow objects in muster's
+// namespace and, when told so, the organizations'.
 func TestDetectorScopesTheWatchPerResourceType(t *testing.T) {
 	d, err := NewKubernetesDetector(nil, testMusterNamespace)
 	require.NoError(t, err)
@@ -35,6 +35,16 @@ func TestDetectorScopesTheWatchPerResourceType(t *testing.T) {
 		assert.IsType(t, &musterv1alpha1.MCPServer{}, obj)
 		assert.NotNil(t, byObject.Namespaces, "a nil map would fall back to muster's namespace")
 		assert.Empty(t, byObject.Namespaces, "an empty map caches all namespaces")
+	}
+
+	d.WatchWorkflowNamespaces([]string{"org-a"})
+	opts = d.cacheOptions()
+	require.Len(t, opts.ByObject, 2)
+	for obj, byObject := range opts.ByObject {
+		if _, ok := obj.(*musterv1alpha1.Workflow); ok {
+			assert.Equal(t, []string{testMusterNamespace, "org-a"}, namespaceKeys(byObject.Namespaces),
+				"Workflow objects of the organizations' namespaces besides muster's")
+		}
 	}
 }
 

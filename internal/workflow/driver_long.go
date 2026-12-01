@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -26,6 +27,42 @@ func (c *checkpointer) refreshSignals(ctx context.Context, st *runState) error {
 // waitTimedOut implements longRun.
 func (c *checkpointer) waitTimedOut(ctx context.Context) {
 	c.d.cfg.metrics.recordWaitTimeout(ctx, c.run.Workflow)
+}
+
+// subscribe implements eventRun.
+func (c *checkpointer) subscribe(ctx context.Context, event *api.WorkflowEvent, execCtx *executionContext) (string, error) {
+	return c.d.subscribe(ctx, c.run, event, execCtx)
+}
+
+// deliveries implements eventRun.
+func (c *checkpointer) deliveries(ctx context.Context, afterSeq int64) ([]delivery, error) {
+	return c.d.readDeliveries(ctx, c.run.ID, afterSeq)
+}
+
+// readDeliveries reads the occurrences run id received after its
+// delivered run event afterSeq, in order.
+func (d *driver) readDeliveries(ctx context.Context, id string, afterSeq int64) ([]delivery, error) {
+	var out []delivery
+	for {
+		events, err := d.cfg.store.Events(ctx, runstore.EventFilter{
+			RunID: id, AfterSeq: afterSeq, Types: []runstore.EventType{runstore.EventDelivered}, Limit: runstore.MaxListLimit,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to read the events delivered to workflow run %s: %w", id, err)
+		}
+		for _, e := range events {
+			var data struct {
+				Subscription string                 `json:"subscription"`
+				Event        map[string]interface{} `json:"event"`
+			}
+			_ = json.Unmarshal(e.Data, &data)
+			out = append(out, delivery{Seq: e.Seq, Subscription: data.Subscription, Event: data.Event})
+			afterSeq = e.Seq
+		}
+		if len(events) < runstore.MaxListLimit {
+			return out, nil
+		}
+	}
 }
 
 // readSignals reads into st the signals sent to run id since st last read
@@ -73,6 +110,7 @@ func (d *driver) suspend(ctx context.Context, c *checkpointer, st *runState, end
 		return d.finish(ctx, c, st, runEnd{err: err, failed: true, failure: err.Error()})
 	}
 	run.State, run.Status, run.WakeAt, run.LeaseOwner, run.LeaseUntil = state, runstore.StatusWaiting, wake, "", nil
+	run.Subscriptions = st.subscriptions()
 	cancel, err := d.cfg.store.Checkpoint(context.WithoutCancel(ctx), d.cfg.owner, run, rows, events)
 	switch {
 	case errors.Is(err, runstore.ErrLeaseLost):
@@ -125,11 +163,43 @@ func (d *driver) wokenWhileRunning(ctx context.Context, id string, st *runState)
 	if err != nil || len(events) > 0 {
 		return true
 	}
+	if d.deliveredWhileRunning(ctx, id, st) {
+		return true
+	}
 	if st.Waiting == nil || st.Waiting.ChildRunID == "" {
 		return false
 	}
 	child, err := d.cfg.store.Get(ctx, st.Waiting.ChildRunID)
 	return err != nil || child.Status.Ended()
+}
+
+// deliveredWhileRunning reports whether an occurrence of a subscription
+// the run waits on, or its cancelWhen's, was delivered after the run last
+// looked: the delivery saw it running and woke nothing.
+func (d *driver) deliveredWhileRunning(ctx context.Context, id string, st *runState) bool {
+	type watch struct {
+		subscription string
+		after        int64
+	}
+	watches := []watch{{st.CancelSubscription, st.CancelSeq}}
+	if p := st.eventWait(); p != nil {
+		watches = append(watches, watch{p.Subscription, p.DeliverySeq})
+	}
+	for _, w := range watches {
+		if w.subscription == "" {
+			continue
+		}
+		ds, err := d.readDeliveries(ctx, id, w.after)
+		if err != nil {
+			return true
+		}
+		for _, delivered := range ds {
+			if delivered.Subscription == w.subscription {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // wakeRun makes a waiting run due now and wakes this replica's worker. A run

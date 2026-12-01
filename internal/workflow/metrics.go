@@ -26,6 +26,7 @@ type workflowMetrics struct {
 	waitTimeouts metric.Int64Counter
 	signals      metric.Int64Counter
 	children     metric.Int64Counter
+	events       *eventMetrics
 
 	mu   sync.Mutex
 	open []runstore.OpenCount
@@ -36,7 +37,7 @@ type workflowMetrics struct {
 // recording on a nil instrument is a no-op, so tracking never fails.
 func newWorkflowMetrics() *workflowMetrics {
 	m := otel.Meter(observability.TracerName)
-	wm := &workflowMetrics{}
+	wm := &workflowMetrics{events: newEventMetrics()}
 
 	var err error
 	wm.runs, err = m.Int64Counter("muster.workflow_runs",

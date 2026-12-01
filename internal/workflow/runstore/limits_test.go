@@ -32,6 +32,7 @@ func testAdmission(t *testing.T, s Store) {
 	ctx := context.Background()
 	first, second, third := limited("alice", t0), limited("alice", t0.Add(time.Second)), limited("alice", t0.Add(2*time.Second))
 	bob := limited("bob", t0.Add(3*time.Second))
+	third.WakeAt = at(t0.Add(time.Hour))
 	for _, r := range []*Run{first, second, third, bob} {
 		require.NoError(t, s.Create(ctx, r))
 	}
@@ -69,6 +70,7 @@ func testAdmission(t *testing.T, s Store) {
 	got, err = s.Get(ctx, third.ID)
 	require.NoError(t, err)
 	assert.Empty(t, got.Held, "the oldest held run is admitted when a run ends")
+	assert.Nil(t, got.WakeAt, "and is due at once")
 	got, err = s.Get(ctx, fourth.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "concurrency alice 2/2", got.Held, "the next one still waits")

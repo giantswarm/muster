@@ -40,6 +40,11 @@ func (a *Adapter) ExecuteWorkflow(ctx context.Context, workflowName string, args
 	}
 
 	run, end := a.runs.start(ctx, workflow, args)
+	if run != nil && end.queued != "" {
+		// A limit holds the run, or a worker drives it.
+		a.generateCRDEvent(workflowName, events.ReasonWorkflowRunStarted, events.EventData{Operation: opExecute, StepCount: len(workflow.Steps), RunID: run.ID})
+		return &api.CallToolResult{Content: []interface{}{queuedAnswer(run.ID, end.queued)}}, nil
+	}
 	if run != nil && end.suspended != nil {
 		// The run waits and goes on without the caller.
 		a.generateCRDEvent(workflowName, events.ReasonWorkflowRunStarted, events.EventData{Operation: opExecute, StepCount: len(workflow.Steps), RunID: run.ID})
@@ -93,6 +98,9 @@ func (a *Adapter) startTask(ctx context.Context, task *api.WorkflowTask, workflo
 	}
 	task.Started(run.ID, run.CreatedAt)
 	a.generateCRDEvent(workflow.Name, events.ReasonWorkflowRunStarted, events.EventData{Operation: opExecute, StepCount: len(workflow.Steps), RunID: run.ID})
+	if end.queued != "" {
+		return &api.CallToolResult{Content: []interface{}{queuedAnswer(run.ID, end.queued)}}
+	}
 	body, _ := json.Marshal(map[string]interface{}{api.FieldRunID: run.ID, api.FieldStatus: api.WorkflowRunRunning})
 	return &api.CallToolResult{Content: []interface{}{string(body)}}
 }
@@ -108,6 +116,17 @@ func waitingAnswer(runID string, s *suspension) string {
 		api.FieldRunID:  runID,
 		api.FieldStatus: api.WorkflowRunWaiting,
 		"waiting":       wait,
+	})
+	return string(body)
+}
+
+// queuedAnswer is what a workflow_<name> call whose run is queued returns:
+// the run, its status and why it is queued.
+func queuedAnswer(runID, why string) string {
+	body, _ := json.Marshal(map[string]interface{}{
+		api.FieldRunID:  runID,
+		api.FieldStatus: api.WorkflowRunQueued,
+		"waiting":       api.WorkflowRunWait{For: why},
 	})
 	return string(body)
 }

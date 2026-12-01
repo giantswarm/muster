@@ -121,6 +121,9 @@ type executionContext struct {
 	// workflow's own context, read through outer.
 	signals map[string]interface{}
 	repeat  map[string]interface{}
+	// event is the MCP event occurrence templates see as .event: the one
+	// an on: renders a run from, or one a wait or cancelWhen checks.
+	event map[string]interface{}
 }
 
 // latestRecord returns the newest step record with the given id, looking at
@@ -236,6 +239,9 @@ type runEnd struct {
 	// suspended is set when a step made the run wait: the run is not over,
 	// and goes on when it is woken.
 	suspended *suspension
+	// queued says why a run with limits that was just created is queued
+	// rather than running: a limit holds it, or a worker is to drive it.
+	queued string
 	// records are the step records made since the last afterStep: those of
 	// a failed step and of the onFailure steps.
 	records []stepMetadata

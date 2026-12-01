@@ -18,6 +18,11 @@ type stepProgress struct {
 	NextCheck *time.Time `json:"nextCheck,omitempty"`
 	SignalSeq int64      `json:"signalSeq,omitempty"`
 
+	// A wait on an event: the subscription it uses, and the last
+	// delivered run event it looked at.
+	Subscription string `json:"subscription,omitempty"`
+	DeliverySeq  int64  `json:"deliverySeq,omitempty"`
+
 	// A workflow step: the child run it started.
 	Child string `json:"child,omitempty"`
 
@@ -102,4 +107,30 @@ type suspension struct {
 func (s *suspension) inStep(repeatID string) *suspension {
 	s.wait.Step = repeatID + "." + s.wait.Step
 	return s
+}
+
+// subscriptions are the subscriptions whose occurrences the run receives:
+// its cancelWhen's and that of the wait on an event it is in.
+func (st *runState) subscriptions() []string {
+	var ids []string
+	if st.CancelSubscription != "" {
+		ids = append(ids, st.CancelSubscription)
+	}
+	for p := st.Progress; p != nil; p = p.Inner {
+		if p.Subscription != "" && p.Subscription != st.CancelSubscription {
+			ids = append(ids, p.Subscription)
+		}
+	}
+	return ids
+}
+
+// eventWait is the progress of the wait on an event the run is in, nil for
+// none.
+func (st *runState) eventWait() *stepProgress {
+	for p := st.Progress; p != nil; p = p.Inner {
+		if p.Subscription != "" {
+			return p
+		}
+	}
+	return nil
 }
