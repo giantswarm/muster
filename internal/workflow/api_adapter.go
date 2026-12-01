@@ -1445,6 +1445,9 @@ func (a *Adapter) handleGet(ctx context.Context, args map[string]interface{}) (*
 		fieldWorkflow: workflow,
 		"yaml":        string(yamlData),
 	}
+	if subs := a.subscriptionsOf(ctx, workflow); subs != nil {
+		result["subscriptions"] = subs
+	}
 
 	return &api.CallToolResult{
 		Content: []interface{}{result},

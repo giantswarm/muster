@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/workflow/runstore"
 	"github.com/giantswarm/muster/v5/pkg/logging"
 )
 
@@ -119,4 +120,37 @@ func (a *Adapter) listWorkflowsIn(ctx context.Context, namespaces []string) []ap
 		}
 	}
 	return workflows
+}
+
+// subscriptionsOf describes the subscriptions of a workflow's on: entries
+// as the run store keeps them: whether its events are observed, since when
+// and why not. An entry not subscribed yet says so.
+func (a *Adapter) subscriptionsOf(ctx context.Context, wf *api.Workflow) []map[string]interface{} {
+	if len(wf.On) == 0 {
+		return nil
+	}
+	kept := map[string]*runstore.Subscription{}
+	if subs, err := a.runs.cfg.store.Subscriptions(ctx); err == nil {
+		for _, s := range subs {
+			kept[s.Key] = s
+		}
+	}
+	namespace := a.namespaceOf(wf.Namespace)
+	out := make([]map[string]interface{}, 0, len(wf.On))
+	for _, on := range wf.On {
+		view := map[string]interface{}{"event": on.Event, "arguments": on.Arguments, "condition": "not subscribed"}
+		starter, err := principalStarter(namespace)
+		if err != nil {
+			view["reason"] = err.Error()
+			out = append(out, view)
+			continue
+		}
+		key, _, err := runstore.SubscriptionKey(namespace, starter, on.Event, on.Arguments)
+		if s := kept[key]; err == nil && s != nil {
+			view["condition"], view["since"], view["reason"] = s.Condition, s.Since, s.Reason
+			view["last_success"], view["next_poll"] = s.LastSuccess, s.NextPoll
+		}
+		out = append(out, view)
+	}
+	return out
 }

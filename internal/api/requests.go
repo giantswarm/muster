@@ -359,6 +359,9 @@ type WorkflowCreateRequest struct {
 	// OnCancel defines best-effort cleanup steps run when a run is
 	// cancelled, before it ends as cancelled.
 	OnCancel []WorkflowSubStep `json:"onCancel,omitempty"`
+
+	// Concurrency limits how many runs run at once, per key.
+	Concurrency []WorkflowConcurrency `json:"concurrency,omitempty"`
 }
 
 // WorkflowUpdateRequest represents a request to update an existing workflow definition.
@@ -398,6 +401,9 @@ type WorkflowUpdateRequest struct {
 	// OnCancel defines best-effort cleanup steps run when a run is
 	// cancelled, before it ends as cancelled.
 	OnCancel []WorkflowSubStep `json:"onCancel,omitempty"`
+
+	// Concurrency limits how many runs run at once, per key.
+	Concurrency []WorkflowConcurrency `json:"concurrency,omitempty"`
 }
 
 // WorkflowValidateRequest represents a request to validate a workflow definition
@@ -434,6 +440,9 @@ type WorkflowValidateRequest struct {
 	// OnCancel defines best-effort cleanup steps run when a run is
 	// cancelled, before it ends as cancelled.
 	OnCancel []WorkflowSubStep `json:"onCancel,omitempty"`
+
+	// Concurrency limits how many runs run at once, per key.
+	Concurrency []WorkflowConcurrency `json:"concurrency,omitempty"`
 }
 
 // ParseRequest converts a map[string]interface{} to a typed request struct.
