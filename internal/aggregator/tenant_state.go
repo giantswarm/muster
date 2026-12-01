@@ -158,10 +158,13 @@ func destinationParts(destination string) (origin, issuer, digest string) {
 //   - A new authorization server (another issuer) at the same origin: the
 //     keys of the old one that no other server of the namespace uses are
 //     forgotten; the new one's key holds no grant of the old.
+//   - No destination recorded for a server that is recorded already (it was
+//     recorded by a muster before destinations, owner's decision of
+//     2026-12-01): its destination cannot be verified, so every issuer key
+//     of the server is forgotten once, as for a new origin.
 //
 // The sessions' connections, marks and capabilities of the server go too, so
-// the people sign in again. An unknown destination (""), or one recorded by a
-// muster that did not record destinations, forgets nothing.
+// the people sign in again. An unknown new destination ("") forgets nothing.
 func (a *AggregatorServer) dropGrantsOnNewDestination(ctx context.Context, namespace string, reg ServerRegistration, owners map[string]oauthstore.TenantOwner, issuerKeys []string, destination string) error {
 	if destination == "" {
 		return nil
@@ -173,48 +176,47 @@ func (a *AggregatorServer) dropGrantsOnNewDestination(ctx context.Context, names
 	if recorded == destination {
 		return nil
 	}
-	if recorded != "" {
-		oldOrigin, oldIssuer, _ := destinationParts(recorded)
-		newOrigin, newIssuer, _ := destinationParts(destination)
-		owned := owners[reg.UID].IssuerKeys
-		var forget []string
-		if oldOrigin != newOrigin || oldIssuer == newIssuer {
-			for _, key := range slices.Concat(owned, issuerKeys) {
-				if !slices.Contains(forget, key) {
-					forget = append(forget, key)
-				}
+	oldOrigin, oldIssuer, _ := destinationParts(recorded)
+	newOrigin, newIssuer, _ := destinationParts(destination)
+	owned := owners[reg.UID].IssuerKeys
+	var forget []string
+	if recorded == "" || oldOrigin != newOrigin || oldIssuer == newIssuer {
+		for _, key := range slices.Concat(owned, issuerKeys) {
+			if !slices.Contains(forget, key) {
+				forget = append(forget, key)
 			}
-		} else {
-			usedElsewhere := make(map[string]bool)
-			for uid, owner := range owners {
-				if uid != reg.UID {
-					for _, key := range owner.IssuerKeys {
-						usedElsewhere[key] = true
-					}
-				}
-			}
-			for _, key := range owned {
-				if !slices.Contains(issuerKeys, key) && !usedElsewhere[key] {
-					forget = append(forget, key)
+		}
+	} else {
+		usedElsewhere := make(map[string]bool)
+		for uid, owner := range owners {
+			if uid != reg.UID {
+				for _, key := range owner.IssuerKeys {
+					usedElsewhere[key] = true
 				}
 			}
 		}
-		// An empty list forgets the whole namespace: never ask for that here.
-		if len(forget) > 0 {
-			if err := forgetTenantIssuers(ctx, namespace, forget); err != nil {
-				return err
+		for _, key := range owned {
+			if !slices.Contains(issuerKeys, key) && !usedElsewhere[key] {
+				forget = append(forget, key)
 			}
 		}
-		if err := a.forgetServerSessions(ctx, reg.Name); err != nil {
+	}
+	// An empty list forgets the whole namespace: never ask for that here.
+	if len(forget) > 0 {
+		if err := forgetTenantIssuers(ctx, namespace, forget); err != nil {
 			return err
 		}
-		logging.InfoWithAttrs("Aggregator", "tenant_signins_forgotten",
-			slog.String("namespace", namespace),
-			slog.String("server", reg.Name),
-			slog.String("issuerKeys", strings.Join(forget, ",")),
-			slog.Bool("originChanged", oldOrigin != newOrigin),
-			slog.String("reason", "destination changed"))
 	}
+	if err := a.forgetServerSessions(ctx, reg.Name); err != nil {
+		return err
+	}
+	logging.InfoWithAttrs("Aggregator", "tenant_signins_forgotten",
+		slog.String("namespace", namespace),
+		slog.String("server", reg.Name),
+		slog.String("issuerKeys", strings.Join(forget, ",")),
+		slog.Bool("originChanged", oldOrigin != newOrigin),
+		slog.Bool("unverified", recorded == ""),
+		slog.String("reason", "destination changed"))
 	return a.tenantOwners.SetDestination(ctx, namespace, reg.UID, destination)
 }
 

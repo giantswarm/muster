@@ -73,7 +73,12 @@ dropped and they sign in again:
   namespace uses.
 
 A token refresh that is in flight when the grant is dropped does not bring
-it back.
+it back. A sign-in whose code exchange is already running when the grant is
+dropped can still store its token: that window is one request long.
+
+The first muster that records destinations cannot verify a connector it
+recorded before: it drops that connector's grants once, so every person
+signs in again once to each organization connector after the upgrade.
 
 Platform connectors in muster's namespace keep their grants on such a change:
 operators write them, and they share grants by issuer (muster's Dex, for one),

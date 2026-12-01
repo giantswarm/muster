@@ -1,12 +1,14 @@
 package aggregator
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	oauthstore "github.com/giantswarm/muster/v5/internal/oauth/store"
 )
 
 // registerAt is the server's 401 reaching the aggregator from serverURL,
@@ -103,6 +105,26 @@ func TestTenantSignIns_DroppedWhenTheDestinationChanges(t *testing.T) {
 			assert.False(t, mark)
 		})
 	}
+
+	t.Run("valkey: a connector recorded before destinations loses its grants once", func(t *testing.T) {
+		f := newTenantFixture(t, "valkey")
+		f.define(github, "uid-g")
+		// What a muster before destinations left: the owner and the grant,
+		// no destination. The host may have changed since.
+		issuerKey := api.ServerIssuerKey(github, tenantTestIssuer)
+		require.NoError(t, f.owners.AddOwner(context.Background(), "org-a", "uid-g", oauthstore.TenantOwner{Server: github, IssuerKeys: []string{issuerKey}}))
+		f.signIn("alice", github, tenantTestIssuer)
+
+		require.NoError(t, f.registerAt(github, "uid-g", newHost, tenantTestIssuer, nil))
+		grant, mark := f.signedIn("alice", github, tenantTestIssuer)
+		assert.False(t, grant, "an unverified destination drops the grant")
+		assert.False(t, mark)
+
+		f.signIn("alice", github, tenantTestIssuer)
+		require.NoError(t, f.registerAt(github, "uid-g", newHost, tenantTestIssuer, nil))
+		grant, _ = f.signedIn("alice", github, tenantTestIssuer)
+		assert.True(t, grant, "once: the destination is recorded now")
+	})
 
 	t.Run("valkey: a new host set while muster was down", func(t *testing.T) {
 		f := newTenantFixture(t, "valkey")
