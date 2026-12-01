@@ -354,5 +354,29 @@ its binding.
 {{- if and $oauth.enabled (eq ($oauth.provider | default "dex") "dex") $policy.principalDex.enabled -}}
 {{- $peers = append $peers $policy.principalDex -}}
 {{- end -}}
+{{- if $policy.outboundProxy.enabled -}}
+{{- $peers = append $peers (include "muster.outboundProxyPeer" . | fromJson) -}}
+{{- end -}}
 {{- $peers | toJson -}}
+{{- end -}}
+
+{{/*
+The outbound proxy as an egress peer, for networkPolicy.outboundProxy: the
+policy then reaches the internet through the proxy only, so the proxy must be
+configured and named.
+*/}}
+{{- define "muster.outboundProxyPeer" -}}
+{{- $peer := .Values.networkPolicy.outboundProxy -}}
+{{- $proxy := .Values.muster.outbound.proxy -}}
+{{- if not $proxy.httpsProxy -}}
+{{- fail "networkPolicy.outboundProxy.enabled needs muster.outbound.proxy.httpsProxy: without it muster's https calls go direct, and the policy cuts them" -}}
+{{- end -}}
+{{- $k8s := .Values.networkPolicy.kubernetes -}}
+{{- if and (eq .Values.networkPolicy.flavor "kubernetes") (has $k8s.apiServerCIDR (list "0.0.0.0/0" "::/0")) -}}
+{{- fail "networkPolicy.outboundProxy.enabled with the kubernetes flavor needs networkPolicy.kubernetes.apiServerCIDR set to the API server's address range: 0.0.0.0/0 lets muster reach every address" -}}
+{{- end -}}
+{{- if and (not $peer.cidr) (not $peer.podLabels) -}}
+{{- fail "networkPolicy.outboundProxy needs the proxy's cidr, or its namespace and podLabels" -}}
+{{- end -}}
+{{- omit $peer "enabled" | toJson -}}
 {{- end -}}

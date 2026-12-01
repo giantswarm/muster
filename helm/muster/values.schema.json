@@ -1217,6 +1217,33 @@
                         "type": "integer"
                     }
                 },
+                "outboundProxy": {
+                    "type": "object",
+                    "description": "Egress to the internet through the outbound proxy (muster.outbound.proxy) only. When enabled, the rule that lets muster reach any public address on 80 and 443 is replaced by a rule to the proxy below: muster then reaches the proxy, DNS, the Kubernetes API and the in-cluster destinations of the rules above, and no other address. Needs networkPolicy.enabled and muster.outbound.proxy.httpsProxy; the kubernetes flavor also needs kubernetes.apiServerCIDR narrower than 0.0.0.0/0. A host listed in muster.outbound.proxy.noProxy is dialled directly: allow it with additionalEgress, or it is cut off. Name the proxy by cidr, or by namespace (empty: the release namespace) and podLabels, with its TCP port. See docs/operations/outbound.md.",
+                    "additionalProperties": false,
+                    "properties": {
+                        "cidr": {
+                            "type": "string"
+                        },
+                        "enabled": {
+                            "type": "boolean"
+                        },
+                        "namespace": {
+                            "type": "string"
+                        },
+                        "podLabels": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        },
+                        "port": {
+                            "type": "integer",
+                            "maximum": 65535,
+                            "minimum": 1
+                        }
+                    }
+                },
                 "postgres": {
                     "type": "object",
                     "description": "Destination for run history, used only with durable runs and a Postgres Secret.",

@@ -216,6 +216,16 @@ label your Grafana sidecar selects on in `grafanaDashboard.labels` (upstream:
 clusters additionally set `grafanaDashboard.giantswarm.enabled: true` to have the
 observability platform pick it up.
 
+### Outbound proxy self-test
+
+| OTel name | Type | Attributes | Prometheus name |
+|---|---|---|---|
+| `muster.outbound.proxy_check` | gauge | `result` | `muster_outbound_proxy_check` |
+
+The verdict of the start-up test of the outbound proxy: 1 for `blocks`,
+`permissive` or `unverified`, 0 for the other two. Absent without a proxy. See
+[Outbound calls](../operations/outbound.md#proxy-self-test).
+
 ### Workflow execution metrics
 
 The workflow execution tracker emits three instruments, recorded once
