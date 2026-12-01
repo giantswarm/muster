@@ -14,8 +14,18 @@ import (
 // concurrent use.
 type Store interface {
 	// Create inserts run and appends events for it. A run created as
-	// running holds the lease of run.LeaseOwner.
+	// running holds the lease of run.LeaseOwner. A queued run with Limits
+	// is admitted when each of its limits has room; else Create sets its
+	// Held and appends a held event: no replica claims it until it is
+	// admitted, when an admitted run of its workflow that shares a key
+	// ends.
 	Create(ctx context.Context, run *Run, events ...Event) error
+
+	// ClaimRun leases the queued, admitted run id to owner until
+	// now+lease, marks it running and appends events: the run a caller
+	// created queued to drive it inline. It reports false, and changes
+	// nothing, when the run is not queued, is held, or does not exist.
+	ClaimRun(ctx context.Context, id, owner string, now time.Time, lease time.Duration, events ...Event) (*Run, bool, error)
 
 	// Get returns the run whole, or ErrNotFound.
 	Get(ctx context.Context, id string) (*Run, error)
@@ -27,10 +37,11 @@ type Store interface {
 	Steps(ctx context.Context, runID string) ([]Step, error)
 
 	// Checkpoint writes what the driver owns of run -- status, result,
-	// error, started, ended and wake times, lease, state and the truncated
-	// flag -- and appends steps and events, in one transaction and only
-	// while owner holds the run's lease (ErrLeaseLost otherwise). It reports
-	// whether someone asked to cancel the run.
+	// error, started, ended and wake times, lease, state, subscriptions and
+	// the truncated flag -- and appends steps and events, in one
+	// transaction and only while owner holds the run's lease (ErrLeaseLost
+	// otherwise). It reports whether someone asked to cancel the run. A run
+	// with Limits that ends admits the held runs its end makes room for.
 	Checkpoint(ctx context.Context, owner string, run *Run, steps []Step, events []Event) (cancelRequested bool, err error)
 
 	// Renew extends owner's lease on the run to until, and reports whether
@@ -49,7 +60,9 @@ type Store interface {
 	// Update changes a run under its row lock, whoever holds its lease, and
 	// appends the events change returns: cancel and retry. It writes what
 	// Checkpoint writes, the cancel request and the starter. An error from
-	// change leaves the run as it was and is returned.
+	// change leaves the run as it was and is returned. A run with Limits
+	// that ends admits held runs as Checkpoint does; one that change opens
+	// again (retry) is admitted or held as Create does.
 	Update(ctx context.Context, id string, change func(*Run) ([]Event, error)) (*Run, error)
 
 	// Events returns the run events filter selects after filter.After, in
@@ -66,9 +79,35 @@ type Store interface {
 	OpenCounts(ctx context.Context) ([]OpenCount, error)
 
 	// Prune deletes the runs that ended before cutoff, with their steps and
-	// events, and returns how many runs it deleted. Open runs are never
-	// deleted.
+	// events, and the deliveries recorded before cutoff, and returns how
+	// many runs it deleted. Open runs are never deleted.
 	Prune(ctx context.Context, cutoff time.Time) (int, error)
+
+	// Subscribe creates the subscriptions whose keys do not exist yet, due
+	// at once, marks every one as used at now, and fills each in as the
+	// store keeps it.
+	Subscribe(ctx context.Context, subs []*Subscription, now time.Time) error
+
+	// ClaimSubscriptions leases up to limit due subscriptions to owner
+	// until now+lease, oldest due first; a leased one is due again when its
+	// lease expires.
+	ClaimSubscriptions(ctx context.Context, owner string, now time.Time, lease time.Duration, limit int) ([]*Subscription, error)
+
+	// Deliver settles a poll of subscription id, in one transaction and
+	// only while owner holds its lease (ErrLeaseLost otherwise): each
+	// occurrence not delivered before starts its runs (Delivery) and is
+	// appended as a delivered event to the open runs subscribed to it,
+	// waking those that wait; then the subscription keeps the
+	// settlement's cursor and condition and gives up its lease.
+	Deliver(ctx context.Context, owner, id string, s Settlement) (Delivered, error)
+
+	// Subscriptions returns every subscription.
+	Subscriptions(ctx context.Context) ([]*Subscription, error)
+
+	// DropSubscriptions deletes, with their deliveries, the subscriptions
+	// no one used since unusedSince that no open run is subscribed to, and
+	// returns how many it deleted.
+	DropSubscriptions(ctx context.Context, unusedSince time.Time) (int, error)
 
 	// Close releases the store's resources.
 	Close()

@@ -88,12 +88,12 @@ func (p *Postgres) Close() { p.pool.Close() }
 // runColumns are the columns scanRun reads, in its order.
 const runColumns = `id::text, namespace, workflow, spec, subject, parent_id::text, status, input, result,
 	error, starter, created_at, started_at, ended_at, wake_at, lease_owner, lease_until,
-	cancel_requested, state, truncated`
+	cancel_requested, state, truncated, limits, held, subscriptions::text[]`
 
 // summaryColumns are runColumns without the payloads, for List.
 const summaryColumns = `id::text, namespace, workflow, NULL::jsonb, subject, parent_id::text, status, NULL::jsonb,
 	NULL::jsonb, error, starter, created_at, started_at, ended_at, wake_at, lease_owner, lease_until,
-	cancel_requested, NULL::jsonb, truncated`
+	cancel_requested, NULL::jsonb, truncated, NULL::jsonb, held, NULL::text[]`
 
 // scanRun reads one row of runColumns or summaryColumns.
 func scanRun(row pgx.CollectableRow) (*Run, error) {
@@ -103,18 +103,24 @@ func scanRun(row pgx.CollectableRow) (*Run, error) {
 // scanRunFrom reads the columns of runColumns with scan.
 func scanRunFrom(scan func(dest ...any) error) (*Run, error) {
 	var (
-		r                                    Run
-		subject, parent, errText, leaseOwner *string
-		spec, input, result, starter, state  []byte
-		status                               string
-		started, ended, wake, leaseUntil     *time.Time
-		created                              time.Time
-		cancelRequested, truncated           bool
+		r                                          Run
+		subject, parent, errText, leaseOwner, held *string
+		spec, input, result, starter, state, lims  []byte
+		status                                     string
+		started, ended, wake, leaseUntil           *time.Time
+		created                                    time.Time
+		cancelRequested, truncated                 bool
 	)
 	if err := scan(&r.ID, &r.Namespace, &r.Workflow, &spec, &subject, &parent, &status, &input, &result,
 		&errText, &starter, &created, &started, &ended, &wake, &leaseOwner, &leaseUntil,
-		&cancelRequested, &state, &truncated); err != nil {
+		&cancelRequested, &state, &truncated, &lims, &held, &r.Subscriptions); err != nil {
 		return nil, err
+	}
+	r.Held = deref(held)
+	if len(lims) > 0 {
+		if err := json.Unmarshal(lims, &r.Limits); err != nil {
+			return nil, fmt.Errorf("run %s has unreadable limits: %w", r.ID, err)
+		}
 	}
 	r.Spec, r.Input, r.Result, r.State = raw(spec), raw(input), raw(result), raw(state)
 	r.Subject, r.ParentID, r.Error, r.LeaseOwner = deref(subject), deref(parent), deref(errText), deref(leaseOwner)
@@ -132,38 +138,66 @@ func scanRunFrom(scan func(dest ...any) error) (*Run, error) {
 
 // Create implements Store.
 func (p *Postgres) Create(ctx context.Context, run *Run, events ...Event) error {
-	starter, err := json.Marshal(run.Starter)
-	if err != nil {
-		return fmt.Errorf("failed to encode the starter of run %s: %w", run.ID, err)
-	}
-	insert := func() error {
-		return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, `INSERT INTO `+runsTable+` (id, namespace, workflow, spec, subject, parent_id,
-				status, input, result, error, started_by, starter, created_at, started_at, ended_at, wake_at,
-				lease_owner, lease_until, cancel_requested, state, truncated)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
-				run.ID, run.Namespace, run.Workflow, nullJSON(run.Spec), null(run.Subject), null(run.ParentID),
-				string(run.Status), nullJSON(run.Input), nullJSON(run.Result), null(run.Error), null(run.Starter.Subject),
-				string(starter), run.CreatedAt, run.StartedAt, run.EndedAt, run.WakeAt,
-				null(run.LeaseOwner), run.LeaseUntil, run.CancelRequested, nullJSON(run.State), run.Truncated)
-			if err != nil {
+	err := p.inTx(ctx, run.CreatedAt, func(tx pgx.Tx) error {
+		if needsAdmission(run) {
+			if err := lockWorkflows(ctx, tx, run); err != nil {
 				return err
 			}
-			return insertEvents(ctx, tx, run.CreatedAt, events)
-		})
-	}
-	err = insert()
-	if isMissingPartition(err) {
-		// A clock that crossed a month since the last maintenance: create
-		// the run's month and insert again.
-		if err = p.ensurePartitions(ctx, run.CreatedAt); err == nil {
-			err = insert()
 		}
-	}
+		return insertRun(ctx, tx, run, events)
+	})
 	if err != nil {
 		return fmt.Errorf("failed to create workflow run %s: %w", run.ID, err)
 	}
 	return nil
+}
+
+// insertRun inserts run, admitted or held (admitIn), and appends events for
+// it in tx. The caller took the lock of a run that needs admission
+// (lockWorkflows).
+func insertRun(ctx context.Context, tx pgx.Tx, run *Run, events []Event) error {
+	held, err := admitIn(ctx, tx, run)
+	if err != nil {
+		return err
+	}
+	if held {
+		events = append(events, heldEvent(run, run.CreatedAt))
+	}
+	starter, err := json.Marshal(run.Starter)
+	if err != nil {
+		return fmt.Errorf("failed to encode the starter of run %s: %w", run.ID, err)
+	}
+	limits, err := limitsJSON(run)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO `+runsTable+` (id, namespace, workflow, spec, subject, parent_id,
+		status, input, result, error, started_by, starter, created_at, started_at, ended_at, wake_at,
+		lease_owner, lease_until, cancel_requested, state, truncated, limit_keys, limits, held, subscriptions)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
+			$22, $23, $24, $25::text[]::uuid[])`,
+		run.ID, run.Namespace, run.Workflow, nullJSON(run.Spec), null(run.Subject), null(run.ParentID),
+		string(run.Status), nullJSON(run.Input), nullJSON(run.Result), null(run.Error), null(run.Starter.Subject),
+		string(starter), run.CreatedAt, run.StartedAt, run.EndedAt, run.WakeAt,
+		null(run.LeaseOwner), run.LeaseUntil, run.CancelRequested, nullJSON(run.State), run.Truncated,
+		limitKeys(run), limits, null(run.Held), nullSlice(run.Subscriptions))
+	if err != nil {
+		return err
+	}
+	return insertEvents(ctx, tx, run.CreatedAt, events)
+}
+
+// inTx runs f in a transaction. A clock that crossed a month since the
+// last maintenance has no partition for a run created at: the month is
+// created and f runs again.
+func (p *Postgres) inTx(ctx context.Context, at time.Time, f func(tx pgx.Tx) error) error {
+	err := pgx.BeginFunc(ctx, p.pool, f)
+	if isMissingPartition(err) {
+		if err = p.ensurePartitions(ctx, at); err == nil {
+			err = pgx.BeginFunc(ctx, p.pool, f)
+		}
+	}
+	return err
 }
 
 // Get implements Store.
@@ -262,6 +296,14 @@ func nullJSON(b json.RawMessage) *string {
 	}
 	s := string(b)
 	return &s
+}
+
+// nullSlice is nil for an empty slice, which Postgres keeps as NULL.
+func nullSlice(s []string) []string {
+	if len(s) == 0 {
+		return nil
+	}
+	return s
 }
 
 func deref(s *string) string {

@@ -99,6 +99,9 @@ func (p *Postgres) Prune(ctx context.Context, cutoff time.Time) (int, error) {
 			break
 		}
 	}
+	if err := p.pruneDeliveries(ctx, cutoff); err != nil {
+		return deleted, err
+	}
 	if err := p.ensurePartitions(ctx, p.opts.Now()); err != nil {
 		return deleted, err
 	}

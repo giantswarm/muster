@@ -152,7 +152,14 @@ func TestPostgresMigratesEventsOfVersionOne(t *testing.T) {
 	v1, err := OpenPostgres(ctx, opts)
 	require.NoError(t, err)
 	run := newRun("muster", "a", StatusRunning, t0)
-	require.NoError(t, v1.Create(ctx, run, eventOf(run, EventStarted, t0)))
+	// The run as version 1 inserted it: the columns it had.
+	require.NoError(t, pgx.BeginFunc(ctx, v1.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO `+runsTable+` (id, namespace, workflow, spec, status, starter, created_at)
+			VALUES ($1, $2, $3, $4, $5, '{}', $6)`, run.ID, run.Namespace, run.Workflow, string(run.Spec), string(run.Status), run.CreatedAt); err != nil {
+			return err
+		}
+		return insertEvents(ctx, tx, run.CreatedAt, []Event{eventOf(run, EventStarted, t0)})
+	}))
 	v1.Close()
 
 	migrations = saved

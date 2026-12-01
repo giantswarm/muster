@@ -25,14 +25,22 @@ type Memory struct {
 	pruned EventPosition
 	// maxEnded bounds the ended runs kept (MemoryMaxEndedRuns).
 	maxEnded int
+	// subs are the subscriptions by ID, subKeys their IDs by key, and
+	// deliveries when each (subscription, eventId) was delivered.
+	subs       map[string]*Subscription
+	subKeys    map[string]string
+	deliveries map[deliveryKey]time.Time
 }
 
 // NewMemory returns an empty Memory store.
 func NewMemory() *Memory {
 	return &Memory{
-		runs:     map[string]*Run{},
-		steps:    map[string][]Step{},
-		maxEnded: MemoryMaxEndedRuns,
+		runs:       map[string]*Run{},
+		steps:      map[string][]Step{},
+		maxEnded:   MemoryMaxEndedRuns,
+		subs:       map[string]*Subscription{},
+		subKeys:    map[string]string{},
+		deliveries: map[deliveryKey]time.Time{},
 	}
 }
 
@@ -45,9 +53,18 @@ func (m *Memory) Create(_ context.Context, run *Run, events ...Event) error {
 	if _, exists := m.runs[run.ID]; exists {
 		return fmt.Errorf("workflow run %s exists", run.ID)
 	}
+	m.insert(run, events)
+	return nil
+}
+
+// insert keeps run, admitted or held (admit), and appends events; m.mu is
+// held.
+func (m *Memory) insert(run *Run, events []Event) {
+	if m.admit(run) {
+		events = append(events, heldEvent(run, run.CreatedAt))
+	}
 	m.runs[run.ID] = run.Clone()
 	m.appendEvents(events)
-	return nil
 }
 
 // Get implements Store.
@@ -133,10 +150,11 @@ func (m *Memory) Checkpoint(_ context.Context, owner string, run *Run, steps []S
 	next.Status, next.Result, next.Error = from.Status, from.Result, from.Error
 	next.StartedAt, next.EndedAt, next.WakeAt = from.StartedAt, from.EndedAt, from.WakeAt
 	next.LeaseOwner, next.LeaseUntil = from.LeaseOwner, from.LeaseUntil
-	next.State, next.Truncated = from.State, from.Truncated
+	next.State, next.Truncated, next.Subscriptions = from.State, from.Truncated, from.Subscriptions
 	m.runs[run.ID] = next
 	m.steps[run.ID] = append(m.steps[run.ID], steps...)
 	m.appendEvents(events)
+	m.ended(stored, next)
 	return stored.CancelRequested, nil
 }
 
@@ -191,10 +209,14 @@ func (m *Memory) Claim(_ context.Context, owner string, now time.Time, lease tim
 }
 
 // dueAt is when an open run is due for a replica to claim, and false when
-// no time makes it due (an ended run, or one waiting for something else).
+// no time makes it due (an ended run, a held one, or one waiting for
+// something else).
 func dueAt(run *Run) (time.Time, bool) {
 	switch run.Status {
 	case StatusQueued:
+		if run.Held != "" {
+			return time.Time{}, false
+		}
 		if run.WakeAt != nil {
 			return *run.WakeAt, true
 		}
@@ -224,8 +246,12 @@ func (m *Memory) Update(_ context.Context, id string, change func(*Run) ([]Event
 	if err != nil {
 		return nil, err
 	}
+	if stored.Status.Ended() && !next.Status.Ended() && m.admit(next) {
+		events = append(events, heldEvent(next, eventTime(events, next)))
+	}
 	m.runs[id] = next
 	m.appendEvents(events)
+	m.ended(stored, next)
 	return next.Clone(), nil
 }
 
@@ -252,6 +278,7 @@ func (m *Memory) OpenCounts(_ context.Context) ([]OpenCount, error) {
 func (m *Memory) Prune(_ context.Context, cutoff time.Time) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pruneDeliveries(cutoff)
 	var ended []*Run
 	for _, run := range m.runs {
 		if run.Status.Ended() && run.EndedAt != nil {

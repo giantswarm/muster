@@ -59,6 +59,11 @@ func testStore(t *testing.T, open func(t *testing.T) Store) {
 	t.Run("EventBounds", func(t *testing.T) { testEventBounds(t, open(t)) })
 	t.Run("OpenCounts", func(t *testing.T) { testOpenCounts(t, open(t)) })
 	t.Run("Prune", func(t *testing.T) { testPrune(t, open(t)) })
+	t.Run("Admission", func(t *testing.T) { testAdmission(t, open(t)) })
+	t.Run("ClaimRun", func(t *testing.T) { testClaimRun(t, open(t)) })
+	t.Run("Subscribe", func(t *testing.T) { testSubscribe(t, open(t)) })
+	t.Run("Deliver", func(t *testing.T) { testDeliver(t, open(t)) })
+	t.Run("DropSubscriptions", func(t *testing.T) { testDropSubscriptions(t, open(t)) })
 }
 
 func testCreateAndGet(t *testing.T, s Store) {

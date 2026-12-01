@@ -3,6 +3,7 @@ package runstore
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -105,6 +106,15 @@ type Run struct {
 	// Truncated is set when a payload of the run or of one of its steps was
 	// cut to MaxPayloadBytes.
 	Truncated bool
+	// Limits are the concurrency limits the run counts against while it is
+	// open and admitted; Held says which one holds a queued run back, empty
+	// once it is admitted (Create).
+	Limits []Limit
+	Held   string
+	// Subscriptions are the event subscriptions whose occurrences the run
+	// receives as delivered events: those its event wait and its
+	// cancelWhen use.
+	Subscriptions []string
 }
 
 // Clone returns a copy of r that shares no mutable memory with it.
@@ -118,6 +128,8 @@ func (r *Run) Clone() *Run {
 	c.EndedAt = cloneTime(r.EndedAt)
 	c.WakeAt = cloneTime(r.WakeAt)
 	c.LeaseUntil = cloneTime(r.LeaseUntil)
+	c.Limits = slices.Clone(r.Limits)
+	c.Subscriptions = slices.Clone(r.Subscriptions)
 	return &c
 }
 
@@ -160,6 +172,14 @@ const (
 	// events, so a signal sent while a replica drives the run is never lost
 	// to that replica's next checkpoint.
 	EventSignalled EventType = "signalled"
+	// EventDelivered is an occurrence of an MCP event the run received:
+	// the one that started it, one for its subject while it was open, or
+	// one of a subscription it waits on. Its data is {"subscription": ...,
+	// "event": {eventId, name, timestamp, data}}.
+	EventDelivered EventType = "delivered"
+	// EventHeld is a queued run a concurrency limit holds back; its data
+	// is {"reason": ...}.
+	EventHeld EventType = "held"
 )
 
 // Event is a change of a run. Seq is assigned by the store, increasing
