@@ -41,7 +41,9 @@ type Store interface {
 	// Claim leases up to limit due runs to owner until now+lease and marks
 	// them running: queued runs, waiting runs whose wake time is past, and
 	// running runs whose lease expired. Two replicas never claim the same
-	// run.
+	// run, and a replica never claims a run whose lease it holds itself: a
+	// replica names itself anew whenever it starts, so such a run is one it
+	// still drives, its lease only late to be renewed.
 	Claim(ctx context.Context, owner string, now time.Time, lease time.Duration, limit int) ([]Claimed, error)
 
 	// Update changes a run under its row lock, whoever holds its lease, and

@@ -218,6 +218,10 @@ func testClaim(t *testing.T, s Store) {
 	again, err := s.Claim(ctx, "replica-c", t0.Add(2*time.Minute), 30*time.Second, 10)
 	require.NoError(t, err)
 	assert.Empty(t, again, "a claimed run is not due again while its lease lasts")
+
+	own, err := s.Claim(ctx, "replica-b", t0.Add(10*time.Minute), 30*time.Second, 10)
+	require.NoError(t, err)
+	assert.Empty(t, own, "a replica never claims a run it holds the lease of: it still drives it")
 }
 
 func testUpdate(t *testing.T, s Store) {

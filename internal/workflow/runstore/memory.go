@@ -162,7 +162,7 @@ func (m *Memory) Claim(_ context.Context, owner string, now time.Time, lease tim
 	}
 	var candidates []due
 	for _, run := range m.runs {
-		if at, ok := dueAt(run); ok && !at.After(now) {
+		if at, ok := dueAt(run); ok && !at.After(now) && run.LeaseOwner != owner {
 			candidates = append(candidates, due{run: run, at: at})
 		}
 	}

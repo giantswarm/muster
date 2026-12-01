@@ -63,7 +63,7 @@ func (p *Postgres) Renew(ctx context.Context, runID, owner string, until time.Ti
 func (p *Postgres) Claim(ctx context.Context, owner string, now time.Time, lease time.Duration, limit int) ([]Claimed, error) {
 	rows, err := p.pool.Query(ctx, `WITH due AS (
 			SELECT id, status FROM `+runsTable+`
-			WHERE due_at <= $1 ORDER BY due_at LIMIT $2
+			WHERE due_at <= $1 AND lease_owner IS DISTINCT FROM $3 ORDER BY due_at LIMIT $2
 			FOR UPDATE SKIP LOCKED
 		)
 		UPDATE `+runsTable+` r SET status = 'running', lease_owner = $3, lease_until = $4,
