@@ -302,6 +302,9 @@ func (p *AuthToolProvider) login(ctx context.Context, sessionID, sub, serverName
 	// operator-pinned issuer). The result is recorded on the registry entry,
 	// so the tool calls of every session find the issuer as well.
 	authInfo, err := p.aggregator.resolveServerAuthInfo(ctx, serverInfo)
+	if err == nil {
+		err = p.aggregator.checkIssuerClientConsumer(ctx, serverInfo)
+	}
 	if err != nil {
 		logging.Warn("AuthTools", "Cannot apply the authorization server pin of %s: %v", serverName, err)
 		recordLoginFailure(ctx, p.aggregator.authMetrics, serverName, sub, "authorization_server_pin_failed")

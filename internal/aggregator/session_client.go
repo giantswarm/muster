@@ -141,6 +141,9 @@ func (a *AggregatorServer) newSessionClient(ctx context.Context, serverInfo *Ser
 		if err := a.pinDiscoveredIssuer(ctx, serverInfo); err != nil {
 			return nil, err
 		}
+		if err := a.checkIssuerClientConsumer(ctx, serverInfo); err != nil {
+			return nil, err
+		}
 		headers, err := sessionHeaders(ctx, serverInfo)
 		if err != nil {
 			return nil, err

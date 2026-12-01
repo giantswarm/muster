@@ -70,7 +70,7 @@ func pinSecretReadable(ctx context.Context, serverName string, definition *api.M
 	if secrets == nil {
 		return nil
 	}
-	info := &ServerInfo{Name: serverName, Namespace: definition.Namespace, UID: definition.UID}
+	info := &ServerInfo{Name: serverName, Namespace: definition.Namespace, UID: definition.UID, URL: definition.URL}
 	namespace := info.GetNamespace()
 	if _, err := secrets.LoadMCPServerClientCredentials(ctx, info.SecretOwner().ForAuthorizationServer(as), api.SecretFieldAuthorizationServer, as.ClientCredentialsSecretRef); err != nil {
 		return fmt.Errorf("load client credentials for server %s: %w", serverName,

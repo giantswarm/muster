@@ -155,6 +155,9 @@ func establishConnection(
 	var timeout, maxCallDuration time.Duration
 	info := registeredServerInfo(a, serverName)
 	if info != nil {
+		if err := a.checkIssuerClientConsumer(ctx, info); err != nil {
+			return nil, err
+		}
 		meta, timeout, maxCallDuration = info.RequestMeta, info.Timeout, info.MaxCallDuration
 		if headers, err = sessionHeaders(ctx, info); err != nil {
 			return nil, err

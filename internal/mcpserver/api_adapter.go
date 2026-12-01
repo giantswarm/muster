@@ -695,7 +695,7 @@ func (a *Adapter) convertRequestToCRD(req *api.MCPServerCreateRequest) *musterv1
 	crd := &musterv1alpha1.MCPServer{
 		TypeMeta: metav1.TypeMeta{
 			APIVersion: "muster.giantswarm.io/v1alpha1",
-			Kind:       "MCPServer",
+			Kind:       mcpServerKind,
 		},
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      req.Name,
@@ -1352,7 +1352,7 @@ func (a *Adapter) generateCRDEvent(key string, reason events.EventReason, data e
 
 	// Create an object reference for the MCPServer CRD
 	objectRef := api.ObjectReference{
-		Kind:      "MCPServer",
+		Kind:      mcpServerKind,
 		Name:      name,
 		Namespace: namespace,
 	}

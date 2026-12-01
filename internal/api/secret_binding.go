@@ -30,6 +30,10 @@ var ErrSecretReferencePolicyInactive = errors.New("the MCPServer Secret referenc
 // reads such a Secret only with an ownerReference to the MCPServer's UID.
 var ErrSecretNotOwned = errors.New("the Secret is not owned by the MCPServer")
 
+// ErrSecretNotBound reports a credential whose consumer or destinations do
+// not match the MCPServer asking for it.
+var ErrSecretNotBound = errors.New("the Secret is not bound to this MCPServer and its destinations")
+
 // ErrSecretOtherAuthorizationServer reports a Secret with a generated client
 // name that muster wrote for another authorization server than the one the
 // MCPServer's spec now names: its issuer or an endpoint changed after the
@@ -72,11 +76,31 @@ type SecretOwner struct {
 	// authorization server a client read for spec.auth.authorizationServer
 	// is sent to. Set by the readers of that field.
 	AuthorizationServer string
+	// Destinations are every endpoint whose identity must match the person's
+	// confirmation before a bound credential can be used.
+	Destinations []string
+}
+
+// ForDestination binds a credential read to the server's endpoint.
+func (o SecretOwner) ForDestination(destination string) SecretOwner {
+	o.Destinations = nil
+	if destination != "" {
+		o.Destinations = []string{destination}
+	}
+	return o
 }
 
 // ForAuthorizationServer returns the owner of a read of the client of as.
 func (o SecretOwner) ForAuthorizationServer(as *MCPServerAuthAuthorizationServer) SecretOwner {
 	o.AuthorizationServer = AuthorizationServerDigest(as)
+	if as == nil || !as.HasPinnedEndpoints() || len(o.Destinations) != 1 || o.Destinations[0] == "" {
+		o.Destinations = nil
+		return o
+	}
+	o.Destinations = append(append([]string(nil), o.Destinations...), as.Issuer, as.AuthorizationEndpoint, as.TokenEndpoint)
+	if as.RevocationEndpoint != "" {
+		o.Destinations = append(o.Destinations, as.RevocationEndpoint)
+	}
 	return o
 }
 
@@ -106,7 +130,7 @@ func (o SecretOwner) String() string {
 // policy is not in force, or another MCPServer describes its authorization
 // server differently (ErrAuthorizationServerConflict).
 func IsSignInRefused(err error) bool {
-	for _, refusal := range []error{ErrSecretProtected, ErrSecretReferencePolicyInactive, ErrSecretNotOwned,
+	for _, refusal := range []error{ErrSecretProtected, ErrSecretReferencePolicyInactive, ErrSecretNotOwned, ErrSecretNotBound,
 		ErrSecretOtherAuthorizationServer, ErrAuthorizationServerConflict} {
 		if errors.Is(err, refusal) {
 			return true

@@ -39,7 +39,7 @@ func TestTokenExchangeSecretIsReadForTheMCPServer(t *testing.T) {
 
 	require.True(t, api.IsAuthRequiredError(svc.Start(t.Context())))
 	secrets.mu.Lock()
-	assert.Equal(t, []api.SecretOwner{{Name: "remote-exchange", Namespace: "agent-platform", UID: "uid-remote-exchange"}}, secrets.owners)
+	assert.Equal(t, []api.SecretOwner{(api.SecretOwner{Name: "remote-exchange", Namespace: "agent-platform", UID: "uid-remote-exchange"}).ForDestination(svc.definition.URL)}, secrets.owners)
 	assert.Equal(t, []string{api.SecretFieldTokenExchange}, secrets.fields)
 	secrets.mu.Unlock()
 
@@ -90,7 +90,7 @@ func TestHeadersFromSecretIsReadForTheMCPServer(t *testing.T) {
 	require.ErrorIs(t, err, api.ErrSecretProtected)
 
 	secrets.mu.Lock()
-	assert.Equal(t, []api.SecretOwner{{Name: "github", Namespace: "org-acme", UID: "uid-github"}}, secrets.owners,
+	assert.Equal(t, []api.SecretOwner{(api.SecretOwner{Name: "github", Namespace: "org-acme", UID: "uid-github"}).ForDestination(backend.URL + "/mcp")}, secrets.owners,
 		"the owner is the MCPServer object, not its key")
 	secrets.mu.Unlock()
 	mu.Lock()

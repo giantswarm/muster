@@ -163,6 +163,9 @@ type GovernedServerConfig struct {
 // chart's admission policy: those the writer may get. A change takes effect
 // at muster's restart.
 type SecretBindingConfig struct {
+	// BoundCredentialSecretNamePrefix selects credential-api Secrets named
+	// prefix plus the MCPServer's name; owner and destination checks apply.
+	BoundCredentialSecretNamePrefix string `yaml:"boundCredentialSecretNamePrefix,omitempty"`
 	// ProtectedSecrets are Secrets of muster's namespace no MCPServer may
 	// read: muster's own (the chart lists those it mounts). The organization
 	// principals' client Secrets are protected too, listed here or not. Other

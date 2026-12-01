@@ -381,7 +381,7 @@ func (s *ServerInfo) GetNamespace() string {
 // (spec.headersFrom, the client Secrets of auth.tokenExchange and
 // auth.authorizationServer): only a Secret bound to it is read.
 func (s *ServerInfo) SecretOwner() api.SecretOwner {
-	return api.MCPServerSecretOwner(s.Name, s.GetNamespace(), s.UID)
+	return api.MCPServerSecretOwner(s.Name, s.GetNamespace(), s.UID).ForDestination(s.URL)
 }
 
 // AggregatorConfig holds configuration args for the aggregator.

@@ -168,7 +168,7 @@ func (s *Service) loadTokenExchangeCredentials(ctx context.Context) (*api.Client
 
 // secretOwner is the MCPServer this service's Secret references are read for.
 func (s *Service) secretOwner() api.SecretOwner {
-	return api.MCPServerSecretOwner(s.definition.Name, s.definition.Namespace, s.definition.UID)
+	return api.MCPServerSecretOwner(s.definition.Name, s.definition.Namespace, s.definition.UID).ForDestination(s.definition.URL)
 }
 
 // credentialsNamespace is the namespace a Secret reference without one

@@ -45,7 +45,7 @@ func TestPinReadsTheSecretForTheMCPServer(t *testing.T) {
 
 	require.NoError(t, bareAggregator().pinAuthorizationServer(context.Background(), tenantGithub(ref)))
 	require.NotNil(t, secrets.lastOwner)
-	assert.Equal(t, tenantGithubOwner.ForAuthorizationServer(tenantGithub(ref).AuthConfig.AuthorizationServer), *secrets.lastOwner,
+	assert.Equal(t, tenantGithubOwner.ForDestination(tenantGithub(ref).URL).ForAuthorizationServer(tenantGithub(ref).AuthConfig.AuthorizationServer), *secrets.lastOwner,
 		"read for the authorization server the client is sent to")
 	assert.Equal(t, api.SecretFieldAuthorizationServer, secrets.lastField)
 	assert.Zero(t, secrets.configCalls, "an MCPServer's Secret is never read as configuration")
@@ -113,7 +113,7 @@ func TestTokenExchangeSecretIsReadForTheMCPServer(t *testing.T) {
 	require.ErrorIs(t, err, api.ErrSecretProtected)
 	assert.Zero(t, exchanges, "a refused Secret's credentials never reach the token endpoint")
 	require.NotNil(t, secrets.lastOwner)
-	assert.Equal(t, api.SecretOwner{Name: "remote", Namespace: "org-a", UID: "uid-remote"}, *secrets.lastOwner)
+	assert.Equal(t, (api.SecretOwner{Name: "remote", Namespace: "org-a", UID: "uid-remote"}).ForDestination(serverInfo.URL), *secrets.lastOwner)
 	assert.Equal(t, api.SecretFieldTokenExchange, secrets.lastField)
 }
 

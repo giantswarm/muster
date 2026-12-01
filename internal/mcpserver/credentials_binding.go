@@ -56,7 +56,8 @@ var reservedSecretTypes = map[corev1.SecretType]bool{
 
 // secretBinding holds the rules for reads on behalf of an MCPServer.
 type secretBinding struct {
-	protected map[types.NamespacedName]struct{}
+	protected             map[types.NamespacedName]struct{}
+	boundSecretNamePrefix string
 	// logged records the warnings already written, so a Secret read at every
 	// connect or login is reported once per MCPServer, UID, Secret, field and
 	// reason. The adapter learns of no deleted MCPServer, so the record is

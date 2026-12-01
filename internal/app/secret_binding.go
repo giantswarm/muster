@@ -21,6 +21,7 @@ func credentialsOptions(cfg *Config, namespace string, kubernetesMode bool) []mc
 	}
 	if kubernetesMode {
 		opts = append(opts, mcpserverPkg.WithSecretReferencePolicy(cfg.MusterConfig.SecretBinding.AdmissionPolicyBinding))
+		opts = append(opts, mcpserverPkg.WithBoundCredentialSecretNamePrefix(cfg.MusterConfig.SecretBinding.BoundCredentialSecretNamePrefix))
 	}
 	return opts
 }

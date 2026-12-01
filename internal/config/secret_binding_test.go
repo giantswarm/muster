@@ -29,6 +29,12 @@ func TestLoadConfig_SecretBinding(t *testing.T) {
 		assert.Equal(t, "muster-mcpserver-secret-references", cfg.SecretBinding.AdmissionPolicyBinding)
 	})
 
+	t.Run("bound credential prefix", func(t *testing.T) {
+		configuration, err := load(t, "secretBinding:\n  boundCredentialSecretNamePrefix: tenant-credential-connector-\n")
+		require.NoError(t, err)
+		require.Equal(t, "tenant-credential-connector-", configuration.SecretBinding.BoundCredentialSecretNamePrefix)
+	})
+
 	t.Run("a config rendered with a mode still loads", func(t *testing.T) {
 		cfg, err := load(t, "secretBinding:\n  mode: enforce\n  protectedSecrets: [muster-oauth]\n")
 		require.NoError(t, err)

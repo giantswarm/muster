@@ -173,6 +173,11 @@ func (a *AggregatorServer) pinOwnerDescription(ctx context.Context, serverInfo *
 		a.withdrawDiscoveredPin(serverInfo)
 		return nil
 	}
+	if owner.Name != serverInfo.Name {
+		if err := a.checkIssuerClientConsumer(ctx, serverInfo); err != nil {
+			return err
+		}
+	}
 	if err := pinDescription(ctx, owner); err != nil {
 		if !isDiscoveredDescription(owner) {
 			_, issuer := pinnedDescription(owner)

@@ -239,6 +239,10 @@ func (a *CredentialsAdapter) getSecret(ctx context.Context, namespace, name stri
 		if err := a.binding.checkReserved(req, namespace, secret); err != nil {
 			return nil, err
 		}
+		if err := a.binding.checkBoundCredential(req, namespace, secret); err != nil {
+			a.binding.warnOnce(req, namespace, name, "credential_binding_refused", "%v", err)
+			return nil, err
+		}
 		if err := checkGeneratedOwner(req, namespace, secret); err != nil {
 			a.binding.warnOnce(req, namespace, name, err.Error(), "%v", err)
 			return nil, err

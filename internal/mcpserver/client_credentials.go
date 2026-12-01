@@ -122,7 +122,7 @@ func ownedBy(owner api.SecretOwner, namespace string, secret *corev1.Secret) boo
 		return false
 	}
 	for _, ref := range secret.OwnerReferences {
-		if ref.Kind == "MCPServer" && string(ref.UID) == owner.UID &&
+		if ref.Kind == mcpServerKind && string(ref.UID) == owner.UID &&
 			strings.HasPrefix(ref.APIVersion, musterv1alpha1.GroupVersion.Group+"/") {
 			return true
 		}
@@ -192,7 +192,7 @@ func clientCredentialsSecret(name string, server *musterv1alpha1.MCPServer, cred
 			},
 			OwnerReferences: []metav1.OwnerReference{{
 				APIVersion: musterv1alpha1.GroupVersion.String(),
-				Kind:       "MCPServer",
+				Kind:       mcpServerKind,
 				Name:       server.Name,
 				UID:        server.UID,
 			}},
