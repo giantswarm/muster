@@ -531,4 +531,3 @@ Workflow's `on:` subscribes afresh with cursors of its own: a source such as
 is and starts live runs for them, though dry runs of the same subjects may
 still be open (see
 [Workflows started by events](workflow-events.md#how-muster-subscribes)).
-
