@@ -142,6 +142,7 @@ spec:
             {{- end }}
     {{- end }}
 
+    {{- if not .Values.networkPolicy.outboundProxy.enabled }}
     # Allow egress to world for remote MCP servers (streamable-http, sse)
     - toEntities:
         - world
@@ -151,6 +152,7 @@ spec:
               protocol: TCP
             - port: "443"
               protocol: TCP
+    {{- end }}
 
     {{- with .Values.networkPolicy.mcpServerPorts }}
     # MCP servers in the cluster. Organizations register MCPServers at runtime,

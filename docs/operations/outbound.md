@@ -115,8 +115,73 @@ muster:
   directly, with the full guard.
 - The process transport uses the same variables, so list in-cluster services
   in `noProxy`.
-- The proxy should refuse internal destinations itself as well; muster's guard
-  does not replace it.
+- The proxy must refuse internal destinations itself as well; muster's guard
+  does not replace it. muster tests this at start (below).
+
+### Proxy self-test
+
+When `HTTPS_PROXY` is set, muster asks the proxy at start for `CONNECT`
+tunnels to internal addresses that it must refuse:
+
+- the Kubernetes API Service (`KUBERNETES_SERVICE_HOST` and
+  `KUBERNETES_SERVICE_PORT`, which listens in every cluster, so a permissive
+  proxy in the cluster opens the tunnel);
+- the cloud metadata address, `169.254.169.254:443`.
+
+`NO_PROXY` does not apply to the test. muster closes each connection as soon
+as the proxy answers and sends nothing through a tunnel. The test runs in the
+background, for 15 seconds at most, and never stops muster from serving: the
+guard refuses internal addresses whatever the proxy does.
+
+The verdict is in the log (component `Outbound`) and in the gauge
+`muster_outbound_proxy_check{result}`: 1 for the verdict, 0 for the others.
+Without a proxy there is no test and no series.
+
+| `result` | The proxy | Log level |
+|---|---|---|
+| `blocks` | answered 403 for every address | info |
+| `permissive` | opened a tunnel (a 2xx answer) to an internal address | error |
+| `unverified` | gave another answer for an address and opened none: it could not be reached, asked for credentials (407), timed out, or answered 5xx after it tried the address | warning |
+
+The log line names the proxy (its password redacted) and its answer for each
+address. A `permissive` proxy is a misconfiguration: make it refuse private,
+loopback and link-local destinations. A proxy that refuses with another status
+than 403 reads as `unverified`.
+
+### Egress only through the proxy
+
+With a proxy, muster's network policy can send muster's internet traffic
+through the proxy only. It is an opt-in, off by default:
+
+```yaml
+muster:
+  outbound:
+    proxy:
+      httpsProxy: http://squid.proxy.svc:3128
+      noProxy: .svc,.cluster.local,10.96.0.0/12
+networkPolicy:
+  enabled: true
+  outboundProxy:
+    enabled: true
+    # The proxy's address range ...
+    cidr: ""
+    # ... or its pods (namespace empty: the release namespace).
+    namespace: proxy
+    podLabels:
+      app.kubernetes.io/name: squid
+    port: 3128
+```
+
+The rule that lets muster reach any public address on 80 and 443 is then
+replaced by a rule to the proxy. muster keeps DNS, the Kubernetes API and the
+in-cluster destinations the policy names (`mcpServerPorts`, the ingress
+gateway, Valkey, Dex, `principalAudienceServers`, `additionalEgress`). The
+chart refuses the opt-in without `networkPolicy.enabled`, without a proxy, or
+without the proxy's `cidr` or `podLabels`.
+
+A public host in `noProxy` is dialled directly, so this policy cuts it off.
+On Cilium, name an in-cluster proxy by `podLabels`: a `cidr` does not select
+pods there.
 
 ### TLS-intercepting proxy
 

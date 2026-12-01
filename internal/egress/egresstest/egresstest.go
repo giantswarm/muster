@@ -42,6 +42,16 @@ func (p *Proxy) Tunnels() []string {
 	return append([]string(nil), p.tunnels...)
 }
 
+// Tunnel makes the proxy open a CONNECT tunnel for target (host:port) to the
+// address to, as a proxy that lets the target through does. The proxy answers
+// 502 when to cannot be reached. A target without a tunnel or a route is
+// refused with 403.
+func (p *Proxy) Tunnel(target, to string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.routes[target] = to
+}
+
 var (
 	activeMu sync.Mutex
 	active   *Proxy

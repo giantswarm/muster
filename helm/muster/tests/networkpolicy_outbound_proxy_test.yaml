@@ -1,0 +1,98 @@
+suite: Egress to the internet through the outbound proxy only
+templates:
+  - templates/ciliumnetworkpolicy.yaml
+  - templates/networkpolicy.yaml
+release:
+  name: muster
+  namespace: agent-platform
+tests:
+  - it: keeps the internet rule and adds no proxy rule by default
+    set:
+      networkPolicy.enabled: true
+    template: templates/ciliumnetworkpolicy.yaml
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            toEntities: [world]
+            toPorts: [{ports: [{port: "80", protocol: TCP}, {port: "443", protocol: TCP}]}]
+      - notContains:
+          path: spec.egress
+          content:
+            toEndpoints:
+              - matchLabels: {"k8s:io.kubernetes.pod.namespace": proxy, "k8s:app": squid}
+            toPorts: [{ports: [{port: "3128", protocol: TCP}]}]
+
+  - it: replaces the Cilium internet rule with the proxy
+    values: [values/outbound-proxy.yaml]
+    template: templates/ciliumnetworkpolicy.yaml
+    asserts:
+      - notContains:
+          path: spec.egress
+          content:
+            toEntities: [world]
+            toPorts: [{ports: [{port: "80", protocol: TCP}, {port: "443", protocol: TCP}]}]
+      - contains:
+          path: spec.egress
+          content:
+            toEndpoints:
+              - matchLabels: {"k8s:io.kubernetes.pod.namespace": proxy, "k8s:app": squid}
+            toPorts: [{ports: [{port: "3128", protocol: TCP}]}]
+      # DNS and the in-cluster destinations stay.
+      - contains:
+          path: spec.egress
+          content:
+            toEntities: [kube-apiserver]
+      - contains:
+          path: spec.egress
+          content:
+            toEntities: [cluster]
+            toPorts: [{ports: [{port: "8080", protocol: TCP}, {port: "8443", protocol: TCP}]}]
+
+  - it: replaces the Kubernetes internet rule with the proxy's address
+    values: [values/outbound-proxy.yaml]
+    set:
+      networkPolicy.flavor: kubernetes
+      networkPolicy.outboundProxy.cidr: 192.0.2.10/32
+    template: templates/networkpolicy.yaml
+    asserts:
+      - notContains:
+          path: spec.egress
+          content:
+            to:
+              - ipBlock:
+                  cidr: 0.0.0.0/0
+                  except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+            ports: [{port: 80, protocol: TCP}, {port: 443, protocol: TCP}]
+      - contains:
+          path: spec.egress
+          content:
+            to: [{ipBlock: {cidr: 192.0.2.10/32}}]
+            ports: [{port: 3128, protocol: TCP}]
+
+  - it: refuses the opt-in without muster's network policy
+    set:
+      networkPolicy.outboundProxy.enabled: true
+      muster.outbound.proxy.httpsProxy: http://squid.proxy.svc:3128
+    template: templates/networkpolicy.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: needs networkPolicy.enabled
+
+  - it: refuses the opt-in without a proxy
+    values: [values/outbound-proxy.yaml]
+    set:
+      muster.outbound.proxy.httpsProxy: ""
+    template: templates/ciliumnetworkpolicy.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: needs muster.outbound.proxy.httpsProxy or httpProxy
+
+  - it: refuses the opt-in that does not name the proxy
+    values: [values/outbound-proxy.yaml]
+    set:
+      networkPolicy.outboundProxy.podLabels: null
+    template: templates/ciliumnetworkpolicy.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: needs the proxy's cidr, or its namespace and podLabels

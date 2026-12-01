@@ -354,5 +354,25 @@ its binding.
 {{- if and $oauth.enabled (eq ($oauth.provider | default "dex") "dex") $policy.principalDex.enabled -}}
 {{- $peers = append $peers $policy.principalDex -}}
 {{- end -}}
+{{- if $policy.outboundProxy.enabled -}}
+{{- $peers = append $peers (include "muster.outboundProxyPeer" . | fromJson) -}}
+{{- end -}}
 {{- $peers | toJson -}}
+{{- end -}}
+
+{{/*
+The outbound proxy as an egress peer, for networkPolicy.outboundProxy: the
+policy then reaches the internet through the proxy only, so the proxy must be
+configured and named.
+*/}}
+{{- define "muster.outboundProxyPeer" -}}
+{{- $peer := .Values.networkPolicy.outboundProxy -}}
+{{- $proxy := .Values.muster.outbound.proxy -}}
+{{- if not (or $proxy.httpsProxy $proxy.httpProxy) -}}
+{{- fail "networkPolicy.outboundProxy.enabled needs muster.outbound.proxy.httpsProxy or httpProxy: without a proxy muster reaches no public destination" -}}
+{{- end -}}
+{{- if and (not $peer.cidr) (not $peer.podLabels) -}}
+{{- fail "networkPolicy.outboundProxy needs the proxy's cidr, or its namespace and podLabels" -}}
+{{- end -}}
+{{- omit $peer "enabled" | toJson -}}
 {{- end -}}

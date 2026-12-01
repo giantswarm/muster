@@ -1,12 +1,21 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
+	"strings"
+	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/giantswarm/muster/v5/internal/config"
 	"github.com/giantswarm/muster/v5/internal/egress"
 	"github.com/giantswarm/muster/v5/pkg/logging"
+	"github.com/giantswarm/muster/v5/pkg/observability"
 	"github.com/giantswarm/muster/v5/pkg/tlsutil"
 )
 
@@ -42,4 +51,49 @@ func registerOutbound(extraCAFile string, cfg config.OutboundConfig) error {
 		logging.Info("Bootstrap", "Organization destinations may resolve to private addresses for the hosts %v", cfg.PrivateHosts)
 	}
 	return nil
+}
+
+// proxyCheckTimeout bounds the proxy self-test: a proxy that has not answered
+// by then is reported as unverified.
+const proxyCheckTimeout = 15 * time.Second
+
+// checkOutboundProxy runs the proxy self-test (egress.CheckProxy) and reports
+// its verdict in the log and as muster.outbound.proxy_check{result}: 1 for
+// the verdict, 0 for the others. A permissive or unverified proxy does not
+// stop muster from serving: the guard refuses internal addresses itself, and
+// the proxy is the second line. Without a proxy it reports nothing.
+func checkOutboundProxy(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, proxyCheckTimeout)
+	defer cancel()
+	check, ok := egress.CheckProxy(ctx)
+	if !ok {
+		return
+	}
+	recordProxyCheck(ctx, check.Verdict)
+	answers := strings.Join(check.Answers, "; ")
+	switch check.Verdict {
+	case egress.ProxyBlocks:
+		logging.Info("Outbound", "Proxy self-test: the proxy %s refuses internal destinations (%s)", check.Proxy, answers)
+	case egress.ProxyPermissive:
+		logging.Error("Outbound", errors.New("permissive proxy"), "Proxy self-test: the proxy %s opened a tunnel to an internal destination (%s). It must refuse internal destinations: muster's guard is then the only one. See docs/operations/outbound.md", check.Proxy, answers)
+	default:
+		logging.Warn("Outbound", "Proxy self-test: could not verify that the proxy %s refuses internal destinations (%s). A refusal is a 403 answer. See docs/operations/outbound.md", check.Proxy, answers)
+	}
+}
+
+func recordProxyCheck(ctx context.Context, verdict egress.ProxyVerdict) {
+	gauge, err := otel.Meter(observability.TracerName).Int64Gauge("muster.outbound.proxy_check",
+		metric.WithDescription("Verdict of the start-up self-test of the outbound proxy: 1 for the verdict (blocks, permissive, unverified), 0 for the others."),
+	)
+	if err != nil {
+		logging.Warn("Outbound", "create muster.outbound.proxy_check gauge: %v", err)
+		return
+	}
+	for _, candidate := range []egress.ProxyVerdict{egress.ProxyBlocks, egress.ProxyPermissive, egress.ProxyUnverified} {
+		var value int64
+		if candidate == verdict {
+			value = 1
+		}
+		gauge.Record(ctx, value, metric.WithAttributes(attribute.String("result", string(candidate))))
+	}
 }
