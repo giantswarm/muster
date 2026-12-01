@@ -13,7 +13,23 @@ import (
 )
 
 func approvalToolContext(ctx context.Context, person api.SignInIdentity, workload string) context.Context {
-	return api.ContextWithApprovalClientToken(api.WithSignInIdentity(ctx, person), workload)
+	return api.ContextWithApprovalWorkloadToken(api.WithSignInIdentity(ctx, person), workload)
+}
+
+func TestApprovalToolsAnnotations(t *testing.T) {
+	tools := (&DecisionAPI{}).GetTools()
+	require.Len(t, tools, 2)
+	for _, tool := range tools {
+		require.NotNil(t, tool.Annotations)
+		require.NotNil(t, tool.Annotations.ReadOnlyHint)
+		require.NotNil(t, tool.Annotations.DestructiveHint)
+		require.NotNil(t, tool.Annotations.IdempotentHint)
+		require.NotNil(t, tool.Annotations.OpenWorldHint)
+		require.Equal(t, tool.Name == api.ApprovalGet, *tool.Annotations.ReadOnlyHint)
+		require.Equal(t, tool.Name == api.ApprovalDecide, *tool.Annotations.DestructiveHint)
+		require.True(t, *tool.Annotations.IdempotentHint)
+		require.False(t, *tool.Annotations.OpenWorldHint)
+	}
 }
 
 func TestApprovalToolsValidateOperationWithoutDeciding(t *testing.T) {
@@ -98,13 +114,13 @@ func TestApprovalToolsRefuseWithoutMutation(t *testing.T) {
 		code      string
 	}{
 		{"missing proof", func(_ *decisionRig, ctx context.Context) context.Context {
-			return api.ContextWithApprovalClientToken(ctx, "")
+			return api.ContextWithApprovalWorkloadToken(ctx, "")
 		}, apiErrWorkload},
 		{"wrong workload", func(_ *decisionRig, ctx context.Context) context.Context {
-			return api.ContextWithApprovalClientToken(ctx, otherWorkload)
+			return api.ContextWithApprovalWorkloadToken(ctx, otherWorkload)
 		}, apiErrWorkload},
 		{"review unavailable", func(_ *decisionRig, ctx context.Context) context.Context {
-			return api.ContextWithApprovalClientToken(ctx, brokenWorkload)
+			return api.ContextWithApprovalWorkloadToken(ctx, brokenWorkload)
 		}, apiErrUnavailable},
 		{"foreign person", func(_ *decisionRig, ctx context.Context) context.Context { return api.WithSignInIdentity(ctx, bob) }, apiErrForeign},
 		{"missing person", func(_ *decisionRig, ctx context.Context) context.Context {

@@ -691,11 +691,16 @@ expiry, digest and atomic decision checks.
 ```
 
 Send the person's `Authorization` bearer and `X-Muster-Approval-Client` on each
-HTTP request. The workload proof is request-scoped: never send it in tool
-arguments or `_meta`, cache it in an MCP session, or forward it to a downstream
+HTTP request. The projected workload bearer token is request-scoped: never send
+it in tool arguments or `_meta`, cache it in an MCP session, or forward it to a downstream
 server. Organization principals and agent credentials cannot decide. For agents,
 these tools are hidden and refused as not found; the handler independently
 checks the caller on every request.
+
+The trusted backend submits a decision only on the person's explicit action;
+the credentials do not prove human presence. `core_approval_decide` is annotated
+as destructive because it resolves an existing approval, and idempotent because
+repeating the same decision cannot change its outcome.
 
 The structured result is `{"view": <the view below>}` for a read,
 `{"status":"approved"}` or `{"status":"declined"}` for a decision, or

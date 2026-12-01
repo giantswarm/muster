@@ -6,9 +6,9 @@ import (
 )
 
 const (
-	ApprovalGet          = "approval_get"
-	ApprovalDecide       = "approval_decide"
-	ApprovalClientHeader = "X-Muster-Approval-Client"
+	ApprovalGet            = "approval_get"
+	ApprovalDecide         = "approval_decide"
+	ApprovalWorkloadHeader = "X-Muster-Approval-Client"
 )
 
 var approvalTools struct {
@@ -28,14 +28,14 @@ func GetApprovalTools() ToolProvider {
 	return approvalTools.provider
 }
 
-type approvalClientTokenKey struct{}
+type approvalWorkloadTokenKey struct{}
 
-// ContextWithApprovalClientToken carries only the current HTTP request's workload proof.
-func ContextWithApprovalClientToken(ctx context.Context, token string) context.Context {
-	return context.WithValue(ctx, approvalClientTokenKey{}, token)
+// ContextWithApprovalWorkloadToken carries only the current HTTP request's workload bearer token.
+func ContextWithApprovalWorkloadToken(ctx context.Context, token string) context.Context {
+	return context.WithValue(ctx, approvalWorkloadTokenKey{}, token)
 }
 
-func ApprovalClientTokenFromContext(ctx context.Context) string {
-	token, _ := ctx.Value(approvalClientTokenKey{}).(string)
+func ApprovalWorkloadTokenFromContext(ctx context.Context) string {
+	token, _ := ctx.Value(approvalWorkloadTokenKey{}).(string)
 	return token
 }

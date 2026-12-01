@@ -21,7 +21,7 @@ import (
 // backend must present nothing but its signed-in user's own token (the
 // portal's muster backend checks the token's identity against its user), or
 // anyone signed in to it who holds another person's token decides as them.
-const ClientWorkloadHeader = api.ApprovalClientHeader
+const ClientWorkloadHeader = api.ApprovalWorkloadHeader
 
 // ErrWorkloadNotAllowed is a workload token that does not pass the review: not
 // a token for audience muster, or of an identity Kubernetes does not allow to

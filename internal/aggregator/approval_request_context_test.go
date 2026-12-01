@@ -9,12 +9,12 @@ import (
 	"github.com/giantswarm/muster/v5/internal/api"
 )
 
-func TestApprovalProofIsReplacedOnEveryHTTPRequest(t *testing.T) {
+func TestApprovalWorkloadTokenIsReplacedOnEveryHTTPRequest(t *testing.T) {
 	first := httptest.NewRequest("POST", "/mcp", nil)
-	first.Header.Set(api.ApprovalClientHeader, "rotating-workload-proof")
+	first.Header.Set(api.ApprovalWorkloadHeader, "rotating-workload-token")
 	ctx := httpRequestContext(t.Context(), first)
-	require.Equal(t, "rotating-workload-proof", api.ApprovalClientTokenFromContext(ctx))
+	require.Equal(t, "rotating-workload-token", api.ApprovalWorkloadTokenFromContext(ctx))
 	second := httptest.NewRequest("POST", "/mcp", nil)
 	ctx = httpRequestContext(ctx, second)
-	require.Empty(t, api.ApprovalClientTokenFromContext(ctx))
+	require.Empty(t, api.ApprovalWorkloadTokenFromContext(ctx))
 }

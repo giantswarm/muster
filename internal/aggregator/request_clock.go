@@ -47,7 +47,7 @@ func withRequestDuration(ctx context.Context, attrs []slog.Attr) []slog.Attr {
 // settings where no binding carries them (X-Muster-Tool-Approval) and its
 // arrival time.
 func httpRequestContext(ctx context.Context, r *http.Request) context.Context {
-	ctx = api.ContextWithApprovalClientToken(ctx, r.Header.Get(api.ApprovalClientHeader))
+	ctx = api.ContextWithApprovalWorkloadToken(ctx, r.Header.Get(api.ApprovalWorkloadHeader))
 	ctx = api.ContextWithToolApprovalHeader(ctx, r.Header.Get(api.ToolApprovalHeader))
 	return withRequestStart(toolset.HTTPContextFunc(ctx, r))
 }

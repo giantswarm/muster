@@ -12,7 +12,7 @@ func (d *DecisionAPI) GetTools() []api.ToolMetadata {
 	id := api.ArgMetadata{Name: "id", Type: api.ArgTypeString, Required: true, Description: "The pending approval's identifier."}
 	return []api.ToolMetadata{
 		{Name: api.ApprovalGet, Description: "Read your approval request through a trusted human UI client. Requires the client's current workload proof.", Annotations: api.ReadOnlyAnnotations(), Args: []api.ArgMetadata{id}},
-		{Name: api.ApprovalDecide, Description: "Submit your decision on the exact approval shown by a trusted human UI. Agent credentials cannot decide.", Annotations: api.WriteAnnotations(false, true), Args: []api.ArgMetadata{
+		{Name: api.ApprovalDecide, Description: "Submit your decision on the exact approval shown by a trusted human UI. Agent credentials cannot decide.", Annotations: api.WriteAnnotations(true, true), Args: []api.ArgMetadata{
 			id,
 			{Name: "decision", Type: api.ArgTypeString, Required: true, Description: "approve or decline", Schema: map[string]any{"enum": []string{"approve", "decline"}}},
 			{Name: "digest", Type: api.ArgTypeString, Required: true, Description: "The digest returned by approval_get for the view the person saw."},
@@ -25,7 +25,7 @@ func (d *DecisionAPI) ExecuteTool(ctx context.Context, name string, arguments ma
 		return nil, fmt.Errorf("unknown approval tool %q", name)
 	}
 	id, _ := arguments["id"].(string)
-	caller, refusal := d.authorize(ctx, api.ApprovalClientTokenFromContext(ctx))
+	caller, refusal := d.authorize(ctx, api.ApprovalWorkloadTokenFromContext(ctx))
 	if refusal != nil {
 		return approvalRefusalResult(ctx, id, name, refusal), nil
 	}
