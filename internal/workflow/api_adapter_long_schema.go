@@ -24,7 +24,7 @@ func withLongStepSchemas(step map[string]interface{}) map[string]interface{} {
 	maps.Copy(bodyProperties, longStepProperties())
 	delete(bodyProperties, "repeat")
 	body[api.SchemaKeyDescription] = "A step of a repeat body: a tool call, a wait, a child workflow or an end"
-	properties["repeat"] = objectSchema("Run a body of steps, then evaluate until, until it holds, at most max rounds; .repeat.round (from 1) is available in the body and in until. Each round clears the body's previous results. The step's result is {rounds, satisfied}.",
+	properties["repeat"] = objectSchema("Run the body, then until, round after round until it holds, at most max rounds; .repeat.round is the round. Result: {rounds, satisfied}",
 		map[string]interface{}{
 			api.FieldSteps: map[string]interface{}{
 				api.SchemaKeyType:        string(api.ArgTypeArray),
@@ -42,7 +42,7 @@ func withLongStepSchemas(step map[string]interface{}) map[string]interface{} {
 // end.
 func longStepProperties() map[string]interface{} {
 	return map[string]interface{}{
-		"wait": objectSchema("Wait until until renders true or signal arrives, holding nothing while waiting: checked at once, every interval, when a signal arrives and once more at the deadline, when the step fails as timed out (allowFailure lets the run go on). The step's result is {satisfied, timedOut, checks, since}.",
+		"wait": objectSchema("Wait, holding nothing, until until holds or signal arrives; checked at once, every interval, on a signal and at the deadline, then it times out",
 			map[string]interface{}{
 				api.FieldSteps: readStepsSchema("Read steps run on every check; their results are .results.<id>"),
 				"every":        stringSchema("How often to check, a Go duration of at least 10s (default 1m with steps)"),
@@ -50,7 +50,7 @@ func longStepProperties() map[string]interface{} {
 				fieldUntil:     stringSchema("Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat"),
 				"timeout":      stringSchema("Deadline of the wait, a Go duration such as 30m or 720h"),
 			}, "timeout"),
-		fieldWorkflow: stringSchema("Start a child run of this workflow, acting as the same starter with args (templated) as its input, and wait until it ends. The step's result is {runId, status, output, error}; a failed or cancelled child fails the step."),
+		fieldWorkflow: stringSchema("Start a child run of this workflow as the same starter, args as its input, and wait until it ends. Result: {runId, status, output, error}"),
 		"subject":     stringSchema("What the child run of a workflow step is about (templated)"),
 		"end": map[string]interface{}{
 			api.SchemaKeyType:        string(api.ArgTypeBoolean),

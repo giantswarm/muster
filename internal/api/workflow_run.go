@@ -114,6 +114,8 @@ type ListWorkflowRunsRequest struct {
 	Cursor string `json:"cursor,omitempty"`
 	// Limit bounds the page (default 50, at most 1000).
 	Limit int `json:"limit,omitempty"`
+	// Mine lists only the runs the caller started.
+	Mine bool `json:"-"`
 }
 
 // ListWorkflowRunsResponse is a page of workflow runs, newest first.

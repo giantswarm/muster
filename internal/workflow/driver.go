@@ -77,6 +77,8 @@ type driver struct {
 	done    chan struct{}
 	resumes sync.WaitGroup
 	slots   chan struct{}
+	// ends tells who awaits a run that a run ended on this replica.
+	ends endSignal
 }
 
 // newDriver returns a driver for cfg, with the defaults for what it leaves
@@ -125,13 +127,26 @@ func (d *driver) storeFailure(ctx context.Context, workflow string, err error) e
 }
 
 // start creates a run of workflow with args as the caller of ctx and drives
-// it inline to its end: the returned end is what the workflow_<name> call
-// returns. The run is nil when the store could not create it.
+// it inline to its end or until it waits: the returned end is what the
+// workflow_<name> call returns. The run is nil when the store could not
+// create it.
 func (d *driver) start(ctx context.Context, workflow *api.Workflow, args map[string]interface{}) (*runstore.Run, runEnd) {
+	run, st, recorded, end := d.create(ctx, workflow, args)
+	if st == nil {
+		return run, end
+	}
+	return run, d.execute(ctx, run, workflow, st, recorded, false)
+}
+
+// create creates a run of workflow with args as the caller of ctx, holding
+// its lease, and returns it with its state and recorded input to drive. A
+// run whose arguments do not validate is created as failed: it is returned
+// with its end and no state, as is a nil run the store could not create.
+func (d *driver) create(ctx context.Context, workflow *api.Workflow, args map[string]interface{}) (*runstore.Run, *runState, map[string]interface{}, runEnd) {
 	now := d.now()
 	spec, err := json.Marshal(workflow)
 	if err != nil {
-		return nil, runEnd{err: fmt.Errorf("failed to keep the workflow's definition: %w", err), failed: true}
+		return nil, nil, nil, runEnd{err: fmt.Errorf("failed to keep the workflow's definition: %w", err), failed: true}
 	}
 	run := &runstore.Run{
 		ID:        uuid.NewString(),
@@ -156,23 +171,23 @@ func (d *driver) start(ctx context.Context, workflow *api.Workflow, args map[str
 		run.Status, run.EndedAt, run.Error = runstore.StatusFailed, &now, err.Error()
 		end := runEnd{err: err, failed: true, failure: err.Error()}
 		if createErr := d.cfg.store.Create(context.WithoutCancel(ctx), run, started, d.event(run, runstore.EventFailed, failureData(err.Error()))); createErr != nil {
-			return nil, runEnd{err: d.storeFailure(ctx, workflow.Name, createErr), failed: true}
+			return nil, nil, nil, runEnd{err: d.storeFailure(ctx, workflow.Name, createErr), failed: true}
 		}
 		d.cfg.metrics.recordRun(ctx, workflow.Name, runstore.StatusFailed, 0)
-		return run, end
+		return run, nil, nil, end
 	}
 	st.RunID = run.ID
 	st.Redacted = redacted
 	st.InFlight = len(workflow.Steps) > 0
 	if run.State, err = d.encodeState(st, recorded); err != nil {
-		return nil, runEnd{err: err, failed: true}
+		return nil, nil, nil, runEnd{err: err, failed: true}
 	}
 	leaseUntil := now.Add(d.cfg.lease)
 	run.Status, run.LeaseOwner, run.LeaseUntil = runstore.StatusRunning, d.cfg.owner, &leaseUntil
 	if err := d.cfg.store.Create(context.WithoutCancel(ctx), run, started); err != nil {
-		return nil, runEnd{err: d.storeFailure(ctx, workflow.Name, err), failed: true}
+		return nil, nil, nil, runEnd{err: d.storeFailure(ctx, workflow.Name, err), failed: true}
 	}
-	return run, d.execute(ctx, run, workflow, st, recorded, false)
+	return run, st, recorded, runEnd{}
 }
 
 // execute drives run from st to its end or until a step makes it wait,
@@ -248,6 +263,7 @@ func (d *driver) finish(ctx context.Context, c *checkpointer, st *runState, end 
 		took = now.Sub(*run.StartedAt)
 	}
 	d.cfg.metrics.recordRun(ctx, run.Workflow, status, took)
+	d.ends.broadcast()
 	if run.ParentID != "" {
 		// A parent waiting for this child goes on.
 		d.wakeRun(ctx, run.ParentID)

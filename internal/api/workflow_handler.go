@@ -55,6 +55,10 @@ type WorkflowHandler interface {
 	// run keeps it as .signals.<name>, and a waiting run wakes at once.
 	SignalWorkflowRun(ctx context.Context, req *SignalWorkflowRunRequest) (*WorkflowRun, error)
 
+	// AwaitWorkflowRun returns a run the caller sees once it ended, or the
+	// error of ctx.
+	AwaitWorkflowRun(ctx context.Context, runID string) (*WorkflowRun, error)
+
 	// Workflow information and discovery
 
 	// GetWorkflows returns information about all available workflows in the system.

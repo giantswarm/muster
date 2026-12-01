@@ -2310,7 +2310,7 @@
                   },
                   "repeat": {
                     "additionalProperties": false,
-                    "description": "Run a body of steps, then evaluate until, until it holds, at most max rounds; .repeat.round (from 1) is available in the body and in until. Each round clears the body's previous results. The step's result is {rounds, satisfied}.",
+                    "description": "Run the body, then until, round after round until it holds, at most max rounds; .repeat.round is the round. Result: {rounds, satisfied}",
                     "properties": {
                       "max": {
                         "description": "Most rounds, 1-1000; the step fails when until does not hold after the last",
@@ -2435,7 +2435,7 @@
                             },
                             "wait": {
                               "additionalProperties": false,
-                              "description": "Wait until until renders true or signal arrives, holding nothing while waiting: checked at once, every interval, when a signal arrives and once more at the deadline, when the step fails as timed out (allowFailure lets the run go on). The step's result is {satisfied, timedOut, checks, since}.",
+                              "description": "Wait, holding nothing, until until holds or signal arrives; checked at once, every interval, on a signal and at the deadline, then it times out",
                               "properties": {
                                 "every": {
                                   "description": "How often to check, a Go duration of at least 10s (default 1m with steps)",
@@ -2575,7 +2575,7 @@
                               "type": "object"
                             },
                             "workflow": {
-                              "description": "Start a child run of this workflow, acting as the same starter with args (templated) as its input, and wait until it ends. The step's result is {runId, status, output, error}; a failed or cancelled child fails the step.",
+                              "description": "Start a child run of this workflow as the same starter, args as its input, and wait until it ends. Result: {runId, status, output, error}",
                               "type": "string"
                             }
                           },
@@ -2613,7 +2613,7 @@
                   },
                   "wait": {
                     "additionalProperties": false,
-                    "description": "Wait until until renders true or signal arrives, holding nothing while waiting: checked at once, every interval, when a signal arrives and once more at the deadline, when the step fails as timed out (allowFailure lets the run go on). The step's result is {satisfied, timedOut, checks, since}.",
+                    "description": "Wait, holding nothing, until until holds or signal arrives; checked at once, every interval, on a signal and at the deadline, then it times out",
                     "properties": {
                       "every": {
                         "description": "How often to check, a Go duration of at least 10s (default 1m with steps)",
@@ -2753,7 +2753,7 @@
                     "type": "object"
                   },
                   "workflow": {
-                    "description": "Start a child run of this workflow, acting as the same starter with args (templated) as its input, and wait until it ends. The step's result is {runId, status, output, error}; a failed or cancelled child fails the step.",
+                    "description": "Start a child run of this workflow as the same starter, args as its input, and wait until it ends. Result: {runId, status, output, error}",
                     "type": "string"
                   }
                 },
@@ -3836,7 +3836,7 @@
                   },
                   "repeat": {
                     "additionalProperties": false,
-                    "description": "Run a body of steps, then evaluate until, until it holds, at most max rounds; .repeat.round (from 1) is available in the body and in until. Each round clears the body's previous results. The step's result is {rounds, satisfied}.",
+                    "description": "Run the body, then until, round after round until it holds, at most max rounds; .repeat.round is the round. Result: {rounds, satisfied}",
                     "properties": {
                       "max": {
                         "description": "Most rounds, 1-1000; the step fails when until does not hold after the last",
@@ -3961,7 +3961,7 @@
                             },
                             "wait": {
                               "additionalProperties": false,
-                              "description": "Wait until until renders true or signal arrives, holding nothing while waiting: checked at once, every interval, when a signal arrives and once more at the deadline, when the step fails as timed out (allowFailure lets the run go on). The step's result is {satisfied, timedOut, checks, since}.",
+                              "description": "Wait, holding nothing, until until holds or signal arrives; checked at once, every interval, on a signal and at the deadline, then it times out",
                               "properties": {
                                 "every": {
                                   "description": "How often to check, a Go duration of at least 10s (default 1m with steps)",
@@ -4101,7 +4101,7 @@
                               "type": "object"
                             },
                             "workflow": {
-                              "description": "Start a child run of this workflow, acting as the same starter with args (templated) as its input, and wait until it ends. The step's result is {runId, status, output, error}; a failed or cancelled child fails the step.",
+                              "description": "Start a child run of this workflow as the same starter, args as its input, and wait until it ends. Result: {runId, status, output, error}",
                               "type": "string"
                             }
                           },
@@ -4139,7 +4139,7 @@
                   },
                   "wait": {
                     "additionalProperties": false,
-                    "description": "Wait until until renders true or signal arrives, holding nothing while waiting: checked at once, every interval, when a signal arrives and once more at the deadline, when the step fails as timed out (allowFailure lets the run go on). The step's result is {satisfied, timedOut, checks, since}.",
+                    "description": "Wait, holding nothing, until until holds or signal arrives; checked at once, every interval, on a signal and at the deadline, then it times out",
                     "properties": {
                       "every": {
                         "description": "How often to check, a Go duration of at least 10s (default 1m with steps)",
@@ -4279,7 +4279,7 @@
                     "type": "object"
                   },
                   "workflow": {
-                    "description": "Start a child run of this workflow, acting as the same starter with args (templated) as its input, and wait until it ends. The step's result is {runId, status, output, error}; a failed or cancelled child fails the step.",
+                    "description": "Start a child run of this workflow as the same starter, args as its input, and wait until it ends. Result: {runId, status, output, error}",
                     "type": "string"
                   }
                 },
@@ -5227,7 +5227,7 @@
                   },
                   "repeat": {
                     "additionalProperties": false,
-                    "description": "Run a body of steps, then evaluate until, until it holds, at most max rounds; .repeat.round (from 1) is available in the body and in until. Each round clears the body's previous results. The step's result is {rounds, satisfied}.",
+                    "description": "Run the body, then until, round after round until it holds, at most max rounds; .repeat.round is the round. Result: {rounds, satisfied}",
                     "properties": {
                       "max": {
                         "description": "Most rounds, 1-1000; the step fails when until does not hold after the last",
@@ -5352,7 +5352,7 @@
                             },
                             "wait": {
                               "additionalProperties": false,
-                              "description": "Wait until until renders true or signal arrives, holding nothing while waiting: checked at once, every interval, when a signal arrives and once more at the deadline, when the step fails as timed out (allowFailure lets the run go on). The step's result is {satisfied, timedOut, checks, since}.",
+                              "description": "Wait, holding nothing, until until holds or signal arrives; checked at once, every interval, on a signal and at the deadline, then it times out",
                               "properties": {
                                 "every": {
                                   "description": "How often to check, a Go duration of at least 10s (default 1m with steps)",
@@ -5492,7 +5492,7 @@
                               "type": "object"
                             },
                             "workflow": {
-                              "description": "Start a child run of this workflow, acting as the same starter with args (templated) as its input, and wait until it ends. The step's result is {runId, status, output, error}; a failed or cancelled child fails the step.",
+                              "description": "Start a child run of this workflow as the same starter, args as its input, and wait until it ends. Result: {runId, status, output, error}",
                               "type": "string"
                             }
                           },
@@ -5530,7 +5530,7 @@
                   },
                   "wait": {
                     "additionalProperties": false,
-                    "description": "Wait until until renders true or signal arrives, holding nothing while waiting: checked at once, every interval, when a signal arrives and once more at the deadline, when the step fails as timed out (allowFailure lets the run go on). The step's result is {satisfied, timedOut, checks, since}.",
+                    "description": "Wait, holding nothing, until until holds or signal arrives; checked at once, every interval, on a signal and at the deadline, then it times out",
                     "properties": {
                       "every": {
                         "description": "How often to check, a Go duration of at least 10s (default 1m with steps)",
@@ -5670,7 +5670,7 @@
                     "type": "object"
                   },
                   "workflow": {
-                    "description": "Start a child run of this workflow, acting as the same starter with args (templated) as its input, and wait until it ends. The step's result is {runId, status, output, error}; a failed or cancelled child fails the step.",
+                    "description": "Start a child run of this workflow as the same starter, args as its input, and wait until it ends. Result: {runId, status, output, error}",
                     "type": "string"
                   }
                 },

@@ -40,7 +40,7 @@ func errRunNotFound(id string) error {
 
 // list returns a page of the runs the caller of ctx sees.
 func (d *driver) list(ctx context.Context, req *api.ListWorkflowRunsRequest) (*api.ListWorkflowRunsResponse, error) {
-	page, err := d.cfg.store.List(ctx, runstore.ListOptions{
+	opts := runstore.ListOptions{
 		Namespaces: d.visibleNamespaces(ctx),
 		StartedBy:  starterOf(ctx).Subject,
 		Workflow:   req.WorkflowName,
@@ -48,7 +48,14 @@ func (d *driver) list(ctx context.Context, req *api.ListWorkflowRunsRequest) (*a
 		Subject:    req.Subject,
 		After:      req.Cursor,
 		Limit:      req.Limit,
-	})
+	}
+	if req.Mine {
+		if opts.StartedBy == "" {
+			return &api.ListWorkflowRunsResponse{Runs: []api.WorkflowRunSummary{}}, nil
+		}
+		opts.Namespaces = nil
+	}
+	page, err := d.cfg.store.List(ctx, opts)
 	if err != nil {
 		return nil, err
 	}

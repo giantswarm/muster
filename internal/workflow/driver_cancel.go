@@ -50,6 +50,7 @@ func (d *driver) cancelRun(ctx context.Context, id string) (*runstore.Run, error
 		return run, nil
 	}
 	d.cfg.metrics.recordRun(ctx, run.Workflow, runstore.StatusCancelled, 0)
+	d.ends.broadcast()
 	if run.ParentID != "" {
 		d.wakeRun(ctx, run.ParentID)
 	}
