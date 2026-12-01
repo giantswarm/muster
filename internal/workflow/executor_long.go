@@ -140,6 +140,12 @@ func (we *WorkflowExecutor) runWait(ctx context.Context, rt longRun, wf string, 
 	if err != nil {
 		return stepOutcome{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}
+	if stop != nil && stop.dry != nil {
+		// A read step was a write the dry run held without an answer.
+		*progress = nil
+		execCtx.stepMetadata = append(execCtx.stepMetadata, records...)
+		return *stop, nil
+	}
 	if w.Until == "" {
 		holds = st.untakenSignal(w.Signal)
 	}
@@ -259,6 +265,12 @@ func (we *WorkflowExecutor) runChild(ctx context.Context, rt longRun, step api.W
 		"runId": child.ID, api.FieldStatus: string(child.Status), "output": decoded(child.Result), api.FieldError: child.Error,
 	}
 	record.StartedAt, record.EndedAt = p.Since, child.EndedAt
+	if at := stoppedAt(child); at != "" {
+		// A dry child that stopped at a write stops its parent too.
+		execCtx.stepMetadata = append(execCtx.stepMetadata, record)
+		return stepOutcome{stop: true, dry: &dryStop{step: step.ID,
+			reason: fmt.Sprintf("its child run %s of workflow %s stopped at %s", child.ID, child.Workflow, at)}}, nil
+	}
 	failure := ""
 	if child.Status != runstore.StatusCompleted {
 		failure = fmt.Sprintf("child run %s of workflow %s %s", child.ID, child.Workflow, child.Status)

@@ -72,6 +72,14 @@
 // moves past it. A subscription no one uses, and that no open run waits on,
 // is dropped after a grace period.
 //
+// # Dry runs
+//
+// A run keeps whether it is dry (Run.DryRun), which lists filter on and open
+// counts carry; a step a dry run held keeps what its call would have sent
+// (Step.Held). One open run per workflow and subject counts dry and live
+// runs apart, and a dry on: subscription has a key of its own
+// (SubscriptionKey).
+//
 // # Scale and retention
 //
 // Lists are keyset-paginated (a cursor, never an offset) and filtered by

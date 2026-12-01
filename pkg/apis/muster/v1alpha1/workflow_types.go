@@ -84,6 +84,13 @@ type WorkflowSpec struct {
 	// key (see WorkflowConcurrency).
 	// +kubebuilder:validation:MaxItems=10
 	Concurrency []WorkflowConcurrency `json:"concurrency,omitempty" yaml:"concurrency,omitempty"`
+
+	// DryRun makes every run of the Workflow dry, whoever or whatever
+	// starts it: reads run for real, and every write -- a call of a tool
+	// whose readOnlyHint is not true -- is held and recorded instead of
+	// made. A dry run's children are dry too. Going live is removing it:
+	// the Workflow's on: then subscribes afresh.
+	DryRun bool `json:"dryRun,omitempty" yaml:"dryRun,omitempty"`
 }
 
 // WorkflowStep defines a single step in the workflow execution.
@@ -159,6 +166,12 @@ type WorkflowStep struct {
 	// End ends the run here as completed, when its condition holds; the
 	// workflow's output renders. Mutually exclusive with the other kinds.
 	End bool `json:"end,omitempty" yaml:"end,omitempty"`
+
+	// DryRun is the result a dry run takes for this tool step when it holds
+	// the step's write (any JSON, templated like args). Without it a dry
+	// run stops at the step, as completed. Only valid with tool.
+	// +kubebuilder:validation:XPreserveUnknownFields
+	DryRun *apiextensionsv1.JSON `json:"dryRun,omitempty" yaml:"dryRun,omitempty"`
 
 	// Output indicates whether this step's result is included in the workflow's
 	// returned document (what the caller receives). Every step result is always
@@ -249,6 +262,11 @@ type WorkflowSubStep struct {
 	// per-iteration records.
 	JQ string `json:"jq,omitempty" yaml:"jq,omitempty"`
 
+	// DryRun is the result a dry run takes for this tool sub-step when it
+	// holds its write (see WorkflowStep.dryRun). Only valid with tool.
+	// +kubebuilder:validation:XPreserveUnknownFields
+	DryRun *apiextensionsv1.JSON `json:"dryRun,omitempty" yaml:"dryRun,omitempty"`
+
 	// Output indicates whether this sub-step's result is included in the
 	// workflow's returned document. The result is always referenceable by later
 	// steps regardless of this flag. When unset, the deprecated Store flag is
@@ -335,6 +353,7 @@ type WorkflowStatus struct {
 //+kubebuilder:resource:shortName=wf
 //+kubebuilder:printcolumn:name="Valid",type="boolean",JSONPath=".status.valid"
 //+kubebuilder:printcolumn:name="Steps",type="integer",JSONPath=".status.stepCount"
+//+kubebuilder:printcolumn:name="Dry Run",type="boolean",JSONPath=".spec.dryRun"
 //+kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 
 // Workflow is the Schema for the workflows API

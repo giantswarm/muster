@@ -96,6 +96,9 @@ func (we *WorkflowExecutor) evaluateStepCondition(ctx context.Context, workflowN
 			return false, nil, nil, "", fmt.Errorf("failed to resolve condition arguments for step %s: %w", s.ID, err)
 		}
 
+		if held := we.heldWrite(ctx, s.ID+".condition", cond.Tool); held != nil {
+			return false, nil, nil, cond.Tool, &heldCondition{tool: cond.Tool, args: resolvedConditionArgs, held: held}
+		}
 		condCtx, endCondSpan := startStepSpan(ctx, workflowName, s.ID+".condition", cond.Tool)
 		conditionToolResult, conditionError = we.toolCaller.CallToolInternal(keyed(condCtx, s.ID+".condition"), cond.Tool, resolvedConditionArgs)
 		endCondSpan(conditionToolResult != nil && conditionToolResult.IsError, conditionError)
@@ -162,13 +165,17 @@ func (we *WorkflowExecutor) evaluateStepCondition(ctx context.Context, workflowN
 
 // evaluateCompositeCondition evaluates the optional condition on a forEach or
 // parallel step, recording skipped metadata when it does not pass. It returns
-// skip=true when the step should be skipped.
+// skip=true when the step should be skipped, or with the outcome that stops
+// a dry run whose condition's tool it holds.
 func (we *WorkflowExecutor) evaluateCompositeCondition(ctx context.Context, workflowName string, step subStepView, execCtx *executionContext) (bool, stepOutcome, error) {
 	if step.Condition == nil {
 		return false, stepOutcome{}, nil
 	}
 	passed, eval, condResult, condTool, err := we.evaluateStepCondition(ctx, workflowName, step, execCtx)
 	if err != nil {
+		if stop, held := we.stopAtHeldCondition(err, step, execCtx); held {
+			return true, stop, nil
+		}
 		return false, stepOutcome{}, err
 	}
 	if passed {

@@ -47,7 +47,7 @@ func (we *WorkflowExecutor) runRepeat(ctx context.Context, rt longRun, wf string
 				return outcome, nil
 			case outcome.stop:
 				*progress = nil
-				if !step.AllowFailure {
+				if !step.AllowFailure || outcome.dry != nil {
 					return outcome, nil
 				}
 				return we.endRepeat(step, p.Round, false, execCtx, fmt.Sprintf("repeat %s stopped in round %d: step %s failed", step.ID, p.Round, body.ID)), nil

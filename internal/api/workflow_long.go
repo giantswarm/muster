@@ -170,6 +170,9 @@ func ValidateLongSteps(wf *Workflow, checkJQ func(program string) error) error {
 	if err := validateEvents(wf); err != nil {
 		return err
 	}
+	if err := validateDryRunAnswers(wf); err != nil {
+		return err
+	}
 	if c := wf.CancelWhen; c != nil {
 		if c.Until == "" {
 			return fmt.Errorf("cancelWhen: until is required")

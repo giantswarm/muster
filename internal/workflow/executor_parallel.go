@@ -45,7 +45,10 @@ func (we *WorkflowExecutor) runParallel(ctx context.Context, workflowName string
 	}
 	wg.Wait()
 
-	var fatal *stepOutcome
+	// fatal is the failure that stops the group, held the first write a dry
+	// run held without an answer, which stops it whatever allowFailure
+	// says.
+	var fatal, held *stepOutcome
 	for i, ss := range step.Parallel {
 		r := results[i]
 		if r.err != nil {
@@ -60,15 +63,24 @@ func (we *WorkflowExecutor) runParallel(ctx context.Context, workflowName string
 		// A Go error takes precedence over an IsError result: only it yields
 		// the failure document, so the outcome does not depend on the order
 		// of the sub-steps.
-		if r.outcome.stop && (fatal == nil || (fatal.fatalErr == nil && r.outcome.fatalErr != nil)) {
+		switch {
+		case r.outcome.dry != nil:
+			if held == nil {
+				oc := r.outcome
+				held = &oc
+			}
+		case r.outcome.stop && (fatal == nil || (fatal.fatalErr == nil && r.outcome.fatalErr != nil)):
 			oc := r.outcome
 			oc.failedRecord += offset
 			fatal = &oc
 		}
 	}
 
-	if fatal != nil && !step.AllowFailure {
+	switch {
+	case fatal != nil && !step.AllowFailure:
 		return *fatal, nil
+	case held != nil:
+		return *held, nil
 	}
 	return stepOutcome{}, nil
 }

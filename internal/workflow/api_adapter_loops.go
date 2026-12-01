@@ -25,6 +25,7 @@ func (a *Adapter) convertNestedSteps(crdSteps []musterv1alpha1.WorkflowNestedSte
 			Description:  crdStep.Description,
 			Paginate:     convertPaginateFromCRD(crdStep.Paginate),
 			JQ:           crdStep.JQ,
+			DryRun:       a.convertRawExtension(crdStep.DryRun),
 		}
 		if crdStep.Condition != nil {
 			sub.Condition = a.convertWorkflowCondition(crdStep.Condition)
@@ -50,6 +51,7 @@ func (a *Adapter) convertNestedStepsToCRD(subSteps []api.WorkflowSubStep) []must
 			Description:  sub.Description,
 			Paginate:     convertPaginateToCRD(sub.Paginate),
 			JQ:           sub.JQ,
+			DryRun:       a.optionalRawExtension(sub.DryRun),
 		}
 		if sub.Condition != nil {
 			crdStep.Condition = a.convertWorkflowConditionToCRD(sub.Condition)

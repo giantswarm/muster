@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/events"
+	"github.com/giantswarm/muster/v5/internal/workflow/runstore"
 
 	"github.com/mark3labs/mcp-go/mcp"
 )
@@ -43,12 +45,12 @@ func (a *Adapter) ExecuteWorkflow(ctx context.Context, workflowName string, args
 	if run != nil && end.queued != "" {
 		// A limit holds the run, or a worker drives it.
 		a.generateCRDEvent(workflowName, events.ReasonWorkflowRunStarted, events.EventData{Operation: opExecute, StepCount: len(workflow.Steps), RunID: run.ID})
-		return &api.CallToolResult{Content: []interface{}{queuedAnswer(run.ID, end.queued)}}, nil
+		return &api.CallToolResult{Content: []interface{}{queuedAnswer(run, end.queued)}}, nil
 	}
 	if run != nil && end.suspended != nil {
 		// The run waits and goes on without the caller.
 		a.generateCRDEvent(workflowName, events.ReasonWorkflowRunStarted, events.EventData{Operation: opExecute, StepCount: len(workflow.Steps), RunID: run.ID})
-		return &api.CallToolResult{Content: []interface{}{waitingAnswer(run.ID, end.suspended)}}, nil
+		return &api.CallToolResult{Content: []interface{}{waitingAnswer(run, end.suspended)}}, nil
 	}
 	eventData := events.EventData{Operation: opExecute, StepCount: len(workflow.Steps)}
 	result := end.result
@@ -60,7 +62,7 @@ func (a *Adapter) ExecuteWorkflow(ctx context.Context, workflowName string, args
 		a.generateCRDEvent(workflowName, events.ReasonWorkflowRunStarted, events.EventData{Operation: opExecute, StepCount: len(workflow.Steps), RunID: run.ID})
 		switch {
 		case result != nil:
-			result = withRunID(result, run.ID)
+			result = withRunID(result, run.ID, run.DryRun)
 		case end.err != nil:
 			body, _ := json.Marshal(map[string]string{api.FieldRunID: run.ID, api.FieldError: end.err.Error()})
 			result = &mcp.CallToolResult{Content: []mcp.Content{mcp.NewTextContent(string(body))}, IsError: true}
@@ -99,35 +101,35 @@ func (a *Adapter) startTask(ctx context.Context, task *api.WorkflowTask, workflo
 	task.Started(run.ID, run.CreatedAt)
 	a.generateCRDEvent(workflow.Name, events.ReasonWorkflowRunStarted, events.EventData{Operation: opExecute, StepCount: len(workflow.Steps), RunID: run.ID})
 	if end.queued != "" {
-		return &api.CallToolResult{Content: []interface{}{queuedAnswer(run.ID, end.queued)}}
+		return &api.CallToolResult{Content: []interface{}{queuedAnswer(run, end.queued)}}
 	}
-	body, _ := json.Marshal(map[string]interface{}{api.FieldRunID: run.ID, api.FieldStatus: api.WorkflowRunRunning})
-	return &api.CallToolResult{Content: []interface{}{string(body)}}
+	return &api.CallToolResult{Content: []interface{}{runAnswer(run, map[string]interface{}{api.FieldStatus: api.WorkflowRunRunning})}}
 }
 
 // waitingAnswer is what a workflow_<name> call whose run waits returns:
 // the run, its status and what it waits for, until when.
-func waitingAnswer(runID string, s *suspension) string {
+func waitingAnswer(run *runstore.Run, s *suspension) string {
 	wait := s.wait
 	if wait.NextCheck == nil && s.wakeAt != nil && (wait.Deadline == nil || s.wakeAt.Before(*wait.Deadline)) {
 		wait.NextCheck = s.wakeAt
 	}
-	body, _ := json.Marshal(map[string]interface{}{
-		api.FieldRunID:  runID,
-		api.FieldStatus: api.WorkflowRunWaiting,
-		"waiting":       wait,
-	})
-	return string(body)
+	return runAnswer(run, map[string]interface{}{api.FieldStatus: api.WorkflowRunWaiting, "waiting": wait})
 }
 
 // queuedAnswer is what a workflow_<name> call whose run is queued returns:
 // the run, its status and why it is queued.
-func queuedAnswer(runID, why string) string {
-	body, _ := json.Marshal(map[string]interface{}{
-		api.FieldRunID:  runID,
-		api.FieldStatus: api.WorkflowRunQueued,
-		"waiting":       api.WorkflowRunWait{For: why},
-	})
+func queuedAnswer(run *runstore.Run, why string) string {
+	return runAnswer(run, map[string]interface{}{api.FieldStatus: api.WorkflowRunQueued, "waiting": api.WorkflowRunWait{For: why}})
+}
+
+// runAnswer is fields of a run that goes on without the caller, with the
+// run's ID and, for a dry run, dry_run.
+func runAnswer(run *runstore.Run, fields map[string]interface{}) string {
+	fields[api.FieldRunID] = run.ID
+	if run.DryRun {
+		fields[api.FieldDryRun] = true
+	}
+	body, _ := json.Marshal(fields)
 	return string(body)
 }
 
@@ -144,14 +146,19 @@ func apiContent(result *mcp.CallToolResult) []interface{} {
 	return content
 }
 
-// withRunID names the run in a workflow's response: under run_id in a
-// JSON object response, else in a content of its own.
-func withRunID(result *mcp.CallToolResult, runID string) *mcp.CallToolResult {
+// withRunID names the run in a workflow's response, and marks a dry run's:
+// under run_id (and dry_run) in a JSON object response, else in a content
+// of its own.
+func withRunID(result *mcp.CallToolResult, runID string, dryRun bool) *mcp.CallToolResult {
+	fields := map[string]interface{}{api.FieldRunID: runID}
+	if dryRun {
+		fields[api.FieldDryRun] = true
+	}
 	if len(result.Content) == 1 {
 		if text, ok := result.Content[0].(mcp.TextContent); ok {
 			var object map[string]interface{}
 			if json.Unmarshal([]byte(text.Text), &object) == nil && object != nil {
-				object[api.FieldRunID] = runID
+				maps.Copy(object, fields)
 				if body, err := json.Marshal(object); err == nil {
 					result.Content[0] = mcp.NewTextContent(string(body))
 					return result
@@ -159,7 +166,7 @@ func withRunID(result *mcp.CallToolResult, runID string) *mcp.CallToolResult {
 			}
 		}
 	}
-	body, _ := json.Marshal(map[string]string{api.FieldRunID: runID})
+	body, _ := json.Marshal(fields)
 	result.Content = append(result.Content, mcp.NewTextContent(string(body)))
 	return result
 }

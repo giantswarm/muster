@@ -1,7 +1,8 @@
 package api
 
 // WorkflowToolStep is a step that calls a tool, or starts a child run,
-// wherever it is in a workflow.
+// wherever it is in a workflow; also a step of another kind that carries a
+// condition or a dryRun answer.
 type WorkflowToolStep struct {
 	// Path names the step: its ID qualified by the IDs of the steps it is
 	// in ("loop.inner"), "onFailure.", "onCancel." or "cancelWhen." for
@@ -11,6 +12,8 @@ type WorkflowToolStep struct {
 	Args        map[string]interface{}
 	Condition   *WorkflowCondition
 	Description string
+	// DryRun is the step's answer for a dry run that holds its write.
+	DryRun interface{}
 	// Child marks a workflow step: Tool is its child workflow's
 	// workflow_<name> tool, which muster starts as a run of its own rather
 	// than calls.
@@ -62,10 +65,10 @@ func (w walker) step(prefix string, step WorkflowStep) error {
 	switch {
 	case step.Workflow != "":
 		return w.visit(WorkflowToolStep{Path: path, Tool: "workflow_" + step.Workflow, Args: step.Args,
-			Condition: step.Condition, Description: step.Description, Child: true})
-	case step.Tool != "" || step.Condition != nil:
+			Condition: step.Condition, Description: step.Description, DryRun: step.DryRun, Child: true})
+	case step.Tool != "" || step.Condition != nil || step.DryRun != nil:
 		if err := w.visit(WorkflowToolStep{Path: path, Tool: step.Tool, Args: step.Args,
-			Condition: step.Condition, Description: step.Description}); err != nil {
+			Condition: step.Condition, Description: step.Description, DryRun: step.DryRun}); err != nil {
 			return err
 		}
 	}
@@ -96,9 +99,9 @@ func (w walker) step(prefix string, step WorkflowStep) error {
 func (w walker) subs(prefix string, subs []WorkflowSubStep) error {
 	for _, sub := range subs {
 		path := prefix + sub.ID
-		if sub.Tool != "" || sub.Condition != nil {
+		if sub.Tool != "" || sub.Condition != nil || sub.DryRun != nil {
 			if err := w.visit(WorkflowToolStep{Path: path, Tool: sub.Tool, Args: sub.Args,
-				Condition: sub.Condition, Description: sub.Description}); err != nil {
+				Condition: sub.Condition, Description: sub.Description, DryRun: sub.DryRun}); err != nil {
 				return err
 			}
 		}

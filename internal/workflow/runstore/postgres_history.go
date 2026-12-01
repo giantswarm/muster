@@ -14,7 +14,7 @@ func (p *Postgres) Steps(ctx context.Context, runID string) ([]Step, error) {
 		return nil, nil
 	}
 	rows, err := p.pool.Query(ctx, `SELECT run_id::text, seq, step_id, tool, status, attempt, started_at, ended_at,
-		input, result, error, stored_as, truncated FROM `+stepsTable+` WHERE run_id = $1 ORDER BY seq`, runID)
+		input, result, error, stored_as, truncated, held FROM `+stepsTable+` WHERE run_id = $1 ORDER BY seq`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read the steps of workflow run %s: %w", runID, err)
 	}
@@ -22,14 +22,14 @@ func (p *Postgres) Steps(ctx context.Context, runID string) ([]Step, error) {
 		var (
 			s                       Step
 			tool, errText, storedAs *string
-			input, result           []byte
+			input, result, held     []byte
 			started, ended          *time.Time
 		)
 		err := row.Scan(&s.RunID, &s.Seq, &s.StepID, &tool, &s.Status, &s.Attempt, &started, &ended,
-			&input, &result, &errText, &storedAs, &s.Truncated)
+			&input, &result, &errText, &storedAs, &s.Truncated, &held)
 		s.Tool, s.Error, s.StoredAs = deref(tool), deref(errText), deref(storedAs)
 		s.StartedAt, s.EndedAt = utc(started), utc(ended)
-		s.Input, s.Result = raw(input), raw(result)
+		s.Input, s.Result, s.Held = raw(input), raw(result), raw(held)
 		return s, err
 	})
 	if err != nil {
@@ -42,10 +42,10 @@ func (p *Postgres) Steps(ctx context.Context, runID string) ([]Step, error) {
 func insertSteps(ctx context.Context, tx pgx.Tx, runCreated time.Time, steps []Step) error {
 	for _, s := range steps {
 		if _, err := tx.Exec(ctx, `INSERT INTO `+stepsTable+` (run_id, run_created_at, seq, step_id, tool, status,
-			attempt, started_at, ended_at, input, result, error, stored_as, truncated)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+			attempt, started_at, ended_at, input, result, error, stored_as, truncated, held)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
 			s.RunID, runCreated, s.Seq, s.StepID, null(s.Tool), s.Status, s.Attempt, s.StartedAt, s.EndedAt,
-			nullJSON(s.Input), nullJSON(s.Result), null(s.Error), null(s.StoredAs), s.Truncated); err != nil {
+			nullJSON(s.Input), nullJSON(s.Result), null(s.Error), null(s.StoredAs), s.Truncated, nullJSON(s.Held)); err != nil {
 			return fmt.Errorf("failed to append step %d: %w", s.Seq, err)
 		}
 	}
@@ -54,8 +54,8 @@ func insertSteps(ctx context.Context, tx pgx.Tx, runCreated time.Time, steps []S
 
 // OpenCounts implements Store.
 func (p *Postgres) OpenCounts(ctx context.Context) ([]OpenCount, error) {
-	rows, err := p.pool.Query(ctx, `SELECT namespace, workflow, status, count(*) FROM `+runsTable+`
-		WHERE status IN ('queued', 'running', 'waiting') GROUP BY namespace, workflow, status`)
+	rows, err := p.pool.Query(ctx, `SELECT namespace, workflow, status, dry_run, count(*) FROM `+runsTable+`
+		WHERE status IN `+openStatuses+` GROUP BY namespace, workflow, status, dry_run`)
 	if err != nil {
 		return nil, fmt.Errorf("failed to count open workflow runs: %w", err)
 	}
@@ -64,7 +64,7 @@ func (p *Postgres) OpenCounts(ctx context.Context) ([]OpenCount, error) {
 			c      OpenCount
 			status string
 		)
-		err := row.Scan(&c.Namespace, &c.Workflow, &status, &c.Count)
+		err := row.Scan(&c.Namespace, &c.Workflow, &status, &c.DryRun, &c.Count)
 		c.Status = Status(status)
 		return c, err
 	})

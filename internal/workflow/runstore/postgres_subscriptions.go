@@ -259,15 +259,17 @@ func deliverOne(ctx context.Context, tx pgx.Tx, id string, d Delivery, at time.T
 }
 
 // openRun locks and returns the open run of start's workflow with its
-// subject, nil for none or a start without a subject.
+// subject, dry as start is or live as start is, nil for none or a start
+// without a subject.
 func openRun(ctx context.Context, tx pgx.Tx, start *Run, id string) (*target, error) {
 	if start.Subject == "" {
 		return nil, nil
 	}
 	rows, err := tx.Query(ctx, `SELECT id::text, created_at, namespace, workflow, status,
 		coalesce(subscriptions @> ARRAY[$4::uuid], false) FROM `+runsTable+`
-		WHERE namespace = $1 AND workflow = $2 AND subject = $3 AND status IN `+openStatuses+` LIMIT 1 FOR UPDATE`,
-		start.Namespace, start.Workflow, start.Subject, id)
+		WHERE namespace = $1 AND workflow = $2 AND subject = $3 AND dry_run = $5 AND status IN `+openStatuses+`
+		LIMIT 1 FOR UPDATE`,
+		start.Namespace, start.Workflow, start.Subject, id, start.DryRun)
 	if err != nil {
 		return nil, err
 	}

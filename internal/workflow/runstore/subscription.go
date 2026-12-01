@@ -75,8 +75,11 @@ func (s *Subscription) Clone() *Subscription {
 
 // SubscriptionKey is the key of a subscription: its namespace, who polls
 // it, the event type and its arguments, as canonical JSON (encoding/json
-// sorts the keys of maps).
-func SubscriptionKey(namespace string, starter Starter, event string, arguments map[string]any) (string, json.RawMessage, error) {
+// sorts the keys of maps), and whether it starts dry runs. The on: of a
+// dry Workflow subscribes apart from a live one, so a Workflow that goes
+// live polls afresh, from a cursor of its own; a live key is what it was
+// before dry runs.
+func SubscriptionKey(namespace string, starter Starter, event string, arguments map[string]any, dryRun bool) (string, json.RawMessage, error) {
 	if arguments == nil {
 		arguments = map[string]any{}
 	}
@@ -84,7 +87,11 @@ func SubscriptionKey(namespace string, starter Starter, event string, arguments 
 	if err != nil {
 		return "", nil, err
 	}
-	raw, err := json.Marshal([]any{namespace, starter.Kind, starter.Subject, starter.Namespace, event, json.RawMessage(args)})
+	parts := []any{namespace, starter.Kind, starter.Subject, starter.Namespace, event, json.RawMessage(args)}
+	if dryRun {
+		parts = append(parts, "dryRun")
+	}
+	raw, err := json.Marshal(parts)
 	if err != nil {
 		return "", nil, err
 	}

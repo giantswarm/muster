@@ -1598,7 +1598,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (workflow, status) (muster_workflow_runs_open{cluster_id=~\"$cluster\", namespace=~\"$namespace\"})",
+          "expr": "sum by (workflow, status) (max by (workflow, status, dry_run) (muster_workflow_runs_open{cluster_id=~\"$cluster\", namespace=~\"$namespace\"}))",
           "refId": "A",
           "legendFormat": "{{workflow}} {{status}}"
         }

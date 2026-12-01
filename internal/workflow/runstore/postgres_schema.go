@@ -178,6 +178,13 @@ var migrations = []string{
 		PRIMARY KEY (subscription_id, event_id)
 	);
 	CREATE INDEX event_deliveries_by_time ON ` + deliveriesTable + ` (delivered_at);`,
+
+	// 4: dry runs. A run keeps whether it is dry, which lists filter on; a
+	// step a dry run held instead of calling its tool keeps what it would
+	// have sent.
+	`ALTER TABLE ` + runsTable + ` ADD COLUMN dry_run boolean NOT NULL DEFAULT false;
+	CREATE INDEX workflow_runs_by_dry_run ON ` + runsTable + ` (namespace, dry_run, created_at DESC, id DESC);
+	ALTER TABLE ` + stepsTable + ` ADD COLUMN held jsonb;`,
 }
 
 // SchemaVersion is the version of the schema this build writes.

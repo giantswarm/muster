@@ -87,6 +87,15 @@
 // background (driver_task.go), and the aggregator serves its MCP task from
 // the run store.
 //
+// # Dry runs
+//
+// A dry run (spec.dryRun, the reserved _dryRun argument, a dry parent) is
+// driven like any run; only its writes are held (dry_run.go). Each call of a
+// tool whose readOnlyHint is not true, as the run's starter sees it, is not
+// made: its step is kept as held, with what the call would have sent, and
+// its dryRun answer is its result. Without an answer the run ends there as
+// completed. A dry Workflow's on: subscribes apart from a live one.
+//
 // ## Arg Templating
 //
 // Workflows support Go template syntax for dynamic arg substitution:

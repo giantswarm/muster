@@ -70,6 +70,11 @@ type Workflow struct {
 	// Concurrency limits how many runs run at once, per key.
 	Concurrency []WorkflowConcurrency `yaml:"concurrency,omitempty" json:"concurrency,omitempty"`
 
+	// DryRun makes every run of the workflow dry, whoever starts it: its
+	// reads run for real, and each write is held and recorded instead of
+	// made. Going live is removing it.
+	DryRun bool `yaml:"dryRun,omitempty" json:"dryRun,omitempty"`
+
 	// Runtime state fields (for API responses only) - Dynamic runtime information
 
 	// Available indicates whether this workflow is currently available for execution
@@ -208,6 +213,11 @@ type WorkflowStep struct {
 	// kinds.
 	End bool `yaml:"end,omitempty" json:"end,omitempty"`
 
+	// DryRun is what a dry run takes as the result of this tool step when
+	// it holds the step's write (any JSON, templated). Without it a dry run
+	// that holds the step stops there.
+	DryRun interface{} `yaml:"dryRun,omitempty" json:"dryRun,omitempty"`
+
 	// AllowFailure indicates whether this step is allowed to fail without failing the workflow.
 	// When true, step failures are recorded but the workflow continues execution.
 	// The step result will be available for subsequent step conditions to reference.
@@ -304,6 +314,10 @@ type WorkflowSubStep struct {
 	// JQ reshapes the sub-step's result before it is stored (see
 	// WorkflowStep.JQ).
 	JQ string `yaml:"jq,omitempty" json:"jq,omitempty"`
+
+	// DryRun is what a dry run takes as the result of this tool sub-step
+	// when it holds its write (see WorkflowStep.DryRun).
+	DryRun interface{} `yaml:"dryRun,omitempty" json:"dryRun,omitempty"`
 
 	// AllowFailure indicates whether this sub-step is allowed to fail without failing execution.
 	AllowFailure bool `yaml:"allowFailure,omitempty" json:"allowFailure,omitempty"`

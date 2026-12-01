@@ -90,6 +90,11 @@ type WorkflowNestedStep struct {
 	// WorkflowStep.jq).
 	JQ string `json:"jq,omitempty" yaml:"jq,omitempty"`
 
+	// DryRun is the result a dry run takes for this step when it holds its
+	// write (see WorkflowStep.dryRun).
+	// +kubebuilder:validation:XPreserveUnknownFields
+	DryRun *apiextensionsv1.JSON `json:"dryRun,omitempty" yaml:"dryRun,omitempty"`
+
 	// Output indicates whether this sub-step's result is included in the
 	// workflow's returned document. The result is always referenceable by
 	// later steps regardless of this flag.

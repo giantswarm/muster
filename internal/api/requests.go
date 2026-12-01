@@ -362,6 +362,9 @@ type WorkflowCreateRequest struct {
 
 	// Concurrency limits how many runs run at once, per key.
 	Concurrency []WorkflowConcurrency `json:"concurrency,omitempty"`
+
+	// DryRun makes every run of the workflow dry.
+	DryRun bool `json:"dryRun,omitempty"`
 }
 
 // WorkflowUpdateRequest represents a request to update an existing workflow definition.
@@ -404,6 +407,9 @@ type WorkflowUpdateRequest struct {
 
 	// Concurrency limits how many runs run at once, per key.
 	Concurrency []WorkflowConcurrency `json:"concurrency,omitempty"`
+
+	// DryRun makes every run of the workflow dry.
+	DryRun bool `json:"dryRun,omitempty"`
 }
 
 // WorkflowValidateRequest represents a request to validate a workflow definition
@@ -443,6 +449,9 @@ type WorkflowValidateRequest struct {
 
 	// Concurrency limits how many runs run at once, per key.
 	Concurrency []WorkflowConcurrency `json:"concurrency,omitempty"`
+
+	// DryRun makes every run of the workflow dry.
+	DryRun bool `json:"dryRun,omitempty"`
 }
 
 // ParseRequest converts a map[string]interface{} to a typed request struct.

@@ -115,6 +115,9 @@ type Run struct {
 	// receives as delivered events: those its event wait and its
 	// cancelWhen use.
 	Subscriptions []string
+	// DryRun marks a run that holds every write it would make: it calls
+	// only read-only tools and records the others as held steps.
+	DryRun bool
 }
 
 // Clone returns a copy of r that shares no mutable memory with it.
@@ -154,6 +157,9 @@ type Step struct {
 	// StoredAs is the key the result is kept under for later steps.
 	StoredAs  string
 	Truncated bool
+	// Held is what a dry run kept of a write it held instead of making
+	// (JSON); nil for a step that was not held.
+	Held json.RawMessage
 }
 
 // EventType is what happened to a run.
@@ -213,6 +219,9 @@ type ListOptions struct {
 	Subject    string
 	// ParentID selects the child runs of a run.
 	ParentID string
+	// DryRun selects the dry runs (true) or the live ones (false); nil
+	// selects both.
+	DryRun *bool
 	// After is the cursor a previous page returned in Page.Next.
 	After string
 	// Limit bounds the page; DefaultListLimit when zero, at most
@@ -260,11 +269,12 @@ type EventFilter struct {
 	Limit int
 }
 
-// OpenCount is how many open runs a workflow has in a status.
+// OpenCount is how many open runs, dry or live, a workflow has in a status.
 type OpenCount struct {
 	Namespace string
 	Workflow  string
 	Status    Status
+	DryRun    bool
 	Count     int64
 }
 

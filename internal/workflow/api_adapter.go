@@ -562,6 +562,7 @@ func (a *Adapter) convertCRDToWorkflow(workflowCRD *musterv1alpha1.Workflow) *ap
 		OnFailure:    a.convertSubSteps(workflowCRD.Spec.OnFailure),
 		CreatedAt:    workflowCRD.CreationTimestamp.Time,
 		LastModified: workflowCRD.CreationTimestamp.Time,
+		DryRun:       workflowCRD.Spec.DryRun,
 	}
 
 	if workflowCRD.Namespace != a.namespace {
@@ -599,6 +600,7 @@ func (a *Adapter) convertWorkflowToCRD(workflow *api.Workflow) *musterv1alpha1.W
 			Steps:       a.convertWorkflowStepsToCRD(workflow.Steps),
 			OnFailure:   a.convertSubStepsToCRD(workflow.OnFailure),
 			Output:      a.workflowOutputToCRD(workflow.Output),
+			DryRun:      workflow.DryRun,
 		},
 	}
 	a.cancellingToCRD(workflow, &crd.Spec)
@@ -660,6 +662,7 @@ func (a *Adapter) convertWorkflowSteps(crdSteps []musterv1alpha1.WorkflowStep) [
 			Workflow:     crdStep.Workflow,
 			Subject:      crdStep.Subject,
 			End:          crdStep.End,
+			DryRun:       a.convertRawExtension(crdStep.DryRun),
 		}
 		a.longStepFromCRD(crdStep.Wait, crdStep.Repeat, &step)
 
@@ -701,6 +704,7 @@ func (a *Adapter) convertWorkflowStepsToCRD(steps []api.WorkflowStep) []musterv1
 			Workflow:     step.Workflow,
 			Subject:      step.Subject,
 			End:          step.End,
+			DryRun:       a.optionalRawExtension(step.DryRun),
 		}
 
 		if step.Condition != nil {
@@ -738,6 +742,7 @@ func (a *Adapter) convertSubSteps(crdSubSteps []musterv1alpha1.WorkflowSubStep) 
 			Description:  crdSub.Description,
 			Paginate:     convertPaginateFromCRD(crdSub.Paginate),
 			JQ:           crdSub.JQ,
+			DryRun:       a.convertRawExtension(crdSub.DryRun),
 		}
 		if crdSub.Condition != nil {
 			sub.Condition = a.convertWorkflowCondition(crdSub.Condition)
@@ -772,6 +777,7 @@ func (a *Adapter) convertSubStepsToCRD(subSteps []api.WorkflowSubStep) []musterv
 			Description:  sub.Description,
 			Paginate:     convertPaginateToCRD(sub.Paginate),
 			JQ:           sub.JQ,
+			DryRun:       a.optionalRawExtension(sub.DryRun),
 		}
 		if sub.Condition != nil {
 			crdSub.Condition = a.convertWorkflowConditionToCRD(sub.Condition)
@@ -1724,6 +1730,10 @@ func convertToWorkflow(args map[string]interface{}) (api.Workflow, error) {
 		wf.Output = outputParam
 	}
 
+	if err := convertDryRun(args, &wf); err != nil {
+		return wf, fmt.Errorf("validation failed: %v", err)
+	}
+
 	// Convert cancelWhen and onCancel (optional)
 	if err := convertCancelling(args, &wf); err != nil {
 		return wf, fmt.Errorf("validation failed: %v", err)
@@ -1854,7 +1864,7 @@ func convertWorkflowSteps(stepsParam []interface{}) ([]api.WorkflowStep, error) 
 		if err != nil {
 			return nil, fmt.Errorf("step %d (%s): %v", i, step.ID, err)
 		}
-		step.Paginate, step.JQ = paginate, program
+		step.Paginate, step.JQ, step.DryRun = paginate, program, stepMap[fieldDryRun]
 
 		// Output (optional) — include this step's result in the returned document.
 		if output, ok := stepMap[fieldOutput].(bool); ok {
@@ -1955,7 +1965,7 @@ func convertWorkflowSubSteps(subStepsParam []interface{}) ([]api.WorkflowSubStep
 		if err != nil {
 			return nil, fmt.Errorf("sub-step %d (%s): %v", i, sub.ID, err)
 		}
-		sub.Paginate, sub.JQ = paginate, program
+		sub.Paginate, sub.JQ, sub.DryRun = paginate, program, subStepMap[fieldDryRun]
 
 		if conditionParam, ok := subStepMap["condition"].(map[string]interface{}); ok {
 			condition, err := convertWorkflowCondition(conditionParam)
@@ -2210,6 +2220,7 @@ func getWorkflowSubStepSchema(nested bool) map[string]interface{} {
 		"condition":    getWorkflowConditionSchema(),
 		"paginate":     getWorkflowPaginateSchema(),
 		"jq":           getWorkflowJQSchema(),
+		fieldDryRun:    getWorkflowDryRunAnswerSchema(),
 		"allowFailure": map[string]interface{}{api.SchemaKeyType: string(api.ArgTypeBoolean), api.SchemaKeyDescription: "Whether this sub-step is allowed to fail"},
 		"output":       map[string]interface{}{api.SchemaKeyType: string(api.ArgTypeBoolean), api.SchemaKeyDescription: "Whether this sub-step's result is included in the returned document. Results are always referenceable by later steps regardless of this flag."},
 		"store":        map[string]interface{}{api.SchemaKeyType: string(api.ArgTypeBoolean), api.SchemaKeyDescription: "Deprecated alias for output; kept for backwards compatibility"},
@@ -2264,6 +2275,7 @@ func getWorkflowStepSchema() map[string]interface{} {
 			"condition": getWorkflowConditionSchema(),
 			"paginate":  getWorkflowPaginateSchema(),
 			"jq":        getWorkflowJQSchema(),
+			fieldDryRun: getWorkflowDryRunAnswerSchema(),
 			"forEach":   getWorkflowForEachSchema("Run a body of sub-steps once per item of a list; a body sub-step may itself be a forEach, one level deep", true),
 			"parallel": map[string]interface{}{
 				api.SchemaKeyType:        string(api.ArgTypeArray),

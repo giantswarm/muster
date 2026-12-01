@@ -26,6 +26,8 @@ type enqueueRequest struct {
 	ID string
 	// Depth is how deep the run is in a chain of child runs.
 	Depth int
+	// DryRun makes the run dry: its parent is.
+	DryRun bool
 }
 
 // enqueue creates a run as queued and wakes this replica's worker, which
@@ -61,7 +63,7 @@ func (d *driver) enqueue(ctx context.Context, req enqueueRequest) (*runstore.Run
 func (d *driver) created(ctx context.Context, run *runstore.Run) {
 	switch {
 	case run.Status == runstore.StatusFailed:
-		d.cfg.metrics.recordRun(ctx, run.Workflow, runstore.StatusFailed, 0)
+		d.cfg.metrics.recordRun(ctx, run, runstore.StatusFailed, 0)
 	case run.Held != "":
 		d.cfg.metrics.recordHeld(ctx, run.Workflow)
 	default:
@@ -74,7 +76,7 @@ func (d *driver) created(ctx context.Context, run *runstore.Run) {
 var childRunIDs = uuid.MustParse("6f0c3c1e-7c2b-4d0a-9a8e-2f1b5c7d9e41")
 
 // startChild implements longRun: the child acts as the run's starter, in the
-// run's namespace, one level deeper.
+// run's namespace, one level deeper, and is dry when the run is.
 func (c *checkpointer) startChild(ctx context.Context, st *runState, req childRequest) (*runstore.Run, error) {
 	if st.Depth >= api.MaxChildDepth {
 		return nil, fmt.Errorf("workflow %s is not started: child runs nest at most %d deep, and this run is %d deep (does a workflow start itself?)",
@@ -100,6 +102,7 @@ func (c *checkpointer) startChild(ctx context.Context, st *runState, req childRe
 		Namespace: c.run.Namespace,
 		ID:        id,
 		Depth:     st.Depth + 1,
+		DryRun:    st.DryRun,
 	})
 }
 

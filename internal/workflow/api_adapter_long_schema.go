@@ -101,12 +101,13 @@ func getWorkflowOnCancelSchema() map[string]interface{} {
 }
 
 // longWorkflowArgs are the arguments of core_workflow_create, _update and
-// _validate for cancelWhen, onCancel and concurrency.
+// _validate for cancelWhen, onCancel, concurrency and dryRun.
 func longWorkflowArgs() []api.ArgMetadata {
 	return []api.ArgMetadata{
 		{Name: "cancelWhen", Type: api.ArgTypeObject, Description: "Optional condition that cancels a run", Schema: getWorkflowCancelWhenSchema()},
 		{Name: "onCancel", Type: api.ArgTypeArray, Description: "Optional cleanup steps run when a run is cancelled", Schema: getWorkflowOnCancelSchema()},
 		{Name: "concurrency", Type: api.ArgTypeArray, Description: "Optional concurrency limits of the workflow's runs", Schema: getWorkflowConcurrencySchema()},
+		{Name: fieldDryRun, Type: api.ArgTypeBoolean, Description: "Make every run of the workflow dry: reads run for real, every write (a tool whose readOnlyHint is not true) is held and recorded instead of made"},
 	}
 }
 

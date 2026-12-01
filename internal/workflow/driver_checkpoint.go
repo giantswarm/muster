@@ -61,7 +61,7 @@ func (c *checkpointer) beforeStep(ctx context.Context, st *runState) *runEnd {
 // afterStep implements runHooks.
 func (c *checkpointer) afterStep(ctx context.Context, st *runState, records []stepMetadata, attempt int) *runEnd {
 	st.InFlight = st.Next < len(c.workflow.Steps)
-	rows := c.rows(st, records, attempt)
+	rows := c.rows(ctx, st, records, attempt)
 	good, err := c.d.encodeState(st.settled(), c.recorded)
 	if err == nil {
 		c.run.State, err = c.d.encodeState(st, c.recorded)
@@ -86,9 +86,11 @@ func (c *checkpointer) afterStep(ctx context.Context, st *runState, records []st
 	return nil
 }
 
-// rows are the step rows of records, numbered on from the run's last one.
-func (c *checkpointer) rows(st *runState, records []stepMetadata, attempt int) []runstore.Step {
+// rows are the step rows of records, numbered on from the run's last one;
+// the writes a dry run held among them are counted.
+func (c *checkpointer) rows(ctx context.Context, st *runState, records []stepMetadata, attempt int) []runstore.Step {
 	rows := make([]runstore.Step, 0, len(records))
+	held := 0
 	for _, r := range records {
 		st.StepSeq++
 		key := r.ResultKey
@@ -118,10 +120,15 @@ func (c *checkpointer) rows(st *runState, records []stepMetadata, attempt int) [
 			}
 			row.Result, resultCut = runstore.Cap(result)
 		}
+		if r.Held != nil {
+			row.Held, _ = runstore.Cap(r.Held)
+			held++
+		}
 		row.Truncated = inputCut || resultCut
 		c.run.Truncated = c.run.Truncated || row.Truncated
 		rows = append(rows, row)
 	}
+	c.d.cfg.metrics.recordHeldWrites(ctx, c.run.Workflow, held)
 	return rows
 }
 

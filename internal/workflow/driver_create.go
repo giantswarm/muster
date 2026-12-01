@@ -16,9 +16,11 @@ import (
 
 // newRun builds the run req starts, queued, with its state and recorded
 // input: its limits rendered from its input, and the subscription of its
-// cancelWhen made, which it receives from its creation on. A run whose input
-// does not validate, or whose limits or subscription cannot be made, is
-// built failed, with the events it is created with, and no state.
+// cancelWhen made, which it receives from its creation on. The run is dry
+// when its workflow is, when req asks for it, or when its input passes
+// _dryRun. A run whose input does not validate, or whose limits or
+// subscription cannot be made, is built failed, with the events it is
+// created with, and no state.
 func (d *driver) newRun(ctx context.Context, req enqueueRequest) (*runstore.Run, *runState, map[string]interface{}, []runstore.Event, error) {
 	if req.ID == "" {
 		req.ID = uuid.NewString()
@@ -46,11 +48,12 @@ func (d *driver) newRun(ctx context.Context, req enqueueRequest) (*runstore.Run,
 	if args == nil {
 		args = map[string]interface{}{}
 	}
+	run.DryRun = req.Workflow.DryRun || req.DryRun || takeReservedFlag(args, api.DryRunArgKey)
 	st, err := d.cfg.executor.begin(req.Workflow, args)
 	recorded, redacted := recordedInput(req.Workflow, args)
 	run.Input, run.Truncated = runstore.Cap(recorded)
 	if err == nil {
-		st.RunID, st.Redacted, st.Depth = run.ID, redacted, req.Depth
+		st.RunID, st.DryRun, st.Redacted, st.Depth = run.ID, run.DryRun, redacted, req.Depth
 		err = d.prepare(ctx, run, req.Workflow, st)
 	}
 	if err != nil {
@@ -80,7 +83,7 @@ func (d *driver) queuedRun(ctx context.Context, req enqueueRequest) (runstore.St
 // concurrency limit holds as queued: either is returned with its end and no
 // state, as is a nil run the store could not create.
 func (d *driver) create(ctx context.Context, workflow *api.Workflow, args map[string]interface{}) (*runstore.Run, *runState, map[string]interface{}, runEnd) {
-	run, st, recorded, events, err := d.newRun(ctx, enqueueRequest{Workflow: workflow, Input: args, ParentID: runOf(ctx), Starter: starterOf(ctx)})
+	run, st, recorded, events, err := d.newRun(ctx, enqueueRequest{Workflow: workflow, Input: args, ParentID: runOf(ctx), DryRun: dryOf(ctx), Starter: starterOf(ctx)})
 	if err != nil {
 		return nil, nil, nil, runEnd{err: err, failed: true}
 	}
@@ -89,7 +92,7 @@ func (d *driver) create(ctx context.Context, workflow *api.Workflow, args map[st
 		if err := d.cfg.store.Create(context.WithoutCancel(ctx), run, events...); err != nil {
 			return nil, nil, nil, runEnd{err: d.storeFailure(ctx, workflow.Name, err), failed: true}
 		}
-		d.cfg.metrics.recordRun(ctx, workflow.Name, runstore.StatusFailed, 0)
+		d.cfg.metrics.recordRun(ctx, run, runstore.StatusFailed, 0)
 		return run, nil, nil, runEnd{err: errors.New(run.Error), failed: true, failure: run.Error}
 	}
 	if len(run.Limits) > 0 {
@@ -175,7 +178,8 @@ func (d *driver) subscribe(ctx context.Context, run *runstore.Run, event *api.Wo
 	if err != nil {
 		return "", fmt.Errorf("event %s: arguments: %w", event.Name, err)
 	}
-	key, raw, err := runstore.SubscriptionKey(run.Namespace, run.Starter, event.Name, args)
+	// A wait or cancelWhen only reads: a dry run's shares a live run's.
+	key, raw, err := runstore.SubscriptionKey(run.Namespace, run.Starter, event.Name, args, false)
 	if err != nil {
 		return "", fmt.Errorf("event %s: arguments: %w", event.Name, err)
 	}
