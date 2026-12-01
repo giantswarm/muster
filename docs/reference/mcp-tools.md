@@ -1382,35 +1382,6 @@ Get detailed information about a specific workflow execution.
 
 ---
 
-## Procedure run tools
-
-In Kubernetes mode with Procedures enabled, call these tools through `call_tool`. Each takes
-an optional `namespace`, defaulting to the organization's namespace for its principal and to
-muster's namespace for other callers.
-
-| Tool | Arguments | Result |
-| --- | --- | --- |
-| `core_procedure_run_start` | `procedure`, `subject`, optional `args` object | `run`, `uid`, `created`. A repeat returns the open run with its original inputs. After it ends, a start creates its successor. |
-| `core_procedure_run_cancel` | `run`, `reason` | Acknowledges the cancellation request. Get the run to follow cleanup and see the final outcome. |
-| `core_procedure_run_signal` | `run`, `name`, `value` | Records the JSON value and wakes the run. The encoded value can be up to 4,096 bytes. |
-| `core_procedure_run_get` | `run` | State, UID, revision, mode, visited states, wait, admission or hold, refusals, pending call, children, `heldWrites`, `dryRun` (`stoppedAt` / `wouldEnd`) and outcome. |
-| `core_procedure_run_list` | Optional `procedure`, `state`, `subject`; `workflow` and `subjects` for a dependency read | `count` and `runs`, oldest first, with the same explanation as get. |
-
-For a person, the Kubernetes API checks their own session's identity for `create` (start),
-`patch` (cancel or signal), `get` or `list` on `procedureruns` in the namespace. Get, cancel
-and signal check the named run. After authorization, muster writes the resource under the
-chart's existing admission policy. The organization's configured principal can start, cancel,
-get and list runs in its own namespace when its toolset includes the corresponding core tool.
-
-A Procedure can observe `muster.list_runs`, the same tool. Without `namespace` it lists the
-runs of the reading run's own namespace: in an organization's namespace the read is made as the
-organization's principal, whose toolset must then include `core_procedure_run_list`. With
-`procedure` and `state` it answers `count` and `runs` as above. For the compact dependency form, pass `workflow` as the
-Procedure filter and `subjects` as an array of subject names. This form returns `count` and
-`items`, each with `name`, `subject` and `visited`. An empty string or omitted `subjects` selects all subjects.
-An empty array selects none. A read with named subjects waits for all of them to exist so a
-dependency check such as `deps.items.all(d, 'MERGED' in d.visited)` cannot pass on a partial list.
-
 ## Dynamic Workflow Execution Tools
 
 **Important:** For each workflow definition you create, muster automatically generates a corresponding execution tool named `workflow_<workflow-name>`. These tools accept the workflow's defined arguments and execute the workflow.
