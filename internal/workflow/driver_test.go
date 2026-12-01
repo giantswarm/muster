@@ -520,3 +520,21 @@ func TestDriverWaitsForTheToolsOfAResumedRun(t *testing.T) {
 	assert.Equal(t, runstore.StatusFailed, kept.Status, "failed once it waited longer than its patience")
 	assert.Contains(t, kept.Error, "missing required tools: x_write")
 }
+
+// brokenStore refuses every write, as a database that went away.
+type brokenStore struct{ runstore.Store }
+
+func (brokenStore) Create(context.Context, *runstore.Run, ...runstore.Event) error {
+	return errors.New("connection refused")
+}
+
+func TestDriverFailsTheCallWhenTheStoreCannotKeepItsRun(t *testing.T) {
+	clk := testingclock.NewFakeClock(driverT0)
+	caller := &recordingCaller{}
+	d := testReplica(t, brokenStore{runstore.NewMemory()}, clk, caller, nil)
+	run, end := d.start(context.Background(), twoSteps(), nil)
+	assert.Nil(t, run)
+	require.ErrorIs(t, end.err, errStore)
+	assert.Contains(t, end.err.Error(), "connection refused")
+	assert.Empty(t, caller.keys(), "no step runs without its run")
+}

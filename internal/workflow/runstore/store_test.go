@@ -238,10 +238,14 @@ func testUpdate(t *testing.T, s Store) {
 
 	updated, err := s.Update(ctx, run.ID, func(r *Run) ([]Event, error) {
 		r.Status, r.Error, r.WakeAt = StatusQueued, "", at(t0)
+		r.Starter.SessionID = "s2"
 		return []Event{{RunID: r.ID, Namespace: r.Namespace, Workflow: r.Workflow, Type: EventResumed, At: t0}}, nil
 	})
 	require.NoError(t, err)
 	assert.Equal(t, StatusQueued, updated.Status)
+	got, err = s.Get(ctx, run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "s2", got.Starter.SessionID, "an update keeps the starter it is given")
 	events, err := s.Events(ctx, EventFilter{RunID: run.ID})
 	require.NoError(t, err)
 	require.Len(t, events, 1)
