@@ -71,13 +71,14 @@ func checkOutboundProxy(ctx context.Context) {
 	}
 	recordProxyCheck(ctx, check.Verdict)
 	answers := strings.Join(check.Answers, "; ")
+	proxies := strings.Join(check.Proxies, ", ")
 	switch check.Verdict {
 	case egress.ProxyBlocks:
-		logging.Info("Outbound", "Proxy self-test: the proxy %s refuses internal destinations (%s)", check.Proxy, answers)
+		logging.Info("Outbound", "Proxy self-test of %s: every internal destination was refused (%s)", proxies, answers)
 	case egress.ProxyPermissive:
-		logging.Error("Outbound", errors.New("permissive proxy"), "Proxy self-test: the proxy %s opened a tunnel to an internal destination (%s). It must refuse internal destinations: muster's guard is then the only one. See docs/operations/outbound.md", check.Proxy, answers)
+		logging.Error("Outbound", errors.New("permissive proxy"), "Proxy self-test of %s: a tunnel to an internal destination opened (%s). The proxy must refuse internal destinations; muster's guard is now the only one. See docs/operations/outbound.md", proxies, answers)
 	default:
-		logging.Warn("Outbound", "Proxy self-test: could not verify that the proxy %s refuses internal destinations (%s). A refusal is a 403 answer. See docs/operations/outbound.md", check.Proxy, answers)
+		logging.Warn("Outbound", "Proxy self-test of %s: could not verify that internal destinations are refused (%s). A refusal is a 403 answer. See docs/operations/outbound.md", proxies, answers)
 	}
 }
 

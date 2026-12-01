@@ -53,6 +53,7 @@ tests:
     values: [values/outbound-proxy.yaml]
     set:
       networkPolicy.flavor: kubernetes
+      networkPolicy.kubernetes.apiServerCIDR: 192.0.2.1/32
       networkPolicy.outboundProxy.cidr: 192.0.2.10/32
     template: templates/networkpolicy.yaml
     asserts:
@@ -79,14 +80,26 @@ tests:
       - failedTemplate:
           errorPattern: needs networkPolicy.enabled
 
-  - it: refuses the opt-in without a proxy
+  - it: refuses the opt-in with an HTTP proxy only
     values: [values/outbound-proxy.yaml]
     set:
       muster.outbound.proxy.httpsProxy: ""
+      muster.outbound.proxy.httpProxy: http://squid.proxy.svc:3128
     template: templates/ciliumnetworkpolicy.yaml
     asserts:
       - failedTemplate:
-          errorPattern: needs muster.outbound.proxy.httpsProxy or httpProxy
+          errorPattern: needs muster.outbound.proxy.httpsProxy
+
+  # The Kubernetes API rule's default, 0.0.0.0/0 on every port, would leave
+  # every address open next to the proxy rule.
+  - it: refuses the opt-in on the kubernetes flavor while the API server rule admits every address
+    values: [values/outbound-proxy.yaml]
+    set:
+      networkPolicy.flavor: kubernetes
+    template: templates/networkpolicy.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: needs networkPolicy.kubernetes.apiServerCIDR
 
   - it: refuses the opt-in that does not name the proxy
     values: [values/outbound-proxy.yaml]

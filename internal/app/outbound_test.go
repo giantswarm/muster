@@ -1,10 +1,14 @@
 package app
 
 import (
+	"bufio"
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -53,9 +57,43 @@ func TestCheckOutboundProxy_ReportsWhatTheProxyDoesWithInternalAddresses(t *test
 			checkOutboundProxy(context.Background())
 
 			assert.Equal(t, map[string]int64{"blocks": 0, "permissive": 0, "unverified": 0, tt.want: 1}, proxyCheckSeries(t, reader))
-			assert.ElementsMatch(t, []string{apiService, "169.254.169.254:443"}, proxy.Tunnels(), "the proxy was asked for both internal addresses")
+			assert.ElementsMatch(t, []string{apiService, loopbackOfProxy(t), "169.254.169.254:443"}, proxy.Tunnels(), "the proxy was asked for every internal address")
 		})
 	}
+}
+
+// HTTP_PROXY carries the guarded transport's http destinations, so a
+// permissive HTTP_PROXY next to a blocking HTTPS_PROXY is reported.
+func TestCheckOutboundProxy_ReportsAPermissiveHTTPProxyNextToABlockingHTTPSProxy(t *testing.T) {
+	reader := meterReader(t)
+	egresstest.Route(t)
+	t.Setenv("HTTP_PROXY", "http://"+permissiveProxy(t))
+	t.Setenv("http_proxy", "")
+
+	checkOutboundProxy(context.Background())
+
+	assert.Equal(t, map[string]int64{"blocks": 0, "permissive": 1, "unverified": 0}, proxyCheckSeries(t, reader))
+}
+
+// An https proxy is verified with the process's trust, where --extra-ca-file
+// puts a private CA.
+func TestCheckOutboundProxy_TrustsAnHTTPSProxyByTheProcessTrust(t *testing.T) {
+	reader := meterReader(t)
+	proxy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(proxy.Close)
+	process := http.DefaultTransport
+	http.DefaultTransport = proxy.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = process })
+	for _, name := range []string{"HTTP_PROXY", "http_proxy", "https_proxy"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("HTTPS_PROXY", proxy.URL)
+
+	checkOutboundProxy(context.Background())
+
+	assert.Equal(t, map[string]int64{"blocks": 1, "permissive": 0, "unverified": 0}, proxyCheckSeries(t, reader))
 }
 
 func TestCheckOutboundProxy_ReportsNothingWithoutAProxy(t *testing.T) {
@@ -97,4 +135,35 @@ func proxyCheckSeries(t *testing.T, reader *sdkmetric.ManualReader) map[string]i
 		}
 	}
 	return got
+}
+
+// loopbackOfProxy is loopback on the port of the test's HTTPS_PROXY.
+func loopbackOfProxy(t *testing.T) string {
+	t.Helper()
+	u, err := url.Parse(os.Getenv("HTTPS_PROXY"))
+	require.NoError(t, err)
+	return net.JoinHostPort("127.0.0.1", u.Port())
+}
+
+// permissiveProxy answers 200 to every CONNECT and returns its address.
+func permissiveProxy(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = conn.Close() }()
+				if _, err := http.ReadRequest(bufio.NewReader(conn)); err == nil {
+					_, _ = io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n")
+				}
+			}()
+		}
+	}()
+	return listener.Addr().String()
 }

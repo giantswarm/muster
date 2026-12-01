@@ -368,8 +368,12 @@ configured and named.
 {{- define "muster.outboundProxyPeer" -}}
 {{- $peer := .Values.networkPolicy.outboundProxy -}}
 {{- $proxy := .Values.muster.outbound.proxy -}}
-{{- if not (or $proxy.httpsProxy $proxy.httpProxy) -}}
-{{- fail "networkPolicy.outboundProxy.enabled needs muster.outbound.proxy.httpsProxy or httpProxy: without a proxy muster reaches no public destination" -}}
+{{- if not $proxy.httpsProxy -}}
+{{- fail "networkPolicy.outboundProxy.enabled needs muster.outbound.proxy.httpsProxy: without it muster's https calls go direct, and the policy cuts them" -}}
+{{- end -}}
+{{- $k8s := .Values.networkPolicy.kubernetes -}}
+{{- if and (eq .Values.networkPolicy.flavor "kubernetes") (has $k8s.apiServerCIDR (list "0.0.0.0/0" "::/0")) -}}
+{{- fail "networkPolicy.outboundProxy.enabled with the kubernetes flavor needs networkPolicy.kubernetes.apiServerCIDR set to the API server's address range: 0.0.0.0/0 lets muster reach every address" -}}
 {{- end -}}
 {{- if and (not $peer.cidr) (not $peer.podLabels) -}}
 {{- fail "networkPolicy.outboundProxy needs the proxy's cidr, or its namespace and podLabels" -}}

@@ -38,41 +38,55 @@ const metadataTarget = "169.254.169.254:443"
 
 // ProxyCheck is what CheckProxy found.
 type ProxyCheck struct {
-	// Proxy is the proxy's URL with its password redacted.
-	Proxy   string
+	// Proxies are the checked proxies' URLs with their passwords redacted.
+	Proxies []string
 	Verdict ProxyVerdict
-	// Answers holds the proxy's answer for each internal address, such as
-	// "169.254.169.254:443: 403 Forbidden".
+	// Answers holds each proxy's answer for each internal address, such as
+	// "169.254.169.254:443 via http://proxy:3128: 403 Forbidden".
 	Answers []string
 }
 
-// CheckProxy asks the proxy of https requests (HTTPS_PROXY) for a CONNECT
-// tunnel to internal addresses that it must refuse: the Kubernetes API
-// Service (KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT, which listens
-// in every cluster, so a permissive proxy in the cluster opens the tunnel) and
-// the cloud metadata address. NO_PROXY does not apply: the guard never sends
-// an internal address to the proxy, so only this check asks for one. It sends
-// nothing through a tunnel. ok is false when no proxy is configured.
+// CheckProxy asks each proxy of the environment (HTTPS_PROXY and HTTP_PROXY)
+// for CONNECT tunnels to internal addresses that it must refuse:
+//
+//   - the Kubernetes API Service (KUBERNETES_SERVICE_HOST and
+//     KUBERNETES_SERVICE_PORT), which listens in every cluster, so a
+//     permissive proxy in the cluster opens the tunnel;
+//   - loopback on the proxy's own port, where the proxy itself listens, so a
+//     permissive proxy anywhere opens the tunnel;
+//   - the cloud metadata address.
+//
+// NO_PROXY does not apply: the test is of the proxy. The verdict is
+// permissive when one tunnel opened, blocks when every answer is 403, and
+// unverified otherwise. It sends nothing through a tunnel. ok is false when
+// no proxy is configured.
 func CheckProxy(ctx context.Context) (check ProxyCheck, ok bool) {
-	proxyURL := httpsProxy()
-	if proxyURL == nil {
+	proxies := environmentProxies()
+	if len(proxies) == 0 {
 		return ProxyCheck{}, false
 	}
-	targets := []string{metadataTarget}
-	if host, port := os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT"); host != "" && port != "" {
-		targets = append([]string{net.JoinHostPort(host, port)}, targets...)
+	type probe struct {
+		proxy  *url.URL
+		target string
+	}
+	var probes []probe
+	for _, proxyURL := range proxies {
+		check.Proxies = append(check.Proxies, proxyURL.Redacted())
+		for _, target := range internalTargets(proxyURL) {
+			probes = append(probes, probe{proxy: proxyURL, target: target})
+		}
 	}
 
-	answers := make([]connectAnswer, len(targets))
+	answers := make([]connectAnswer, len(probes))
 	var wg sync.WaitGroup
-	for i, target := range targets {
-		wg.Go(func() { answers[i] = askConnect(ctx, proxyURL, target) })
+	for i, p := range probes {
+		wg.Go(func() { answers[i] = askConnect(ctx, p.proxy, p.target) })
 	}
 	wg.Wait()
 
-	check = ProxyCheck{Proxy: proxyURL.Redacted(), Verdict: ProxyBlocks}
+	check.Verdict = ProxyBlocks
 	for i, answer := range answers {
-		check.Answers = append(check.Answers, fmt.Sprintf("%s: %s", targets[i], answer))
+		check.Answers = append(check.Answers, fmt.Sprintf("%s via %s: %s", probes[i].target, probes[i].proxy.Redacted(), answer))
 		switch {
 		case answer.code >= 200 && answer.code < 300:
 			check.Verdict = ProxyPermissive
@@ -83,20 +97,44 @@ func CheckProxy(ctx context.Context) (check ProxyCheck, ok bool) {
 	return check, true
 }
 
-// httpsProxy is the proxy net/http and the guarded transport use for https
-// requests, parsed as httpproxy parses it; nil when there is none.
-func httpsProxy() *url.URL {
-	raw := httpproxy.FromEnvironment().HTTPSProxy
-	if raw == "" {
-		return nil
+// internalTargets are the addresses CheckProxy asks proxyURL for.
+func internalTargets(proxyURL *url.URL) []string {
+	var targets []string
+	if host, port := os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT"); host != "" && port != "" {
+		targets = append(targets, net.JoinHostPort(host, port))
 	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		if u, err = url.Parse("http://" + raw); err != nil {
-			return nil
+	port := proxyURL.Port()
+	if port == "" {
+		port = "80"
+		if proxyURL.Scheme == "https" {
+			port = "443"
 		}
 	}
-	return u
+	return append(targets, net.JoinHostPort("127.0.0.1", port), metadataTarget)
+}
+
+// environmentProxies are the distinct proxies of https and http requests,
+// parsed as httpproxy parses them.
+func environmentProxies() []*url.URL {
+	env := httpproxy.FromEnvironment()
+	var proxies []*url.URL
+	seen := map[string]bool{}
+	for _, raw := range []string{env.HTTPSProxy, env.HTTPProxy} {
+		if raw == "" {
+			continue
+		}
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			if u, err = url.Parse("http://" + raw); err != nil {
+				continue
+			}
+		}
+		if !seen[u.String()] {
+			seen[u.String()] = true
+			proxies = append(proxies, u)
+		}
+	}
+	return proxies
 }
 
 // connectAnswer is the proxy's status for a CONNECT, or the error that kept
@@ -118,23 +156,27 @@ func (a connectAnswer) String() string {
 // TLS handshake and no request go through an opened tunnel.
 var errAnswered = errors.New("the proxy answered the CONNECT")
 
-// askConnect asks proxyURL for a CONNECT tunnel to target with a transport of
-// its own (http.Transport sends Proxy-Authorization from the URL's user
-// information) and closes the connection as soon as the proxy answers.
+// askConnect asks proxyURL for a CONNECT tunnel to target with a copy of the
+// process transport, so an https proxy is verified with the process's trust
+// (--extra-ca-file included); http.Transport sends Proxy-Authorization from
+// the URL's user information. It closes the connection as soon as the proxy
+// answers.
 func askConnect(ctx context.Context, proxyURL *url.URL, target string) connectAnswer {
 	var answered atomic.Pointer[connectAnswer]
-	transport := &http.Transport{
-		Proxy:             http.ProxyURL(proxyURL),
-		DisableKeepAlives: true,
-		OnProxyConnectResponse: func(_ context.Context, _ *url.URL, _ *http.Request, res *http.Response) error {
-			answered.Store(&connectAnswer{code: res.StatusCode, status: res.Status})
-			return errAnswered
-		},
+	transport := &http.Transport{}
+	if process, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = process.Clone()
+	}
+	transport.Proxy = http.ProxyURL(proxyURL)
+	transport.DisableKeepAlives = true
+	transport.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, res *http.Response) error {
+		answered.Store(&connectAnswer{code: res.StatusCode, status: res.Status})
+		return errAnswered
 	}
 	defer transport.CloseIdleConnections()
 
-	// The target is one of CheckProxy's internal addresses: asking the proxy
-	// for it is the test, and no request goes through the tunnel.
+	// The target is one of internalTargets: asking the proxy for it is the
+	// test, and no request goes through the tunnel.
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, "https://"+target+"/", nil) //nolint:gosec // G704: see above
 	if err != nil {
 		return connectAnswer{err: err}
