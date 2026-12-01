@@ -1,0 +1,112 @@
+name: "workflow-on-tool-changed-starts-a-run-per-item"
+protocol_version: "2026-07-28"
+description: "The SDLC's shape: a Workflow in an organization's namespace subscribes, as the organization's principal, to core_tool_changed over a board tool without events, and starts one run per item that is new or changed and up next; each run acts as the principal at the board; an item that changed out of up next, or did not change, starts nothing."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "on", "subscription", "mcp-events", "tool-bridge", "organizations", "principal", "kubernetes"]
+timeout: "5m"
+
+# Given: organization "pro" with a board server whose read-only list_items
+#        answers items 1 and 2 up next; in its namespace a Workflow "sdlc"
+#        on core_tool_changed over list_items (key .id, version .status,
+#        every 10s) that claims each item up next, one open run per item.
+# When:  the subscription observes.
+# Then:  a run for item 1 and one for item 2, both claiming as the
+#        principal.
+# When:  item 1 moves to in progress, item 2 stays, item 3 comes up next.
+# Then:  one more run, for item 3; nothing for 1 or 2.
+
+pre_configuration:
+  mode: kubernetes
+  organizations:
+    - name: "pro"
+  mcp_servers:
+    - name: "board"
+      namespace: "pro"
+      config:
+        type: "streamable-http"
+        oauth:
+          principal_audience: "board"
+        tools:
+          - name: "list_items"
+            description: "Lists the items of the board"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: {} }
+            responses:
+              - response: { items: [ { id: "1", status: "Up Next" }, { id: "2", status: "Up Next" } ] }
+          - name: "claim"
+            description: "Claims an item"
+            input_schema: { type: "object", properties: { item: { type: "string" } } }
+            responses: [ { response: { claimed: true } } ]
+  resources:
+    - namespace: "org-pro"
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Workflow"
+        metadata: { name: "sdlc" }
+        spec:
+          args:
+            item: { type: "string", required: true }
+          on:
+            - event: "core_tool_changed"
+              arguments: { tool: "x_org-pro_board_list_items", items: ".items", key: ".id", version: ".status", interval: "10s" }
+              when: "{{ eq .event.data.item.status \"Up Next\" }}"
+              subject: "{{ .event.data.key }}"
+              args: { item: "{{ .event.data.key }}" }
+          steps:
+            - id: "claim"
+              tool: "x_org-pro_board_claim"
+              args: { item: "{{ .input.item }}" }
+
+steps:
+  - id: "observing"
+    as_principal: "pro"
+    tool: "core_workflow_get"
+    args: { name: "sdlc", namespace: "org-pro" }
+    expected:
+      success: true
+      wait_for_state: "90s"
+      json_path:
+        subscriptions.0.event: "core_tool_changed"
+        subscriptions.0.condition: "observing"
+
+  - id: "one-run-per-item"
+    tool: "test_get_mock_calls"
+    args: { server: "board", tool: "claim" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        count: 2
+        calls.0.principal: "pro-principal"
+        calls.1.principal: "pro-principal"
+
+  - id: "runs-of-the-organization"
+    as_principal: "pro"
+    tool: "core_workflow_run_list"
+    args: { workflow_name: "sdlc", subject: "1" }
+    expected:
+      success: true
+      json_path:
+        runs.0.namespace: "org-pro"
+        runs.0.started_by: "client:pro-principal"
+        runs.0.status: "completed"
+
+  - id: "board-moves"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "board"
+      tool: "list_items"
+      responses:
+        - response: { items: [ { id: "1", status: "In Progress" }, { id: "2", status: "Up Next" }, { id: "3", status: "Up Next" } ] }
+    expected: { success: true }
+
+  - id: "a-run-for-the-new-item"
+    tool: "test_get_mock_calls"
+    args: { server: "board", tool: "claim" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        count: 3
+        calls.2.arguments.item: "3"

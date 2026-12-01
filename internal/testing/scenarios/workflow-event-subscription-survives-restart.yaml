@@ -1,0 +1,121 @@
+name: "workflow-event-subscription-survives-restart"
+protocol_version: "2026-07-28"
+description: "With Postgres, an event subscription keeps its cursor with what it delivered: after a crash of muster, polling goes on from the cursor the subscription kept, so an occurrence that came while muster was down is delivered, and none delivered before is delivered again, to the run that waits on it."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "wait", "mcp-events", "sep-3415", "subscription", "postgres", "restart", "clock"]
+timeout: "4m"
+
+# Given: a server "ci" whose event "finished" occurs per pull request,
+#        polled every second; a run that waits for the third occurrence of
+#        pull request 7, counting the occurrences it looked at.
+# When:  the first occurrence comes and is polled; the second comes; muster
+#        crashes and starts again; the clock moves; the third comes.
+# Then:  the run still waits after the restart; it completes having looked
+#        at three occurrences: the second, which came before the restart
+#        and after the last poll, was polled from the kept cursor, and the
+#        first was not delivered again.
+
+pre_configuration:
+  postgres: true
+  clock: { start: "2026-12-01T09:00:00Z" }
+  mcp_servers:
+    - name: "ci"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "status"
+            description: "Reads the status of a pull request"
+            responses: [ { response: { ok: true } } ]
+        events:
+          - name: "finished"
+            description: "A pull request's checks finished"
+            next_poll_ms: 1000
+            occurrences: []
+
+steps:
+  - id: "create"
+    tool: "core_workflow_create"
+    args:
+      name: "third-time"
+      steps:
+        - id: "ci"
+          wait:
+            event: { name: "x_ci_finished", arguments: { pr: "7" } }
+            until: "{{ eq .event.data.n 3.0 }}"
+            timeout: "1h"
+      output:
+        checks: "{{ .results.ci.checks }}"
+    expected: { success: true }
+
+  - id: "run-waits"
+    tool: "workflow_third-time"
+    args: {}
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path: { status: "waiting", waiting.event: "x_ci_finished" }
+
+  - id: "subscribed"
+    tool: "test_wait_idle"
+    args: { timeout: "20s" }
+    expected: { success: true }
+
+  - id: "first"
+    tool: "test_emit_mock_events"
+    args: { server: "ci", event: "finished", occurrences: [ { id: "e1", data: { pr: "7", n: 1 } } ] }
+    expected: { success: true }
+
+  - id: "first-polled"
+    tool: "test_advance_clock"
+    args: { duration: "2s" }
+    expected: { success: true }
+
+  - id: "second-while-the-poll-is-due"
+    tool: "test_emit_mock_events"
+    args: { server: "ci", event: "finished", occurrences: [ { id: "e2", data: { pr: "7", n: 2 } } ] }
+    expected: { success: true }
+
+  - id: "crash"
+    tool: "test_restart_instance"
+    args: { crash: true }
+    expected: { success: true }
+
+  - id: "still-waiting-after-the-restart"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-waits.run_id }}" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path: { status: "waiting", waiting.event: "x_ci_finished" }
+
+  - id: "second-polled"
+    tool: "test_advance_clock"
+    args: { duration: "2s" }
+    expected: { success: true }
+
+  - id: "third"
+    tool: "test_emit_mock_events"
+    args: { server: "ci", event: "finished", occurrences: [ { id: "e3", data: { pr: "7", n: 3 } } ] }
+    expected: { success: true }
+
+  - id: "third-polled"
+    tool: "test_advance_clock"
+    args: { duration: "2s" }
+    expected: { success: true }
+
+  - id: "completed-after-three"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-waits.run_id }}" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        status: "completed"
+        result.checks: 3
+
+cleanup:
+  - id: "delete"
+    tool: "core_workflow_delete"
+    args: { name: "third-time" }
+    expected: { success: true }

@@ -1435,6 +1435,24 @@
               "additionalProperties": false,
               "description": "Optional condition that cancels a run",
               "properties": {
+                "event": {
+                  "additionalProperties": false,
+                  "description": "Check until for each occurrence of an MCP event, subscribed as the run's starter, seen as .event. Excludes steps and every",
+                  "properties": {
+                    "arguments": {
+                      "description": "The subscription's arguments (templated, rendered when the wait starts)",
+                      "type": "object"
+                    },
+                    "name": {
+                      "description": "The event type, as events/list names it",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
                 "every": {
                   "description": "How often to check, a Go duration of at least 10s (default 1m with steps); also bounds how long a waiting run sleeps",
                   "type": "string"
@@ -1563,6 +1581,32 @@
                 "until"
               ],
               "type": "object"
+            },
+            "concurrency": {
+              "description": "Optional concurrency limits of the workflow's runs",
+              "items": {
+                "additionalProperties": false,
+                "description": "A concurrency limit",
+                "properties": {
+                  "key": {
+                    "description": "Go template over .input, rendered when a run is created; an empty key does not limit",
+                    "type": "string"
+                  },
+                  "max": {
+                    "description": "Runs admitted at once per key",
+                    "maximum": 10000,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "key",
+                  "max"
+                ],
+                "type": "object"
+              },
+              "maxItems": 10,
+              "type": "array"
             },
             "description": {
               "description": "Description of the workflow",
@@ -2437,6 +2481,24 @@
                               "additionalProperties": false,
                               "description": "Wait, holding nothing, until until holds or signal arrives; checked at once, every interval, on a signal and at the deadline, then it times out",
                               "properties": {
+                                "event": {
+                                  "additionalProperties": false,
+                                  "description": "Wait for an MCP event, subscribed as the run's starter: over when an occurrence holds until (any without until). Excludes steps, every, signal",
+                                  "properties": {
+                                    "arguments": {
+                                      "description": "The subscription's arguments (templated, rendered when the wait starts)",
+                                      "type": "object"
+                                    },
+                                    "name": {
+                                      "description": "The event type, as events/list names it",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "name"
+                                  ],
+                                  "type": "object"
+                                },
                                 "every": {
                                   "description": "How often to check, a Go duration of at least 10s (default 1m with steps)",
                                   "type": "string"
@@ -2565,7 +2627,7 @@
                                   "type": "string"
                                 },
                                 "until": {
-                                  "description": "Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat",
+                                  "description": "Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat, and .event on an event",
                                   "type": "string"
                                 }
                               },
@@ -2615,6 +2677,24 @@
                     "additionalProperties": false,
                     "description": "Wait, holding nothing, until until holds or signal arrives; checked at once, every interval, on a signal and at the deadline, then it times out",
                     "properties": {
+                      "event": {
+                        "additionalProperties": false,
+                        "description": "Wait for an MCP event, subscribed as the run's starter: over when an occurrence holds until (any without until). Excludes steps, every, signal",
+                        "properties": {
+                          "arguments": {
+                            "description": "The subscription's arguments (templated, rendered when the wait starts)",
+                            "type": "object"
+                          },
+                          "name": {
+                            "description": "The event type, as events/list names it",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ],
+                        "type": "object"
+                      },
                       "every": {
                         "description": "How often to check, a Go duration of at least 10s (default 1m with steps)",
                         "type": "string"
@@ -2743,7 +2823,7 @@
                         "type": "string"
                       },
                       "until": {
-                        "description": "Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat",
+                        "description": "Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat, and .event on an event",
                         "type": "string"
                       }
                     },
@@ -2801,6 +2881,10 @@
           "properties": {
             "name": {
               "description": "Name of the workflow",
+              "type": "string"
+            },
+            "namespace": {
+              "description": "Namespace of an organization's workflow; muster's when omitted",
               "type": "string"
             }
           },
@@ -2961,6 +3045,24 @@
               "additionalProperties": false,
               "description": "Optional condition that cancels a run",
               "properties": {
+                "event": {
+                  "additionalProperties": false,
+                  "description": "Check until for each occurrence of an MCP event, subscribed as the run's starter, seen as .event. Excludes steps and every",
+                  "properties": {
+                    "arguments": {
+                      "description": "The subscription's arguments (templated, rendered when the wait starts)",
+                      "type": "object"
+                    },
+                    "name": {
+                      "description": "The event type, as events/list names it",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
                 "every": {
                   "description": "How often to check, a Go duration of at least 10s (default 1m with steps); also bounds how long a waiting run sleeps",
                   "type": "string"
@@ -3089,6 +3191,32 @@
                 "until"
               ],
               "type": "object"
+            },
+            "concurrency": {
+              "description": "Optional concurrency limits of the workflow's runs",
+              "items": {
+                "additionalProperties": false,
+                "description": "A concurrency limit",
+                "properties": {
+                  "key": {
+                    "description": "Go template over .input, rendered when a run is created; an empty key does not limit",
+                    "type": "string"
+                  },
+                  "max": {
+                    "description": "Runs admitted at once per key",
+                    "maximum": 10000,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "key",
+                  "max"
+                ],
+                "type": "object"
+              },
+              "maxItems": 10,
+              "type": "array"
             },
             "description": {
               "description": "Description of the workflow",
@@ -3963,6 +4091,24 @@
                               "additionalProperties": false,
                               "description": "Wait, holding nothing, until until holds or signal arrives; checked at once, every interval, on a signal and at the deadline, then it times out",
                               "properties": {
+                                "event": {
+                                  "additionalProperties": false,
+                                  "description": "Wait for an MCP event, subscribed as the run's starter: over when an occurrence holds until (any without until). Excludes steps, every, signal",
+                                  "properties": {
+                                    "arguments": {
+                                      "description": "The subscription's arguments (templated, rendered when the wait starts)",
+                                      "type": "object"
+                                    },
+                                    "name": {
+                                      "description": "The event type, as events/list names it",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "name"
+                                  ],
+                                  "type": "object"
+                                },
                                 "every": {
                                   "description": "How often to check, a Go duration of at least 10s (default 1m with steps)",
                                   "type": "string"
@@ -4091,7 +4237,7 @@
                                   "type": "string"
                                 },
                                 "until": {
-                                  "description": "Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat",
+                                  "description": "Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat, and .event on an event",
                                   "type": "string"
                                 }
                               },
@@ -4141,6 +4287,24 @@
                     "additionalProperties": false,
                     "description": "Wait, holding nothing, until until holds or signal arrives; checked at once, every interval, on a signal and at the deadline, then it times out",
                     "properties": {
+                      "event": {
+                        "additionalProperties": false,
+                        "description": "Wait for an MCP event, subscribed as the run's starter: over when an occurrence holds until (any without until). Excludes steps, every, signal",
+                        "properties": {
+                          "arguments": {
+                            "description": "The subscription's arguments (templated, rendered when the wait starts)",
+                            "type": "object"
+                          },
+                          "name": {
+                            "description": "The event type, as events/list names it",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ],
+                        "type": "object"
+                      },
                       "every": {
                         "description": "How often to check, a Go duration of at least 10s (default 1m with steps)",
                         "type": "string"
@@ -4269,7 +4433,7 @@
                         "type": "string"
                       },
                       "until": {
-                        "description": "Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat",
+                        "description": "Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat, and .event on an event",
                         "type": "string"
                       }
                     },
@@ -4352,6 +4516,24 @@
               "additionalProperties": false,
               "description": "Optional condition that cancels a run",
               "properties": {
+                "event": {
+                  "additionalProperties": false,
+                  "description": "Check until for each occurrence of an MCP event, subscribed as the run's starter, seen as .event. Excludes steps and every",
+                  "properties": {
+                    "arguments": {
+                      "description": "The subscription's arguments (templated, rendered when the wait starts)",
+                      "type": "object"
+                    },
+                    "name": {
+                      "description": "The event type, as events/list names it",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
                 "every": {
                   "description": "How often to check, a Go duration of at least 10s (default 1m with steps); also bounds how long a waiting run sleeps",
                   "type": "string"
@@ -4480,6 +4662,32 @@
                 "until"
               ],
               "type": "object"
+            },
+            "concurrency": {
+              "description": "Optional concurrency limits of the workflow's runs",
+              "items": {
+                "additionalProperties": false,
+                "description": "A concurrency limit",
+                "properties": {
+                  "key": {
+                    "description": "Go template over .input, rendered when a run is created; an empty key does not limit",
+                    "type": "string"
+                  },
+                  "max": {
+                    "description": "Runs admitted at once per key",
+                    "maximum": 10000,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "key",
+                  "max"
+                ],
+                "type": "object"
+              },
+              "maxItems": 10,
+              "type": "array"
             },
             "description": {
               "description": "Description of the workflow",
@@ -5354,6 +5562,24 @@
                               "additionalProperties": false,
                               "description": "Wait, holding nothing, until until holds or signal arrives; checked at once, every interval, on a signal and at the deadline, then it times out",
                               "properties": {
+                                "event": {
+                                  "additionalProperties": false,
+                                  "description": "Wait for an MCP event, subscribed as the run's starter: over when an occurrence holds until (any without until). Excludes steps, every, signal",
+                                  "properties": {
+                                    "arguments": {
+                                      "description": "The subscription's arguments (templated, rendered when the wait starts)",
+                                      "type": "object"
+                                    },
+                                    "name": {
+                                      "description": "The event type, as events/list names it",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "name"
+                                  ],
+                                  "type": "object"
+                                },
                                 "every": {
                                   "description": "How often to check, a Go duration of at least 10s (default 1m with steps)",
                                   "type": "string"
@@ -5482,7 +5708,7 @@
                                   "type": "string"
                                 },
                                 "until": {
-                                  "description": "Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat",
+                                  "description": "Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat, and .event on an event",
                                   "type": "string"
                                 }
                               },
@@ -5532,6 +5758,24 @@
                     "additionalProperties": false,
                     "description": "Wait, holding nothing, until until holds or signal arrives; checked at once, every interval, on a signal and at the deadline, then it times out",
                     "properties": {
+                      "event": {
+                        "additionalProperties": false,
+                        "description": "Wait for an MCP event, subscribed as the run's starter: over when an occurrence holds until (any without until). Excludes steps, every, signal",
+                        "properties": {
+                          "arguments": {
+                            "description": "The subscription's arguments (templated, rendered when the wait starts)",
+                            "type": "object"
+                          },
+                          "name": {
+                            "description": "The event type, as events/list names it",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ],
+                        "type": "object"
+                      },
                       "every": {
                         "description": "How often to check, a Go duration of at least 10s (default 1m with steps)",
                         "type": "string"
@@ -5660,7 +5904,7 @@
                         "type": "string"
                       },
                       "until": {
-                        "description": "Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat",
+                        "description": "Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat, and .event on an event",
                         "type": "string"
                       }
                     },
