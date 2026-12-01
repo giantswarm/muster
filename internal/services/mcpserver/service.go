@@ -21,7 +21,6 @@ import (
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/clock"
 	"github.com/giantswarm/muster/v5/internal/config"
-	"github.com/giantswarm/muster/v5/internal/egress"
 	"github.com/giantswarm/muster/v5/internal/events"
 	"github.com/giantswarm/muster/v5/internal/mcpserver"
 	"github.com/giantswarm/muster/v5/internal/servericon"
@@ -1163,7 +1162,7 @@ func (s *Service) createAndInitializeClient(ctx context.Context) error {
 		Auth:            s.definition.Auth,
 		Timeout:         s.operationTimeout(),
 		MaxCallDuration: s.definition.ProgressMaxDuration(),
-		Transport:       egress.ForNamespace(s.definition.Namespace),
+		Transport:       api.ServerTransport(s.definition.Name),
 	}
 
 	// Use factory to create the appropriate client type

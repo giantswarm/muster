@@ -37,7 +37,7 @@ type MCPClientConfig struct {
 	// the way. Zero means DefaultTimeout.
 	Timeout time.Duration
 	// Transport is the base HTTP transport of a remote server
-	// (egress.ForNamespace); nil is egress.Platform. A SigV4 server, which
+	// (api.ServerTransport); nil is egress.Platform. A SigV4 server, which
 	// only muster's namespace may hold, always uses egress.Platform.
 	Transport http.RoundTripper
 	// MaxCallDuration is the server's spec.progress.maxDuration: how long

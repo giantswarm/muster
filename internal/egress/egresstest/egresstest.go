@@ -25,13 +25,12 @@ import (
 	"github.com/giantswarm/muster/v5/internal/egress"
 )
 
-// MusterNamespace is muster's namespace in the Transports Route registers.
-const MusterNamespace = "muster"
-
 // Proxy is the CONNECT proxy of Route.
 type Proxy struct {
+	t       testing.TB
 	mu      sync.Mutex
 	routes  map[string]string
+	hosts   []string
 	tunnels []string
 }
 
@@ -43,37 +42,72 @@ func (p *Proxy) Tunnels() []string {
 	return append([]string(nil), p.tunnels...)
 }
 
+var (
+	activeMu sync.Mutex
+	active   *Proxy
+)
+
 // Route registers egress Transports whose guarded transport reaches each
 // plain-http server under the URL returned for it, with the server's
 // address listed as a private host. It sets HTTP_PROXY and HTTPS_PROXY for
 // the test, so the test cannot run in parallel; the registration and the
-// proxy end with the test.
+// proxy end with the test. A later call in the same test adds its servers
+// to the same proxy.
 func Route(t testing.TB, servers ...*httptest.Server) (*Proxy, []string) {
 	t.Helper()
-	proxy := &Proxy{routes: make(map[string]string)}
-	var urls, hosts []string
-	for i, srv := range servers {
+	activeMu.Lock()
+	defer activeMu.Unlock()
+	if active == nil || active.t != t {
+		active = start(t)
+	}
+	proxy := active
+
+	var urls []string
+	proxy.mu.Lock()
+	for _, srv := range servers {
 		u, err := url.Parse(srv.URL)
 		if err != nil {
+			proxy.mu.Unlock()
 			t.Fatalf("test server URL %q: %v", srv.URL, err)
 		}
 		if u.Scheme != "http" {
+			proxy.mu.Unlock()
 			t.Fatalf("egresstest routes plain-http servers only, not %s", srv.URL)
 		}
-		host := fmt.Sprintf("10.255.0.%d", i+1)
+		host := fmt.Sprintf("10.255.0.%d", len(proxy.hosts)+1)
 		listed := net.JoinHostPort(host, u.Port())
 		proxy.routes[listed] = u.Host
-		hosts = append(hosts, host)
+		proxy.hosts = append(proxy.hosts, host)
 		urls = append(urls, "http://"+listed)
 	}
+	hosts := append([]string(nil), proxy.hosts...)
+	proxy.mu.Unlock()
 
+	transports, err := egress.New(egress.Options{PrivateHosts: hosts})
+	if err != nil {
+		t.Fatalf("egress transports: %v", err)
+	}
+	egress.Register(transports)
+	return proxy, urls
+}
+
+// Serve routes srv (Route) and points srv.URL at its routed URL, for a test
+// whose server is reached as an organization's destination by its URL.
+func Serve(t testing.TB, srv *httptest.Server) *httptest.Server {
+	t.Helper()
+	_, urls := Route(t, srv)
+	srv.URL = urls[0]
+	return srv
+}
+
+// start starts the proxy of a test and points the proxy environment at it.
+func start(t testing.TB) *Proxy {
+	proxy := &Proxy{t: t, routes: make(map[string]string)}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("proxy listener: %v", err)
 	}
-	t.Cleanup(func() { _ = listener.Close() })
 	go proxy.serve(listener)
-
 	proxyURL := "http://" + listener.Addr().String()
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
 		t.Setenv(name, proxyURL)
@@ -81,13 +115,16 @@ func Route(t testing.TB, servers ...*httptest.Server) (*Proxy, []string) {
 	for _, name := range []string{"NO_PROXY", "no_proxy"} {
 		t.Setenv(name, "")
 	}
-	transports, err := egress.New(egress.Options{MusterNamespace: MusterNamespace, PrivateHosts: hosts})
-	if err != nil {
-		t.Fatalf("egress transports: %v", err)
-	}
-	egress.Register(transports)
-	t.Cleanup(func() { egress.Register(nil) })
-	return proxy, urls
+	t.Cleanup(func() {
+		_ = listener.Close()
+		egress.Register(nil)
+		activeMu.Lock()
+		if active == proxy {
+			active = nil
+		}
+		activeMu.Unlock()
+	})
+	return proxy
 }
 
 func (p *Proxy) serve(listener net.Listener) {

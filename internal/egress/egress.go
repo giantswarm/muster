@@ -33,10 +33,6 @@ import (
 
 // Options configures the guarded transport of organization destinations.
 type Options struct {
-	// MusterNamespace is muster's own namespace: a server outside it is an
-	// organization's (api.MCPServerKey).
-	MusterNamespace string
-
 	// PrivateHosts are the installation's exceptions: hostnames of
 	// organization destinations that may resolve to RFC 1918 and RFC 4193
 	// addresses and may be reached over plain http. Loopback, link-local and
@@ -54,8 +50,7 @@ type Options struct {
 
 // Transports holds the transports of one muster process.
 type Transports struct {
-	musterNamespace string
-	guarded         http.RoundTripper
+	guarded http.RoundTripper
 }
 
 // New builds the transports for opts. The guarded transport reads
@@ -69,7 +64,7 @@ func New(opts Options) (*Transports, error) {
 	if err != nil {
 		return nil, fmt.Errorf("outbound transport: %w", err)
 	}
-	return &Transports{musterNamespace: opts.MusterNamespace, guarded: guarded}, nil
+	return &Transports{guarded: guarded}, nil
 }
 
 var (
@@ -102,20 +97,6 @@ func For(organization bool) http.RoundTripper {
 		return Organization
 	}
 	return Platform
-}
-
-// ForNamespace returns the transport for an MCPServer of namespace:
-// Organization outside muster's namespace (the rule of api.MCPServerKey),
-// Platform in it and in filesystem mode (no namespace). Without registered
-// Transports muster's namespace is unknown, and Organization refuses.
-func ForNamespace(namespace string) http.RoundTripper {
-	if namespace == "" {
-		return Platform
-	}
-	if t := registered(); t != nil && namespace == t.musterNamespace {
-		return Platform
-	}
-	return Organization
 }
 
 // Organization is the guarded transport of the registered Transports, read at

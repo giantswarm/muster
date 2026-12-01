@@ -80,7 +80,7 @@ func NewApplication(cfg *Config) (*Application, error) {
 
 	// The guarded transport of organizations' destinations reads the proxy
 	// environment now, before any client of such a destination is built.
-	if err := registerOutbound(cfg.ExtraCAFile, musterCfg.Namespace, musterCfg.Outbound); err != nil {
+	if err := registerOutbound(cfg.ExtraCAFile, musterCfg.Outbound); err != nil {
 		logging.Error("Bootstrap", err, "Failed to build the outbound transport")
 		return nil, err
 	}

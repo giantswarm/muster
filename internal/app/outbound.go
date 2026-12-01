@@ -16,11 +16,8 @@ import (
 // TLS-intercepting proxy only when its CA is configured. A file that cannot
 // be read stops muster: a guard built without what the operator asked for
 // would fail every organization's call, or trust less than asked.
-func registerOutbound(extraCAFile, musterNamespace string, cfg config.OutboundConfig) error {
-	opts := egress.Options{
-		MusterNamespace: musterNamespace,
-		PrivateHosts:    cfg.PrivateHosts,
-	}
+func registerOutbound(extraCAFile string, cfg config.OutboundConfig) error {
+	opts := egress.Options{PrivateHosts: cfg.PrivateHosts}
 	if extraCAFile != "" {
 		pool, err := tlsutil.LoadCAPool(extraCAFile)
 		if err != nil {
