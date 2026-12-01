@@ -111,6 +111,33 @@ func TestPostgresEventsNeverPassAnEventStillBeingAppended(t *testing.T) {
 	})
 }
 
+// TestPostgresRunEventsNeedNoHead reads one run's events while another
+// transaction holds the head back: a run's events commit in Seq order, so
+// they are read at once.
+func TestPostgresRunEventsNeedNoHead(t *testing.T) {
+	s := openTestPostgres(t, true)
+	ctx := context.Background()
+	run, other := newRun("muster", "a", StatusWaiting, t0), newRun("muster", "b", StatusRunning, t0)
+	require.NoError(t, s.Create(ctx, run))
+	require.NoError(t, s.Create(ctx, other))
+	tx, err := s.pool.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback(ctx) })
+	appendIn(t, tx, other)
+
+	_, err = s.Update(ctx, run.ID, func(*Run) ([]Event, error) { return []Event{eventOf(run, EventSignalled, t0)}, nil })
+	require.NoError(t, err)
+	following, err := s.Events(ctx, EventFilter{})
+	require.NoError(t, err)
+	assert.Empty(t, following, "a follower of every run waits for the open transaction")
+	events, err := s.Events(ctx, EventFilter{RunID: run.ID})
+	require.NoError(t, err)
+	require.Len(t, events, 1, "the run's own reader does not")
+	later, err := s.Events(ctx, EventFilter{RunID: run.ID, AfterSeq: events[0].Seq})
+	require.NoError(t, err)
+	assert.Empty(t, later)
+}
+
 // TestPostgresMigratesEventsOfVersionOne keeps the events appended before
 // the transaction was recorded: they come first.
 func TestPostgresMigratesEventsOfVersionOne(t *testing.T) {

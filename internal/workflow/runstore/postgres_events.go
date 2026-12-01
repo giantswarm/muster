@@ -13,17 +13,32 @@ import (
 // Events implements Store. It reads in transaction order and only the
 // events of transactions older than the oldest one still open, the head
 // (EventPosition): a later transaction may still append, but never before
-// the head. The run's subject and parent come from its row, so the events
+// the head. One run's events are read in Seq order (EventFilter.RunID). The run's subject and parent come from its row, so the events
 // of a run Prune deleted are no longer read.
 func (p *Postgres) Events(ctx context.Context, filter EventFilter) ([]Event, error) {
-	args := []any{strconv.FormatUint(filter.After.Xid, 10), filter.After.Seq}
-	where := []string{"(e.xid, e.seq) > ($1::text::xid8, $2)", "e.xid < head.xmin"}
+	var (
+		args  []any
+		where []string
+	)
 	arg := func(v any) string {
 		args = append(args, v)
 		return "$" + strconv.Itoa(len(args))
 	}
-	if !filter.Upto.IsZero() {
-		where = append(where, "(e.xid, e.seq) <= ("+arg(strconv.FormatUint(filter.Upto.Xid, 10))+"::text::xid8, "+arg(filter.Upto.Seq)+")")
+	order := "e.xid, e.seq"
+	switch {
+	case filter.RunID != "":
+		// One run's events commit in Seq order (EventFilter.RunID).
+		if !isUUID(filter.RunID) {
+			return nil, nil
+		}
+		where = append(where, "e.run_id = "+arg(filter.RunID)+"::uuid", "e.seq > "+arg(filter.AfterSeq))
+		order = "e.seq"
+	default:
+		where = append(where, "(e.xid, e.seq) > ("+arg(strconv.FormatUint(filter.After.Xid, 10))+"::text::xid8, "+arg(filter.After.Seq)+")",
+			"e.xid < head.xmin")
+		if !filter.Upto.IsZero() {
+			where = append(where, "(e.xid, e.seq) <= ("+arg(strconv.FormatUint(filter.Upto.Xid, 10))+"::text::xid8, "+arg(filter.Upto.Seq)+")")
+		}
 	}
 	switch {
 	case len(filter.Namespaces) > 0 && filter.StartedBy != "":
@@ -37,12 +52,6 @@ func (p *Postgres) Events(ctx context.Context, filter EventFilter) ([]Event, err
 		if narrow[1] != "" {
 			where = append(where, narrow[0]+" = "+arg(narrow[1]))
 		}
-	}
-	if filter.RunID != "" {
-		if !isUUID(filter.RunID) {
-			return nil, nil
-		}
-		where = append(where, "e.run_id = "+arg(filter.RunID)+"::uuid")
 	}
 	if len(filter.Types) > 0 {
 		types := make([]string, len(filter.Types))
@@ -58,7 +67,7 @@ func (p *Postgres) Events(ctx context.Context, filter EventFilter) ([]Event, err
 		SELECT e.seq, e.xid::text, e.run_id::text, e.namespace, e.workflow, e.type, e.at, e.data,
 			r.subject, r.parent_id::text
 		FROM `+eventsTable+` e JOIN `+runsTable+` r ON r.id = e.run_id, head
-		WHERE `+strings.Join(where, " AND ")+` ORDER BY e.xid, e.seq LIMIT `+arg(limitOf(filter.Limit)), args...)
+		WHERE `+strings.Join(where, " AND ")+` ORDER BY `+order+` LIMIT `+arg(limitOf(filter.Limit)), args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read workflow run events: %w", err)
 	}

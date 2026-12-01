@@ -16,7 +16,12 @@ func (m *Memory) Events(_ context.Context, filter EventFilter) ([]Event, error) 
 	if upto.IsZero() {
 		upto = EventPosition{Seq: m.seq}
 	}
-	start := sort.Search(len(m.events), func(i int) bool { return filter.After.Before(m.events[i].Position()) })
+	after := filter.After
+	if filter.RunID != "" {
+		// One run's events, after AfterSeq: Memory's positions are Seqs.
+		after, upto = EventPosition{Seq: filter.AfterSeq}, EventPosition{Seq: m.seq}
+	}
+	start := sort.Search(len(m.events), func(i int) bool { return after.Before(m.events[i].Position()) })
 	var out []Event
 	for _, e := range m.events[start:] {
 		if len(out) == limit || upto.Before(e.Position()) {
