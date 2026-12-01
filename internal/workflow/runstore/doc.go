@@ -1,0 +1,52 @@
+// Package runstore keeps every Workflow run: the run itself, the steps it
+// ran and the events it went through. A run is a row, whatever started it: a
+// person's workflow_<name> call today, an event or a parent run later. Any
+// replica drives a run by holding its lease; a run that waits holds no
+// goroutine and no memory, only its row.
+//
+// # Stores
+//
+// Store has two implementations. Postgres is the one for production: several
+// replicas share it, and a run outlives the replica that started it. Its
+// schema is applied on start by versioned migrations, as the schema owner
+// when a migrate DSN is configured. Memory serves a single replica, local
+// (filesystem) mode and unit tests: its runs end with the process.
+//
+// # Runs, steps and events
+//
+// A run carries the Workflow spec it started with (later edits apply to new
+// runs only), its input, its result or error, who started it (Starter), its
+// lease and the execution state the driver needs to go on after a restart.
+// The state is opaque to the store: the driver encodes and decodes it.
+//
+// Steps are the run's history, one row per tool step that ran, appended and
+// never changed. Run events (started, waiting, resumed, completed, failed,
+// cancelled) are appended with a store-wide sequence number, so a reader can
+// follow every run's changes from a cursor (Events).
+//
+// # Leases
+//
+// Claim hands due runs to a replica: queued runs, waiting runs whose wake
+// time passed, and running runs whose lease expired because their replica
+// stopped. Postgres claims with FOR UPDATE SKIP LOCKED, so replicas never
+// claim the same run and need no leader. Checkpoint commits a step's rows and
+// the run's state in one transaction, and only while the caller still holds
+// the lease: a replica that lost it learns so (ErrLeaseLost) instead of
+// overwriting the new holder's work.
+//
+// # Scale and retention
+//
+// Lists are keyset-paginated (a cursor, never an offset) and filtered by
+// indexed columns; nothing loads every run. Steps and events are partitioned
+// by the month their run was created in (Postgres), so retention drops whole
+// partitions once none of their runs is left. Ended runs are deleted in
+// batches once they ended longer ago than the retention; open runs are never
+// deleted. Memory applies the same age and keeps at most MemoryMaxEndedRuns
+// ended runs.
+//
+// # Payloads
+//
+// Every payload a run or step keeps (input, result) is capped at
+// MaxPayloadBytes; a larger one is replaced by a marker and the row is
+// flagged truncated (Cap).
+package runstore

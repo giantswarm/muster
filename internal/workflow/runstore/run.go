@@ -1,0 +1,265 @@
+package runstore
+
+import (
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+// Status is where a run is in its life.
+type Status string
+
+// The statuses of a run. Queued, running and waiting runs are open; the
+// others have ended.
+const (
+	// StatusQueued: no replica drives the run yet; the next one that claims
+	// it starts or resumes it.
+	StatusQueued Status = "queued"
+	// StatusRunning: the replica holding the lease runs the run's steps.
+	StatusRunning Status = "running"
+	// StatusWaiting: the run waits for its wake time (WakeAt) and holds no
+	// lease.
+	StatusWaiting Status = "waiting"
+	// StatusCompleted: every step ran; Result holds what the run returned.
+	StatusCompleted Status = "completed"
+	// StatusFailed: a step failed, or the run could not go on; Error says
+	// why. A failed run can be retried.
+	StatusFailed Status = "failed"
+	// StatusCancelled: someone cancelled the run.
+	StatusCancelled Status = "cancelled"
+)
+
+// Statuses are every status, in their order of life.
+var Statuses = []Status{StatusQueued, StatusRunning, StatusWaiting, StatusCompleted, StatusFailed, StatusCancelled}
+
+// Ended reports whether a run in status s has ended.
+func (s Status) Ended() bool {
+	return s == StatusCompleted || s == StatusFailed || s == StatusCancelled
+}
+
+// Valid reports whether s is one of Statuses.
+func (s Status) Valid() bool {
+	for _, v := range Statuses {
+		if s == v {
+			return true
+		}
+	}
+	return false
+}
+
+// The kinds of starter.
+const (
+	// StarterPerson is a person signed in to muster.
+	StarterPerson = "person"
+	// StarterPrincipal is an organization principal.
+	StarterPrincipal = "principal"
+)
+
+// Starter is who started a run, and what muster needs to act as them again
+// when it resumes the run on another replica or after a restart. A run with
+// no Kind was started by a caller muster knows nothing about (local mode
+// without sign-in) and resumes the same way.
+type Starter struct {
+	// Kind is StarterPerson, StarterPrincipal or empty.
+	Kind string `json:"kind,omitempty"`
+	// Subject is the person's subject, or the principal's ("client:<id>").
+	Subject string `json:"subject,omitempty"`
+	// SessionID is the person's muster session (token family) the run acts
+	// in: a resume rebuilds the person's identity from it.
+	SessionID string `json:"sessionId,omitempty"`
+	// Namespace is the organization principal's namespace: a resume acts as
+	// that namespace's principal.
+	Namespace string `json:"namespace,omitempty"`
+}
+
+// Run is one run of a Workflow.
+type Run struct {
+	ID        string
+	Namespace string
+	Workflow  string
+	// Spec is the Workflow as it was when the run started (JSON).
+	Spec json.RawMessage
+	// Subject is what the run is about, such as an issue's URL; optional.
+	Subject string
+	// ParentID is the run that started this one; optional.
+	ParentID string
+	Status   Status
+	// Input is the run's arguments (JSON), Result what it returned (JSON).
+	Input  json.RawMessage
+	Result json.RawMessage
+	Error  string
+	// Starter is who started the run; the run acts as them.
+	Starter   Starter
+	CreatedAt time.Time
+	StartedAt *time.Time
+	EndedAt   *time.Time
+	// WakeAt is when a waiting run is due again; nil while it waits for
+	// something else. A queued run with WakeAt is due then.
+	WakeAt *time.Time
+	// LeaseOwner is the replica driving the run, until LeaseUntil.
+	LeaseOwner      string
+	LeaseUntil      *time.Time
+	CancelRequested bool
+	// State is the driver's execution state (JSON), opaque to the store.
+	State json.RawMessage
+	// Truncated is set when a payload of the run or of one of its steps was
+	// cut to MaxPayloadBytes.
+	Truncated bool
+}
+
+// Clone returns a copy of r that shares no mutable memory with it.
+func (r *Run) Clone() *Run {
+	c := *r
+	c.Spec = cloneRaw(r.Spec)
+	c.Input = cloneRaw(r.Input)
+	c.Result = cloneRaw(r.Result)
+	c.State = cloneRaw(r.State)
+	c.StartedAt = cloneTime(r.StartedAt)
+	c.EndedAt = cloneTime(r.EndedAt)
+	c.WakeAt = cloneTime(r.WakeAt)
+	c.LeaseUntil = cloneTime(r.LeaseUntil)
+	return &c
+}
+
+// Step is one step a run ran: a tool step, a sub-step of a forEach or
+// parallel step, or an onFailure step. Steps are appended and never changed.
+type Step struct {
+	RunID string
+	// Seq orders a run's steps from 1.
+	Seq     int
+	StepID  string
+	Tool    string
+	Status  string
+	Attempt int
+	// StartedAt and EndedAt are nil for a step that did not run (skipped).
+	StartedAt *time.Time
+	EndedAt   *time.Time
+	// Input is the step's resolved arguments, Result what the tool returned
+	// (JSON).
+	Input  json.RawMessage
+	Result json.RawMessage
+	Error  string
+	// StoredAs is the key the result is kept under for later steps.
+	StoredAs  string
+	Truncated bool
+}
+
+// EventType is what happened to a run.
+type EventType string
+
+// The run event types.
+const (
+	EventStarted   EventType = "started"
+	EventWaiting   EventType = "waiting"
+	EventResumed   EventType = "resumed"
+	EventCompleted EventType = "completed"
+	EventFailed    EventType = "failed"
+	EventCancelled EventType = "cancelled"
+)
+
+// Event is a change of a run. Seq is assigned by the store, increasing
+// across every run.
+type Event struct {
+	Seq       int64
+	RunID     string
+	Namespace string
+	Workflow  string
+	Type      EventType
+	At        time.Time
+	// Data is a small JSON object with details, such as the error of a
+	// failed run.
+	Data json.RawMessage
+}
+
+// ListOptions select and page runs, newest first. A run is listed when it
+// is in one of Namespaces or was started by StartedBy; the other fields
+// narrow that down.
+type ListOptions struct {
+	Namespaces []string
+	StartedBy  string
+	Workflow   string
+	Status     Status
+	Subject    string
+	// After is the cursor a previous page returned in Page.Next.
+	After string
+	// Limit bounds the page; DefaultListLimit when zero, at most
+	// MaxListLimit.
+	Limit int
+}
+
+// Page is one page of runs. Its runs carry no Spec, Input, Result or State:
+// Get returns a run whole.
+type Page struct {
+	Runs []*Run
+	// Next is the cursor of the next page, empty on the last one.
+	Next string
+}
+
+// EventFilter selects run events after a sequence number, oldest first.
+type EventFilter struct {
+	AfterSeq   int64
+	Namespaces []string
+	Workflow   string
+	RunID      string
+	Types      []EventType
+	// Limit bounds the events returned; DefaultListLimit when zero, at most
+	// MaxListLimit.
+	Limit int
+}
+
+// OpenCount is how many open runs a workflow has in a status.
+type OpenCount struct {
+	Namespace string
+	Workflow  string
+	Status    Status
+	Count     int64
+}
+
+// Claimed is a run Claim handed to a replica, with the status it had.
+type Claimed struct {
+	Run *Run
+	Was Status
+}
+
+// Page size bounds.
+const (
+	DefaultListLimit = 50
+	MaxListLimit     = 1000
+)
+
+var (
+	// ErrNotFound is returned for a run the store does not have.
+	ErrNotFound = errors.New("workflow run not found")
+	// ErrLeaseLost is returned by Checkpoint and Renew when the caller no
+	// longer holds the run's lease: another replica claimed it.
+	ErrLeaseLost = errors.New("the replica no longer holds the run's lease")
+	// ErrInvalidCursor is returned for a cursor no page returned.
+	ErrInvalidCursor = errors.New("invalid cursor")
+)
+
+func cloneRaw(b json.RawMessage) json.RawMessage {
+	if b == nil {
+		return nil
+	}
+	return append(json.RawMessage(nil), b...)
+}
+
+func cloneTime(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	v := *t
+	return &v
+}
+
+// limitOf returns a usable page size for limit.
+func limitOf(limit int) int {
+	switch {
+	case limit <= 0:
+		return DefaultListLimit
+	case limit > MaxListLimit:
+		return MaxListLimit
+	default:
+		return limit
+	}
+}
