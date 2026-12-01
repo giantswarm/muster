@@ -41,6 +41,9 @@ const (
 	// pollBackoff is the wait after a poll failed, doubled with each failure
 	// in a row up to maxPollInterval.
 	pollBackoff = 5 * time.Second
+	// minResync bounds how often new subscriptions make a replica read the
+	// Workflows again.
+	minResync = 5 * time.Second
 )
 
 // poll claims as many due subscriptions as this replica has room for and
@@ -72,10 +75,12 @@ func (s *subscriptions) poll(ctx context.Context) {
 }
 
 // pollOne polls a subscription this replica claimed and delivers what it
-// found. A subscription newer than this replica's view of the Workflows
-// has it read them first.
+// found. A subscription polled for the first time that was made after this
+// replica last read the Workflows -- by another replica, for a Workflow
+// this one does not know yet -- has it read them first, at most every
+// minResync.
 func (s *subscriptions) pollOne(ctx context.Context, sub *runstore.Subscription) {
-	if sub.UsedAt.After(s.syncedAt()) {
+	if synced := s.syncedAt(); sub.Cursor == nil && sub.CreatedAt.After(synced) && !s.d.now().Before(synced.Add(minResync)) {
 		s.sync(ctx)
 	}
 	now := s.d.now()

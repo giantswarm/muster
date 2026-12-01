@@ -3,6 +3,8 @@ package workflow
 import (
 	"fmt"
 
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+
 	"github.com/giantswarm/muster/v5/internal/api"
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
@@ -15,8 +17,8 @@ import (
 func (a *Adapter) eventsFromCRD(spec *musterv1alpha1.WorkflowSpec, wf *api.Workflow) {
 	for _, on := range spec.On {
 		wf.On = append(wf.On, api.WorkflowSubscription{
-			Event: on.Event, Arguments: a.convertRawExtensionMap(on.Arguments), When: on.When,
-			Subject: on.Subject, Args: a.convertRawExtensionMap(on.Args),
+			Event: on.Event, Arguments: a.optionalMap(on.Arguments), When: on.When,
+			Subject: on.Subject, Args: a.optionalMap(on.Args),
 		})
 	}
 	for _, c := range spec.Concurrency {
@@ -42,7 +44,15 @@ func (a *Adapter) eventFromCRD(e *musterv1alpha1.WorkflowEvent) *api.WorkflowEve
 	if e == nil {
 		return nil
 	}
-	return &api.WorkflowEvent{Name: e.Name, Arguments: a.convertRawExtensionMap(e.Arguments)}
+	return &api.WorkflowEvent{Name: e.Name, Arguments: a.optionalMap(e.Arguments)}
+}
+
+// optionalMap converts CRD values, nil for none.
+func (a *Adapter) optionalMap(m map[string]apiextensionsv1.JSON) map[string]interface{} {
+	if len(m) == 0 {
+		return nil
+	}
+	return a.convertRawExtensionMap(m)
 }
 
 // eventToCRD converts the event of a wait or cancelWhen to the CRD's.

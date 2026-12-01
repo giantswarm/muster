@@ -19,7 +19,8 @@ import (
 // cancelRun asks to cancel an open run and its open children. A running run
 // stops before its next step. A queued or waiting run ends at once, unless
 // its workflow has onCancel steps: those run as its starter, so it is made
-// due for a worker to claim and end.
+// due for a worker to claim and end. A run a concurrency limit holds ran
+// nothing, and ends at once.
 func (d *driver) cancelRun(ctx context.Context, id string) (*runstore.Run, error) {
 	now := d.now()
 	run, err := d.cfg.store.Update(ctx, id, func(r *runstore.Run) ([]runstore.Event, error) {
@@ -29,7 +30,7 @@ func (d *driver) cancelRun(ctx context.Context, id string) (*runstore.Run, error
 		case r.Status == runstore.StatusRunning:
 			r.CancelRequested = true
 			return nil, nil
-		case hasOnCancel(r.Spec):
+		case hasOnCancel(r.Spec) && r.Held == "":
 			r.CancelRequested = true
 			if r.WakeAt == nil || r.WakeAt.After(now) {
 				r.WakeAt = &now

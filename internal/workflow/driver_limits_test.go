@@ -106,3 +106,21 @@ func TestHeldTaskIsQueued(t *testing.T) {
 	require.NotNil(t, run)
 	assert.Equal(t, "concurrency alice 2/2", end.queued, "a task's run is held as a call's is")
 }
+
+func TestCancellingAHeldRunEndsItAtOnce(t *testing.T) {
+	store, clk := runstore.NewMemory(), testingclock.NewFakeClock(driverT0)
+	d := testReplica(t, store, clk, &recordingCaller{}, nil)
+	ctx := context.Background()
+	wf := limitedWorkflow()
+	wf.OnCancel = []api.WorkflowSubStep{{ID: "unclaim", Tool: "x_unclaim"}}
+	for i := 0; i < 2; i++ {
+		_, end := d.start(ctx, wf, map[string]interface{}{"owner": "alice"})
+		require.NotNil(t, end.suspended)
+	}
+	held, end := d.start(ctx, wf, map[string]interface{}{"owner": "alice"})
+	require.NotEmpty(t, end.queued)
+	cancelled, err := d.cancel(ctx, held.ID)
+	require.NoError(t, err)
+	assert.Equal(t, api.WorkflowRunCancelled, cancelled.Status, "a held run ran nothing to clean up")
+	assert.Empty(t, keptRun(t, store, held.ID).Held)
+}
