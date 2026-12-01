@@ -17,19 +17,21 @@ configure muster:
 - Secret namespaces outside muster's namespace: a clientCredentialsSecretRef
   of such a server names no other namespace than the server's own
   (ValidateSecretNamespaces).
-- Protected Secrets: no reference resolves to one of muster's own Secrets in
-  its namespace (muster.protectedSecrets, the list muster reads as
-  secretBinding.protectedSecrets).
+- Protected Secrets: no reference muster reads (headersFrom, an
+  authorizationServer's, an enabled tokenExchange's) resolves to one of
+  muster's own Secrets in its namespace (muster.protectedSecrets, the list
+  muster reads as secretBinding.protectedSecrets).
 - principalAudience: the audience and the server's URL are listed in
   muster.oauth.server.principalAudiences, compared normalised as muster does,
-  and the installation has organization principals.
+  and the installation has organization principals and the OAuth server.
 
 Rules that look at other MCPServers (a server of muster's namespace taking
 another's exposed names) stay at runtime and show in the server's status.
 
 The bindings apply the policy only to the MCPServers muster serves: those of
 its namespace and of the namespaces muster.mcpServerNamespaceSelector selects,
-narrowed by muster.mcpServerSelector. Only creates and spec changes are
+narrowed by muster.mcpServerSelector (also a match condition on the new
+labels). Only creates and spec changes are
 checked, so an object written before the policy can still be finalized.
 
 The file name sorts before encryption-key-secret.yaml, which Helm renders
@@ -41,8 +43,9 @@ which muster.protectedSecrets reads here too.
 {{- $namespace := include "muster.namespace" . }}
 {{- $protectedSecrets := include "muster.protectedSecrets" . | quote }}
 {{- $audiences := list }}
-{{- if .Values.muster.oauth.server.organizationPrincipals }}{{- range .Values.muster.oauth.server.principalAudiences }}{{- $audience := .audience | default "" }}{{- range .urls }}{{- $audiences = append $audiences (list $audience .) }}{{- end }}{{- end }}{{- end }}
+{{- if and .Values.muster.oauth.server.enabled .Values.muster.oauth.server.organizationPrincipals }}{{- range .Values.muster.oauth.server.principalAudiences }}{{- $audience := .audience | default "" }}{{- range .urls }}{{- $audiences = append $audiences (list $audience .) }}{{- end }}{{- end }}{{- end }}
 {{- $principalAudiences := $audiences | toJson | quote }}
+{{- $servedObject := "" }}{{- with .Values.muster.mcpServerSelector }}{{- $servedObject = include "muster.labelSelectorCEL" . | quote }}{{- end }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -60,6 +63,12 @@ spec:
   matchConditions:
     - name: spec-written
       expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
+    {{- if $servedObject }}
+    # An objectSelector matches an update when the old or the new labels
+    # match; muster serves the object by its new labels only.
+    - name: served-object
+      expression: {{ $servedObject }}
+    {{- end }}
   # The object is untyped here, so a field named like a CEL reserved word
   # (namespace) is read by key, never as __namespace__.
   variables:
@@ -76,7 +85,8 @@ spec:
     - name: authRefs
       expression: >-
         !has(object.spec.auth) ? [] :
-        (has(object.spec.auth.tokenExchange) && has(object.spec.auth.tokenExchange.clientCredentialsSecretRef) ?
+        (has(object.spec.auth.tokenExchange) && has(object.spec.auth.tokenExchange.enabled) && object.spec.auth.tokenExchange.enabled &&
+          has(object.spec.auth.tokenExchange.clientCredentialsSecretRef) ?
           [object.spec.auth.tokenExchange.clientCredentialsSecretRef] : []) +
         (has(object.spec.auth.authorizationServer) && has(object.spec.auth.authorizationServer.clientCredentialsSecretRef) ?
           [object.spec.auth.authorizationServer.clientCredentialsSecretRef] : [])
@@ -124,9 +134,14 @@ spec:
           (url(object.spec.url).getScheme().lowerAscii() == 'http' && url(object.spec.url).getPort() == '80') ? '' : ':' + url(object.spec.url).getPort()) +
         (url(object.spec.url).getEscapedPath().endsWith('/') ?
           url(object.spec.url).getEscapedPath().substring(0, size(url(object.spec.url).getEscapedPath()) - 1) : url(object.spec.url).getEscapedPath())
+    # muster lower-cases a host with strings.ToLower, CEL with lowerAscii
+    # only: a URL with a non-ASCII byte, the server's or one listed for its
+    # audience, is left to muster's own check.
     - name: principalAudienceListed
       expression: >-
         variables.principalAudience == '' ||
+        has(object.spec.url) && object.spec.url.matches('[^\\x00-\\x7f]') ||
+        variables.principalAudiences.exists(e, e[0] == variables.principalAudience && e[1].matches('[^\\x00-\\x7f]')) ||
         (variables.serverURL != '' && variables.principalAudiences.exists(e, e[0] == variables.principalAudience &&
           [e[1]].exists(u, !u.contains('?') && !u.contains('#') && isURL(u) &&
             url(u).getScheme().lowerAscii() + '://' +

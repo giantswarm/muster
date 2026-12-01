@@ -20,7 +20,9 @@ import (
 // policy on a real kube-apiserver: for each rule muster applies to an
 // MCPServer that depends on the installation, one object it admits and one it
 // refuses with that rule's message. The values are those the chart renders
-// from: muster's namespace, its protected Secrets and its principal audiences.
+// from: muster's namespace, its protected Secrets, its principal audiences and
+// its MCPServer selector. Definitions muster runs, or leaves to its own check,
+// are admitted.
 //
 // Requires envtest binaries: run via `make test-envtest`. Skipped otherwise.
 func TestInstallationRulesEnvtest(t *testing.T) {
@@ -51,6 +53,9 @@ func TestInstallationRulesEnvtest(t *testing.T) {
 		"namespace":          musterNamespace,
 		"protectedSecrets":   `'["muster-oauth"]'`,
 		"principalAudiences": `'[["pro","https://pro.example.com/mcp/"]]'`,
+		// muster.mcpServerSelector: {matchExpressions: [{key: muster.giantswarm.io/served, operator: NotIn, values: ["false"]}]}
+		// as the chart renders it (helm/muster/tests/mcpserver_installation_rules_test.yaml).
+		"servedObject": `'!((has(object.metadata.labels) && "muster.giantswarm.io/served" in object.metadata.labels) && object.metadata.labels["muster.giantswarm.io/served"] in ["false"])'`,
 	})
 	policy := &admissionregistrationv1.ValidatingAdmissionPolicy{}
 	require.NoError(t, yaml.UnmarshalStrict([]byte(docs[0]), policy))
@@ -141,4 +146,24 @@ func TestInstallationRulesEnvtest(t *testing.T) {
 			require.Contains(t, err.Error(), rule.message)
 		})
 	}
+
+	t.Run("a protected Secret in a disabled token exchange is never read", func(t *testing.T) {
+		require.NoError(t, admin.Create(t.Context(), server(musterNamespace, remote(map[string]any{"auth": map[string]any{
+			"type": "none",
+			"tokenExchange": map[string]any{
+				"enabled": false, "dexTokenEndpoint": "https://dex.example.com/token", "connectorId": "example",
+				"clientCredentialsSecretRef": map[string]any{"name": "muster-oauth"},
+			},
+		}}))))
+	})
+	t.Run("a host muster lower-cases beyond ASCII is left to muster", func(t *testing.T) {
+		require.NoError(t, admin.Create(t.Context(), server(tenantNamespace, principal("https://Äpi.example.com/mcp"))))
+	})
+	t.Run("an update that takes the server out of muster's selector is admitted", func(t *testing.T) {
+		object := server(musterNamespace, remote(nil))
+		require.NoError(t, admin.Create(t.Context(), object))
+		object.SetLabels(map[string]string{"muster.giantswarm.io/served": "false"})
+		object.Object["spec"] = protectedHeader
+		require.NoError(t, admin.Update(t.Context(), object))
+	})
 }

@@ -64,8 +64,45 @@ tests:
                 served: "true"
         documentIndex: 2
 
+  - it: checks the new labels against muster's MCPServer selector
+    set:
+      muster.mcpServerSelector:
+        matchExpressions:
+          - key: muster.giantswarm.io/served
+            operator: NotIn
+            values: ["false"]
+    asserts:
+      - equal:
+          path: spec.matchConditions[?(@.name == "served-object")].expression
+          value: '!((has(object.metadata.labels) && "muster.giantswarm.io/served" in object.metadata.labels) && object.metadata.labels["muster.giantswarm.io/served"] in ["false"])'
+        documentIndex: 0
+
+  - it: adds no selector condition when muster serves every MCPServer
+    asserts:
+      - lengthEqual:
+          path: spec.matchConditions
+          count: 1
+        documentIndex: 0
+
+  - it: lists no principal audience while muster's OAuth server is disabled
+    set:
+      muster.oauth.server.enabled: false
+      muster.oauth.server.organizationPrincipals:
+        - organization: acme
+          namespace: org-acme
+          clientId: acme-principal
+      muster.oauth.server.principalAudiences:
+        - audience: pro
+          urls: ["https://pro.example.com/mcp"]
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "principalAudiences")].expression
+          value: "[]"
+        documentIndex: 0
+
   - it: reads muster's protected Secrets and principal audiences from the values muster reads
     set:
+      muster.oauth.server.enabled: true
       muster.secretBinding.protectedSecrets: [extra]
       muster.oauth.server.organizationPrincipals:
         - organization: acme
@@ -77,7 +114,7 @@ tests:
     asserts:
       - equal:
           path: spec.variables[?(@.name == "protectedSecrets")].expression
-          value: '["RELEASE-NAME-muster-encryption-key","extra"]'
+          value: '["RELEASE-NAME-muster-oauth","RELEASE-NAME-muster-encryption-key","extra"]'
         documentIndex: 0
       - equal:
           path: spec.variables[?(@.name == "principalAudiences")].expression

@@ -280,6 +280,32 @@ binding. muster's configuration names the binding
 Name of the ValidatingAdmissionPolicy and its bindings for the MCPServer rules
 that depend on this installation.
 */}}
+{{/*
+A label selector (matchLabels, matchExpressions) as a CEL expression on the
+admitted object's labels, for a ValidatingAdmissionPolicy match condition.
+*/}}
+{{- define "muster.labelSelectorCEL" -}}
+{{- $terms := list -}}
+{{- range $key, $value := (.matchLabels | default dict) -}}
+{{- $terms = append $terms (printf "(has(object.metadata.labels) && %s in object.metadata.labels && object.metadata.labels[%s] == %s)" ($key | toJson) ($key | toJson) ($value | toString | toJson)) -}}
+{{- end -}}
+{{- range (.matchExpressions | default list) -}}
+{{- $present := printf "(has(object.metadata.labels) && %s in object.metadata.labels)" (.key | toJson) -}}
+{{- if eq .operator "In" -}}
+{{- $terms = append $terms (printf "(%s && object.metadata.labels[%s] in %s)" $present (.key | toJson) (.values | default list | toJson)) -}}
+{{- else if eq .operator "NotIn" -}}
+{{- $terms = append $terms (printf "!(%s && object.metadata.labels[%s] in %s)" $present (.key | toJson) (.values | default list | toJson)) -}}
+{{- else if eq .operator "Exists" -}}
+{{- $terms = append $terms $present -}}
+{{- else if eq .operator "DoesNotExist" -}}
+{{- $terms = append $terms (printf "!%s" $present) -}}
+{{- else -}}
+{{- fail (printf "muster.mcpServerSelector: unsupported operator %q" .operator) -}}
+{{- end -}}
+{{- end -}}
+{{- if $terms -}}{{- join " && " $terms -}}{{- else -}}true{{- end -}}
+{{- end }}
+
 {{- define "muster.mcpServerInstallationRulesName" -}}
 {{- printf "%s-mcpserver-installation-rules" (include "muster.fullname" .) -}}
 {{- end }}
