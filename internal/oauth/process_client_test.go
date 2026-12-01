@@ -18,12 +18,15 @@ import (
 
 // A token request to an operator endpoint that answers 307 to another
 // origin sends nothing there: net/http would resend the form, the subject
-// token and the client credentials included. Both clients on the process
-// transport are covered: the broker's and the token exchange's with
-// --extra-ca-file.
+// token and the client credentials included; a redirect to plain http is
+// another origin too. Every client on the process transport is covered: the
+// broker's and the token exchange's with the deprecated allowPrivateIP and
+// with --extra-ca-file.
 func TestOperatorTokenRequestsDoNotFollowARedirectToAnotherOrigin(t *testing.T) {
 	var otherHits atomic.Int32
-	other := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	// Plain http: the downgrade is the case mcp-oauth's default client let
+	// through.
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		otherHits.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -54,6 +57,18 @@ func TestOperatorTokenRequestsDoNotFollowARedirectToAnotherOrigin(t *testing.T) 
 		require.Error(t, err)
 	})
 
+	t.Run("token exchange with the deprecated allowPrivateIP", func(t *testing.T) {
+		exchanger := NewTokenExchangerWithOptions(tokenExchangerOptions(config.OAuthMCPClientConfig{
+			TokenExchange: config.OAuthTokenExchangeClientConfig{AllowPrivateIP: true}, //nolint:staticcheck // SA1019: covers the deprecated setting
+		}))
+		_, err := exchanger.Exchange(t.Context(), &ExchangeRequest{
+			Config:       &api.TokenExchangeConfig{Enabled: true, DexTokenEndpoint: first.URL + "/token", ConnectorID: "main-dex"},
+			SubjectToken: "subject-token",
+			UserID:       "user-1",
+		})
+		require.Error(t, err)
+	})
+
 	t.Run("token exchange with --extra-ca-file", func(t *testing.T) {
 		caFile := filepath.Join(t.TempDir(), "ca.pem")
 		require.NoError(t, os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: first.Certificate().Raw}), 0o600))
@@ -66,6 +81,6 @@ func TestOperatorTokenRequestsDoNotFollowARedirectToAnotherOrigin(t *testing.T) 
 		require.Error(t, err)
 	})
 
-	require.Equal(t, int32(2), firstHits.Load(), "each token request reached the operator endpoint")
+	require.Equal(t, int32(3), firstHits.Load(), "each token request reached the operator endpoint")
 	require.Zero(t, otherHits.Load(), "the other origin got a token request")
 }

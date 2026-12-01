@@ -89,9 +89,10 @@ func TestTokenExchangerOptions(t *testing.T) {
 			wantHostScoped: true,
 		},
 		{
-			name:             "the blanket overrides listed hosts",
+			name:             "the blanket overrides listed hosts and dials on the process transport",
 			cfg:              config.OAuthMCPClientConfig{TokenExchange: config.OAuthTokenExchangeClientConfig{AllowPrivateIP: true, AllowPrivateIPTokenEndpointHosts: hosts}}, //nolint:staticcheck // SA1019: covers the deprecated setting
 			wantAllowPrivate: true,
+			wantDefaultDial:  true,
 		},
 		{
 			name:           "an extra CA file keeps listed hosts on the host-scoped client",

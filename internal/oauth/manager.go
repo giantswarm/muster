@@ -559,10 +559,7 @@ func tokenExchangerOptions(cfg config.OAuthMCPClientConfig) TokenExchangerOption
 		if len(hosts) > 0 {
 			logging.Warn("OAuth", "oauth.mcpClient.tokenExchange.allowPrivateIP overrides allowPrivateIPTokenEndpointHosts %v: every token endpoint may resolve to a private address", hosts)
 		}
-		if cfg.ExtraCAFile != "" {
-			return TokenExchangerOptions{AllowPrivateIP: true, HTTPClient: processTransport}
-		}
-		return TokenExchangerOptions{AllowPrivateIP: true}
+		return TokenExchangerOptions{AllowPrivateIP: true, HTTPClient: processTransport}
 	case len(hosts) > 0:
 		return TokenExchangerOptions{
 			HTTPClient: oidc.NewHostScopedPrivateIPHTTPClient(hosts, oidc.DefaultHTTPTimeout, extraCAPool(cfg.ExtraCAFile)),
@@ -579,7 +576,8 @@ func tokenExchangerOptions(cfg config.OAuthMCPClientConfig) TokenExchangerOption
 const processTokenTimeout = 30 * time.Second
 
 // processClient is the client of the token requests to the operator's own
-// endpoints (token exchange with --extra-ca-file, broker targets): the
+// endpoints (token exchange with --extra-ca-file or the deprecated
+// allowPrivateIP, broker targets): the
 // process transport, which carries --extra-ca-file, with the cross-origin
 // redirect rule. net/http would otherwise resend the form, subject token and
 // client credentials included, on a 307 or 308 to another origin.
