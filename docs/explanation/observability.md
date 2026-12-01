@@ -246,6 +246,17 @@ number of open runs (`queued`, `running`, `waiting`) as each replica last
 counted them from the store, once a minute: every replica reports the same
 counts, so aggregate with `max`, not `sum`. Per-step metrics are not wired.
 
+### MCP event metrics
+
+`muster_mcp_events_polls_total{event, outcome}` counts the polls of muster's
+own MCP event types (`core_workflow_run`, `core_schedule`,
+`core_tool_changed`), whether a client polled or a stream did; `outcome` is
+`ok`, `truncated`, a refusal or `error`.
+`muster_mcp_events_tool_changed_cursor_size_bytes{outcome}` is a histogram of
+the size of the `core_tool_changed` cursors, which carry a subscription's
+snapshot; `outcome="exceeded"` counts those refused for passing 256 KiB. See
+[MCP events](mcp-events.md#metrics).
+
 ## Structured logs
 
 The aggregator emits one info-level line per tool call from the
