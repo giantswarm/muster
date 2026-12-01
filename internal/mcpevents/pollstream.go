@@ -32,6 +32,8 @@ type PollStreamOptions struct {
 const (
 	defaultPollInterval    = 5 * time.Second
 	defaultMinPollInterval = time.Second
+	// trackPollStream is the kind of work a stream's polling is tracked as.
+	trackPollStream = "events poll stream"
 )
 
 // PollStream serves an events/stream of an event type that is read by
@@ -43,11 +45,17 @@ const (
 // (notifications/events/terminated); any other failure is reported with
 // notifications/events/error and retried. A gap restarts the subscription
 // with a fresh notifications/events/active. It returns when ctx ends.
+//
+// Between waits the stream's polling is work in flight on the process clock
+// (clock.Track): a scenario that waits for idle knows the stream is waiting
+// for its next poll, and an advance of the clock fires it.
 func PollStream(ctx context.Context, req api.MCPEventStreamRequest, poll PollFunc, wake <-chan struct{}, sink api.MCPEventStreamSink, opts PollStreamOptions) error {
 	clk := opts.Clock
 	if clk == nil {
 		clk = clock.Process()
 	}
+	busy := clock.Track(trackPollStream)
+	defer func() { busy() }()
 	next := api.MCPEventPollRequest{Name: req.Name, Arguments: req.Arguments, Cursor: req.Cursor, MaxAgeMs: req.MaxAgeMs}
 	res, err := poll(ctx, next)
 	if err != nil {
@@ -65,9 +73,11 @@ func PollStream(ctx context.Context, req api.MCPEventStreamRequest, poll PollFun
 		}
 		next.Cursor = res.Cursor
 		if !res.HasMore {
+			busy()
 			if err := waitForPoll(ctx, clk, pollWait(res, opts), wake); err != nil {
 				return err
 			}
+			busy = clock.Track(trackPollStream)
 		}
 		res, err = poll(ctx, next)
 		switch {
