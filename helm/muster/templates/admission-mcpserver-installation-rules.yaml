@@ -135,15 +135,17 @@ spec:
         (url(object.spec.url).getEscapedPath().endsWith('/') ?
           url(object.spec.url).getEscapedPath().substring(0, size(url(object.spec.url).getEscapedPath()) - 1) : url(object.spec.url).getEscapedPath())
     # muster lower-cases a host with strings.ToLower, CEL with lowerAscii
-    # only: a URL with a non-ASCII byte, the server's or one listed for its
-    # audience, is left to muster's own check.
+    # only: when the parsed host of the server's URL, or of a URL listed for
+    # its audience, has a non-ASCII character (written as is or
+    # percent-encoded), the audience must be listed and muster's own check
+    # compares the URLs.
     - name: principalAudienceListed
       expression: >-
         variables.principalAudience == '' ||
-        has(object.spec.url) && object.spec.url.matches('[^\\x00-\\x7f]') ||
-        variables.principalAudiences.exists(e, e[0] == variables.principalAudience && e[1].matches('[^\\x00-\\x7f]')) ||
         (variables.serverURL != '' && variables.principalAudiences.exists(e, e[0] == variables.principalAudience &&
-          [e[1]].exists(u, !u.contains('?') && !u.contains('#') && isURL(u) &&
+          [e[1]].exists(u, !u.contains('?') && !u.contains('#') && isURL(u) && (
+            url(object.spec.url).getHostname().matches('[^\\x00-\\x7f]') ||
+            url(u).getHostname().matches('[^\\x00-\\x7f]') ||
             url(u).getScheme().lowerAscii() + '://' +
             (url(u).getHostname().contains(':') ? '[' + url(u).getHostname().lowerAscii() + ']' : url(u).getHostname().lowerAscii()) +
             (url(u).getPort() == '' ||
@@ -151,7 +153,7 @@ spec:
               (url(u).getScheme().lowerAscii() == 'http' && url(u).getPort() == '80') ? '' : ':' + url(u).getPort()) +
             (url(u).getEscapedPath().endsWith('/') ?
               url(u).getEscapedPath().substring(0, size(url(u).getEscapedPath()) - 1) : url(u).getEscapedPath())
-            == variables.serverURL)))
+            == variables.serverURL))))
   validations:
     - expression: "object.spec.type != 'stdio'"
       message: >-

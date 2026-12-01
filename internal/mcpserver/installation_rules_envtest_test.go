@@ -156,8 +156,15 @@ func TestInstallationRulesEnvtest(t *testing.T) {
 			},
 		}}))))
 	})
-	t.Run("a host muster lower-cases beyond ASCII is left to muster", func(t *testing.T) {
-		require.NoError(t, admin.Create(t.Context(), server(tenantNamespace, principal("https://Äpi.example.com/mcp"))))
+	t.Run("a host muster lower-cases beyond ASCII is left to muster, for a listed audience", func(t *testing.T) {
+		for _, url := range []string{"https://Äpi.example.com/mcp", "https://B%C3%9CCHER.example/mcp"} {
+			require.NoError(t, admin.Create(t.Context(), server(tenantNamespace, principal(url))), url)
+		}
+		unlisted := principal("https://Äpi.example.com/mcp")
+		unlisted["auth"] = map[string]any{"principalAudience": "missing"}
+		err := admin.Create(t.Context(), server(tenantNamespace, unlisted))
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "principalAudience missing may not be sent to")
 	})
 	t.Run("an update that takes the server out of muster's selector is admitted", func(t *testing.T) {
 		object := server(musterNamespace, remote(nil))
