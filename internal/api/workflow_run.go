@@ -41,8 +41,8 @@ type WorkflowRunSummary struct {
 	CreatedAt time.Time  `json:"created_at"`
 	StartedAt *time.Time `json:"started_at,omitempty"`
 	EndedAt   *time.Time `json:"ended_at,omitempty"`
-	// DurationMs is how long an ended run ran.
-	DurationMs int64 `json:"duration_ms,omitempty"`
+	// DurationMs is how long an ended run ran; 0 while it is open.
+	DurationMs int64 `json:"duration_ms"`
 	// WakeAt is when a waiting run is due again.
 	WakeAt          *time.Time `json:"wake_at,omitempty"`
 	CancelRequested bool       `json:"cancel_requested,omitempty"`
@@ -70,7 +70,7 @@ type WorkflowRunStep struct {
 	Attempt    int        `json:"attempt"`
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
-	DurationMs int64      `json:"duration_ms,omitempty"`
+	DurationMs int64      `json:"duration_ms"`
 	// Input is the step's resolved arguments; sensitive ones are redacted.
 	Input  interface{} `json:"input,omitempty"`
 	Result interface{} `json:"result,omitempty"`
@@ -101,7 +101,9 @@ type ListWorkflowRunsResponse struct {
 // GetWorkflowRunRequest names a workflow run and how much of it to return.
 type GetWorkflowRunRequest struct {
 	RunID string `json:"run_id"`
-	// IncludeSteps returns the run's steps (default true).
+	// IncludeSteps returns the run's steps (default true). Without them the
+	// run's result leaves out the step records of a workflow's default
+	// response too (steps, template_vars).
 	IncludeSteps bool `json:"include_steps,omitempty"`
 	// StepID returns only the steps with this ID.
 	StepID string `json:"step_id,omitempty"`

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -67,8 +68,10 @@ type driverConfig struct {
 type driver struct {
 	cfg driverConfig
 
-	wake    chan struct{}
-	stop    context.CancelFunc
+	wake chan struct{}
+	// wakes counts the wakes no claim followed yet.
+	wakes   atomic.Int64
+	stop    func()
 	done    chan struct{}
 	resumes sync.WaitGroup
 	slots   chan struct{}
@@ -170,7 +173,7 @@ func (d *driver) start(ctx context.Context, workflow *api.Workflow, args map[str
 // execute drives run from st to its end or until it stops, holding its
 // lease, and keeps how it ended.
 func (d *driver) execute(ctx context.Context, run *runstore.Run, workflow *api.Workflow, st *runState, recorded map[string]interface{}) runEnd {
-	c := &checkpointer{d: d, run: run, workflow: workflow, recorded: recorded}
+	c := &checkpointer{d: d, run: run, workflow: workflow, recorded: recorded, cancelRequested: run.CancelRequested}
 	c.good, _ = d.encodeState(st.settled(), recorded)
 	stopRenewing := d.renew(ctx, c)
 	end := d.cfg.executor.run(ctx, workflow, st, c)

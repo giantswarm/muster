@@ -31,7 +31,16 @@ const (
 // and deletes runs past retention, until stopWorker.
 func (d *driver) startWorker() {
 	ctx, cancel := context.WithCancel(context.Background())
-	d.stop, d.done = cancel, make(chan struct{})
+	// A wake not yet followed by a claim is work in flight: the harness's
+	// idle check waits for the run it queued.
+	unregister := clock.RegisterBusyProbe("workflow-runs", func() (bool, string) {
+		return d.wakes.Load() > 0, "a queued workflow run is about to be claimed"
+	})
+	d.stop = func() {
+		cancel()
+		unregister()
+	}
+	d.done = make(chan struct{})
 	go d.work(ctx)
 }
 
@@ -59,6 +68,7 @@ func (d *driver) stopWorker() {
 // wakeWorker makes the worker look for due runs now rather than at its next
 // poll: a run was queued on this replica.
 func (d *driver) wakeWorker() {
+	d.wakes.Add(1)
 	select {
 	case d.wake <- struct{}{}:
 	default:
@@ -71,7 +81,9 @@ func (d *driver) work(ctx context.Context) {
 	defer close(d.done)
 	nextPrune, nextCount := d.now(), d.now()
 	for {
+		wakes := d.wakes.Load()
 		d.claim(ctx)
+		d.wakes.Add(-wakes)
 		now := d.now()
 		if !now.Before(nextPrune) {
 			d.prune(ctx)
@@ -139,6 +151,13 @@ func (d *driver) resume(ctx context.Context, c runstore.Claimed) {
 		return
 	}
 	st.RunID = run.ID
+	if run.CancelRequested {
+		// Cancelled while no replica ran it: it ends before its next step.
+		c := &checkpointer{d: d, run: run, workflow: &workflow, recorded: st.Input}
+		failure := fmt.Sprintf("workflow run %s was cancelled", run.ID)
+		d.finish(ctx, c, st, runEnd{cancelled: true, failure: failure})
+		return
+	}
 	if st.Redacted {
 		d.fail(ctx, run, &workflow, st, "the run's input held a value for a sensitive argument, which muster does not keep, so the run cannot go on: start a new run")
 		return

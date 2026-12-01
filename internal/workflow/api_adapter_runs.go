@@ -233,15 +233,15 @@ func requiredRunID(args map[string]interface{}) (string, string) {
 }
 
 // optionalString reads a string argument unless problem is already set,
-// and says what is wrong with it.
+// and says what is wrong with it. An empty string filters nothing.
 func optionalString(args map[string]interface{}, name, problem string) (string, string) {
 	v, given := args[name]
-	if !given || problem != "" {
+	if !given || v == nil || problem != "" {
 		return "", problem
 	}
 	s, ok := v.(string)
-	if !ok || s == "" {
-		return "", name + " must be a non-empty string"
+	if !ok {
+		return "", name + " must be a string"
 	}
 	return s, ""
 }

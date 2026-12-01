@@ -59,7 +59,9 @@ func (d *driver) list(ctx context.Context, req *api.ListWorkflowRunsRequest) (*a
 	return resp, nil
 }
 
-// get returns a run the caller of ctx sees, with its steps.
+// get returns a run the caller of ctx sees, with its steps. Asked for the
+// steps of one ID, it returns those steps and the run without its own input,
+// result and error.
 func (d *driver) get(ctx context.Context, req *api.GetWorkflowRunRequest) (*api.WorkflowRun, error) {
 	run, err := d.cfg.store.Get(ctx, req.RunID)
 	if errors.Is(err, runstore.ErrNotFound) || (err == nil && !d.visible(ctx, run)) {
@@ -70,6 +72,7 @@ func (d *driver) get(ctx context.Context, req *api.GetWorkflowRunRequest) (*api.
 	}
 	out := &api.WorkflowRun{WorkflowRunSummary: summaryOf(run), Input: decoded(run.Input), Result: decoded(run.Result)}
 	if !req.IncludeSteps && req.StepID == "" {
+		out.Result = withoutStepRecords(out.Result)
 		return out, nil
 	}
 	steps, err := d.cfg.store.Steps(ctx, run.ID)
@@ -90,8 +93,12 @@ func (d *driver) get(ctx context.Context, req *api.GetWorkflowRunRequest) (*api.
 		}
 		out.Steps = append(out.Steps, step)
 	}
-	if req.StepID != "" && len(out.Steps) == 0 {
-		return nil, fmt.Errorf("step %s not found in workflow run %s", req.StepID, req.RunID)
+	if req.StepID != "" {
+		if len(out.Steps) == 0 {
+			return nil, fmt.Errorf("step not found: workflow run %s ran no step %s", req.RunID, req.StepID)
+		}
+		// The steps carry their own input, result and error.
+		out.Input, out.Result, out.Error = nil, nil, ""
 	}
 	return out, nil
 }
@@ -172,6 +179,18 @@ func (d *driver) checkVisible(ctx context.Context, id string) error {
 		return errRunNotFound(id)
 	}
 	return err
+}
+
+// withoutStepRecords is a run's result without the step records of a
+// workflow's default response, for a run returned without its steps.
+func withoutStepRecords(result interface{}) interface{} {
+	document, ok := result.(map[string]interface{})
+	if !ok {
+		return result
+	}
+	delete(document, api.FieldSteps)
+	delete(document, "template_vars")
+	return document
 }
 
 // summaryOf is a run as a list shows it.

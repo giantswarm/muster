@@ -428,4 +428,95 @@ func TestDriverShowsRunsToWhoMaySeeThem(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, full.Steps, 1)
 	assert.Equal(t, "second", full.Steps[0].StepID)
+	assert.Nil(t, full.Result, "the steps carry their own")
+	_, err = d.get(alice, &api.GetWorkflowRunRequest{RunID: mine.ID, StepID: "third"})
+	assert.ErrorContains(t, err, "step not found")
+
+	summary, err := d.get(alice, &api.GetWorkflowRunRequest{RunID: mine.ID})
+	require.NoError(t, err)
+	assert.Empty(t, summary.Steps)
+	assert.NotContains(t, summary.Result, api.FieldSteps, "without its steps, the result leaves out the step records")
+}
+
+func TestDriverEndsARunCancelledWhileNoReplicaRanIt(t *testing.T) {
+	store, clk := runstore.NewMemory(), testingclock.NewFakeClock(driverT0)
+	a := testReplica(t, deadReplica{store}, clk, &recordingCaller{}, nil)
+	run := crashAt(t, a, a.cfg.executor.toolCaller.(*recordingCaller), "x_write", twoSteps())
+
+	callerB := &recordingCaller{}
+	b := testReplica(t, store, clk, callerB, map[string]bool{"x_write": true})
+	got, err := b.cancel(context.Background(), run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, api.WorkflowRunRunning, got.Status, "a running run ends before its next step")
+	assert.True(t, got.CancelRequested)
+
+	clk.Step(defaultLease + time.Second)
+	b.claim(context.Background())
+	b.resumes.Wait()
+	assert.Empty(t, callerB.keys(), "neither the interrupted step nor onFailure runs")
+	kept, err := store.Get(context.Background(), run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, runstore.StatusCancelled, kept.Status)
+}
+
+func TestDriverWorkerResumesAQueuedRunWhenWoken(t *testing.T) {
+	store, clk := runstore.NewMemory(), testingclock.NewFakeClock(driverT0)
+	failing := true
+	retried := make(chan struct{})
+	caller := &recordingCaller{respond: func(_ context.Context, tool string, _ map[string]interface{}) (*mcp.CallToolResult, error) {
+		switch {
+		case tool == "x_write" && failing:
+			return mcp.NewToolResultError("not yet"), nil
+		case tool == "x_write":
+			close(retried)
+		}
+		return nil, nil
+	}}
+	d := testReplica(t, store, clk, caller, nil)
+	run, end := d.start(context.Background(), twoSteps(), nil)
+	require.True(t, end.failed)
+
+	d.startWorker()
+	failing = false
+	_, err := d.retry(context.Background(), run.ID)
+	require.NoError(t, err)
+	<-retried
+	d.stopWorker()
+
+	kept, err := store.Get(context.Background(), run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, runstore.StatusCompleted, kept.Status, "the wake claimed it without waiting for a poll")
+	assert.Zero(t, d.wakes.Load())
+}
+
+func TestDriverWaitsForTheToolsOfAResumedRun(t *testing.T) {
+	store, clk := runstore.NewMemory(), testingclock.NewFakeClock(driverT0)
+	caller := &recordingCaller{respond: func(_ context.Context, tool string, _ map[string]interface{}) (*mcp.CallToolResult, error) {
+		if tool == "x_write" {
+			return nil, errors.New("down")
+		}
+		return nil, nil
+	}}
+	d := testReplica(t, store, clk, caller, nil)
+	missing := []string{"x_write"}
+	d.cfg.missingTools = func(context.Context, *api.Workflow) []string { return missing }
+	run, _ := d.start(context.Background(), twoSteps(), nil)
+	_, err := d.retry(context.Background(), run.ID)
+	require.NoError(t, err)
+
+	d.claim(context.Background())
+	d.resumes.Wait()
+	kept, err := store.Get(context.Background(), run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, runstore.StatusQueued, kept.Status, "put back while its tools are missing")
+	require.NotNil(t, kept.WakeAt)
+	assert.Equal(t, clk.Now().Add(toolsRetry), *kept.WakeAt)
+
+	clk.Step(toolsPatience + toolsRetry)
+	d.claim(context.Background())
+	d.resumes.Wait()
+	kept, err = store.Get(context.Background(), run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, runstore.StatusFailed, kept.Status, "failed once it waited longer than its patience")
+	assert.Contains(t, kept.Error, "missing required tools: x_write")
 }
