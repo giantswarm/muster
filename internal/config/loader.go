@@ -152,7 +152,7 @@ func resolveSecretFiles(config *MusterConfig) error {
 		}
 	}
 
-	return resolvePostgres(&config.Procedures.Postgres)
+	return nil
 }
 
 func resolveInitialAccessToken(server *OAuthServerConfig) {

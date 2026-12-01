@@ -195,7 +195,7 @@ func (a *Adapter) runRetentionGC(ctx context.Context) {
 }
 
 // newExecutionStorage selects the execution-storage backend by deployment mode:
-// the durable Kubernetes CRD backend when running against a cluster, and the
+// the Kubernetes CRD backend when running against a cluster, and the
 // filesystem backend for standalone `muster serve` (a writable config dir).
 func newExecutionStorage(musterClient client.MusterClient, namespace, configPath string) ExecutionStorage {
 	if musterClient != nil && musterClient.IsKubernetesMode() {

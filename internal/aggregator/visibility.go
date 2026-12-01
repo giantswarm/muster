@@ -45,7 +45,7 @@ func unseenError(view api.ServerVisibility, what string) error {
 
 // hiddenServerError is the error for a tool that exists on a server the
 // caller may not see: unseenError's text, marked api.NotVisible so a caller
-// such as the durable-run controller can tell it from a tool that is gone.
+// can tell it from a tool that is gone.
 func hiddenServerError(view api.ServerVisibility, what string) error {
 	return api.NotVisible(unseenError(view, what))
 }

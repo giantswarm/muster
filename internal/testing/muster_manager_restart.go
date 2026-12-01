@@ -30,8 +30,8 @@ func (m *musterInstanceManager) RestartInstance(ctx context.Context, instance *M
 // to the backends end mid-request.
 //
 // An instance with replicas restarts as a whole: every replica stops, then
-// replica 0 starts, ready and (when it elects one) leading, then the others,
-// each ready before the next -- the order the instance first started in.
+// replica 0 starts, ready, then the others, each ready before the next --
+// the order the instance first started in.
 func (m *musterInstanceManager) restartInstance(ctx context.Context, instance *MusterInstance, logger TestLogger, crash bool) error {
 	if logger == nil {
 		logger = m.logger
@@ -50,11 +50,6 @@ func (m *musterInstanceManager) restartInstance(ctx context.Context, instance *M
 		storeReplicaView(instance, i, view)
 		if err != nil {
 			return err
-		}
-		if i == 0 && len(views) > 1 {
-			if err := m.awaitLeaseHolder(ctx, instance.Namespace, DefaultLeaderLease, view.ReplicaID, logger); err != nil {
-				return err
-			}
 		}
 	}
 	return nil

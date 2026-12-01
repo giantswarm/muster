@@ -1493,8 +1493,8 @@ func (m *musterInstanceManager) startMusterProcess(ctx context.Context, spec ser
 	if fileExists(kubeconfig) {
 		cmd.Env = append(cmd.Env, "KUBECONFIG="+kubeconfig)
 	}
-	// Its identity as a replica and the leader-election timing.
-	cmd.Env = append(cmd.Env, leaderEnv(spec.replicaID)...)
+	// Its identity as a replica.
+	cmd.Env = append(cmd.Env, replicaEnv(spec.replicaID)...)
 	// Likewise the DSNs of the instance's database (startPostgres); the
 	// harness's own environment never names one (isHarnessPostgresEnv).
 	cmd.Env = append(cmd.Env, postgresEnv(configPath)...)

@@ -2,7 +2,7 @@ name: "harness-replicas-route-steps-and-name-the-caller"
 description: "With pre_configuration.replicas: 2 the instance runs two muster serve processes on one namespace: a step with replica: 1 calls the second, the fake records which replica each call came from, the clock and the idle wait span both, and one replica alone can be cut off the API server and given it back (#1933)"
 category: "behavioral"
 concept: "service"
-tags: ["replicas", "harness", "kubernetes", "clock", "durable-runs", "issue-1933"]
+tags: ["replicas", "harness", "kubernetes", "clock", "issue-1933"]
 timeout: "3m"
 
 # Given: two replicas of one instance in Kubernetes mode (replica-0 and
@@ -17,9 +17,9 @@ timeout: "3m"
 # Then:  both replicas' clocks moved together, the idle wait covers both,
 #        the cut names replica-1 alone, and replica 1 still serves calls.
 #
-# Durable-runs scenarios assert that a stale leader made no call; they can
-# only do that when the fake tells the replicas' calls apart. This scenario
-# holds the harness to that, before muster elects a leader at all.
+# Scenarios with several replicas assert which replica made a call, or that
+# one made none; they can only do that when the fake tells the replicas'
+# calls apart. This scenario holds the harness to that.
 
 pre_configuration:
   mode: kubernetes

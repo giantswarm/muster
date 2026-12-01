@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted. The durable definition is a `Procedure` and its run is a `ProcedureRun`.
+Superseded by [ADR 013](013-workflows-run-on-one-engine.md). The kinds and their engine shipped
+in 5.67.0 and were removed in 6.0.0; the record below is kept as it was decided.
 
 ## Context
 
@@ -16,8 +17,7 @@ A process that lasts days, such as an issue on its way from "Up Next" to product
 something else: a definition of states, the steps each state runs and the transitions between
 them, and a run of it that is a resource of its own. Such a run outlives the muster process that
 drives it, waits for an observation with a deadline, is driven by whichever replica leads, is
-pinned to the revision of the definition it started on, and keeps a history. See
-[Durable runs](../components/durable-runs.md).
+pinned to the revision of the definition it started on, and keeps a history.
 
 The question is where that definition lives: in the `Workflow` kind, as a new version of it, or
 in a kind of its own.

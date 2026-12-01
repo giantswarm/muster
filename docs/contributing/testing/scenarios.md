@@ -560,16 +560,14 @@ kube-apiserver through a launcher that puts a loopback issuer first, so the
 token's `iss` is `https://127.0.0.1:<port>`, where the harness serves the
 issuer's discovery and a copy of the API server's public keys. Muster verifies
 the signature against those keys and uses that same token for the writes it
-makes with the caller's identity, so `core_mcpserver_update` and the run tools
-succeed as this caller. The namespace Role and RoleBinding
-grant `create`, `get`, `list` and `patch` on `procedureruns.muster.giantswarm.io`.
-The k8senv API server authenticates the ServiceAccount and uses the
-`AlwaysAllow` authorizer, so the Role documents the intended permissions and
-the control plane permits other authenticated operations too.
+makes with the caller's identity, so `core_mcpserver_update` succeeds as this
+caller. The k8senv API server authenticates the ServiceAccount and uses the
+`AlwaysAllow` authorizer, so the control plane permits every authenticated
+operation.
 
 Scenarios using a mock as muster's OAuth server (`use_as_muster_oauth_server`,
 including the Dex added for organizations) keep their mock-issued default
-bearer. It authenticates to muster as a resource access token. A run tool
+bearer. It authenticates to muster as a resource access token. A tool
 requiring a caller ID token reports that the session carries no token.
 
 The control plane needs two binaries:
@@ -597,7 +595,7 @@ go build -tags k8senv -o muster-k8senv .
 ```
 
 The object tools discover the kinds served by the scenario's API server.
-Use a kind such as `ConfigMap` or `ProcedureRun`, a resource name such as
+Use a kind such as `ConfigMap` or `Workflow`, a resource name such as
 `configmaps`, or a group-qualified name such as `Lease.coordination.k8s.io`.
 For namespaced objects the default namespace is the instance's. With a
 manifest, the step's `namespace` overrides `metadata.namespace`.
@@ -628,7 +626,6 @@ lifecycle learn anything from it.
 
 #### Postgres: a database per scenario
 
-Durable runs keep their history in Postgres (giantswarm/muster#1934).
 `pre_configuration.postgres: true` gives a scenario a database of its own on
 the run's Postgres server:
 
@@ -905,7 +902,7 @@ A recorded call carries:
 | `seq` | The server's own count, from 1, in the order it received its messages, every method together |
 | `method` | The JSON-RPC method: `tools/call`, `tools/list`, `server/discover`, `initialize`, `subscriptions/listen`, `ping`, `notifications/initialized`, ... |
 | `tool`, `arguments` | A `tools/call`'s tool name and arguments; only on a `tools/call` |
-| `key` | The idempotency key: the string under `giantswarm.io/idempotency-key` in the call's `params._meta` (`api.IdempotencyKeyRequestMetaKey`, the key muster's durable runs send); `""` when the call carries none |
+| `key` | The idempotency key: the string under `giantswarm.io/idempotency-key` in the call's `params._meta` (`api.IdempotencyKeyRequestMetaKey`); `""` when the call carries none |
 | `meta` | The call's whole `params._meta` |
 | `replica` | The calling process’s `MUSTER_REPLICA_ID` for a replicated instance on Linux, determined from its TCP socket. Empty when unavailable. |
 | `principal` | For a mock with `oauth.principal_audience`, the verified Dex client ID (`azp`). For other mocks, the `sub` of the bearer the request carried, unverified: a JWT's `sub` claim, or the subject the mock authorization server issued an opaque token to; `""` when the request was anonymous |
@@ -957,7 +954,7 @@ thing it is about. `mcpserver-backend-sees-crash-restart-and-capability-poll`
 is the worked example: one connect and one listing per `muster serve`
 process, a tool call that the process replacing a killed one does not
 repeat, and one more listing once the clock passes the five-minute
-capability poll. The retries of a durable run's keyed call (#1934) read
+capability poll. The retries of a call that carries an idempotency key read
 like this:
 
 ```yaml
@@ -966,7 +963,7 @@ like this:
   args: { server: "fixture", tool: "start", fault: "transient", times: 2 }
   expected:
     success: true
-# ... the run calls fixture.start ...
+# ... fixture.start is called three times with one key ...
 - id: "retried-with-one-key"
   tool: "test_get_mock_calls"
   args: { server: "fixture", tool: "start" }
@@ -1367,8 +1364,8 @@ exists. Mark it pending with the slice whose pull request makes it pass and why
 it cannot pass before:
 
 ```yaml
-name: "durable-run-survives-a-restart"
-pending: "giantswarm/muster#1934: durable runs do not exist yet"
+name: "workflow-run-survives-a-restart"
+pending: "giantswarm/muster#1234: workflow runs are not stored yet"
 ```
 
 - A pending scenario is loaded and validated, but `muster test` does not run it:
@@ -1388,14 +1385,14 @@ pending: "giantswarm/muster#1934: durable runs do not exist yet"
 - `skip: true` stays for a scenario that is broken and ignored; `pending` is a
   specification that is not built yet.
 
-### Keys of the durable-runs environment
+### Keys of the instance environment
 
 In Kubernetes mode, `replicas` starts several muster processes on the same
 namespace, database (when configured) and mocks. Each process has its own MCP
-endpoint, metrics port, clock socket and API server relay. Replica 0 starts
-first. If it creates the `muster` Lease during startup, the runner waits for
-it to hold the Lease before starting the other replicas. Leader election uses
-wall time with a 5s lease duration, 3s renewal deadline and 1s retry period.
+endpoint, metrics port, clock socket and API server relay, and its
+`MUSTER_REPLICA_ID` (`replica-<index>`), by which the recording fakes tell the
+replicas' calls apart. Replica 0 starts first, and each further replica starts
+once the one before it is ready.
 
 ```yaml
 pre_configuration:
@@ -1421,10 +1418,6 @@ steps:
 - Put `replica: 1` on an MCP step to send the call to the second process.
   Calls default to replica 0. `test_scrape_metrics` also accepts a replica.
   `test_advance_clock` and `test_wait_idle` cover all replicas.
-- `test_lose_leader` reads the Lease (optional `args.lease`, default `muster`),
-  kills its holder with SIGKILL, waits for a different holder on the API server
-  and restarts the old process as a follower. Its result names `old_leader` and
-  `new_leader`. This requires a build that runs leader election.
 - With `upgrade_from: self`, the runner builds the checkout once with a lower
   version. With `upgrade_from: previous`, pass the previous binary to
   `muster test --upgrade-from ./muster-previous`. Without the binary, the run
@@ -1465,19 +1458,6 @@ steps:
 The runner sends the principal's signed Dex ID token to muster's MCP endpoint.
 A mock with `config.oauth.principal_audience` requires a token for that
 audience and records the verified `azp` in `calls[].principal`.
-
-Pending scenarios can describe programs to start alongside muster and the
-APIs those programs use. These blocks accept the proposed configuration.
-
-```yaml
-pre_configuration.
-  components:
-    beekeeper: {}
-    pro: {}
-    devctl: {}
-  fake_github: {}    # GitHub API used by pro and devctl
-  fake_runners: []   # runners that speak Beekeeper's runner API
-```
 
 ## Validation and Testing
 

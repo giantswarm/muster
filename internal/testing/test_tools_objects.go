@@ -39,7 +39,7 @@ func objectRefArgs(args map[string]interface{}, needName bool) (objectRef, error
 // Args:
 //   - manifest: an object as it would be written to a file; or
 //   - file: a path relative to internal/testing/ (e.g.
-//     "fixtures/sdlc-phase1/sdlc.yaml");
+//     "fixtures/harness/configmaps.yaml");
 //   - namespace: Optional. The namespace of namespaced objects; the
 //     manifest's, else the instance's, when omitted.
 //

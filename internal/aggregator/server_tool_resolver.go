@@ -23,15 +23,8 @@ import (
 // organization principal's call can reach CallToolInternal and receive a
 // permanent needs-person refusal. The exposed name is the server's per-server
 // name, which routes to that server even when its family groups the tools
-// under a shared name. muster.list_runs names the core run list tool in every
-// namespace.
+// under a shared name.
 func (a *AggregatorServer) ResolveServerTool(namespace, server, tool string) (api.ServerTool, bool) {
-	if server == "muster" && tool == "list_runs" {
-		if api.GetProcedureRunTools() == nil {
-			return api.ServerTool{}, false
-		}
-		return api.ServerTool{Exposed: "core_" + api.ProcedureRunList, ReadOnly: true, Builtin: true}, true
-	}
 	key, ok := a.definitionServerKey(namespace, server, tool)
 	if !ok {
 		return api.ServerTool{}, false
