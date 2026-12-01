@@ -66,7 +66,7 @@ type WorkflowRun struct {
 type WorkflowRunWait struct {
 	// Step is the step that waits: its ID, in a repeat body qualified by
 	// the repeat's ("loop.ci").
-	Step string `json:"step"`
+	Step string `json:"step,omitempty"`
 	// For says what the step waits for, in words.
 	For string `json:"for"`
 	// Signal is the signal that ends a wait on one.
