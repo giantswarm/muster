@@ -67,6 +67,9 @@ pre_configuration:
               - response: { deployed: true }
 
 steps:
+  # The answer echoes the toolset, which names both notes tools, so the
+  # listed tools are asserted by path: the step waits until muster has
+  # connected the notes server for the principal and lists its tools.
   - id: "toolset-lists-the-notes-tools-only"
     as_principal: "bumblebee"
     tool: "test_call_meta_tool"
@@ -74,7 +77,10 @@ steps:
     expected:
       success: true
       wait_for_state: "30s"
-      contains: ["x_org-bumblebee_notes_list_notes", "x_org-bumblebee_notes_add_note"]
+      json_path:
+        total_tools: 2
+        tools.0.name: "x_org-bumblebee_notes_add_note"
+        tools.1.name: "x_org-bumblebee_notes_list_notes"
       not_contains: ["x_org-bumblebee_deploy_deploy"]
 
   - id: "note-added"
