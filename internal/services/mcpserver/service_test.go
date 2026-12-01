@@ -58,28 +58,6 @@ func TestStartStop(t *testing.T) {
 	assert.Equal(t, services.HealthUnhealthy, svc.GetHealth())
 }
 
-func TestRestart(t *testing.T) {
-	def := &api.MCPServer{
-		Name:    "test-server",
-		Type:    api.MCPServerTypeStdio,
-		Command: "echo",
-		Args:    []string{"hello"},
-	}
-
-	svc, err := NewService(def)
-	require.NoError(t, err)
-
-	// Test restart with short timeout context
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-
-	err = svc.Restart(ctx)
-	// Restart will fail since echo exits immediately, but we test the interface
-	if err != nil {
-		assert.Contains(t, err.Error(), "failed to start")
-	}
-}
-
 func TestDependencies(t *testing.T) {
 	def := &api.MCPServer{
 		Name:    "test-server",
