@@ -14,8 +14,8 @@ const (
 )
 
 // WorkflowSubscription starts a run for each new occurrence of an MCP event
-// type (on:). Its templates see the occurrence as .event (eventId, name,
-// timestamp, data).
+// type (an entry of subscriptions). Its templates see the occurrence as
+// .event (eventId, name, timestamp, data).
 type WorkflowSubscription struct {
 	// Event is the event type, as events/list names it for the namespace's
 	// organization principal.
@@ -47,28 +47,28 @@ type WorkflowEvent struct {
 	Arguments map[string]interface{} `yaml:"arguments,omitempty" json:"arguments,omitempty"`
 }
 
-// ErrSubscriptionsNeedOrganization is the refusal of on: outside a
-// namespace with an organization principal.
-const ErrSubscriptionsNeedOrganization = "on: is valid only in a namespace with an organization principal, which muster subscribes and runs as"
+// ErrSubscriptionsNeedOrganization is the refusal of subscriptions outside
+// a namespace with an organization principal.
+const ErrSubscriptionsNeedOrganization = "subscriptions are valid only in a namespace with an organization principal, which muster subscribes and runs as"
 
 // ValidateWorkflowNamespace checks what a workflow may do in its
-// namespace: on: needs one with an organization principal.
+// namespace: subscriptions need one with an organization principal.
 func ValidateWorkflowNamespace(wf *Workflow, organization bool) error {
-	if len(wf.On) > 0 && !organization {
+	if len(wf.Subscriptions) > 0 && !organization {
 		return fmt.Errorf("%s; namespace %q has none", ErrSubscriptionsNeedOrganization, wf.Namespace)
 	}
 	return nil
 }
 
-// validateEvents checks a workflow's on:, concurrency and cancelWhen's
-// event; its event waits are checked with the other waits.
+// validateEvents checks a workflow's subscriptions, concurrency and
+// cancelWhen's event; its event waits are checked with the other waits.
 func validateEvents(wf *Workflow) error {
-	if len(wf.On) > MaxWorkflowSubscriptions {
-		return fmt.Errorf("on: at most %d subscriptions, this workflow has %d", MaxWorkflowSubscriptions, len(wf.On))
+	if len(wf.Subscriptions) > MaxWorkflowSubscriptions {
+		return fmt.Errorf("subscriptions: at most %d, this workflow has %d", MaxWorkflowSubscriptions, len(wf.Subscriptions))
 	}
-	for i, on := range wf.On {
-		label := fmt.Sprintf("on[%d]", i)
-		if on.Event == "" {
+	for i, sub := range wf.Subscriptions {
+		label := fmt.Sprintf("subscriptions[%d]", i)
+		if sub.Event == "" {
 			return fmt.Errorf("%s: event is required", label)
 		}
 	}

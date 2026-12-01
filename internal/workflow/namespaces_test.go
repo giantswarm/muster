@@ -62,7 +62,7 @@ func organizationAdapter(t *testing.T) *Adapter {
 	cl := &namespacedClient{workflows: map[string][]musterv1alpha1.Workflow{
 		"muster": {crdWorkflow("muster", "deploy", musterv1alpha1.WorkflowSpec{})},
 		"org-a": {crdWorkflow("org-a", "sdlc", musterv1alpha1.WorkflowSpec{
-			On: []musterv1alpha1.WorkflowSubscription{{
+			Subscriptions: []musterv1alpha1.WorkflowSubscription{{
 				Event: "x_board_item_changed", Arguments: map[string]apiextensionsv1.JSON{"board": raw("b1")},
 				Subject: "{{ .event.data.key }}", Args: map[string]apiextensionsv1.JSON{"item": raw("{{ .event.data.key }}")},
 			}},
@@ -142,7 +142,7 @@ func TestWorkflowsOfOrganizationsAreSeenAsTheirServersAre(t *testing.T) {
 
 func TestSubscriptionsOfAWorkflowOutsideAnOrganization(t *testing.T) {
 	a := organizationAdapter(t)
-	subs := a.subscriptionsOf(context.Background(), &api.Workflow{Name: "x", On: []api.WorkflowSubscription{{Event: "e"}}})
+	subs := a.subscriptionsOf(context.Background(), &api.Workflow{Name: "x", Subscriptions: []api.WorkflowSubscription{{Event: "e"}}})
 	require.Len(t, subs, 1)
 	assert.Equal(t, "not subscribed", subs[0]["condition"])
 	assert.Contains(t, subs[0]["reason"], "namespace muster has none")
@@ -152,15 +152,15 @@ func TestSubscriptionsOfAWorkflowOutsideAnOrganization(t *testing.T) {
 func TestCRDOfAWorkflowWithEventsAndLimits(t *testing.T) {
 	a := organizationAdapter(t)
 	wf := &api.Workflow{
-		Name:        "sdlc",
-		On:          []api.WorkflowSubscription{{Event: "e", Arguments: map[string]interface{}{"b": "1"}, When: "w", Subject: "s", Args: map[string]interface{}{"i": "x"}}},
-		Concurrency: []api.WorkflowConcurrency{{Key: "k", Max: 3}},
-		CancelWhen:  &api.WorkflowCancelWhen{Until: "u", Event: &api.WorkflowEvent{Name: "c"}},
-		Steps:       []api.WorkflowStep{{ID: "w", Wait: &api.WorkflowWait{Timeout: "1h", Event: &api.WorkflowEvent{Name: "ci", Arguments: map[string]interface{}{"pr": "7"}}}}},
+		Name:          "sdlc",
+		Subscriptions: []api.WorkflowSubscription{{Event: "e", Arguments: map[string]interface{}{"b": "1"}, When: "w", Subject: "s", Args: map[string]interface{}{"i": "x"}}},
+		Concurrency:   []api.WorkflowConcurrency{{Key: "k", Max: 3}},
+		CancelWhen:    &api.WorkflowCancelWhen{Until: "u", Event: &api.WorkflowEvent{Name: "c"}},
+		Steps:         []api.WorkflowStep{{ID: "w", Wait: &api.WorkflowWait{Timeout: "1h", Event: &api.WorkflowEvent{Name: "ci", Arguments: map[string]interface{}{"pr": "7"}}}}},
 	}
 	crd := a.convertWorkflowToCRD(wf)
 	back := a.convertCRDToWorkflow(crd)
-	assert.Equal(t, wf.On, back.On)
+	assert.Equal(t, wf.Subscriptions, back.Subscriptions)
 	assert.Equal(t, wf.Concurrency, back.Concurrency)
 	assert.Equal(t, wf.CancelWhen, back.CancelWhen)
 	assert.Equal(t, wf.Steps[0].Wait.Event, back.Steps[0].Wait.Event)
@@ -181,7 +181,7 @@ func TestStructuredEventsAndLimits(t *testing.T) {
 	assert.Equal(t, []api.WorkflowConcurrency{{Key: "{{ .input.owner }}", Max: 2}}, wf.Concurrency)
 
 	for name, args := range map[string]map[string]interface{}{
-		"on: in muster's namespace": {"on": []interface{}{}},
+		"subscriptions are refused": {"subscriptions": []interface{}{}},
 		"concurrency not a list":    {"concurrency": "k"},
 		"limit not an object":       {"concurrency": []interface{}{"k"}},
 		"limit with a bad max":      {"concurrency": []interface{}{map[string]interface{}{"key": "k", "max": "two"}}},
@@ -193,4 +193,23 @@ func TestStructuredEventsAndLimits(t *testing.T) {
 		_, err := convertToWorkflow(args)
 		assert.Error(t, err, name)
 	}
+}
+
+// TestToolsRefuseSubscriptions calls core_workflow_create, _update and
+// _validate with subscriptions: each refuses them and says why, where the
+// strict request decoder would only call the field unknown.
+func TestToolsRefuseSubscriptions(t *testing.T) {
+	a := NewAdapterWithClient(&stubMusterClient{}, "muster", nil, nil, "")
+	for _, tool := range []string{"workflow_create", "workflow_update", "workflow_validate"} {
+		result, err := a.ExecuteTool(context.Background(), tool, map[string]interface{}{
+			"name":          "w",
+			"steps":         []interface{}{map[string]interface{}{"id": "s", "tool": "x"}},
+			"subscriptions": []interface{}{map[string]interface{}{"event": "x_board_item_changed"}},
+		})
+		require.NoError(t, err, tool)
+		require.True(t, result.IsError, tool)
+		assert.Contains(t, resultText(t, result), api.ErrSubscriptionsNeedOrganization, tool)
+		assert.Contains(t, resultText(t, result), "are for muster's namespace, which has none", tool)
+	}
+	assert.Nil(t, subscriptionsRefusal("workflow_get", map[string]interface{}{"subscriptions": nil}), "only the writing tools take a definition")
 }

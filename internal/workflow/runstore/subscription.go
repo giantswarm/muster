@@ -21,8 +21,8 @@ const (
 )
 
 // Subscription is a subscription to an MCP event type that muster polls on
-// behalf of the Workflows that start runs on it (on:) and of the runs that
-// wait on it. One is shared by everyone who names the same event type with
+// behalf of the Workflows that start runs on it (their subscriptions) and of
+// the runs that wait on it. One is shared by everyone who names the same event type with
 // the same arguments in the same namespace, polling as the same principal
 // (SubscriptionKey). A replica polls it while it holds its lease.
 type Subscription struct {
@@ -75,8 +75,8 @@ func (s *Subscription) Clone() *Subscription {
 
 // SubscriptionKey is the key of a subscription: its namespace, who polls
 // it, the event type and its arguments, as canonical JSON (encoding/json
-// sorts the keys of maps), and whether it starts dry runs. The on: of a
-// dry Workflow subscribes apart from a live one, so a Workflow that goes
+// sorts the keys of maps), and whether it starts dry runs. A dry Workflow's
+// subscriptions subscribe apart from a live one's, so a Workflow that goes
 // live polls afresh, from a cursor of its own; a live key is what it was
 // before dry runs.
 func SubscriptionKey(namespace string, starter Starter, event string, arguments map[string]any, dryRun bool) (string, json.RawMessage, error) {

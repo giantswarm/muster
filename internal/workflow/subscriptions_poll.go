@@ -48,7 +48,7 @@ const (
 
 // poll claims as many due subscriptions as this replica has room for and
 // polls each in its own goroutine. Nothing is polled before the Workflows
-// were read: their on: entries would start nothing.
+// were read: their subscriptions would start nothing.
 func (s *subscriptions) poll(ctx context.Context) {
 	room := cap(s.slots) - len(s.slots)
 	if room == 0 || !s.d.cfg.ready() || s.syncedAt().IsZero() {
@@ -143,7 +143,7 @@ func (s *subscriptions) pollEvents(ctx context.Context, sub *runstore.Subscripti
 }
 
 // deliveries are the occurrences a poll found, each with the runs it starts:
-// one per on: entry of the subscription whose when holds for it.
+// one per Workflow subscription of sub whose when holds for it.
 func (s *subscriptions) deliveries(ctx context.Context, sub *runstore.Subscription, occurrences []api.MCPEventOccurrence) []runstore.Delivery {
 	triggers := s.triggersOf(sub.Key)
 	out := make([]runstore.Delivery, 0, len(occurrences))
@@ -162,8 +162,8 @@ func (s *subscriptions) deliveries(ctx context.Context, sub *runstore.Subscripti
 	return out
 }
 
-// start is the run an on: entry starts for an occurrence, and false when
-// its when does not hold or a template does not render (logged).
+// start is the run a Workflow's subscription starts for an occurrence, and
+// false when its when does not hold or a template does not render (logged).
 func (s *subscriptions) start(ctx context.Context, sub *runstore.Subscription, t trigger, event map[string]interface{}) (runstore.Start, bool) {
 	we := s.d.cfg.executor
 	execCtx := &executionContext{input: map[string]interface{}{}, variables: map[string]interface{}{}, results: map[string]interface{}{}, event: event}
@@ -171,8 +171,8 @@ func (s *subscriptions) start(ctx context.Context, sub *runstore.Subscription, t
 		logging.Warn("WorkflowRuns", "An occurrence of %s starts no run of %s/%s: %s: %v", sub.Event, t.workflow.Namespace, t.workflow.Name, what, err)
 		return runstore.Start{}, false
 	}
-	if t.on.When != "" {
-		holds, err := we.holdsFor(t.on.When, event, execCtx)
+	if t.sub.When != "" {
+		holds, err := we.holdsFor(t.sub.When, event, execCtx)
 		if err != nil {
 			return fail("when", err)
 		}
@@ -181,14 +181,14 @@ func (s *subscriptions) start(ctx context.Context, sub *runstore.Subscription, t
 		}
 	}
 	subject := ""
-	if t.on.Subject != "" {
-		rendered, err := we.template.RenderGoTemplate(t.on.Subject, we.templateContext(execCtx))
+	if t.sub.Subject != "" {
+		rendered, err := we.template.RenderGoTemplate(t.sub.Subject, we.templateContext(execCtx))
 		if err != nil {
 			return fail("subject", err)
 		}
 		subject = fmt.Sprint(rendered)
 	}
-	args, err := we.resolveArguments(t.on.Args, execCtx)
+	args, err := we.resolveArguments(t.sub.Args, execCtx)
 	if err != nil {
 		return fail("args", err)
 	}

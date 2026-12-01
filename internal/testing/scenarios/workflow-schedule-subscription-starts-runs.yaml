@@ -1,15 +1,15 @@
-name: "workflow-on-schedule-starts-runs"
+name: "workflow-schedule-subscription-starts-runs"
 protocol_version: "2026-07-28"
-description: "A Workflow in an organization's namespace on core_schedule starts a run, as the organization's principal, at a due time of its cron expression, the due time its subject and input. The same Workflow in muster's namespace, which has no organization principal, is invalid, says so in its status, and subscribes to nothing."
+description: "A Workflow in an organization's namespace subscribed to core_schedule starts a run, as the organization's principal, at a due time of its cron expression, the due time its subject and input. The same Workflow in muster's namespace, which has no organization principal, is invalid, says so in its status, and subscribes to nothing."
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "run", "on", "subscription", "schedule", "cron", "organizations", "kubernetes"]
+tags: ["workflow", "run", "subscription", "schedule", "cron", "organizations", "kubernetes"]
 timeout: "5m"
 
 # Given: a clock frozen at Monday 2026-12-07 06:30 UTC; organization
 #        "ops" with a server "report"; a Workflow "minutely" in its namespace
-#        on core_schedule "* * * * *" that reports the due time, one run
-#        per due time; the same Workflow in muster's namespace.
+#        subscribed to core_schedule "* * * * *" that reports the due time,
+#        one run per due time; the same Workflow in muster's namespace.
 # When:  the subscription observes; the clock moves 2h45m.
 # Then:  no report before; reports for 07:00 and 08:00, as the
 #        organization's principal; muster's own copy is invalid, with the
@@ -38,7 +38,7 @@ pre_configuration:
         spec:
           args:
             due: { type: "string", required: true }
-          on:
+          subscriptions:
             - event: "core_schedule"
               arguments: { cron: "* * * * *" }
               subject: "{{ .event.data.due }}"
@@ -91,7 +91,7 @@ steps:
       wait_for_state: "60s"
       json_path:
         status.stepCount: 1
-      contains: ["validationErrors", "on: is valid only in a namespace with an organization principal"]
+      contains: ["validationErrors", "subscriptions are valid only in a namespace with an organization principal"]
 
   - id: "musters-copy-subscribes-to-nothing"
     tool: "core_workflow_get"

@@ -1190,7 +1190,7 @@ Get detailed information about a specific workflow definition.
 - `name` (string, required) - Name of the workflow to retrieve
 - `namespace` (string, optional) - Namespace of an organization's workflow; muster's when omitted
 
-**Returns:** Complete workflow definition with all steps and configuration; `tags` (array) is omitted when unset. For a workflow with `on:`, `subscriptions` says for each entry how its event subscription is observed: `event`, `arguments`, `condition` (`observing`, `unobserved`, `gap` or `not subscribed`), `since`, `reason`, `last_success` and `next_poll`. See [Workflows started by events](../explanation/components/workflow-events.md).
+**Returns:** Complete workflow definition with all steps and configuration; `tags` (array) is omitted when unset. For a workflow with `subscriptions`, the top-level `subscriptions` says for each of its entries, in order, how its event subscription is observed: `event`, `arguments`, `condition` (`observing`, `unobserved`, `gap` or `not subscribed`), `since`, `reason`, `last_success` and `next_poll`. See [Workflows started by events](../explanation/components/workflow-events.md).
 
 **Example Request:**
 ```json

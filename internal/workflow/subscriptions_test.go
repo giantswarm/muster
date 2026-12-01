@@ -57,7 +57,7 @@ func boardWorkflow() api.Workflow {
 		Name:      "sdlc",
 		Namespace: "org-a",
 		Args:      map[string]api.ArgDefinition{"item": {Type: "string", Required: true}},
-		On: []api.WorkflowSubscription{{
+		Subscriptions: []api.WorkflowSubscription{{
 			Event: "x_board_item_changed", Arguments: map[string]interface{}{"board": "b1"},
 			When: `{{ ne .event.data.status "Done" }}`, Subject: "{{ .event.data.key }}",
 			Args: map[string]interface{}{"item": "{{ .event.data.key }}"},

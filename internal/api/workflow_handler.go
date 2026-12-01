@@ -85,7 +85,7 @@ type WorkflowHandler interface {
 
 	// IsOrganizationNamespace reports whether muster reads the Workflows of
 	// namespace as an organization's: it has an organization principal,
-	// which an on: subscribes as.
+	// which a Workflow's subscriptions subscribe as.
 	IsOrganizationNamespace(namespace string) bool
 
 	// WorkflowsChanged tells the handler that a Workflow was created,

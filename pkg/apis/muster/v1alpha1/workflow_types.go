@@ -74,11 +74,11 @@ type WorkflowSpec struct {
 	// +kubebuilder:validation:MaxItems=20
 	OnCancel []WorkflowNestedStep `json:"onCancel,omitempty" yaml:"onCancel,omitempty"`
 
-	// On starts a run for each new occurrence of an MCP event type (see
-	// WorkflowSubscription). Valid only in a namespace with an organization
-	// principal.
+	// Subscriptions start a run for each new occurrence of an MCP event
+	// type (see WorkflowSubscription). Valid only in a namespace with an
+	// organization principal.
 	// +kubebuilder:validation:MaxItems=20
-	On []WorkflowSubscription `json:"on,omitempty" yaml:"on,omitempty"`
+	Subscriptions []WorkflowSubscription `json:"subscriptions,omitempty" yaml:"subscriptions,omitempty"`
 
 	// Concurrency limits how many runs of the Workflow run at once, per
 	// key (see WorkflowConcurrency).
@@ -89,7 +89,7 @@ type WorkflowSpec struct {
 	// starts it: reads run for real, and every write -- a call of a tool
 	// whose readOnlyHint is not true -- is held and recorded instead of
 	// made. A dry run's children are dry too. Going live is removing it:
-	// the Workflow's on: then subscribes afresh.
+	// the Workflow's subscriptions then subscribe afresh.
 	DryRun bool `json:"dryRun,omitempty" yaml:"dryRun,omitempty"`
 }
 

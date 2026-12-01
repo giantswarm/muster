@@ -10,8 +10,8 @@ client subscribes to every server's events through one endpoint and one
 sign-in, as it does for tools. muster also serves event types of its own: the
 events of Workflow runs, cron schedules, and a bridge that turns a read-only
 tool's changing answer into events for servers that offer none. Workflows
-subscribe to all of them: a Workflow's `on:` starts runs from events, and a
-run can wait for one ([Workflow subscriptions](#workflow-subscriptions)).
+subscribe to all of them: a Workflow's `subscriptions` start runs from
+events, and a run can wait for one ([Workflow subscriptions](#workflow-subscriptions)).
 
 ## How it works
 
@@ -219,8 +219,8 @@ answered it. Its `eventId` is a short hash of the key and the version.
 ### Workflow subscriptions
 
 muster is also a client of the event types it serves. A Workflow in an
-organization's namespace subscribes with `on:` as the organization's
-principal, and a run that waits on an event, or whose `cancelWhen` names one,
+organization's namespace subscribes with its `subscriptions` as the
+organization's principal, and a run that waits on an event, or whose `cancelWhen` names one,
 subscribes as whoever started it. muster polls these subscriptions itself,
 through the path a client's `events/poll` takes -- the same names, the same
 visibility -- so a subscription sees exactly what `events/list` shows its
@@ -337,7 +337,7 @@ stream relay, a hidden server, webhook refusal and a legacy client;
   and resource subscriptions.
 - [Toolsets](../reference/toolsets.md): the `X-Muster-Toolset` header.
 - [Workflows](components/workflows.md): runs, their store and their events.
-- [Workflows started by events](components/workflow-events.md): `on:`,
-  waits on events and concurrency.
+- [Workflows started by events](components/workflow-events.md):
+  `subscriptions`, waits on events and concurrency.
 - [MCP 2026-07-28](mcp-2026-07-28/README.md): the protocol revision the extension
   builds on.

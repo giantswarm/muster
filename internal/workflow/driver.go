@@ -66,7 +66,8 @@ type driverConfig struct {
 	// lookup returns the workflow of a namespace a workflow step starts a
 	// child run of.
 	lookup func(ctx context.Context, namespace, name string) (*api.Workflow, error)
-	// workflows lists the Workflows whose on: subscribe; nil, none.
+	// workflows lists the Workflows whose subscriptions subscribe; nil,
+	// none.
 	workflows func(ctx context.Context) []api.Workflow
 }
 

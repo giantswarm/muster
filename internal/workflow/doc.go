@@ -94,7 +94,8 @@
 // tool whose readOnlyHint is not true, as the run's starter sees it, is not
 // made: its step is kept as held, with what the call would have sent, and
 // its dryRun answer is its result. Without an answer the run ends there as
-// completed. A dry Workflow's on: subscribes apart from a live one.
+// completed. A dry Workflow's subscriptions subscribe apart from a live
+// one's.
 //
 // ## Arg Templating
 //

@@ -25,9 +25,9 @@ func TestValidateWorkflowEvents(t *testing.T) {
 		"cancelWhen event":    {wf: &Workflow{CancelWhen: &WorkflowCancelWhen{Event: event, Until: "x"}}},
 		"cancelWhen and read": {wf: &Workflow{CancelWhen: &WorkflowCancelWhen{Event: event, Until: "x", Every: "1m"}}, wantErr: "excludes steps and every"},
 		"cancelWhen unnamed":  {wf: &Workflow{CancelWhen: &WorkflowCancelWhen{Event: &WorkflowEvent{}, Until: "x"}}, wantErr: "cancelWhen: event: name is required"},
-		"on":                  {wf: &Workflow{On: []WorkflowSubscription{{Event: "x_board_item_changed", Subject: "{{ .event.data.key }}"}}}},
-		"on without event":    {wf: &Workflow{On: []WorkflowSubscription{{Subject: "x"}}}, wantErr: "on[0]: event is required"},
-		"too many on":         {wf: &Workflow{On: many(MaxWorkflowSubscriptions + 1)}, wantErr: "at most 20 subscriptions"},
+		"subscription":        {wf: &Workflow{Subscriptions: []WorkflowSubscription{{Event: "x_board_item_changed", Subject: "{{ .event.data.key }}"}}}},
+		"no event subscribed": {wf: &Workflow{Subscriptions: []WorkflowSubscription{{Subject: "x"}}}, wantErr: "subscriptions[0]: event is required"},
+		"too many subs":       {wf: &Workflow{Subscriptions: many(MaxWorkflowSubscriptions + 1)}, wantErr: "subscriptions: at most 20, this workflow has 21"},
 		"concurrency":         {wf: &Workflow{Concurrency: []WorkflowConcurrency{{Key: "{{ .input.owner }}", Max: 2}}}},
 		"concurrency no key":  {wf: &Workflow{Concurrency: []WorkflowConcurrency{{Key: " ", Max: 2}}}, wantErr: "concurrency[0]: key is required"},
 		"concurrency no max":  {wf: &Workflow{Concurrency: []WorkflowConcurrency{{Key: "k"}}}, wantErr: "max must be between 1 and 10000"},
@@ -49,15 +49,15 @@ func TestValidateWorkflowEvents(t *testing.T) {
 }
 
 func TestValidateWorkflowNamespace(t *testing.T) {
-	on := &Workflow{Namespace: "muster", On: []WorkflowSubscription{{Event: "x"}}}
-	if err := ValidateWorkflowNamespace(on, true); err != nil {
-		t.Fatalf("on: in an organization's namespace: %v", err)
+	subscribing := &Workflow{Namespace: "muster", Subscriptions: []WorkflowSubscription{{Event: "x"}}}
+	if err := ValidateWorkflowNamespace(subscribing, true); err != nil {
+		t.Fatalf("subscriptions in an organization's namespace: %v", err)
 	}
-	err := ValidateWorkflowNamespace(on, false)
-	if err == nil || !strings.Contains(err.Error(), `on: is valid only in a namespace with an organization principal`) || !strings.Contains(err.Error(), `"muster"`) {
+	err := ValidateWorkflowNamespace(subscribing, false)
+	if err == nil || !strings.Contains(err.Error(), `subscriptions are valid only in a namespace with an organization principal`) || !strings.Contains(err.Error(), `"muster"`) {
 		t.Fatalf("error %v", err)
 	}
 	if err := ValidateWorkflowNamespace(&Workflow{}, false); err != nil {
-		t.Fatalf("no on: is valid anywhere: %v", err)
+		t.Fatalf("no subscriptions are valid anywhere: %v", err)
 	}
 }

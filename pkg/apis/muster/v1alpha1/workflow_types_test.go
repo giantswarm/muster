@@ -87,3 +87,30 @@ spec:
 		t.Fatalf("round-trip arg count: got %d want %d", got, want)
 	}
 }
+
+// TestWorkflowSubscriptions_DecodeAsKubectlDoes decodes a Workflow with
+// subscriptions as kubectl and Flux do (sigs.k8s.io/yaml, a YAML 1.1
+// parser), strictly, as the API server refuses unknown fields. The field was
+// once named on, which YAML 1.1 reads as the boolean true: an unquoted on:
+// reached the API server as spec.true and was refused.
+func TestWorkflowSubscriptions_DecodeAsKubectlDoes(t *testing.T) {
+	const src = `
+apiVersion: muster.giantswarm.io/v1alpha1
+kind: Workflow
+metadata: { name: report, namespace: org-acme }
+spec:
+  subscriptions:
+    - event: core_schedule
+      arguments: { cron: "0 7 * * *" }
+      subject: "{{ .event.data.due }}"
+  steps:
+    - { id: send, tool: x_report_send }
+`
+	var wf Workflow
+	if err := yaml.UnmarshalStrict([]byte(src), &wf); err != nil {
+		t.Fatalf("yaml.UnmarshalStrict: %v", err)
+	}
+	if len(wf.Spec.Subscriptions) != 1 || wf.Spec.Subscriptions[0].Event != "core_schedule" {
+		t.Fatalf("subscriptions: %+v", wf.Spec.Subscriptions)
+	}
+}

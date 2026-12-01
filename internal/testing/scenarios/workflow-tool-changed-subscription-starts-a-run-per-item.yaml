@@ -1,15 +1,16 @@
-name: "workflow-on-tool-changed-starts-a-run-per-item"
+name: "workflow-tool-changed-subscription-starts-a-run-per-item"
 protocol_version: "2026-07-28"
 description: "The SDLC's shape: a Workflow in an organization's namespace subscribes, as the organization's principal, to core_tool_changed over a board tool without events, and starts one run per item that is new or changed and up next; each run acts as the principal at the board; an item that changed out of up next, or did not change, starts nothing."
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "run", "on", "subscription", "mcp-events", "tool-bridge", "organizations", "principal", "kubernetes"]
+tags: ["workflow", "run", "subscription", "mcp-events", "tool-bridge", "organizations", "principal", "kubernetes"]
 timeout: "5m"
 
 # Given: organization "pro" with a board server whose read-only list_items
 #        answers items 1 and 2 up next; in its namespace a Workflow "sdlc"
-#        on core_tool_changed over list_items (key .id, version .status,
-#        every 10s) that claims each item up next, one open run per item.
+#        subscribed to core_tool_changed over list_items (key .id, version
+#        .status, every 10s) that claims each item up next, one open run per
+#        item.
 # When:  the subscription observes.
 # Then:  a run for item 1 and one for item 2, both claiming as the
 #        principal.
@@ -47,7 +48,7 @@ pre_configuration:
         spec:
           args:
             item: { type: "string", required: true }
-          on:
+          subscriptions:
             - event: "core_tool_changed"
               arguments: { tool: "x_org-pro_board_list_items", items: ".items", key: ".id", version: ".status", interval: "10s" }
               when: "{{ eq .event.data.item.status \"Up Next\" }}"

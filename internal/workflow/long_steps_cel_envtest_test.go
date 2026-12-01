@@ -72,7 +72,7 @@ func TestLongStepsCELEnvtest(t *testing.T) {
 				Until: "{{ .event.data.green }}", Timeout: "24h",
 			}}},
 			CancelWhen: &musterv1alpha1.WorkflowCancelWhen{Event: &musterv1alpha1.WorkflowEvent{Name: "x_issue_closed"}, Until: "{{ true }}"},
-			On: []musterv1alpha1.WorkflowSubscription{{
+			Subscriptions: []musterv1alpha1.WorkflowSubscription{{
 				Event: "x_pro_board_item_changed", Arguments: map[string]apiextensionsv1.JSON{"status": {Raw: []byte(`"Up Next"`)}},
 				When: "{{ .event.data.ready }}", Subject: "{{ .event.data.key }}", Args: map[string]apiextensionsv1.JSON{"item": {Raw: []byte(`"{{ .event.data.url }}"`)}},
 			}},
@@ -108,7 +108,7 @@ func TestLongStepsCELEnvtest(t *testing.T) {
 			require.Equal(t, tt.spec.Steps, got.Spec.Steps)
 			require.Equal(t, tt.spec.CancelWhen, got.Spec.CancelWhen)
 			require.Equal(t, tt.spec.OnCancel, got.Spec.OnCancel)
-			require.Equal(t, tt.spec.On, got.Spec.On)
+			require.Equal(t, tt.spec.Subscriptions, got.Spec.Subscriptions)
 			require.Equal(t, tt.spec.Concurrency, got.Spec.Concurrency)
 		})
 	}

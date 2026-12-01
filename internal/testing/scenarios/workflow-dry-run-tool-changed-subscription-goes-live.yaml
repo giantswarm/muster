@@ -1,14 +1,14 @@
-name: "workflow-dry-run-on-tool-changed-goes-live"
+name: "workflow-dry-run-tool-changed-subscription-goes-live"
 description: "A dry Workflow in an organization's namespace subscribes to core_tool_changed over a board and starts a dry run per item, which reads the board for real and holds its claim. Going live -- spec.dryRun removed -- subscribes afresh, so the board's items fire again and start live runs that claim them as the principal; the dry runs stay dry."
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "run", "dry-run", "on", "subscription", "mcp-events", "tool-bridge", "organizations", "principal", "kubernetes"]
+tags: ["workflow", "run", "dry-run", "subscription", "mcp-events", "tool-bridge", "organizations", "principal", "kubernetes"]
 timeout: "5m"
 
 # Given: organization "pro" with a board whose read-only list_items answers
 #        items 1 and 2 up next and whose claim declares no hints; in its
-#        namespace a dry Workflow "sdlc" on core_tool_changed over
-#        list_items that claims each item (answer {claimed: true}).
+#        namespace a dry Workflow "sdlc" subscribed to core_tool_changed
+#        over list_items that claims each item (answer {claimed: true}).
 # When:  the subscription observes.
 # Then:  a dry run per item, each holding its claim; the board saw no claim.
 # When:  the Workflow goes live.
@@ -47,7 +47,7 @@ pre_configuration:
           dryRun: true
           args:
             item: { type: "string", required: true }
-          on:
+          subscriptions:
             - event: "core_tool_changed"
               arguments: { tool: "x_org-pro_board_list_items", items: ".items", key: ".id", version: ".status", interval: "10s" }
               when: "{{ eq .event.data.item.status \"Up Next\" }}"

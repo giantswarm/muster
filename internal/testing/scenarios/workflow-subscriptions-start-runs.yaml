@@ -1,16 +1,16 @@
-name: "workflow-on-events-start-runs"
+name: "workflow-subscriptions-start-runs"
 protocol_version: "2026-07-28"
-description: "A Workflow in an organization's namespace starts a run, as the organization's principal, for each new occurrence of the MCP event its on: subscribes to: when filters the occurrences, args and subject render from .event, an occurrence whose subject has an open run is delivered to that run and starts none, a repeated eventId is delivered once, and a new occurrence after the run ended starts another."
+description: "A Workflow in an organization's namespace starts a run, as the organization's principal, for each new occurrence of the MCP event its subscriptions name: when filters the occurrences, args and subject render from .event, an occurrence whose subject has an open run is delivered to that run and starts none, a repeated eventId is delivered once, and a new occurrence after the run ended starts another."
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "run", "on", "subscription", "mcp-events", "sep-3415", "organizations", "principal", "kubernetes"]
+tags: ["workflow", "run", "subscription", "mcp-events", "sep-3415", "organizations", "principal", "kubernetes"]
 timeout: "5m"
 
 # Given: organization "board" with a server "items" whose event
 #        "item_changed" occurs per board, polled every second; in its
-#        namespace a Workflow "sdlc" that, on x_org-board_items_item_changed
-#        of board b1 unless the item is done, claims the item as the
-#        principal, one open run per item.
+#        namespace a Workflow "sdlc" subscribed to
+#        x_org-board_items_item_changed of board b1 that, unless the item is
+#        done, claims the item as the principal, one open run per item.
 # When:  the subscription observes; item A changes twice, B is done, C
 #        changes on another board, and A's first occurrence repeats, all
 #        in one poll.
@@ -50,7 +50,7 @@ pre_configuration:
         spec:
           args:
             item: { type: "string", required: true }
-          on:
+          subscriptions:
             - event: "x_org-board_items_item_changed"
               arguments: { board: "b1" }
               when: "{{ ne .event.data.status \"Done\" }}"

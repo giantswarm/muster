@@ -1321,6 +1321,9 @@ func (a *Adapter) GetTools() []api.ToolMetadata {
 
 // ExecuteTool executes a tool by name
 func (a *Adapter) ExecuteTool(ctx context.Context, toolName string, args map[string]interface{}) (*api.CallToolResult, error) {
+	if refusal := subscriptionsRefusal(toolName, args); refusal != nil {
+		return refusal, nil
+	}
 	switch {
 	case toolName == "workflow_list":
 		return a.handleList(ctx, args)

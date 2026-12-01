@@ -323,57 +323,8 @@ spec:
                   starts it: reads run for real, and every write -- a call of a tool
                   whose readOnlyHint is not true -- is held and recorded instead of
                   made. A dry run's children are dry too. Going live is removing it:
-                  the Workflow's on: then subscribes afresh.
+                  the Workflow's subscriptions then subscribe afresh.
                 type: boolean
-              "on":
-                description: |-
-                  On starts a run for each new occurrence of an MCP event type (see
-                  WorkflowSubscription). Valid only in a namespace with an organization
-                  principal.
-                items:
-                  description: |-
-                    WorkflowSubscription starts a run of the Workflow for each new occurrence
-                    of an MCP event type (spec.on). It is valid only in a namespace with an
-                    organization principal: muster subscribes as that principal, and the runs
-                    act as it. Its templates see the occurrence as .event (eventId, name,
-                    timestamp, data).
-                  properties:
-                    args:
-                      additionalProperties:
-                        x-kubernetes-preserve-unknown-fields: true
-                      description: Args are the run's input (templated).
-                      type: object
-                    arguments:
-                      additionalProperties:
-                        x-kubernetes-preserve-unknown-fields: true
-                      description: |-
-                        Arguments are the subscription's arguments: everyone who names the
-                        same event type with the same arguments shares one subscription.
-                      type: object
-                    event:
-                      description: |-
-                        Event is the event type, as events/list names it for the namespace's
-                        organization principal.
-                      maxLength: 253
-                      minLength: 1
-                      type: string
-                    subject:
-                      description: |-
-                        Subject is a Go template naming what the run is about. An
-                        occurrence whose subject an open run of the Workflow has is
-                        delivered to that run and starts none.
-                      maxLength: 1000
-                      type: string
-                    when:
-                      description: |-
-                        When is a Go template that renders true for an occurrence that
-                        starts a run; every occurrence does without it.
-                      type: string
-                  required:
-                  - event
-                  type: object
-                maxItems: 20
-                type: array
               onCancel:
                 description: |-
                   OnCancel defines best-effort cleanup steps that run when a run is
@@ -2494,6 +2445,55 @@ spec:
                     rule: '!has(self.paginate) || has(self.tool)'
                 maxItems: 1000
                 minItems: 1
+                type: array
+              subscriptions:
+                description: |-
+                  Subscriptions start a run for each new occurrence of an MCP event
+                  type (see WorkflowSubscription). Valid only in a namespace with an
+                  organization principal.
+                items:
+                  description: |-
+                    WorkflowSubscription starts a run of the Workflow for each new occurrence
+                    of an MCP event type (an entry of spec.subscriptions). It is valid only in
+                    a namespace with an organization principal: muster subscribes as that
+                    principal, and the runs act as it. Its templates see the occurrence as
+                    .event (eventId, name, timestamp, data).
+                  properties:
+                    args:
+                      additionalProperties:
+                        x-kubernetes-preserve-unknown-fields: true
+                      description: Args are the run's input (templated).
+                      type: object
+                    arguments:
+                      additionalProperties:
+                        x-kubernetes-preserve-unknown-fields: true
+                      description: |-
+                        Arguments are the subscription's arguments: everyone who names the
+                        same event type with the same arguments shares one subscription.
+                      type: object
+                    event:
+                      description: |-
+                        Event is the event type, as events/list names it for the namespace's
+                        organization principal.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    subject:
+                      description: |-
+                        Subject is a Go template naming what the run is about. An
+                        occurrence whose subject an open run of the Workflow has is
+                        delivered to that run and starts none.
+                      maxLength: 1000
+                      type: string
+                    when:
+                      description: |-
+                        When is a Go template that renders true for an occurrence that
+                        starts a run; every occurrence does without it.
+                      type: string
+                  required:
+                  - event
+                  type: object
+                maxItems: 20
                 type: array
             required:
             - steps

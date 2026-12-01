@@ -108,8 +108,8 @@ This architecture transforms complex, error-prone manual procedures into reliabl
 
 Every run of a workflow is a row in muster's run store, whatever started it:
 a `workflow_<name>` call, a parent's `workflow:` step, or an MCP event a
-Workflow subscribes to with `on:`. Workflows without waits behave as they
-always did: the run ends inside the `workflow_<name>` call. What changes is
+Workflow subscribes to with `subscriptions`. Workflows without waits behave as
+they always did: the run ends inside the `workflow_<name>` call. What changes is
 that the run is kept, and that a run can go on without the process that
 started it. Runs started by events, the Workflows of organizations'
 namespaces, waits on events and concurrency limits are described in
@@ -456,7 +456,8 @@ spec:
 ```
 
 - `spec.dryRun: true` makes every run of the Workflow dry, whoever or
-  whatever starts it: a `workflow_<name>` call, an `on:` event, a parent.
+  whatever starts it: a `workflow_<name>` call, an event its `subscriptions`
+  name, a parent.
 - A `workflow_<name>` call may pass the reserved argument `_dryRun: true` for
   one dry run of a live Workflow (like `_debug`, it is no input of the run).
   No argument makes a run of a dry Workflow live.
@@ -485,7 +486,7 @@ steps.
 What runs for real:
 
 - reads: read-only tool calls, a `wait`'s re-reads, event subscriptions
-  (`on:`, waits on events) and `cancelWhen` checks;
+  (`subscriptions`, waits on events) and `cancelWhen` checks;
 - muster's own writes for the run: the run itself, its children, admission
   (dry runs count against `concurrency` limits), the signals it receives and
   its history. A step that calls one of muster's tools that writes --
@@ -526,8 +527,8 @@ workflow.
 ### Going live
 
 Going live is removing `spec.dryRun`. Runs that are open stay dry. The
-Workflow's `on:` subscribes afresh with cursors of its own: a source such as
-`core_tool_changed` with `includeExisting` fires again for every item there
-is and starts live runs for them, though dry runs of the same subjects may
-still be open (see
+Workflow's `subscriptions` subscribe afresh with cursors of their own: a
+source such as `core_tool_changed` with `includeExisting` fires again for
+every item there is and starts live runs for them, though dry runs of the
+same subjects may still be open (see
 [Workflows started by events](workflow-events.md#how-muster-subscribes)).

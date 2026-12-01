@@ -63,9 +63,9 @@ type Workflow struct {
 	// tolerated.
 	OnCancel []WorkflowSubStep `yaml:"onCancel,omitempty" json:"onCancel,omitempty"`
 
-	// On starts a run for each new occurrence of an MCP event type; valid
-	// only in an organization's namespace.
-	On []WorkflowSubscription `yaml:"on,omitempty" json:"on,omitempty"`
+	// Subscriptions start a run for each new occurrence of an MCP event
+	// type; valid only in an organization's namespace.
+	Subscriptions []WorkflowSubscription `yaml:"subscriptions,omitempty" json:"subscriptions,omitempty"`
 
 	// Concurrency limits how many runs run at once, per key.
 	Concurrency []WorkflowConcurrency `yaml:"concurrency,omitempty" json:"concurrency,omitempty"`

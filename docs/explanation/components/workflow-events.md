@@ -1,10 +1,10 @@
 # Workflows started by events, and concurrency
 
 A Workflow run can start without anyone calling `workflow_<name>`: a Workflow
-in an organization's namespace subscribes to MCP events with `on:`, and each
-new occurrence starts a run, acting as the organization's principal. A run can
-wait for an event, and be cancelled by one. `concurrency` limits how many runs
-of a Workflow run at once, whatever started them. All of it runs on the same
+in an organization's namespace subscribes to MCP events with `subscriptions`,
+and each new occurrence starts a run, acting as the organization's principal.
+A run can wait for an event, and be cancelled by one. `concurrency` limits how
+many runs of a Workflow run at once, whatever started them. All of it runs on the same
 engine and run store as every other run (see [Workflows](workflows.md)).
 
 ## Workflows of organizations
@@ -21,15 +21,17 @@ OAuth server's configuration). A Workflow of an organization's namespace:
   `core_workflow_run_list`, `_get`, `_cancel`, `_retry` and `_signal`.
 - starts children of its namespace's Workflows with `workflow:` steps.
 - is no `workflow_<name>` tool: the core catalogue serves the Workflows of
-  muster's namespace. An organization's Workflows are started by their `on:`
-  and by the runs of their namespace.
+  muster's namespace. An organization's Workflows are started by their
+  `subscriptions` and by the runs of their namespace.
 
-`on:` is valid only in such a namespace. Elsewhere -- muster's own namespace,
-or any Workflow in filesystem mode -- the Workflow's status says
-`on: is valid only in a namespace with an organization principal, which muster
-subscribes and runs as`, and it subscribes to nothing.
+`subscriptions` are valid only in such a namespace. Elsewhere -- muster's own
+namespace, or any Workflow in filesystem mode -- the Workflow's status says
+`subscriptions are valid only in a namespace with an organization principal,
+which muster subscribes and runs as`, and it subscribes to nothing.
+`core_workflow_create`, `_update` and `_validate`, which are for muster's
+namespace, refuse them.
 
-## on: subscriptions
+## subscriptions
 
 ```yaml
 apiVersion: muster.giantswarm.io/v1alpha1
@@ -38,7 +40,7 @@ metadata: { name: sdlc, namespace: org-acme }
 spec:
   args:
     item: { type: string, required: true }
-  on:
+  subscriptions:
     - event: core_tool_changed          # as events/list names it for the principal
       arguments: { tool: x_org-acme_pro_list_items, items: ".items", key: ".id", version: ".status" }
       when: '{{ eq .event.data.item.status "Up Next" }}'   # optional filter
@@ -68,11 +70,11 @@ spec:
 A subscription is a row of the run store, shared by everyone who names the
 same event type with the same arguments in the same namespace as the same
 principal: one per key, however many Workflows and waiting runs use it. The
-`on:` of a [dry Workflow](workflows.md#dry-runs) subscribes apart from a live
-one; waits and `cancelWhen`, which only read, share either.
+`subscriptions` of a [dry Workflow](workflows.md#dry-runs) subscribe apart
+from a live one's; waits and `cancelWhen`, which only read, share either.
 
-- Each replica reads the Workflows' `on:` at start, whenever a Workflow
-  changes, and every 30 s, and makes the subscriptions they need.
+- Each replica reads the Workflows' `subscriptions` at start, whenever a
+  Workflow changes, and every 30 s, and makes the subscriptions they need.
 - A replica claims a due subscription with a row lease, as it claims a due
   run, and polls it with `events/poll` as its principal, through the same
   path a client's poll takes: muster's own event types and the servers',
@@ -97,12 +99,13 @@ one; waits and `cancelWhen`, which only read, share either.
     since the cursor. Polling goes on from where the server resumed, and
     `muster_workflow_subscription_gaps_total` counts it.
 
-  `core_workflow_get` shows each `on:` entry's subscription: its condition,
-  since when, why, its last success and its next poll.
+  `core_workflow_get` shows the subscription of each entry of
+  `subscriptions`: its condition, since when, why, its last success and its
+  next poll.
 - A subscription no Workflow uses, and that no open run waits on, is dropped
   after an hour.
-- **Going live.** A dry Workflow's `on:` starts dry runs. Removing its
-  `spec.dryRun` makes its entries subscribe afresh, with cursors of their
+- **Going live.** A dry Workflow's `subscriptions` start dry runs. Removing
+  its `spec.dryRun` makes its entries subscribe afresh, with cursors of their
   own: a source that fires for what is there already -- `core_tool_changed`
   with `includeExisting` -- fires again for every item and starts live runs
   for them, though dry runs of the same subjects may still be open. Those
