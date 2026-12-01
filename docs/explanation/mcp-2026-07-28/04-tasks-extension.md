@@ -25,6 +25,17 @@ The whole redesign is carried by
 merged on the Extensions Track with the `final` label and an
 `Implementations Recommended` posture for SDKs.
 
+> **Since this analysis:** `WorkflowExecution`, the execution tracker and
+> its storage are gone. Every workflow run is now a run in muster's run
+> store (`internal/workflow/runstore`), driven inline by the
+> `workflow_<name>` call and resumable by any replica, and read with
+> `core_workflow_run_list` / `core_workflow_run_get`
+> ([Workflow runs](../components/workflows.md#workflow-runs)). The run ID
+> (still under `execution_id` in a call's response) is what a Tasks task ID
+> maps to; the run statuses are `queued`, `running`, `waiting`,
+> `completed`, `failed` and `cancelled`. The sections below describe the
+> state this analysis started from.
+
 For muster the relevant fact is that **the workflow engine already
 behaves like a Tasks server**: every `action_<workflow-name>` call
 goes through

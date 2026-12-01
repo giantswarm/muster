@@ -87,7 +87,7 @@ list of lists — the clusters of each management cluster — nest a second
 
 ## Keep results small
 
-Every step result is held for later steps and lands in the execution record.
+Every step result is held for later steps and lands in the run's record.
 Give a list step a [`jq`](workflow-creation.md#reshaping-a-step-result-jq)
 program that keeps only the fields later steps need, and
 [`paginate`](workflow-creation.md#paging-through-a-list-paginate) so a long
@@ -117,14 +117,14 @@ Smaller, focused workflows are easier to reason about and reuse. A workflow is
 exposed as an `action_<name>` tool, so one workflow can call another as a step.
 This keeps each workflow short and lets you test pieces independently.
 
-## Inspect execution to find bottlenecks
+## Inspect runs to find bottlenecks
 
-Use the execution-tracking tools to see where time goes and which steps were
-skipped or failed:
+Use the run tools to see where time goes and which steps were skipped or
+failed:
 
-- `workflow_execution_list` — recent executions and their status.
-- `workflow_execution_get` — per-step detail (`completed`, `skipped`, `failed`)
-  for a given execution ID.
+- `core_workflow_run_list` — recent runs and their status.
+- `core_workflow_run_get` — per-step detail (`completed`, `skipped`, `failed`,
+  timing and attempt) for a given run ID (a call's `execution_id`).
 
 Use this to confirm that conditions are skipping the steps you expect and that
 parallel groups are actually overlapping.

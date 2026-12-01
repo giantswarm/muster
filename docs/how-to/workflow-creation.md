@@ -624,9 +624,11 @@ kubectl apply -f workflow.yaml
 ```
 
 Each workflow is exposed as an `action_<name>` tool once its referenced tools
-are available in the session. Execution history is available through the
-`workflow_execution_list` and `workflow_execution_get` tools, which include
-per-step status (`completed`, `skipped`, `failed`).
+are available in the session. Every run is kept, with its steps: the
+`core_workflow_run_list` and `core_workflow_run_get` tools return them with
+per-step status (`completed`, `skipped`, `failed`), and `core_workflow_run_retry`
+runs a failed run again from the step that failed
+([Workflow runs](../explanation/components/workflows.md#workflow-runs)).
 
 ## Best practices
 

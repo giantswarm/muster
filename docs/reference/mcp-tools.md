@@ -317,7 +317,9 @@ workflow whose steps call only read-only tools stays read-only when one of them 
 
 | Tool | readOnly | destructive | idempotent | openWorld | Why |
 |---|---|---|---|---|---|
-| `core_workflow_list`, `core_workflow_get`, `core_workflow_validate`, `core_workflow_available`, `core_workflow_execution_list`, `core_workflow_execution_get` | true | false | true | false | Read or validate; nothing changes. |
+| `core_workflow_list`, `core_workflow_get`, `core_workflow_validate`, `core_workflow_available`, `core_workflow_run_list`, `core_workflow_run_get` | true | false | true | false | Read or validate; nothing changes. |
+| `core_workflow_run_cancel` | false | true | true | false | Ends a run; cancelling it again changes nothing more. |
+| `core_workflow_run_retry` | false | false | false | false | Queues a failed run again as a new attempt of its failed step. |
 | `core_workflow_create` | false | false | false | false | Adds a definition. |
 | `core_workflow_update` | false | true | true | false | Replaces a definition. |
 | `core_workflow_delete` | false | true | false | false | Removes a definition. |
@@ -1324,61 +1326,78 @@ Validate a workflow definition without creating it.
 - Check template syntax and argument references
 - Ensure workflow compatibility with current environment
 
-### `core_workflow_execution_list`
-List workflow execution history with filtering options.
+### `core_workflow_run_list`
+List workflow runs, newest first: the runs you started and the runs of the
+Workflows you see (every caller sees the Workflows in muster's namespace). Every
+run of a workflow is kept, however it was started; see
+[Workflow runs](../explanation/components/workflows.md#workflow-runs).
 
 **Arguments:**
-- `limit` (number, optional, default: 50) - Maximum number of executions to return
-- `offset` (number, optional, default: 0) - Number of executions to skip (pagination)
-- `status` (string, optional) - Filter by execution status (`running`, `completed`, `failed`, `cancelled`)
-- `workflow_name` (string, optional) - Filter by specific workflow name
+- `workflow_name` (string, optional) - Only the runs of this workflow
+- `status` (string, optional) - Only the runs in this status: `queued`, `running`, `waiting`, `completed`, `failed`, `cancelled`
+- `subject` (string, optional) - Only the runs about this subject
+- `limit` (number, optional, default: 50, at most 1000) - Maximum number of runs to return
+- `cursor` (string, optional) - The `next_cursor` of the previous page
 
-**Returns:** Array of workflow executions with metadata
+**Returns:** `runs` (run summaries: `run_id`, `namespace`, `workflow_name`, `status`,
+`started_by`, `created_at`, `started_at`, `ended_at`, `duration_ms`, `error`, ...) and
+`next_cursor` while more runs follow. Pages follow each other by cursor (keyset), never
+by offset.
 
 **Example Request:**
 ```json
 {
-  "name": "core_workflow_execution_list",
+  "name": "core_workflow_run_list",
   "arguments": {
     "workflow_name": "deploy-with-monitoring",
-    "status": "completed",
+    "status": "failed",
     "limit": 10
   }
 }
 ```
 
-**Use Cases:**
-- Monitor workflow execution history
-- Debug failed executions
-- Track deployment activities
-- Generate workflow usage reports
-
-### `core_workflow_execution_get`
-Get detailed information about a specific workflow execution.
+### `core_workflow_run_get`
+Get a workflow run with its steps.
 
 **Arguments:**
-- `execution_id` (string, required) - ID of the execution to retrieve
-- `include_steps` (boolean, optional, default: true) - Whether to include detailed step information
-- `step_id` (string, optional) - Get details for a specific step only
+- `run_id` (string, required) - The run's ID: the `execution_id` of a `workflow_<name>` call's response
+- `include_steps` (boolean, optional, default: true) - Include the run's steps. Without them, the run's result leaves out the step records of a workflow's default response (`steps`, `template_vars`) too.
+- `step_id` (string, optional) - Only the steps with this ID; the run then comes without its own input, result and error
 
-**Returns:** Complete execution details including step results, timing, and status
+**Returns:** The run's summary fields, its `input` (values of sensitive arguments
+redacted), its `result` (completed runs) and its `steps`: `seq`, `step_id`, `tool`,
+`status`, `attempt`, `started_at`, `ended_at`, `duration_ms`, `input`, `result`,
+`error`, `stored_as`. A payload over 256 KiB is replaced by a marker and flagged
+`truncated`.
 
 **Example Request:**
 ```json
 {
-  "name": "core_workflow_execution_get",
+  "name": "core_workflow_run_get",
   "arguments": {
-    "execution_id": "exec_123456789",
+    "run_id": "0b5c3c4e-8d0a-4f43-9a52-3f1d3e5b7c21",
     "include_steps": true
   }
 }
 ```
 
-**Use Cases:**
-- Debug workflow execution issues
-- Analyze step performance and timing
-- Retrieve execution outputs and results
-- Monitor long-running workflow progress
+### `core_workflow_run_cancel`
+Cancel a workflow run: a queued or waiting run ends at once, a running run before
+its next step. A cancelled run runs no `onFailure` steps. A run that ended is not
+cancelled again.
+
+**Arguments:**
+- `run_id` (string, required) - The run's ID
+
+### `core_workflow_run_retry`
+Queue a failed run again from the step that failed, as that step's next attempt
+(a new idempotency key); a worker resumes it. The run acts as whoever started it;
+a person retrying their own run lends it their current session. A run that failed
+before its first step (its arguments did not validate) or whose input held a value
+for a sensitive argument cannot be retried: start a new run.
+
+**Arguments:**
+- `run_id` (string, required) - The run's ID
 
 ---
 

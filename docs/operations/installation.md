@@ -111,7 +111,7 @@ have to be in the image; register remote servers (`streamable-http`, `sse`) inst
 ## Helm chart
 
 The chart is published in the Giant Swarm catalog. It deploys muster in *Kubernetes mode*:
-`MCPServer`, `Workflow` and `WorkflowExecution` are custom resources in the release namespace,
+`MCPServer` and `Workflow` are custom resources in the release namespace,
 reconciled by muster, and the CRDs ship with the chart.
 
 The chart installs a CiliumNetworkPolicy by default. On clusters without the Cilium CRD,
@@ -268,6 +268,25 @@ muster:
 A muster whose configured Valkey is unreachable at startup waits for it and exits if it does not
 come; it never falls back to in-memory stores, because that would split sessions across replicas.
 
+Workflow runs need a database to move between replicas. Without `muster.postgres`, each replica
+keeps the runs it started in memory: a run is lost when its replica restarts, and the run tools of
+one replica do not see another's runs. The chart does not refuse several replicas without a
+database. With Postgres, any replica resumes a run whose replica stopped
+([Workflow runs](../explanation/components/workflows.md#workflow-runs)):
+
+```yaml
+muster:
+  postgres:
+    existingSecret: muster-postgres   # keys dsn and, optionally, migrate-dsn
+  workflowRuns:
+    retention: 720h                   # ended runs and their history; open runs stay
+```
+
+The Secret holds the DSN of muster's runtime role under `dsn` and, recommended, the DSN of the
+schema's owner under `migrate-dsn`: the owner applies the migrations at start and creates and drops
+the monthly partitions of the runs' history; the runtime role then owns nothing. Change
+`muster.postgres.existingSecretChecksum` with the Secret so muster restarts when the DSNs rotate.
+
 The live key-lifecycle check installs into a disposable namespace, sends MCP requests to both
 replicas, and verifies upgrades, scale-down, disabling/re-enabling encryption, external keys and
 reinstall without key rotation. Set `MUSTER_HELM_TEST_PREVIOUS_CHART` to a prior unpacked chart
@@ -290,6 +309,14 @@ MUSTER_HELM_TEST_IMAGE_TAG=your-image-tag \
 - The network policy selects muster pods in the release namespace. It is off by default: set
   `networkPolicy.enabled: true` unless the installation supplies its own policy.
 - `muster.extraCaFile` mounts additional CA certificates for MCP servers behind a private CA.
+
+### Egress for the database
+
+When `muster.postgres.existingSecret` names the DSN Secret, the policy allows TCP 5432 to pods labeled
+`cnpg.io/cluster: muster-history` in the release namespace. Configure `networkPolicy.postgres`
+to match the database behind the DSNs. For an external database, set `cidr` and `port`.
+A CIDR replaces the pod selector. When changing pod label keys in Helm values, set any
+unwanted default key to `null` so Helm removes it during the values merge.
 
 ### Egress for organization principals
 
@@ -325,6 +352,11 @@ helm upgrade muster giantswarm/muster --namespace muster
 Flux users set `install.crds: CreateReplace` and `upgrade.crds: CreateReplace` on the
 `HelmRelease` instead. The separate `muster-crds` chart is an alternative when the CRD
 lifecycle should be managed as its own release.
+
+Earlier releases shipped a `WorkflowExecution` CRD; muster now keeps workflow runs in its run
+store instead. The CRD carries `helm.sh/resource-policy: keep`, so an upgrade leaves it and the
+records muster wrote in the cluster. Nothing reads them any more; once you no longer need them,
+`kubectl delete crd workflowexecutions.muster.giantswarm.io` removes both.
 
 ## Configuration outside the chart
 
