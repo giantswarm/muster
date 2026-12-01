@@ -1,0 +1,82 @@
+name: "workflow-wait-on-a-signal"
+description: "A wait on a signal sleeps until its deadline and wakes at once when core_workflow_run_signal sends it: the run sees the signal's data as .signals.<name>.data and goes on without the clock moving. A signal to a run that ended is refused, and one with a name that is no template key too."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "wait", "signal", "clock"]
+timeout: "3m"
+
+pre_configuration:
+  clock: { start: "2026-12-01T09:00:00Z" }
+  mcp_servers:
+    - name: "forge"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "merge"
+            description: "Merges a pull request"
+            responses: [ { response: { merged: true } } ]
+
+steps:
+  - id: "create"
+    tool: "core_workflow_create"
+    args:
+      name: "merge-on-decision"
+      steps:
+        - id: "decision"
+          wait: { signal: "decision", timeout: "720h" }
+        - id: "merge"
+          tool: "x_forge_merge"
+          condition: { template: "{{ eq .signals.decision.data.verdict \"merge\" }}" }
+      output:
+        verdict: "{{ .signals.decision.data.verdict }}"
+        merged: "{{ .results.merge.merged }}"
+    expected: { success: true }
+
+  - id: "run-waits"
+    tool: "workflow_merge-on-decision"
+    args: {}
+    expected:
+      success: true
+      json_path:
+        status: "waiting"
+        waiting.signal: "decision"
+        waiting.for: "signal decision"
+        waiting.deadline: "2026-12-31T09:00:00Z"
+
+  - id: "bad-name"
+    tool: "core_workflow_run_signal"
+    args: { run_id: "{{ run-waits.run_id }}", name: "the decision" }
+    expected:
+      success: false
+      error_contains: ["letters, digits or underscores"]
+
+  - id: "decide"
+    tool: "core_workflow_run_signal"
+    args: { run_id: "{{ run-waits.run_id }}", name: "decision", data: { verdict: "merge" } }
+    expected:
+      success: true
+      json_path: { status: "waiting", wake_at: "2026-12-01T09:00:00Z" }
+
+  - id: "run-completed"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-waits.run_id }}", include_steps: false }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        status: "completed"
+        result.verdict: "merge"
+        result.merged: true
+
+  - id: "signal-after-the-end"
+    tool: "core_workflow_run_signal"
+    args: { run_id: "{{ run-waits.run_id }}", name: "decision", data: { verdict: "close" } }
+    expected:
+      success: false
+      error_contains: ["already ended"]
+
+cleanup:
+  - id: "delete"
+    tool: "core_workflow_delete"
+    args: { name: "merge-on-decision" }
+    expected: { success: true }

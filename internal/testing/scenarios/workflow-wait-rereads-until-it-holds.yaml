@@ -1,0 +1,94 @@
+name: "workflow-wait-rereads-until-it-holds"
+description: "A wait reads again at every interval and holds the run in between: the call returns while the run waits, a worker checks again when the next check is due, and the run goes on once the mock tool's answer changed. Only the check that ended the wait keeps its step rows."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "wait", "clock"]
+timeout: "3m"
+
+pre_configuration:
+  clock: { start: "2026-12-01T09:00:00Z" }
+  mcp_servers:
+    - name: "ci"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "status"
+            description: "Reads the status of a pull request's checks"
+            responses: [ { response: { green: false } } ]
+          - name: "merge"
+            description: "Merges a pull request"
+            responses: [ { response: { merged: true } } ]
+
+steps:
+  - id: "create"
+    tool: "core_workflow_create"
+    args:
+      name: "await-green-ci"
+      steps:
+        - id: "ci"
+          wait:
+            steps: [ { id: "status", tool: "x_ci_status" } ]
+            until: "{{ .results.status.green }}"
+            every: "1m"
+            timeout: "1h"
+        - { id: "merge", tool: "x_ci_merge" }
+    expected: { success: true }
+
+  - id: "run-waits"
+    tool: "workflow_await-green-ci"
+    args: {}
+    expected:
+      success: true
+      json_path:
+        status: "waiting"
+        waiting.step: "ci"
+        waiting.next_check: "2026-12-01T09:01:00Z"
+        waiting.deadline: "2026-12-01T10:00:00Z"
+
+  - id: "waiting-run"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-waits.run_id }}" }
+    expected:
+      success: true
+      json_path:
+        status: "waiting"
+        wake_at: "2026-12-01T09:01:00Z"
+        waiting.for: "its until condition"
+
+  - id: "ci-turns-green"
+    tool: "test_set_mock_tool_responses"
+    args: { server: "ci", tool: "status", responses: [ { response: { green: true } } ] }
+    expected: { success: true }
+
+  - id: "next-check-is-due"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "run-completed"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-waits.run_id }}" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        status: "completed"
+        steps.0.step_id: "status"
+        steps.0.result.green: true
+        steps.1.step_id: "ci"
+        steps.1.result.satisfied: true
+        steps.1.result.checks: 2
+        steps.2.step_id: "merge"
+
+  - id: "status-read-twice"
+    tool: "test_get_mock_calls"
+    args: { server: "ci", tool: "status" }
+    expected:
+      success: true
+      json_path: { count: 2 }
+
+cleanup:
+  - id: "delete"
+    tool: "core_workflow_delete"
+    args: { name: "await-green-ci" }
+    expected: { success: true }
