@@ -72,17 +72,30 @@ func (p *Postgres) ensurePartitions(ctx context.Context, at time.Time) error {
 
 // Prune implements Store. It deletes ended runs in batches, keeps the
 // partitions of the current and next month, and drops, as the schema's owner,
-// the partitions of months before cutoff whose runs are all gone.
+// the partitions of months before cutoff whose runs are all gone. The events
+// of a deleted run are no longer read (Events reads them with their run), so
+// each batch raises the pruned position to its newest event.
 func (p *Postgres) Prune(ctx context.Context, cutoff time.Time) (int, error) {
 	deleted := 0
 	for {
-		tag, err := p.pool.Exec(ctx, `DELETE FROM `+runsTable+` WHERE id IN (
-			SELECT id FROM `+runsTable+` WHERE ended_at < $1 ORDER BY ended_at LIMIT $2)`, cutoff, pruneBatch)
+		var n int
+		err := p.pool.QueryRow(ctx, `WITH deleted AS (
+				DELETE FROM `+runsTable+` WHERE id IN (
+					SELECT id FROM `+runsTable+` WHERE ended_at < $1 ORDER BY ended_at LIMIT $2)
+				RETURNING id
+			), newest AS (
+				SELECT e.xid, e.seq FROM `+eventsTable+` e JOIN deleted d ON e.run_id = d.id
+				ORDER BY e.xid DESC, e.seq DESC LIMIT 1
+			), raised AS (
+				UPDATE `+prunedTable+` p SET xid = n.xid, seq = n.seq FROM newest n
+				WHERE (n.xid, n.seq) > (p.xid, p.seq)
+			)
+			SELECT count(*) FROM deleted`, cutoff, pruneBatch).Scan(&n)
 		if err != nil {
 			return deleted, fmt.Errorf("failed to delete ended workflow runs: %w", err)
 		}
-		deleted += int(tag.RowsAffected())
-		if tag.RowsAffected() < pruneBatch {
+		deleted += n
+		if n < pruneBatch {
 			break
 		}
 	}

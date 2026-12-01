@@ -21,6 +21,8 @@ type Memory struct {
 	steps  map[string][]Step
 	events []Event
 	seq    int64
+	// pruned is the position of the newest event Prune deleted.
+	pruned EventPosition
 	// maxEnded bounds the ended runs kept (MemoryMaxEndedRuns).
 	maxEnded int
 }
@@ -226,32 +228,6 @@ func (m *Memory) Update(_ context.Context, id string, change func(*Run) ([]Event
 	return next.Clone(), nil
 }
 
-// Events implements Store.
-func (m *Memory) Events(_ context.Context, filter EventFilter) ([]Event, error) {
-	limit := limitOf(filter.Limit)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	start := sort.Search(len(m.events), func(i int) bool { return m.events[i].Seq > filter.AfterSeq })
-	var out []Event
-	for _, e := range m.events[start:] {
-		if len(out) == limit {
-			break
-		}
-		if eventSelected(e, filter) {
-			out = append(out, e)
-		}
-	}
-	return out, nil
-}
-
-// eventSelected reports whether filter selects e.
-func eventSelected(e Event, filter EventFilter) bool {
-	return (len(filter.Namespaces) == 0 || slices.Contains(filter.Namespaces, e.Namespace)) &&
-		(filter.Workflow == "" || e.Workflow == filter.Workflow) &&
-		(filter.RunID == "" || e.RunID == filter.RunID) &&
-		(len(filter.Types) == 0 || slices.Contains(filter.Types, e.Type))
-}
-
 // OpenCounts implements Store.
 func (m *Memory) OpenCounts(_ context.Context) ([]OpenCount, error) {
 	m.mu.Lock()
@@ -291,7 +267,15 @@ func (m *Memory) Prune(_ context.Context, cutoff time.Time) (int, error) {
 		}
 	}
 	if len(deleted) > 0 {
-		m.events = slices.DeleteFunc(m.events, func(e Event) bool { return deleted[e.RunID] })
+		m.events = slices.DeleteFunc(m.events, func(e Event) bool {
+			if !deleted[e.RunID] {
+				return false
+			}
+			if m.pruned.Before(e.Position()) {
+				m.pruned = e.Position()
+			}
+			return true
+		})
 	}
 	return len(deleted), nil
 }

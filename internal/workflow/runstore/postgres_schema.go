@@ -15,6 +15,7 @@ const (
 	stepsTable  = "workflow_run_steps"
 	eventsTable = "workflow_run_events"
 	eventsSeq   = "workflow_run_events_seq"
+	prunedTable = "workflow_run_events_pruned"
 	schemaTable = "workflow_run_store_schema"
 )
 
@@ -103,6 +104,23 @@ var migrations = []string{
 		PRIMARY KEY (seq, run_created_at)
 	) PARTITION BY RANGE (run_created_at);
 	CREATE INDEX workflow_run_events_by_run ON ` + eventsTable + ` (run_id, seq);`,
+
+	// 2: what a reader needs to follow the run events without missing one.
+	// Each event keeps the transaction that appended it, so readers go in
+	// transaction order and stop before the oldest transaction still open
+	// (EventPosition); events appended before this version count as the
+	// oldest. The pruned table keeps the position of the newest event
+	// retention deleted, so a reader behind it learns it missed events.
+	`ALTER TABLE ` + eventsTable + ` ADD COLUMN xid xid8 NOT NULL DEFAULT '0';
+	ALTER TABLE ` + eventsTable + ` ALTER COLUMN xid SET DEFAULT pg_current_xact_id();
+	CREATE INDEX workflow_run_events_by_position ON ` + eventsTable + ` (xid, seq);
+	CREATE INDEX workflow_run_events_by_time ON ` + eventsTable + ` (at);
+	CREATE TABLE ` + prunedTable + ` (
+		singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+		xid       xid8    NOT NULL,
+		seq       bigint  NOT NULL
+	);
+	INSERT INTO ` + prunedTable + ` (xid, seq) VALUES ('0', 0);`,
 }
 
 // SchemaVersion is the version of the schema this build writes.
@@ -161,6 +179,7 @@ func migrate(ctx context.Context, pool *pgxpool.Pool, runtimeRole string) error 
 			"GRANT SELECT, INSERT, UPDATE, DELETE ON " + runsTable + " TO " + role,
 			"GRANT SELECT, INSERT ON " + stepsTable + ", " + eventsTable + " TO " + role,
 			"GRANT USAGE ON SEQUENCE " + eventsSeq + " TO " + role,
+			"GRANT SELECT, UPDATE ON " + prunedTable + " TO " + role,
 			"GRANT SELECT ON " + schemaTable + " TO " + role,
 		} {
 			if _, err := tx.Exec(ctx, grant); err != nil {

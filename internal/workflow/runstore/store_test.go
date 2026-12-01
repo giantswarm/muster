@@ -55,6 +55,8 @@ func testStore(t *testing.T, open func(t *testing.T) Store) {
 	t.Run("Claim", func(t *testing.T) { testClaim(t, open(t)) })
 	t.Run("Update", func(t *testing.T) { testUpdate(t, open(t)) })
 	t.Run("Events", func(t *testing.T) { testEvents(t, open(t)) })
+	t.Run("EventsSelectWhatAListShows", func(t *testing.T) { testEventVisibility(t, open(t)) })
+	t.Run("EventBounds", func(t *testing.T) { testEventBounds(t, open(t)) })
 	t.Run("OpenCounts", func(t *testing.T) { testOpenCounts(t, open(t)) })
 	t.Run("Prune", func(t *testing.T) { testPrune(t, open(t)) })
 }
@@ -257,48 +259,6 @@ func testUpdate(t *testing.T, s Store) {
 
 	_, err = s.Update(ctx, uuid.NewString(), func(*Run) ([]Event, error) { return nil, nil })
 	assert.ErrorIs(t, err, ErrNotFound)
-}
-
-func testEvents(t *testing.T, s Store) {
-	ctx := context.Background()
-	a := newRun("muster", "a", StatusRunning, t0)
-	b := newRun("org", "b", StatusRunning, t0)
-	ev := func(r *Run, typ EventType) Event {
-		return Event{RunID: r.ID, Namespace: r.Namespace, Workflow: r.Workflow, Type: typ, At: t0, Data: json.RawMessage(`{"n":1}`)}
-	}
-	require.NoError(t, s.Create(ctx, a, ev(a, EventStarted)))
-	require.NoError(t, s.Create(ctx, b, ev(b, EventStarted)))
-	_, err := s.Update(ctx, a.ID, func(*Run) ([]Event, error) { return []Event{ev(a, EventCompleted)}, nil })
-	require.NoError(t, err)
-
-	all, err := s.Events(ctx, EventFilter{})
-	require.NoError(t, err)
-	require.Len(t, all, 3)
-	assert.Less(t, all[0].Seq, all[1].Seq)
-	assert.Less(t, all[1].Seq, all[2].Seq)
-	assert.JSONEq(t, `{"n":1}`, string(all[0].Data))
-
-	after, err := s.Events(ctx, EventFilter{AfterSeq: all[0].Seq})
-	require.NoError(t, err)
-	assert.Len(t, after, 2)
-	limited, err := s.Events(ctx, EventFilter{Limit: 1})
-	require.NoError(t, err)
-	assert.Len(t, limited, 1)
-
-	for name, filter := range map[string]EventFilter{
-		"namespace": {Namespaces: []string{"org"}},
-		"workflow":  {Workflow: "b"},
-		"run":       {RunID: b.ID},
-	} {
-		events, err := s.Events(ctx, filter)
-		require.NoError(t, err, name)
-		require.Len(t, events, 1, name)
-		assert.Equal(t, b.ID, events[0].RunID, name)
-	}
-	completed, err := s.Events(ctx, EventFilter{Types: []EventType{EventCompleted}})
-	require.NoError(t, err)
-	require.Len(t, completed, 1)
-	assert.Equal(t, a.ID, completed[0].RunID)
 }
 
 func testOpenCounts(t *testing.T, s Store) {
