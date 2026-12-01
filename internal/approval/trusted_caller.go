@@ -21,7 +21,7 @@ import (
 // backend must present nothing but its signed-in user's own token (the
 // portal's muster backend checks the token's identity against its user), or
 // anyone signed in to it who holds another person's token decides as them.
-const ClientWorkloadHeader = "X-Muster-Approval-Client" //nolint:gosec // G101: a header name, not a credential
+const ClientWorkloadHeader = api.ApprovalWorkloadHeader
 
 // ErrWorkloadNotAllowed is a workload token that does not pass the review: not
 // a token for audience muster, or of an identity Kubernetes does not allow to
@@ -60,8 +60,10 @@ type callerRefusal struct {
 	reason  string
 	message string
 	// subject and client, as far as they are known, for the audit event.
-	subject string
-	client  string
+	subject    string
+	client     string
+	decided    string
+	callerKind string
 }
 
 // callerCheck is what both endpoints of a trusted client check, in order:
@@ -75,7 +77,10 @@ type callerCheck struct {
 }
 
 func (c callerCheck) check(r *http.Request) (trustedCaller, *callerRefusal) {
-	ctx := r.Context()
+	return c.checkContext(r.Context(), r.Header.Get(ClientWorkloadHeader))
+}
+
+func (c callerCheck) checkContext(ctx context.Context, workloadToken string) (trustedCaller, *callerRefusal) {
 	identity := api.SignInIdentityFromContext(ctx)
 	client := ""
 	if c.clientOf != nil {
@@ -83,6 +88,9 @@ func (c callerCheck) check(r *http.Request) (trustedCaller, *callerRefusal) {
 	}
 	refusal := func(status int, code, reason, message string) *callerRefusal {
 		return &callerRefusal{status: status, code: code, reason: reason, message: message, subject: identity.Subject, client: client}
+	}
+	if _, principal := api.OrganizationPrincipalFromContext(ctx); principal || api.IsOrganizationPrincipalSession(api.GetSessionIDFromContext(ctx)) {
+		return trustedCaller{}, refusal(http.StatusForbidden, apiErrActingParty, "organization principal", "Only a person may decide an approval.")
 	}
 	if c.agentCredential != nil {
 		if why := c.agentCredential(ctx); why != "" {
@@ -98,7 +106,7 @@ func (c callerCheck) check(r *http.Request) (trustedCaller, *callerRefusal) {
 		return trustedCaller{}, refusal(http.StatusForbidden, apiErrForeign, "no person on the bearer",
 			"muster cannot tell which person this request is for.")
 	}
-	token := strings.TrimSpace(r.Header.Get(ClientWorkloadHeader))
+	token := strings.TrimSpace(workloadToken)
 	switch {
 	case token == "":
 		return trustedCaller{}, refusal(http.StatusForbidden, apiErrWorkload, "no workload token of the client",
