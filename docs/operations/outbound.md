@@ -1,0 +1,129 @@
+# Outbound calls
+
+muster calls MCP servers, their authorization servers and the icons they
+declare. Who chose the destination decides how muster makes the call.
+
+## Organizations' destinations are guarded
+
+An `MCPServer` outside muster's namespace (an organization's connector,
+served with `mcpServerNamespaceSelector`) names a destination that the
+platform did not choose. Every call that follows from it goes through the
+guarded outbound transport of
+[mcp-oauth](https://github.com/giantswarm/mcp-oauth/blob/main/docs/outbound.md):
+
+- the server's endpoint (`spec.url`), its 401 probe and its protected resource
+  metadata;
+- its authorization server: metadata discovery, dynamic client registration,
+  the code exchange, token refresh and revocation;
+- the icon any server declares, also a server in muster's namespace.
+
+The guarded transport:
+
+- refuses every address that is not globally reachable after name resolution,
+  at connect time, so DNS rebinding cannot pass: loopback, RFC 1918 and
+  RFC 4193 ranges, link-local with the cloud metadata address, shared address
+  space and the other special-purpose ranges;
+- sends only https, except to a listed private host;
+- refuses a redirect target the same way as the first request.
+
+Servers in muster's namespace, filesystem mode and the operator's own
+endpoints (muster's Dex, token exchange and broker targets) use the process
+transport: the operator wrote them, and they may be in-cluster services.
+An organization's `MCPServer` cannot use token exchange, token forwarding or
+SigV4, so those calls only ever go to the operator's endpoints.
+
+### Private destinations
+
+An organization's destination on a private address needs an exception that
+the platform sets, never the connector's writer:
+
+```yaml
+muster:
+  outbound:
+    privateHosts:
+      - mcp.internal.example.com
+```
+
+A listed hostname may resolve to RFC 1918 and RFC 4193 addresses and may be
+reached over plain http. Loopback, link-local and unspecified addresses stay
+refused. Hostnames match exactly: no port, no wildcard.
+
+## No credential on a redirect to another origin
+
+net/http keeps custom headers such as `X-API-Key` on every redirect. On every
+connector, an organization's or the platform's, a redirect that leaves the
+first request's origin (scheme, host and port) carries only `Accept*`,
+`Cache-Control`, `Content-Type`, `Mcp-Protocol-Version` and `User-Agent`:
+no `Authorization`, no header of `spec.headers` or `spec.headersFrom`, no
+SigV4 signature. A redirect that would resend the request body to another
+origin (307, 308) is refused.
+
+## Grants follow the destination
+
+muster records, for each organization's connector, the origin of its endpoint
+and the authorization server it pins (`spec.auth.authorizationServer.issuer`).
+When either changes, the people's stored tokens for the connector are dropped
+and they sign in again:
+
+- a new origin drops every grant the connector's sign-ins are filed under,
+  also one that another connector of the namespace shares;
+- a new authorization server drops the old one's grants that no other
+  connector of the namespace uses.
+
+The record lives with the tokens (Valkey when configured), so a change made
+while muster was down is found at the next start.
+
+## Proxy
+
+muster reads `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` at start. Set them
+with the chart:
+
+```yaml
+muster:
+  outbound:
+    proxy:
+      httpsProxy: http://proxy.example.com:3128
+      noProxy: .svc,.cluster.local,10.96.0.0/12
+```
+
+- The guarded transport resolves the host itself and opens a `CONNECT` tunnel
+  to the checked IP address, so the proxy never resolves the host again. The
+  proxy's own address is the only address it reaches without a check. muster
+  needs DNS for the destinations.
+- A proxy that admits destinations by domain name only refuses a `CONNECT` to
+  an IP address. List such hosts in `noProxy`: they are then dialled
+  directly, with the full guard.
+- The process transport uses the same variables, so list in-cluster services
+  in `noProxy`.
+- The proxy should refuse internal destinations itself as well; muster's guard
+  does not replace it.
+
+### TLS-intercepting proxy
+
+TLS runs end to end through the tunnel. A proxy that intercepts TLS fails
+certificate verification unless its CA is configured, as an explicit opt-in:
+
+```yaml
+muster:
+  outbound:
+    interceptingProxyCA:
+      secret:
+        name: proxy-ca
+        key: ca.pem
+```
+
+Such a proxy decrypts organizations' outbound calls and **sees every
+credential muster sends through it**: the people's tokens, client secrets and
+API keys. Its CA is trusted for every organization destination. muster logs a
+warning at start when it is set.
+
+## Client ID Metadata Documents on private installations
+
+When muster signs in to an authorization server with its Client ID Metadata
+Document (CIMD), the authorization server fetches muster's metadata URL
+(`<publicURL>/.well-known/oauth-client.json`). On an installation whose public
+URL only resolves inside a private network, an authorization server outside
+it cannot fetch the document, and sign-in with CIMD fails. Use dynamic client
+registration, or pin a pre-registered client on the connector
+(`spec.auth.authorizationServer` with `clientCredentialsSecretRef`), for such
+authorization servers.

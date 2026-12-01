@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/giantswarm/muster/v5/internal/egress"
 	"github.com/giantswarm/muster/v5/pkg/logging"
 
 	"github.com/mark3labs/mcp-go/client"
@@ -80,6 +81,15 @@ func (c *DynamicAuthClient) WithHeaderFunc(fn transport.HTTPHeaderFunc) *Dynamic
 	return c
 }
 
+// WithTransport sets the base HTTP transport every request of the client
+// ends on, the backend's and the OAuth handler's (api.ServerTransport), and
+// returns the client so a construction site reads as one expression. nil
+// keeps egress.Platform.
+func (c *DynamicAuthClient) WithTransport(rt http.RoundTripper) *DynamicAuthClient {
+	c.setTransport(rt)
+	return c
+}
+
 // WithTimeout sets the budget every operation on the client runs under, the
 // server's spec.timeout (see baseMCPClient.timeout), and returns the client
 // so a construction site reads as one expression.
@@ -148,6 +158,18 @@ func (c *DynamicAuthClient) Initialize(ctx context.Context) error {
 	return c.connectLocked(ctx)
 }
 
+// oauthHandlerTimeout bounds each call of mcp-go's OAuth handler, its
+// default.
+const oauthHandlerTimeout = 30 * time.Second
+
+// oauthHandlerClient is the HTTP client of mcp-go's OAuth handler on base,
+// with the cross-origin redirect rule in place of mcp-go's own policy.
+func oauthHandlerClient(base http.RoundTripper) *http.Client {
+	client := egress.NewClient(base)
+	client.Timeout = oauthHandlerTimeout
+	return client
+}
+
 // connectLocked creates the mcp-go client and performs the handshake. Caller
 // must hold c.mu for writing; also runs as the session-recovery reconnect.
 func (c *DynamicAuthClient) connectLocked(ctx context.Context) error {
@@ -172,6 +194,9 @@ func (c *DynamicAuthClient) connectLocked(ctx context.Context) error {
 			ClientSecret: c.clientSecret,
 			TokenStore:   tokenStore,
 			Scopes:       []string{c.scope},
+			// The handler's own calls (a refresh at the server's token
+			// endpoint) go where the backend's do.
+			HTTPClient: oauthHandlerClient(c.baseTransport()),
 		}))
 	}
 
@@ -187,23 +212,13 @@ func (c *DynamicAuthClient) connectLocked(ctx context.Context) error {
 	// The OAuth handler is separate from the transport's HTTP client, so a
 	// metadata-injecting client composes with bearer injection instead of
 	// replacing it.
-	httpClient := metaHTTPClient(c.meta)
-	if httpClient != nil {
-		logging.Debug("DynamicAuthClient", "Configured %d meta entries", len(c.meta))
-	}
+	httpClient := httpClientFor(c.baseTransport(), c.meta)
 	if detector != nil {
-		base := http.RoundTripper(http.DefaultTransport)
-		if httpClient != nil {
-			base = httpClient.Transport
-		}
-		// No timeout on the client, matching mcp-go's default: a timeout would
-		// also cut the long-lived GET that WithContinuousListening opens.
-		httpClient = &http.Client{Transport: &authObservingTransport{next: base, detector: detector}}
+		httpClient.Transport = &authObservingTransport{next: httpClient.Transport, detector: detector}
 	}
 	// Record the POST status and any Retry-After so a refused or rate-limited
 	// initialize is typed with the status mcp-go drops, the way the
-	// static-header client already is (see initializeError). The recorder
-	// wraps whatever client is configured, or mcp-go's default when none is.
+	// static-header client already is (see initializeError).
 	challenges := &challengeRecorder{}
 	opts = append(opts, transport.WithHTTPBasicClient(recordingHTTPClient(httpClient, challenges)))
 

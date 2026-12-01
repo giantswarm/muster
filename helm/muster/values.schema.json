@@ -951,6 +951,54 @@
                         }
                     }
                 },
+                "outbound": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "interceptingProxyCA": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "path": {
+                                    "type": "string"
+                                },
+                                "secret": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "properties": {
+                                        "key": {
+                                            "type": "string"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        "privateHosts": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        },
+                        "proxy": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "httpProxy": {
+                                    "type": "string"
+                                },
+                                "httpsProxy": {
+                                    "type": "string"
+                                },
+                                "noProxy": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                },
                 "procedures": {
                     "type": "object",
                     "additionalProperties": false,

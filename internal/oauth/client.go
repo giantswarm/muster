@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/config"
+	"github.com/giantswarm/muster/v5/internal/egress"
 	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 
 	"github.com/giantswarm/muster/v5/pkg/logging"
@@ -105,8 +107,12 @@ type Client struct {
 	// register muster twice or discard each other's fresh registration.
 	registerMu sync.Mutex
 
-	// Shared OAuth client for protocol operations
-	oauthClient *pkgoauth.Client
+	// oauthClient carries the protocol operations with the authorization
+	// servers of muster's namespace, organizationOAuthClient those with the
+	// authorization servers of organizations, on the guarded transport (see
+	// oauthClientFor).
+	oauthClient             *pkgoauth.Client
+	organizationOAuthClient *pkgoauth.Client
 
 	// pins holds the operator-configured authorization servers by issuer
 	// key. A stored pin is never modified: a reader that took one sees its
@@ -149,20 +155,39 @@ func WithClientCredentialStorer(cs ClientCredentialStorer) ClientOption {
 // to inject Valkey-backed implementations.
 func NewClient(clientID, publicURL, callbackPath, cimdScopes string, opts ...ClientOption) *Client {
 	c := &Client{
-		clientID:     clientID,
-		publicURL:    publicURL,
-		callbackPath: callbackPath,
-		cimdScopes:   cimdScopes,
-		tokenStore:   NewTokenStore(),
-		stateStore:   NewStateStore(),
-		credStore:    NewClientCredentialStore(),
-		oauthClient:  pkgoauth.NewClient(),
-		pins:         make(map[string]*IssuerPin),
+		clientID:                clientID,
+		publicURL:               publicURL,
+		callbackPath:            callbackPath,
+		cimdScopes:              cimdScopes,
+		tokenStore:              NewTokenStore(),
+		stateStore:              NewStateStore(),
+		credStore:               NewClientCredentialStore(),
+		oauthClient:             pkgoauth.NewClient(pkgoauth.WithHTTPClient(protocolHTTPClient(egress.Platform))),
+		organizationOAuthClient: pkgoauth.NewClient(pkgoauth.WithHTTPClient(protocolHTTPClient(egress.Organization))),
+		pins:                    make(map[string]*IssuerPin),
 	}
 	for _, opt := range opts {
 		opt(c)
 	}
 	return c
+}
+
+// protocolHTTPClient is the HTTP client of the protocol operations on rt.
+func protocolHTTPClient(rt http.RoundTripper) *http.Client {
+	client := egress.NewClient(rt)
+	client.Timeout = pkgoauth.DefaultHTTPTimeout
+	return client
+}
+
+// oauthClientFor returns the client of the protocol operations (metadata,
+// registration, code exchange, refresh, revocation) with the authorization
+// server behind an issuer key: an organization's key (api.IsTenantIssuerKey)
+// goes through the guarded transport, as the organization chose the server.
+func (c *Client) oauthClientFor(issuerKey string) *pkgoauth.Client {
+	if api.IsTenantIssuerKey(issuerKey) {
+		return c.organizationOAuthClient
+	}
+	return c.oauthClient
 }
 
 // GetTokenStore returns the token store for external access.
@@ -411,7 +436,7 @@ func (c *Client) GenerateAuthURL(ctx context.Context, params AuthChallengeParams
 	}
 	state, err := c.stateStore.GenerateState(stateParams,
 		func(encodedState string) (string, error) {
-			return c.oauthClient.BuildAuthorizationURL(pkgoauth.AuthorizationRequest{
+			return c.oauthClientFor(issuer).BuildAuthorizationURL(pkgoauth.AuthorizationRequest{
 				AuthorizationEndpoint: metadata.AuthorizationEndpoint,
 				ClientID:              resolved.ClientID,
 				RedirectURI:           c.redirectURIFor(issuer),
@@ -494,7 +519,7 @@ func (c *Client) ExchangeCode(ctx context.Context, state *OAuthState, code strin
 
 	// Exchange code using shared client. RFC 6749 §4.1.3: the same
 	// redirect_uri as the authorization request.
-	token, err := c.oauthClient.ExchangeCode(
+	token, err := c.oauthClientFor(issuer).ExchangeCode(
 		ctx,
 		metadata.TokenEndpoint,
 		code,

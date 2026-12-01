@@ -22,7 +22,7 @@ func TestPrincipalHTTPClientRequiresTokenOnEveryRequest(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	var tokenErr error
-	client := NewPrincipalHTTPClient(srv.URL, nil, nil, func(_ context.Context, dest string) (string, error) {
+	client := NewPrincipalHTTPClient(srv.URL, nil, nil, http.DefaultTransport, func(_ context.Context, dest string) (string, error) {
 		require.Equal(t, srv.URL, dest)
 		if tokenErr != nil {
 			return "", tokenErr

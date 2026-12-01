@@ -25,6 +25,7 @@ type authorizationServerOptions struct {
 
 // newAuthorizationServer starts an authorization server that publishes RFC
 // 8414 metadata naming itself as the issuer and issues a token for any code.
+// The metadata names the URL the server was reached at.
 func newAuthorizationServer(t *testing.T, opts authorizationServerOptions) *httptest.Server {
 	t.Helper()
 
@@ -32,11 +33,14 @@ func newAuthorizationServer(t *testing.T, opts authorizationServerOptions) *http
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case pkgoauth.WellKnownAuthorizationServer:
+			// Named by the URL it was reached at, so a test can reach it as
+			// an organization's destination (egresstest.Route).
+			self := "http://" + r.Host
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(pkgoauth.Metadata{
-				Issuer:                        "http://" + server.Listener.Addr().String(),
-				AuthorizationEndpoint:         "http://" + server.Listener.Addr().String() + "/authorize",
-				TokenEndpoint:                 "http://" + server.Listener.Addr().String() + "/token",
+				Issuer:                        self,
+				AuthorizationEndpoint:         self + "/authorize",
+				TokenEndpoint:                 self + "/token",
 				CodeChallengeMethodsSupported: []string{"S256"},
 				AuthorizationResponseIssParameterSupported: opts.issSupported,
 			})

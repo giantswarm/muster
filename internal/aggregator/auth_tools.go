@@ -783,7 +783,7 @@ func (p *AuthToolProvider) resolveServerIssuer(ctx context.Context, info *Server
 		_, _ = p.aggregator.resolveServerAuthInfo(ctx, info)
 		return knownServerIssuer(info)
 	}
-	metadata, err := discoverProtectedResourceMetadata(ctx, info.URL, nil)
+	metadata, err := discoverProtectedResourceMetadata(ctx, info.Name, info.URL, nil)
 	if err != nil {
 		logging.Debug("AuthTools", "Cannot resolve the issuer of %s for logout: %v", info.Name, err)
 		return ""

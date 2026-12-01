@@ -53,7 +53,7 @@ func TestDiscoverProtectedResourceMetadata_ResourceValidation(t *testing.T) {
 					_, _ = fmt.Fprintf(writer, `{"resource":%q,"authorization_servers":["https://issuer.example"]}`, resource)
 				}))
 				t.Cleanup(backend.Close)
-				metadata, err := discoverProtectedResourceMetadata(t.Context(), backend.URL+"/mcp", nil)
+				metadata, err := discoverProtectedResourceMetadata(t.Context(), "backend", backend.URL+"/mcp", nil)
 				if test.wantError {
 					require.Error(t, err)
 					require.Nil(t, metadata, "an invalid resource must not retain its authorization server")

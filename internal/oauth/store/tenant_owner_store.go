@@ -40,18 +40,48 @@ type TenantOwnerStore interface {
 	// those whose sign-ins a sweep at start must check against the
 	// MCPServer objects that exist.
 	Namespaces(ctx context.Context) ([]string, error)
+	// Destination returns where a server's sign-ins were made for (see
+	// SetDestination), "" when nothing is recorded.
+	Destination(ctx context.Context, namespace, uid string) (string, error)
+	// SetDestination records where a server's sign-ins are made for: its
+	// endpoint's origin and its pinned authorization server. The people's
+	// grants of the server are dropped when it changes (the aggregator's
+	// adoptTenantServer). RemoveOwners forgets it.
+	SetDestination(ctx context.Context, namespace, uid, destination string) error
 }
 
 // InMemoryTenantOwnerStore is the TenantOwnerStore of a muster without
 // Valkey; it dies with the process, as the tokens it guards do.
 type InMemoryTenantOwnerStore struct {
-	mu     sync.Mutex
-	owners map[string]map[string]TenantOwner
+	mu           sync.Mutex
+	owners       map[string]map[string]TenantOwner
+	destinations map[string]map[string]string
 }
 
 // NewInMemoryTenantOwnerStore returns an empty in-memory store.
 func NewInMemoryTenantOwnerStore() *InMemoryTenantOwnerStore {
-	return &InMemoryTenantOwnerStore{owners: make(map[string]map[string]TenantOwner)}
+	return &InMemoryTenantOwnerStore{
+		owners:       make(map[string]map[string]TenantOwner),
+		destinations: make(map[string]map[string]string),
+	}
+}
+
+// Destination implements TenantOwnerStore.
+func (s *InMemoryTenantOwnerStore) Destination(_ context.Context, namespace, uid string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.destinations[namespace][uid], nil
+}
+
+// SetDestination implements TenantOwnerStore.
+func (s *InMemoryTenantOwnerStore) SetDestination(_ context.Context, namespace, uid, destination string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.destinations[namespace] == nil {
+		s.destinations[namespace] = make(map[string]string)
+	}
+	s.destinations[namespace][uid] = destination
+	return nil
 }
 
 // Owners implements TenantOwnerStore.
@@ -90,9 +120,13 @@ func (s *InMemoryTenantOwnerStore) RemoveOwners(_ context.Context, namespace str
 	defer s.mu.Unlock()
 	for _, uid := range uids {
 		delete(s.owners[namespace], uid)
+		delete(s.destinations[namespace], uid)
 	}
 	if len(s.owners[namespace]) == 0 {
 		delete(s.owners, namespace)
+	}
+	if len(s.destinations[namespace]) == 0 {
+		delete(s.destinations, namespace)
 	}
 	return nil
 }
@@ -116,6 +150,12 @@ func (s *InMemoryTenantOwnerStore) Namespaces(context.Context) ([]string, error)
 //	Key:    {keyPrefix}tenant_owners:{namespace}
 //	Fields: {uid} -> {server key}
 //	        {uid}/key/{issuer key} -> ""
+//
+// The destinations (SetDestination) are in a hash of their own, so a muster
+// that reads the record above without knowing them sees no new field:
+//
+//	Key:    {keyPrefix}tenant_owner_destinations:{namespace}
+//	Fields: {uid} -> {destination}
 //
 // A set indexes the namespaces that hold a record, so Namespaces reads one
 // key instead of scanning the keyspace:
@@ -157,6 +197,24 @@ func NewValkeyTenantOwnerStore(client valkey.Client, keyPrefix string) *ValkeyTe
 
 func (s *ValkeyTenantOwnerStore) key(namespace string) string {
 	return s.keyPrefix + "tenant_owners:" + namespace
+}
+
+func (s *ValkeyTenantOwnerStore) destinationsKey(namespace string) string {
+	return s.keyPrefix + "tenant_owner_destinations:" + namespace
+}
+
+// Destination implements TenantOwnerStore.
+func (s *ValkeyTenantOwnerStore) Destination(ctx context.Context, namespace, uid string) (string, error) {
+	destination, err := s.client.Do(ctx, s.client.B().Hget().Key(s.destinationsKey(namespace)).Field(uid).Build()).ToString()
+	if valkey.IsValkeyNil(err) {
+		return "", nil
+	}
+	return destination, err
+}
+
+// SetDestination implements TenantOwnerStore.
+func (s *ValkeyTenantOwnerStore) SetDestination(ctx context.Context, namespace, uid, destination string) error {
+	return s.client.Do(ctx, s.client.B().Hset().Key(s.destinationsKey(namespace)).FieldValue().FieldValue(uid, destination).Build()).Error()
 }
 
 func (s *ValkeyTenantOwnerStore) indexKey() string {
@@ -208,6 +266,9 @@ func (s *ValkeyTenantOwnerStore) AddOwner(ctx context.Context, namespace, uid st
 func (s *ValkeyTenantOwnerStore) RemoveOwners(ctx context.Context, namespace string, uids ...string) error {
 	if len(uids) == 0 {
 		return nil
+	}
+	if err := s.client.Do(ctx, s.client.B().Hdel().Key(s.destinationsKey(namespace)).Field(uids...).Build()).Error(); err != nil {
+		return err
 	}
 	fields, err := s.client.Do(ctx, s.client.B().Hkeys().Key(s.key(namespace)).Build()).AsStrSlice()
 	if err != nil {

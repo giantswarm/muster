@@ -127,6 +127,20 @@ spec:
             - name: OAUTH_INITIAL_ACCESS_TOKEN_FILE
               value: /etc/muster/secrets/registration-token
             {{- end }}
+            {{- with .Values.muster.outbound.proxy }}
+            {{- with .httpsProxy }}
+            - name: HTTPS_PROXY
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .httpProxy }}
+            - name: HTTP_PROXY
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .noProxy }}
+            - name: NO_PROXY
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             - name: K8S_NAMESPACE
               valueFrom:
                 fieldRef:
@@ -194,6 +208,11 @@ spec:
             {{- if .Values.muster.extraCaFile.secret.name }}
             - name: extra-ca
               mountPath: {{ dir .Values.muster.extraCaFile.path }}
+              readOnly: true
+            {{- end }}
+            {{- if .Values.muster.outbound.interceptingProxyCA.secret.name }}
+            - name: intercepting-proxy-ca
+              mountPath: {{ dir .Values.muster.outbound.interceptingProxyCA.path }}
               readOnly: true
             {{- end }}
             {{- if .Values.muster.credentialProvider.enabled }}
@@ -315,6 +334,16 @@ spec:
             items:
               - key: {{ .Values.muster.extraCaFile.secret.key }}
                 path: {{ base .Values.muster.extraCaFile.path }}
+        {{- end }}
+        {{- with .Values.muster.outbound.interceptingProxyCA }}
+        {{- if .secret.name }}
+        - name: intercepting-proxy-ca
+          secret:
+            secretName: {{ .secret.name }}
+            items:
+              - key: {{ .secret.key }}
+                path: {{ base .path }}
+        {{- end }}
         {{- end }}
       {{- with .Values.volumes }}
         {{- toYaml . | nindent 8 }}

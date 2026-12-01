@@ -41,6 +41,14 @@ func (c *StreamableHTTPClient) WithMeta(meta map[string]string) *StreamableHTTPC
 	return c
 }
 
+// WithTransport sets the base HTTP transport every request of the client ends
+// on (api.ServerTransport), and returns the client so a construction site reads
+// as one expression. nil keeps egress.Platform.
+func (c *StreamableHTTPClient) WithTransport(rt http.RoundTripper) *StreamableHTTPClient {
+	c.setTransport(rt)
+	return c
+}
+
 // WithHeaders adds static headers sent with every request -- the
 // definition's spec.headers on a client whose credential comes from a header
 // func -- and returns the client so a construction site reads as one
@@ -137,12 +145,11 @@ func (c *StreamableHTTPClient) connectLocked(ctx context.Context) error {
 		}
 		httpClient = built
 		logging.Debug("StreamableHTTPClient", "Configured custom HTTP client")
-	} else if httpClient = metaHTTPClient(c.meta); httpClient != nil {
-		logging.Debug("StreamableHTTPClient", "Configured %d meta entries", len(c.meta))
+	} else {
+		httpClient = httpClientFor(c.baseTransport(), c.meta)
 	}
 	// Every connection records the backend's 401 challenge so a rejection can
-	// be attributed (see challengeRecorder); with no client of its own this
-	// is mcp-go's default client plus the recorder.
+	// be attributed (see challengeRecorder).
 	challenges := &challengeRecorder{}
 	opts = append(opts, transport.WithHTTPBasicClient(recordingHTTPClient(httpClient, challenges)))
 

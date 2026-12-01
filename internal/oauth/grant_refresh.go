@@ -170,7 +170,7 @@ func (c *Client) refreshSubjectGrant(ctx context.Context, userID, issuer string)
 		return usableToken(current)
 	}
 
-	fresh, err := c.oauthClient.RefreshToken(ctx, metadata.TokenEndpoint, current.RefreshToken, resolved.ClientID, resolved.ClientSecret)
+	fresh, err := c.oauthClientFor(issuer).RefreshToken(ctx, metadata.TokenEndpoint, current.RefreshToken, resolved.ClientID, resolved.ClientSecret)
 	if err != nil {
 		if pkgoauth.IsRefreshTokenRejected(err) {
 			if stored, replaced := c.replacedSince(subjectKey, issuer, current.RefreshToken); replaced {

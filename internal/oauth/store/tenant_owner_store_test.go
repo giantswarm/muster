@@ -106,3 +106,45 @@ func TestTenantOwnerStore_ListsRecordsWrittenBeforeTheIndex(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"org-new"}, namespaces, "an earlier record removed after the upgrade leaves the list")
 }
+
+// A server's destination is recorded until the server is removed, and only
+// for that server; a record the owners hash holds gains no field from it.
+func TestTenantOwnerStore_RecordsTheDestinationUntilTheServerIsRemoved(t *testing.T) {
+	srv := miniredis.RunT(t)
+	client, err := valkey.NewClient(valkey.ClientOption{InitAddress: []string{srv.Addr()}, DisableCache: true})
+	require.NoError(t, err)
+	t.Cleanup(client.Close)
+	stores := map[string]TenantOwnerStore{
+		"memory": NewInMemoryTenantOwnerStore(),
+		"valkey": NewValkeyTenantOwnerStore(client, "muster:"),
+	}
+	for name, s := range stores {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			destination, err := s.Destination(ctx, "org-a", "uid-g")
+			require.NoError(t, err)
+			assert.Empty(t, destination)
+
+			require.NoError(t, s.AddOwner(ctx, "org-a", "uid-g", TenantOwner{Server: "org-a/github"}))
+			require.NoError(t, s.AddOwner(ctx, "org-a", "uid-m", TenantOwner{Server: "org-a/miro"}))
+			require.NoError(t, s.SetDestination(ctx, "org-a", "uid-g", "https://a.example.com"))
+			require.NoError(t, s.SetDestination(ctx, "org-a", "uid-g", "https://b.example.com"))
+			require.NoError(t, s.SetDestination(ctx, "org-a", "uid-m", "https://miro.example.com"))
+
+			destination, err = s.Destination(ctx, "org-a", "uid-g")
+			require.NoError(t, err)
+			assert.Equal(t, "https://b.example.com", destination)
+			owners, err := s.Owners(ctx, "org-a")
+			require.NoError(t, err)
+			assert.Len(t, owners, 2, "a destination is no owner")
+
+			require.NoError(t, s.RemoveOwners(ctx, "org-a", "uid-g"))
+			destination, err = s.Destination(ctx, "org-a", "uid-g")
+			require.NoError(t, err)
+			assert.Empty(t, destination)
+			destination, err = s.Destination(ctx, "org-a", "uid-m")
+			require.NoError(t, err)
+			assert.Equal(t, "https://miro.example.com", destination)
+		})
+	}
+}

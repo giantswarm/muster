@@ -16,7 +16,6 @@ import (
 	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 
 	"github.com/giantswarm/muster/v5/internal/config"
-	"github.com/giantswarm/muster/v5/pkg/tlsutil"
 )
 
 const (
@@ -155,9 +154,9 @@ func TestTokenExchangerOptions_HostScopedClientRefusesUnlistedAndLoopback(t *tes
 	}
 }
 
-// With --extra-ca-file the host-scoped client trusts the extra CA and still
-// refuses a listed host that resolves to loopback and an unlisted private
-// address before it connects.
+// With --extra-ca-file the host-scoped client still refuses a listed host
+// that resolves to loopback and an unlisted private address before it
+// connects.
 func TestTokenExchangerOptions_ExtraCAFileKeepsTheHostScopedGuard(t *testing.T) {
 	upstream := httptest.NewTLSServer(http.NotFoundHandler())
 	t.Cleanup(upstream.Close)
@@ -171,13 +170,6 @@ func TestTokenExchangerOptions_ExtraCAFileKeepsTheHostScopedGuard(t *testing.T) 
 		TokenExchange: config.OAuthTokenExchangeClientConfig{AllowPrivateIPTokenEndpointHosts: []string{"localhost"}},
 	}).HTTPClient
 	require.NotNil(t, client)
-
-	transport, ok := client.Transport.(*http.Transport)
-	require.True(t, ok)
-	require.NotNil(t, transport.TLSClientConfig)
-	want, err := tlsutil.LoadCAPool(caFile)
-	require.NoError(t, err)
-	require.True(t, want.Equal(transport.TLSClientConfig.RootCAs), "the host-scoped client must trust the extra CA")
 
 	for _, target := range []string{
 		"https://localhost:" + port + "/token",

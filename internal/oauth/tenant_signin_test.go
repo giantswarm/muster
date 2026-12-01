@@ -11,6 +11,7 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/config"
+	"github.com/giantswarm/muster/v5/internal/egress/egresstest"
 	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 )
 
@@ -45,9 +46,10 @@ func TestClient_TenantSignIn_UsesOnlyAClientOfItsNamespace(t *testing.T) {
 	t.Run("no CIMD client: an AS that offers only CIMD is refused", func(t *testing.T) {
 		as := newDCRTestServer(t)
 		as.advertiseCIMD = true
+		_, urls := egresstest.Route(t, as.server)
 		client := newTenantTestClient(t)
 
-		_, _, err := client.GenerateAuthURL(context.Background(), tenantChallenge(api.IssuerKey("org-a", as.server.URL)))
+		_, _, err := client.GenerateAuthURL(context.Background(), tenantChallenge(api.IssuerKey("org-a", urls[0])))
 		if err == nil || !strings.Contains(err.Error(), "own pin") {
 			t.Fatalf("GenerateAuthURL = %v, want the refusal of muster's CIMD client", err)
 		}
@@ -57,10 +59,13 @@ func TestClient_TenantSignIn_UsesOnlyAClientOfItsNamespace(t *testing.T) {
 		as := newDCRTestServer(t)
 		as.advertiseCIMD = true
 		as.advertiseDCR = true
+		// Organizations reach the AS as their destination, muster's
+		// namespace directly.
+		_, urls := egresstest.Route(t, as.server)
 		client := newTenantTestClient(t)
 		nsRedirect := tenantPublicURL + "/oauth/ns/org-a/callback"
 
-		startURL, resolved, err := client.GenerateAuthURL(context.Background(), tenantChallenge(api.IssuerKey("org-a", as.server.URL)))
+		startURL, resolved, err := client.GenerateAuthURL(context.Background(), tenantChallenge(api.IssuerKey("org-a", urls[0])))
 		if err != nil {
 			t.Fatalf("GenerateAuthURL: %v", err)
 		}
@@ -85,7 +90,7 @@ func TestClient_TenantSignIn_UsesOnlyAClientOfItsNamespace(t *testing.T) {
 			t.Errorf("muster's namespace redirect_uri = %q, want the plain callback", got)
 		}
 		// ... and another namespace registers a client of its own.
-		if _, _, err := client.GenerateAuthURL(context.Background(), tenantChallenge(api.IssuerKey("org-b", as.server.URL))); err != nil {
+		if _, _, err := client.GenerateAuthURL(context.Background(), tenantChallenge(api.IssuerKey("org-b", urls[0]))); err != nil {
 			t.Fatalf("org-b: %v", err)
 		}
 		if n := as.registrationCount.Load(); n != 2 {
@@ -173,14 +178,19 @@ func TestHandler_HandleCallback_FlowOnlyOnItsNamespaceRedirectURI(t *testing.T) 
 			tokenForm := make(chan url.Values, 1)
 			authServer := newAuthorizationServer(t, authorizationServerOptions{tokenForm: tokenForm})
 			defer authServer.Close()
+			issuer := authServer.URL
+			if tc.namespace != "" {
+				_, urls := egresstest.Route(t, authServer)
+				issuer = urls[0]
+			}
 			client := NewClient("client-id", tenantPublicURL, "/oauth/proxy/callback", "openid")
 			defer client.Stop()
 
-			issuerKey := api.IssuerKey(tc.namespace, authServer.URL)
+			issuerKey := api.IssuerKey(tc.namespace, issuer)
 			client.PinIssuer(issuerKey, IssuerPin{ClientID: "own-client"}, nil)
 			encodedState := storeCallbackState(t, client, issuerKey)
 
-			query := url.Values{"code": {"auth-code"}, "state": {encodedState}, "iss": {authServer.URL}}
+			query := url.Values{"code": {"auth-code"}, "state": {encodedState}, "iss": {issuer}}
 			recorder := httptest.NewRecorder()
 			NewHandler(client).HandleCallback(recorder,
 				httptest.NewRequestWithContext(t.Context(), http.MethodGet, tc.path+"?"+query.Encode(), nil))
@@ -276,5 +286,23 @@ func TestAdapter_TenantKeyReachesNoTokenOfMustersNamespace(t *testing.T) {
 	}
 	if got := api.FullTokenByIssuerForUser(adapter, "other-session", "user", tenantGitHub); got == nil || got.AccessToken != "tenant-grant" {
 		t.Errorf("the tenant's own sessions = %+v, want its grant (it is filed, only never released)", got)
+	}
+}
+
+// An organization's authorization server is reached through the guarded
+// transport: one at an internal address is refused before any request,
+// while muster's namespace reaches the same server.
+func TestClient_TenantSignIn_RefusesAnInternalAuthorizationServer(t *testing.T) {
+	as := newDCRTestServer(t)
+	as.advertiseCIMD = true
+	egresstest.Route(t)
+	client := newTenantTestClient(t)
+
+	_, _, err := client.GenerateAuthURL(context.Background(), tenantChallenge(api.IssuerKey("org-a", as.server.URL)))
+	if err == nil || !strings.Contains(err.Error(), "restricted address") {
+		t.Fatalf("GenerateAuthURL = %v, want the refusal of an internal address", err)
+	}
+	if _, _, err := client.GenerateAuthURL(context.Background(), tenantChallenge(as.server.URL)); err != nil {
+		t.Fatalf("muster's namespace: %v", err)
 	}
 }
