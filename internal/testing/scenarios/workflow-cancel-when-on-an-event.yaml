@@ -76,6 +76,13 @@ steps:
     args: { duration: "2s" }
     expected: { success: true }
 
+  # The edit wakes the run to check its cancelWhen; once nothing is in
+  # flight, it waits again.
+  - id: "checked"
+    tool: "test_wait_idle"
+    args: { timeout: "20s" }
+    expected: { success: true }
+
   - id: "still-waiting"
     tool: "core_workflow_run_get"
     args: { run_id: "{{ run-waits.run_id }}" }
