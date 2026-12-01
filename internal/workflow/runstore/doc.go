@@ -77,7 +77,7 @@
 // A run keeps whether it is dry (Run.DryRun), which lists filter on and open
 // counts carry; a step a dry run held keeps what its call would have sent
 // (Step.Held). One open run per workflow and subject counts dry and live
-// runs apart, and a dry on: subscription has a key of its own
+// runs apart, and a dry Workflow's subscription has a key of its own
 // (SubscriptionKey).
 //
 // # Scale and retention

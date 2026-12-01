@@ -808,8 +808,8 @@ func (in *WorkflowSpec) DeepCopyInto(out *WorkflowSpec) {
 			(*in)[i].DeepCopyInto(&(*out)[i])
 		}
 	}
-	if in.On != nil {
-		in, out := &in.On, &out.On
+	if in.Subscriptions != nil {
+		in, out := &in.Subscriptions, &out.Subscriptions
 		*out = make([]WorkflowSubscription, len(*in))
 		for i := range *in {
 			(*in)[i].DeepCopyInto(&(*out)[i])

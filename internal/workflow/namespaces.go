@@ -16,7 +16,7 @@ import (
 // workflow steps start children of that namespace's Workflows. It is no
 // workflow_<name> tool: the tools of the core catalogue are those of
 // muster's namespace, and an organization's Workflows are started by their
-// on: subscriptions and by the runs of their namespace.
+// subscriptions and by the runs of their namespace.
 
 // organizationNamespaces are the namespaces with an organization principal
 // whose Workflows muster reads: none outside Kubernetes mode, where a
@@ -94,7 +94,7 @@ func (a *Adapter) visibleWorkflow(ctx context.Context, namespace, name string) (
 }
 
 // WorkflowsChanged implements api.WorkflowHandler: the subscriptions of
-// the Workflows' on: are read again at once.
+// the Workflows' subscriptions are read again at once.
 func (a *Adapter) WorkflowsChanged() {
 	a.runs.subs.changed()
 	a.runs.wakeWorker()
@@ -122,11 +122,11 @@ func (a *Adapter) listWorkflowsIn(ctx context.Context, namespaces []string) []ap
 	return workflows
 }
 
-// subscriptionsOf describes the subscriptions of a workflow's on: entries
-// as the run store keeps them: whether its events are observed, since when
-// and why not. An entry not subscribed yet says so.
+// subscriptionsOf describes a workflow's subscriptions as the run store
+// keeps them: whether their events are observed, since when and why not. An
+// entry not subscribed yet says so.
 func (a *Adapter) subscriptionsOf(ctx context.Context, wf *api.Workflow) []map[string]interface{} {
-	if len(wf.On) == 0 {
+	if len(wf.Subscriptions) == 0 {
 		return nil
 	}
 	kept := map[string]*runstore.Subscription{}
@@ -136,16 +136,16 @@ func (a *Adapter) subscriptionsOf(ctx context.Context, wf *api.Workflow) []map[s
 		}
 	}
 	namespace := a.namespaceOf(wf.Namespace)
-	out := make([]map[string]interface{}, 0, len(wf.On))
-	for _, on := range wf.On {
-		view := map[string]interface{}{"event": on.Event, "arguments": on.Arguments, "condition": "not subscribed"}
+	out := make([]map[string]interface{}, 0, len(wf.Subscriptions))
+	for _, sub := range wf.Subscriptions {
+		view := map[string]interface{}{"event": sub.Event, "arguments": sub.Arguments, "condition": "not subscribed"}
 		starter, err := principalStarter(namespace)
 		if err != nil {
 			view["reason"] = err.Error()
 			out = append(out, view)
 			continue
 		}
-		key, _, err := runstore.SubscriptionKey(namespace, starter, on.Event, on.Arguments, wf.DryRun)
+		key, _, err := runstore.SubscriptionKey(namespace, starter, sub.Event, sub.Arguments, wf.DryRun)
 		if s := kept[key]; err == nil && s != nil {
 			view["condition"], view["since"], view["reason"] = s.Condition, s.Since, s.Reason
 			view["last_success"], view["next_poll"] = s.LastSuccess, s.NextPoll

@@ -21,7 +21,7 @@ type WorkflowManager interface {
 	// GetWorkflowIn returns a workflow of namespace (muster's when empty).
 	GetWorkflowIn(namespace, name string) (*api.Workflow, error)
 	// IsOrganizationNamespace reports whether namespace has an
-	// organization principal, which on: needs.
+	// organization principal, which subscriptions need.
 	IsOrganizationNamespace(namespace string) bool
 	// WorkflowsChanged tells the manager a Workflow changed.
 	WorkflowsChanged()

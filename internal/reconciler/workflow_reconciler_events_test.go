@@ -8,23 +8,23 @@ import (
 	"github.com/giantswarm/muster/v5/internal/api"
 )
 
-// TestWorkflowReconciler_OnNeedsAnOrganization reconciles a Workflow with
-// on: in muster's namespace and in an organization's: it is invalid in the
-// first, with the reason in its status, valid in the second, and the
-// manager's subscriptions follow both.
-func TestWorkflowReconciler_OnNeedsAnOrganization(t *testing.T) {
+// TestWorkflowReconciler_SubscriptionsNeedAnOrganization reconciles a
+// Workflow with subscriptions in muster's namespace and in an
+// organization's: it is invalid in the first, with the reason in its
+// status, valid in the second, and the manager's subscriptions follow both.
+func TestWorkflowReconciler_SubscriptionsNeedAnOrganization(t *testing.T) {
 	mgr := NewMockWorkflowManager()
 	mgr.organizations = map[string]bool{"org-bumblebee": true}
 	mgr.AddWorkflow(&api.Workflow{
-		Name:  "sdlc",
-		Steps: []api.WorkflowStep{{ID: "s", Tool: "x"}},
-		On:    []api.WorkflowSubscription{{Event: "x_board_item_changed"}},
+		Name:          "sdlc",
+		Steps:         []api.WorkflowStep{{ID: "s", Tool: "x"}},
+		Subscriptions: []api.WorkflowSubscription{{Event: "x_board_item_changed"}},
 	})
 	for _, tt := range []struct {
 		namespace string
 		invalid   string
 	}{
-		{namespace: "muster", invalid: `on: is valid only in a namespace with an organization principal, which muster subscribes and runs as; namespace "muster" has none`},
+		{namespace: "muster", invalid: `subscriptions are valid only in a namespace with an organization principal, which muster subscribes and runs as; namespace "muster" has none`},
 		{namespace: "org-bumblebee"},
 	} {
 		updater := NewMockStatusUpdater()

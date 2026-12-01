@@ -10,16 +10,16 @@ import (
 	"github.com/giantswarm/muster/v5/pkg/logging"
 )
 
-// The on: subscriptions of the Workflows of organizations' namespaces. Each
+// The subscriptions of the Workflows of organizations' namespaces. Each
 // replica reads the Workflows (at start, whenever one changes, and every
-// subscriptionSync), keeps which of their on: entries use which
-// subscription, and makes the subscriptions in the run store, which shares
-// one per key. A replica that holds a subscription's lease polls it
+// subscriptionSync), keeps which of their entries use which run-store
+// subscription, and makes those in the run store, which shares one per key.
+// A replica that holds a subscription's lease polls it
 // (subscriptions_poll.go).
 
 const (
-	// subscriptionSync is how often a replica reads the Workflows' on:
-	// again, besides whenever one changes.
+	// subscriptionSync is how often a replica reads the Workflows'
+	// subscriptions again, besides whenever one changes.
 	subscriptionSync = 30 * time.Second
 	// subscriptionRefresh is how often a replica marks the subscriptions
 	// of the Workflows it read as used, which keeps them from being
@@ -30,20 +30,20 @@ const (
 	subscriptionGrace = time.Hour
 )
 
-// trigger is an on: entry of a Workflow: an occurrence of its subscription
-// starts a run of the Workflow.
+// trigger is an entry of a Workflow's subscriptions: an occurrence of its
+// run-store subscription starts a run of the Workflow.
 type trigger struct {
 	workflow *api.Workflow
-	on       api.WorkflowSubscription
+	sub      api.WorkflowSubscription
 }
 
-// subscriptions keeps this replica's view of the Workflows' on: and polls
-// the subscriptions due on it.
+// subscriptions keeps this replica's view of the Workflows' subscriptions
+// and polls the run-store subscriptions due on it.
 type subscriptions struct {
 	d *driver
 
 	mu sync.Mutex
-	// triggers are the on: entries by subscription key.
+	// triggers are the Workflows' subscriptions by subscription key.
 	triggers map[string][]trigger
 	// synced is when the Workflows were last read, refreshed when the
 	// subscriptions were last all marked used.
@@ -80,8 +80,8 @@ func (s *subscriptions) tick(ctx context.Context) {
 }
 
 // sync reads the Workflows of the organizations' namespaces and makes the
-// subscriptions of their on: entries. A Workflow that does not validate, or
-// whose namespace has no principal, subscribes to nothing.
+// run-store subscriptions their subscriptions need. A Workflow that does not
+// validate, or whose namespace has no principal, subscribes to nothing.
 func (s *subscriptions) sync(ctx context.Context) {
 	var workflows []api.Workflow
 	if s.d.cfg.workflows != nil {
@@ -96,7 +96,7 @@ func (s *subscriptions) sync(ctx context.Context) {
 	triggers := map[string][]trigger{}
 	var subs []*runstore.Subscription
 	for _, wf := range workflows {
-		if len(wf.On) == 0 {
+		if len(wf.Subscriptions) == 0 {
 			continue
 		}
 		if err := validateLongSteps(&wf); err != nil {
@@ -108,17 +108,17 @@ func (s *subscriptions) sync(ctx context.Context) {
 			logging.Warn("WorkflowRuns", "Workflow %s/%s subscribes to nothing: %v", wf.Namespace, wf.Name, err)
 			continue
 		}
-		for _, on := range wf.On {
-			key, args, err := runstore.SubscriptionKey(wf.Namespace, starter, on.Event, on.Arguments, wf.DryRun)
+		for _, sub := range wf.Subscriptions {
+			key, args, err := runstore.SubscriptionKey(wf.Namespace, starter, sub.Event, sub.Arguments, wf.DryRun)
 			if err != nil {
-				logging.Warn("WorkflowRuns", "Workflow %s/%s does not subscribe to %s: %v", wf.Namespace, wf.Name, on.Event, err)
+				logging.Warn("WorkflowRuns", "Workflow %s/%s does not subscribe to %s: %v", wf.Namespace, wf.Name, sub.Event, err)
 				continue
 			}
 			if _, made := triggers[key]; !made && (refresh || known[key] == nil) {
-				subs = append(subs, &runstore.Subscription{Key: key, Namespace: wf.Namespace, Event: on.Event, Arguments: args, Starter: starter})
+				subs = append(subs, &runstore.Subscription{Key: key, Namespace: wf.Namespace, Event: sub.Event, Arguments: args, Starter: starter})
 			}
 			workflow := wf
-			triggers[key] = append(triggers[key], trigger{workflow: &workflow, on: on})
+			triggers[key] = append(triggers[key], trigger{workflow: &workflow, sub: sub})
 		}
 	}
 	if err := s.d.cfg.store.Subscribe(ctx, subs, now); err != nil {
@@ -134,7 +134,7 @@ func (s *subscriptions) sync(ctx context.Context) {
 	s.mu.Unlock()
 }
 
-// triggersOf returns the on: entries that use subscription key.
+// triggersOf returns the Workflows' subscriptions that use subscription key.
 func (s *subscriptions) triggersOf(key string) []trigger {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -149,7 +149,7 @@ func (s *subscriptions) syncedAt() time.Time {
 }
 
 // principalStarter is the organization principal of namespace, as the
-// runs its Workflows' on: start keep their starter.
+// runs its Workflows' subscriptions start keep their starter.
 func principalStarter(namespace string) (runstore.Starter, error) {
 	principals := api.GetOrganizationPrincipals()
 	if principals == nil {
@@ -162,7 +162,8 @@ func principalStarter(namespace string) (runstore.Starter, error) {
 	return runstore.Starter{Kind: runstore.StarterPrincipal, Subject: p.Subject(), Namespace: namespace}, nil
 }
 
-// errNoPrincipal is the refusal of on: in a namespace without a principal.
+// errNoPrincipal is the refusal of subscriptions in a namespace without a
+// principal.
 func errNoPrincipal(namespace string) error {
 	return &noPrincipalError{namespace: namespace}
 }

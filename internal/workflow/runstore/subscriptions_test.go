@@ -157,6 +157,6 @@ func TestSubscriptionKey(t *testing.T) {
 	assert.NotEqual(t, k1, k3, "who polls is part of the key")
 	dry, dryArgs, err := SubscriptionKey("org-a", p, "e", map[string]any{"a": "x", "b": 1}, true)
 	require.NoError(t, err)
-	assert.NotEqual(t, k1, dry, "a dry on: subscribes apart from a live one")
+	assert.NotEqual(t, k1, dry, "a dry Workflow's subscription subscribes apart from a live one's")
 	assert.Equal(t, args, dryArgs, "with the same arguments")
 }

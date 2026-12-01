@@ -39,7 +39,7 @@ func TestADryWorkflowGoingLiveSubscribesAfreshAndStartsLiveRuns(t *testing.T) {
 	tick(d)
 	require.Len(t, runsOfA(), 1)
 	dry := runsOfA()[0]
-	assert.True(t, dry.DryRun, "a dry Workflow's on: starts dry runs")
+	assert.True(t, dry.DryRun, "a dry Workflow's subscriptions start dry runs")
 	settle(t, d)
 	assert.Equal(t, runstore.StatusWaiting, keptRun(t, store, dry.ID).Status)
 

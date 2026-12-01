@@ -105,7 +105,8 @@ type executionContext struct {
 	signals map[string]interface{}
 	repeat  map[string]interface{}
 	// event is the MCP event occurrence templates see as .event: the one
-	// an on: renders a run from, or one a wait or cancelWhen checks.
+	// a Workflow's subscription renders a run from, or one a wait or
+	// cancelWhen checks.
 	event map[string]interface{}
 }
 

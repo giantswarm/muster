@@ -5,10 +5,10 @@ import (
 )
 
 // WorkflowSubscription starts a run of the Workflow for each new occurrence
-// of an MCP event type (spec.on). It is valid only in a namespace with an
-// organization principal: muster subscribes as that principal, and the runs
-// act as it. Its templates see the occurrence as .event (eventId, name,
-// timestamp, data).
+// of an MCP event type (an entry of spec.subscriptions). It is valid only in
+// a namespace with an organization principal: muster subscribes as that
+// principal, and the runs act as it. Its templates see the occurrence as
+// .event (eventId, name, timestamp, data).
 type WorkflowSubscription struct {
 	// Event is the event type, as events/list names it for the namespace's
 	// organization principal.

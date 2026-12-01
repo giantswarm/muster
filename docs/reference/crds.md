@@ -954,9 +954,9 @@ status:
 | `output` | `map[string]any` | No | Templated output template rendered after all steps complete, returned in place of the default response. Each leaf is evaluated against `.input`/`.results`/`.vars` with JSON structure preserved | - |
 | `cancelWhen` | `WorkflowCancelWhen` | No | Cancels a run when its `until` holds, checked when the run starts or wakes and between steps | - |
 | `onCancel` | `[]WorkflowNestedStep` | No | Cleanup tool steps run, as the run's starter, when a run is cancelled, before it ends as cancelled | At most 20 |
-| `on` | `[]WorkflowSubscription` | No | MCP event types whose occurrences each start a run, as the namespace's organization principal. See [Workflows started by events](../explanation/components/workflow-events.md) | At most 20; only in a namespace with an organization principal |
+| `subscriptions` | `[]WorkflowSubscription` | No | MCP event types whose occurrences each start a run, as the namespace's organization principal. See [Workflows started by events](../explanation/components/workflow-events.md) | At most 20; only in a namespace with an organization principal |
 | `concurrency` | `[]WorkflowConcurrency` | No | Limits of how many runs that share a key run at once; a run a limit holds is queued until a run of its key ends | At most 10 |
-| `dryRun` | `boolean` | No | Makes every run of the Workflow dry, whoever or whatever starts it: reads run for real, every write is held and recorded instead of made, and children are dry too. Removing it goes live: `on` then subscribes afresh. See [Dry runs](../explanation/components/workflows.md#dry-runs) | Default: `false`; shown by `kubectl get wf` |
+| `dryRun` | `boolean` | No | Makes every run of the Workflow dry, whoever or whatever starts it: reads run for real, every write is held and recorded instead of made, and children are dry too. Removing it goes live: `subscriptions` then subscribe afresh. See [Dry runs](../explanation/components/workflows.md#dry-runs) | Default: `false`; shown by `kubectl get wf` |
 
 #### WorkflowStep Fields
 
@@ -1053,8 +1053,8 @@ result is kept per iteration as `{{.results.<id>_<outer>_<inner>}}`.
 
 #### WorkflowSubscription Fields
 
-An entry of `on`. Its templates see the occurrence as `.event` (`eventId`,
-`name`, `timestamp`, `data`).
+An entry of `subscriptions`. Its templates see the occurrence as `.event`
+(`eventId`, `name`, `timestamp`, `data`).
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
