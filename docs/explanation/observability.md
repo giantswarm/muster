@@ -246,6 +246,23 @@ number of open runs (`queued`, `running`, `waiting`) as each replica last
 counted them from the store, once a minute: every replica reports the same
 counts, so aggregate with `max`, not `sum`. Per-step metrics are not wired.
 
+The event subscriptions of Workflows and concurrency limits add:
+
+| OTel name                                   | Type                  | Attributes  | Prometheus export name                           |
+|---------------------------------------------|-----------------------|-------------|--------------------------------------------------|
+| `muster.workflow_subscriptions`             | `Int64ObservableGauge`| `condition` | `muster_workflow_subscriptions`                  |
+| `muster.workflow_subscription.occurrences`  | `Int64Counter`        | `event`     | `muster_workflow_subscription_occurrences_total` |
+| `muster.workflow_subscription.gaps`         | `Int64Counter`        | `event`     | `muster_workflow_subscription_gaps_total`        |
+| `muster.workflow_runs.started_by_events`    | `Int64Counter`        | `workflow`  | `muster_workflow_runs_started_by_events_total`   |
+| `muster.workflow_run.deliveries`            | `Int64Counter`        | `event`     | `muster_workflow_run_deliveries_total`           |
+| `muster.workflow_runs.held`                 | `Int64Counter`        | `workflow`  | `muster_workflow_runs_held_total`                |
+
+`muster_workflow_subscriptions` counts the subscriptions by condition
+(`observing`, `unobserved`, `gap`) as each replica last counted them, once a
+minute: aggregate with `max`. A subscription `unobserved` or with a gap is
+one whose Workflows may miss events. See
+[Workflows started by events](components/workflow-events.md).
+
 ### MCP event metrics
 
 `muster_mcp_events_polls_total{event, outcome}` counts the polls of muster's

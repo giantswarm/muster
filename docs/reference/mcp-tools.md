@@ -1186,8 +1186,9 @@ Get detailed information about a specific workflow definition.
 
 **Arguments:**
 - `name` (string, required) - Name of the workflow to retrieve
+- `namespace` (string, optional) - Namespace of an organization's workflow; muster's when omitted
 
-**Returns:** Complete workflow definition with all steps and configuration; `tags` (array) is omitted when unset
+**Returns:** Complete workflow definition with all steps and configuration; `tags` (array) is omitted when unset. For a workflow with `on:`, `subscriptions` says for each entry how its event subscription is observed: `event`, `arguments`, `condition` (`observing`, `unobserved`, `gap` or `not subscribed`), `since`, `reason`, `last_success` and `next_poll`. See [Workflows started by events](../explanation/components/workflow-events.md).
 
 **Example Request:**
 ```json
@@ -1494,6 +1495,11 @@ a normal result and the run goes on without the caller, its progress read with
   "waiting": { "step": "ci", "for": "its until condition", "next_check": "2026-12-01T09:05:00Z", "deadline": "2026-12-31T09:00:00Z" }
 }
 ```
+
+A call whose run a concurrency limit holds answers at once with
+`"status": "queued"` and `"waiting": {"for": "concurrency alice 2/2"}`; the run
+is admitted, and runs on a worker, when a run of its key ends. See
+[concurrency](../explanation/components/workflow-events.md#concurrency).
 
 `call_tool` and the workflow tools declare `execution.taskSupport: optional`
 ([MCP tasks](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks)):

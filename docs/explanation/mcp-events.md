@@ -9,7 +9,9 @@ way their tools are, and relays each request to the server as the caller. A
 client subscribes to every server's events through one endpoint and one
 sign-in, as it does for tools. muster also serves event types of its own: the
 events of Workflow runs, cron schedules, and a bridge that turns a read-only
-tool's changing answer into events for servers that offer none.
+tool's changing answer into events for servers that offer none. Workflows
+subscribe to all of them: a Workflow's `on:` starts runs from events, and a
+run can wait for one ([Workflow subscriptions](#workflow-subscriptions)).
 
 ## How it works
 
@@ -112,7 +114,7 @@ the type does not define, or of the wrong type, are refused with
 
 | Event type | Fires when | Visibility |
 |---|---|---|
-| `core_workflow_run` | A Workflow run started, waited, resumed, completed, failed or was cancelled | The runs `core_workflow_run_list` shows the caller |
+| `core_workflow_run` | A Workflow run started, waited, resumed, completed, failed, was cancelled or held | The runs `core_workflow_run_list` shows the caller |
 | `core_schedule` | A cron expression comes due | Everyone: it reads nothing |
 | `core_tool_changed` | A read-only tool's answer has an item that is new or changed | The tools the caller can call, as the caller |
 
@@ -123,13 +125,15 @@ the type does not define, or of the wrong type, are refused with
 | `workflow` | Only the runs of this Workflow |
 | `namespace` | Only the runs in this namespace |
 | `subject` | Only the runs about this subject (exact match) |
-| `types` | Only these events, a subset of `started`, `waiting`, `resumed`, `completed`, `failed`, `cancelled`; every one when empty |
+| `types` | Only these events, a subset of `started`, `waiting`, `resumed`, `completed`, `failed`, `cancelled`, `held`; every one when empty |
 
 An event's `data` has `runId`, `workflow`, `namespace`, `subject` and
 `parentId` (when the run has them), `type`, `status` (the run's status after
 the event: `running` after `started` and `resumed`, else the event's own),
-`at` (when it happened) and, for `failed`, `error`. Its `eventId` is the
-event's sequence number in the run store.
+`at` (when it happened), for `failed`, `error`, and for `held` (a run a
+concurrency limit holds, status `queued`), `reason`. Its `eventId` is the
+event's sequence number in the run store. A run's signals and the
+occurrences delivered to it are not followed.
 
 - **Cursor.** The position after an event. A null cursor starts from now: the
   poll answers no events and the position after every event so far. With
@@ -211,6 +215,29 @@ answered it. Its `eventId` is a short hash of the key and the version.
   again.
 - **Polling.** `nextPollMs` is the interval. Nothing tells muster when an
   answer changes, so a stream calls the tool at that interval too.
+
+### Workflow subscriptions
+
+muster is also a client of the event types it serves. A Workflow in an
+organization's namespace subscribes with `on:` as the organization's
+principal, and a run that waits on an event, or whose `cancelWhen` names one,
+subscribes as whoever started it. muster polls these subscriptions itself,
+through the path a client's `events/poll` takes -- the same names, the same
+visibility -- so a subscription sees exactly what `events/list` shows its
+principal:
+
+- One subscription per namespace, principal, event type and arguments, kept
+  in the run store and shared by every Workflow and run that names it.
+- A replica polls a subscription while it holds its lease, at the
+  `nextPollMs` the source recommends (within 1 s and 10 min, 30 s without
+  one). No push, no webhooks.
+- The cursor moves in the same transaction that records each occurrence
+  (once per `eventId`) and the runs it starts or wakes, so a crash or a
+  restart neither loses nor repeats one.
+- `truncated` leaves the subscription with a gap; a failing poll leaves it
+  unobserved, with the reason, and backs off.
+
+See [Workflows started by events](components/workflow-events.md).
 
 ### Protocol and transport
 
@@ -310,5 +337,7 @@ stream relay, a hidden server, webhook refusal and a legacy client;
   and resource subscriptions.
 - [Toolsets](../reference/toolsets.md): the `X-Muster-Toolset` header.
 - [Workflows](components/workflows.md): runs, their store and their events.
+- [Workflows started by events](components/workflow-events.md): `on:`,
+  waits on events and concurrency.
 - [MCP 2026-07-28](mcp-2026-07-28/README.md): the protocol revision the extension
   builds on.
