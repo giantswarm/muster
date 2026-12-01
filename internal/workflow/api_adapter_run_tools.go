@@ -192,7 +192,7 @@ func runToolsMetadata() []api.ToolMetadata {
 		{
 			Name:        "workflow_run_get",
 			Annotations: api.ReadOnlyAnnotations(),
-			Description: "Get a workflow run with its steps; a dry run counts the writes it held (held_writes), each held step shows what it would have sent (held)",
+			Description: "Get a workflow run with its steps; a dry run counts its held writes (held_writes) and shows each one (held)",
 			Args: []api.ArgMetadata{
 				runID,
 				{Name: "include_steps", Type: api.ArgTypeBoolean, Description: "Include the run's steps", Default: true},
