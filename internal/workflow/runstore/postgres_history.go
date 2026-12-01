@@ -3,8 +3,6 @@ package runstore
 import (
 	"context"
 	"fmt"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -49,66 +47,6 @@ func insertSteps(ctx context.Context, tx pgx.Tx, runCreated time.Time, steps []S
 			s.RunID, runCreated, s.Seq, s.StepID, null(s.Tool), s.Status, s.Attempt, s.StartedAt, s.EndedAt,
 			nullJSON(s.Input), nullJSON(s.Result), null(s.Error), null(s.StoredAs), s.Truncated); err != nil {
 			return fmt.Errorf("failed to append step %d: %w", s.Seq, err)
-		}
-	}
-	return nil
-}
-
-// Events implements Store.
-func (p *Postgres) Events(ctx context.Context, filter EventFilter) ([]Event, error) {
-	args := []any{filter.AfterSeq}
-	where := []string{"seq > $1"}
-	arg := func(v any) string {
-		args = append(args, v)
-		return "$" + strconv.Itoa(len(args))
-	}
-	if len(filter.Namespaces) > 0 {
-		where = append(where, "namespace = ANY("+arg(filter.Namespaces)+")")
-	}
-	if filter.Workflow != "" {
-		where = append(where, "workflow = "+arg(filter.Workflow))
-	}
-	if filter.RunID != "" {
-		if !isUUID(filter.RunID) {
-			return nil, nil
-		}
-		where = append(where, "run_id = "+arg(filter.RunID)+"::uuid")
-	}
-	if len(filter.Types) > 0 {
-		types := make([]string, len(filter.Types))
-		for i, t := range filter.Types {
-			types[i] = string(t)
-		}
-		where = append(where, "type = ANY("+arg(types)+")")
-	}
-	rows, err := p.pool.Query(ctx, `SELECT seq, run_id::text, namespace, workflow, type, at, data FROM `+eventsTable+
-		` WHERE `+strings.Join(where, " AND ")+` ORDER BY seq LIMIT `+arg(limitOf(filter.Limit)), args...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read workflow run events: %w", err)
-	}
-	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Event, error) {
-		var (
-			e    Event
-			kind string
-			data []byte
-		)
-		err := row.Scan(&e.Seq, &e.RunID, &e.Namespace, &e.Workflow, &kind, &e.At, &data)
-		e.Type, e.At, e.Data = EventType(kind), e.At.UTC(), raw(data)
-		return e, err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to read workflow run events: %w", err)
-	}
-	return events, nil
-}
-
-// insertEvents appends events of the run created at runCreated.
-func insertEvents(ctx context.Context, tx pgx.Tx, runCreated time.Time, events []Event) error {
-	for _, e := range events {
-		if _, err := tx.Exec(ctx, `INSERT INTO `+eventsTable+` (run_id, run_created_at, namespace, workflow, type, at, data)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-			e.RunID, runCreated, e.Namespace, e.Workflow, string(e.Type), e.At, nullJSON(e.Data)); err != nil {
-			return fmt.Errorf("failed to append a %s event: %w", e.Type, err)
 		}
 	}
 	return nil

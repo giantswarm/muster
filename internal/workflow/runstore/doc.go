@@ -24,6 +24,20 @@
 // cancelled) are appended with a store-wide sequence number, so a reader can
 // follow every run's changes from a cursor (Events).
 //
+// # Following the run events
+//
+// Postgres numbers events as transactions append them, but commits them in
+// whatever order the transactions end, so a reader that went on from the
+// highest seq it saw could pass an event still being committed. Each event
+// therefore keeps the ID of the transaction that appended it, and Events
+// reads in the order of transaction, then seq (EventPosition), and only the
+// events of transactions older than the oldest one still open: the head
+// (EventBounds). A reader that goes on from the last position it read, or
+// from the head, misses nothing. Retention records the position of the
+// newest event it deleted, so a reader behind it learns that it missed
+// some. Observed tells this replica's followers when a write appended
+// events.
+//
 // # Leases
 //
 // Claim hands due runs to a replica: queued runs, waiting runs whose wake

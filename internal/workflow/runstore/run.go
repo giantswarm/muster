@@ -158,9 +158,11 @@ const (
 )
 
 // Event is a change of a run. Seq is assigned by the store, increasing
-// across every run.
+// across every run; Xid is the appending transaction's ID where the store
+// keeps one (Postgres). Together they are the event's Position.
 type Event struct {
 	Seq       int64
+	Xid       uint64
 	RunID     string
 	Namespace string
 	Workflow  string
@@ -169,6 +171,10 @@ type Event struct {
 	// Data is a small JSON object with details, such as the error of a
 	// failed run.
 	Data json.RawMessage
+	// Subject and ParentID are the run's, filled in by Events; appending
+	// ignores them.
+	Subject  string
+	ParentID string
 }
 
 // ListOptions select and page runs, newest first. A run is listed when it
@@ -195,13 +201,27 @@ type Page struct {
 	Next string
 }
 
-// EventFilter selects run events after a sequence number, oldest first.
+// EventFilter selects run events in the order of their positions.
 type EventFilter struct {
-	AfterSeq   int64
+	// After is the position the events come after; zero reads from the
+	// oldest event kept.
+	After EventPosition
+	// Upto is the last position read, a Head EventBounds returned; zero
+	// reads up to the store's head. Events past the head are never read.
+	Upto EventPosition
+	// Namespaces and StartedBy select whose events are read, as ListOptions
+	// select runs: the events of runs in one of Namespaces or started by
+	// StartedBy. With neither, every run's events are read.
 	Namespaces []string
-	Workflow   string
-	RunID      string
-	Types      []EventType
+	StartedBy  string
+	// Namespace, Workflow, Subject and RunID narrow the runs down.
+	Namespace string
+	Workflow  string
+	Subject   string
+	RunID     string
+	Types     []EventType
+	// Since selects the events that happened at or after it, when set.
+	Since time.Time
 	// Limit bounds the events returned; DefaultListLimit when zero, at most
 	// MaxListLimit.
 	Limit int

@@ -139,7 +139,7 @@ func (s eventsService) PollEvents(ctx context.Context, req api.MCPEventPollReque
 		return nil, err
 	}
 	if target.source != nil {
-		return target.source.PollEvents(ctx, req)
+		return countedPoll(target.source)(ctx, req)
 	}
 	ec, err := s.a.eventClient(ctx, target.server)
 	if err != nil {
@@ -184,7 +184,7 @@ func (s eventsService) StreamEvents(ctx context.Context, req api.MCPEventStreamR
 	}
 	if target.source != nil {
 		wake := target.source.WatchEvents(ctx, req.Name, req.Arguments)
-		return mcpevents.PollStream(ctx, req, target.source.PollEvents, wake, sink, mcpevents.PollStreamOptions{})
+		return mcpevents.PollStream(ctx, req, countedPoll(target.source), wake, sink, mcpevents.PollStreamOptions{})
 	}
 	return s.a.relayEventStream(ctx, target, req, sink)
 }

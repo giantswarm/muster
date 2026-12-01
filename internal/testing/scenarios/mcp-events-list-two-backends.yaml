@@ -11,9 +11,9 @@ timeout: "2m"
 #        pager) declares it with incident.created, which it also offers by
 #        webhook; "plain" does not declare it.
 # When:  the client asks muster for events/list.
-# Then:  muster lists x_mail_email.received and x_pager_incident.created,
-#        with their schemas, by poll and push; webhook is not offered, and
-#        nothing of plain is listed.
+# Then:  muster lists its own event types first, then x_mail_email.received
+#        and x_pager_incident.created, with their schemas, by poll and push;
+#        webhook is not offered, and nothing of plain is listed.
 
 pre_configuration:
   mcp_servers:
@@ -78,15 +78,18 @@ steps:
       success: true
       wait_for_state: "30s"
       json_path:
-        events.0.name: "x_mail_email.received"
-        events.0.description: "Fires when an email arrives"
-        events.0.delivery.0: "poll"
-        events.0.delivery.1: "push"
-        events.0.inputSchema.properties.from.type: "string"
-        events.0.payloadSchema.properties.subject.type: "string"
-        events.1.name: "x_pager_incident.created"
-        events.1.delivery.0: "push"
-        events.1.delivery.1: "poll"
+        events.0.name: "core_schedule"
+        events.1.name: "core_tool_changed"
+        events.2.name: "core_workflow_run"
+        events.3.name: "x_mail_email.received"
+        events.3.description: "Fires when an email arrives"
+        events.3.delivery.0: "poll"
+        events.3.delivery.1: "push"
+        events.3.inputSchema.properties.from.type: "string"
+        events.3.payloadSchema.properties.subject.type: "string"
+        events.4.name: "x_pager_incident.created"
+        events.4.delivery.0: "push"
+        events.4.delivery.1: "poll"
       not_contains: ["webhook", "x_plain", "pager-backend"]
 
   - id: "server-without-extension-has-no-events"

@@ -8,7 +8,8 @@ the reasoning lives in [Explanation](../explanation/README.md).
 | Page | Covers |
 |---|---|
 | [MCP tools](mcp-tools.md) | The thirteen meta-tools an MCP client sees and the `core_*` tools reachable through `call_tool` |
-| [MCP events](../explanation/mcp-events.md#reference) | `events/list`, `events/poll` and `events/stream` as muster serves them, their errors, and the seam for muster's own events |
+| [MCP events](../explanation/mcp-events.md#reference) | `events/list`, `events/poll` and `events/stream` as muster serves them, their errors, the seam for muster's own events and their metrics |
+| [muster's own events](../explanation/mcp-events.md#musters-own-events) | `core_workflow_run`, `core_schedule` and `core_tool_changed`: arguments, data, cursor and visibility |
 | [Meta-tools](meta-tools.md) | The meta-tools' descriptions, annotations and arguments as a client lists them, generated from the code |
 | [Toolsets](toolsets.md) | The `X-muster-Toolset` header, selector grammar, built-in and configured presets |
 | [Configuration](configuration.md) | `config.yaml`, the definition directories, environment variables and the Helm values that set them |

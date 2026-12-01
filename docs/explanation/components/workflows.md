@@ -200,4 +200,9 @@ gauge `muster_workflow_runs_open` (open runs by `workflow` and `status`). The
 Kubernetes events are `WorkflowRunStarted`, `WorkflowRunCompleted`,
 `WorkflowRunFailed` and `WorkflowRunCancelled`. The run store also keeps run
 events (`started`, `waiting`, `resumed`, `completed`, `failed`, `cancelled`)
-with a store-wide sequence number, for clients to follow runs.
+with a store-wide sequence number and the transaction that appended them.
+Clients follow them as the MCP event type `core_workflow_run`: by poll or
+stream, narrowed by workflow, namespace, subject and type, for the runs
+`core_workflow_run_list` shows them, from a cursor that never passes an event
+still being committed. See
+[muster's own events](../mcp-events.md#core_workflow_run-workflow-runs).

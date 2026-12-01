@@ -1,0 +1,244 @@
+name: "mcp-events-own-tool-changed"
+protocol_version: "2026-07-28"
+description: "muster bridges a server without events through core_tool_changed: it calls a read-only tool as the caller and fires once for each item whose key is new or whose version changed, nothing for an unchanged answer or an item that disappeared, nothing for what exists when includeExisting is false; a stream fires when the next call finds a change; a tool that is not read-only, unknown or outside the request's toolset is refused"
+category: "behavioral"
+concept: "mcpserver"
+tags: ["mcp-events", "sep-3415", "streamable-http", "tool-bridge", "poll", "push", "toolset"]
+timeout: "3m"
+
+# Given: a server "pro" whose read-only list_issues answers issues 1 and 2
+#        and whose close_issue is not read-only, and a server "pager" with a
+#        read-only list_incidents.
+# When:  the client polls core_tool_changed for list_issues (items .issues,
+#        key .id) from null, again from its cursor, after issue 1 changed
+#        and 3 came, after 1 and 2 disappeared; with includeExisting false
+#        and then after issue 4 came; streams it while issue 5 comes and
+#        the clock moves past the interval; and polls close_issue, an
+#        unknown tool and, with a toolset of pro only, pager's tool.
+# Then:  the first poll fires for 1 and 2 and recommends the 60s interval;
+#        the unchanged answer fires nothing; the change fires 1 and 3; the
+#        disappearance fires nothing; includeExisting false fires nothing,
+#        then 4; the stream fires 5; the three refusals are InvalidParams.
+
+pre_configuration:
+  mcp_servers:
+    - name: "pro"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "list_issues"
+            description: "Lists the issues of a board"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: { board: { type: "string" } } }
+            responses:
+              - response: { issues: [ { id: "1", title: "first" }, { id: "2", title: "second" } ] }
+          - name: "close_issue"
+            description: "Closes an issue"
+            annotations: { read_only_hint: false }
+            input_schema: { type: "object", properties: {} }
+            responses: [{ response: { closed: true } }]
+    - name: "pager"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "list_incidents"
+            description: "Lists incidents"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: {} }
+            responses: [{ response: { incidents: [] } }]
+
+steps:
+  - id: "backends-connected"
+    tool: "x_pager_list_incidents"
+    args: {}
+    expected:
+      success: true
+      wait_for_state: "30s"
+
+  - id: "first-poll-fires-for-every-item"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params:
+        name: "core_tool_changed"
+        arguments: { tool: "x_pro_list_issues", arguments: { board: "b1" }, items: ".issues", key: ".id" }
+        cursor: null
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        events.0.name: "core_tool_changed"
+        events.0.data.key: "1"
+        events.0.data.item.title: "first"
+        events.1.data.key: "2"
+        hasMore: false
+        nextPollMs: 60000
+
+  - id: "unchanged-fires-nothing"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params:
+        name: "core_tool_changed"
+        arguments: { tool: "x_pro_list_issues", arguments: { board: "b1" }, items: ".issues", key: ".id" }
+        cursor: "{{ first-poll-fires-for-every-item.cursor }}"
+    expected:
+      success: true
+      json_path:
+        events: []
+
+  - id: "issue-1-changes-and-3-comes"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "pro"
+      tool: "list_issues"
+      responses:
+        - response: { issues: [ { id: "1", title: "first, edited" }, { id: "2", title: "second" }, { id: "3", title: "third" } ] }
+    expected:
+      success: true
+
+  - id: "changed-and-new-fire"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params:
+        name: "core_tool_changed"
+        arguments: { tool: "x_pro_list_issues", arguments: { board: "b1" }, items: ".issues", key: ".id" }
+        cursor: "{{ unchanged-fires-nothing.cursor }}"
+    expected:
+      success: true
+      json_path:
+        events.0.data.key: "1"
+        events.0.data.item.title: "first, edited"
+        events.1.data.key: "3"
+      not_contains: ["\"second\""]
+
+  - id: "issues-1-and-2-disappear"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "pro"
+      tool: "list_issues"
+      responses:
+        - response: { issues: [ { id: "3", title: "third" } ] }
+    expected:
+      success: true
+
+  - id: "disappearing-fires-nothing"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params:
+        name: "core_tool_changed"
+        arguments: { tool: "x_pro_list_issues", arguments: { board: "b1" }, items: ".issues", key: ".id" }
+        cursor: "{{ changed-and-new-fire.cursor }}"
+    expected:
+      success: true
+      json_path:
+        events: []
+
+  - id: "without-existing-fires-nothing"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params:
+        name: "core_tool_changed"
+        arguments: { tool: "x_pro_list_issues", items: ".issues", key: ".id", version: ".title", includeExisting: false, interval: "10s" }
+        cursor: null
+    expected:
+      success: true
+      json_path:
+        events: []
+        nextPollMs: 10000
+
+  - id: "issue-4-comes"
+    tool: "test_set_mock_tool_responses"
+    args:
+      server: "pro"
+      tool: "list_issues"
+      responses:
+        - response: { issues: [ { id: "3", title: "third" }, { id: "4", title: "fourth" } ] }
+    expected:
+      success: true
+
+  - id: "only-the-new-one-fires"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params:
+        name: "core_tool_changed"
+        arguments: { tool: "x_pro_list_issues", items: ".issues", key: ".id", version: ".title", includeExisting: false, interval: "10s" }
+        cursor: "{{ without-existing-fires-nothing.cursor }}"
+    expected:
+      success: true
+      json_path:
+        events.0.data.key: "4"
+        events.0.data.version: "fourth"
+      not_contains: ["\"third\""]
+
+  - id: "stream-fires-when-a-call-finds-a-change"
+    description: "The stream waits its interval (idle); issue 5 comes, the clock passes the interval, and the next call fires it"
+    tool: "test_events"
+    args:
+      method: "events/stream"
+      params:
+        name: "core_tool_changed"
+        arguments: { tool: "x_pro_list_issues", items: ".issues", key: ".id", includeExisting: false, interval: "10s" }
+        cursor: null
+      events: 1
+      wait: "30s"
+      then:
+        - { tool: "test_wait_idle", args: { timeout: "20s" } }
+        - tool: "test_set_mock_tool_responses"
+          args:
+            server: "pro"
+            tool: "list_issues"
+            responses:
+              - response: { issues: [ { id: "3", title: "third" }, { id: "4", title: "fourth" }, { id: "5", title: "fifth" } ] }
+        - { tool: "test_advance_clock", args: { duration: "10s" } }
+    expected:
+      success: true
+      json_path:
+        events.0.name: "core_tool_changed"
+        events.0.data.key: "5"
+      not_contains: ["\"fourth\""]
+    timeout: "45s"
+
+  - id: "not-read-only-refused"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_tool_changed", arguments: { tool: "x_pro_close_issue", key: ".id" }, cursor: null }
+    expected:
+      success: false
+      error_contains: ["code -32602", "readOnlyHint"]
+
+  - id: "unknown-tool-refused"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_tool_changed", arguments: { tool: "x_pro_list_everything", key: ".id" }, cursor: null }
+    expected:
+      success: false
+      error_contains: ["code -32602", "not one you can call"]
+
+  - id: "tool-outside-the-toolset-refused"
+    description: "A toolset that shows a core tool and pro, not pager: pager's tool cannot be bridged"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_tool_changed", arguments: { tool: "x_pager_list_incidents", items: ".incidents", key: ".id" }, cursor: null }
+    headers: { X-Muster-Toolset: "tool:core_workflow_run_list,server:pro" }
+    expected:
+      success: false
+      error_contains: ["code -32602", "x_pager_list_incidents"]
+
+  - id: "inside-the-toolset-served"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_tool_changed", arguments: { tool: "x_pro_list_issues", items: ".issues", key: ".id", includeExisting: false }, cursor: null }
+    headers: { X-Muster-Toolset: "tool:core_workflow_run_list,server:pro" }
+    expected:
+      success: true
+      json_path:
+        events: []

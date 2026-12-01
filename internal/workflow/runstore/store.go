@@ -52,8 +52,15 @@ type Store interface {
 	// change leaves the run as it was and is returned.
 	Update(ctx context.Context, id string, change func(*Run) ([]Event, error)) (*Run, error)
 
-	// Events returns run events after filter.AfterSeq, oldest first.
+	// Events returns the run events filter selects after filter.After, in
+	// the order of their positions, up to the head: a reader that goes on
+	// from the position of the last event it read never misses one that
+	// was still being appended.
 	Events(ctx context.Context, filter EventFilter) ([]Event, error)
+
+	// EventBounds returns the head of the run events and the position of
+	// the newest one retention deleted.
+	EventBounds(ctx context.Context) (EventBounds, error)
 
 	// OpenCounts counts the open runs by namespace, workflow and status.
 	OpenCounts(ctx context.Context) ([]OpenCount, error)

@@ -7,7 +7,9 @@ polls and streams the event types of the servers behind it. As a server, it
 offers those event types to its own clients, named and filtered per caller the
 way their tools are, and relays each request to the server as the caller. A
 client subscribes to every server's events through one endpoint and one
-sign-in, as it does for tools.
+sign-in, as it does for tools. muster also serves event types of its own: the
+events of Workflow runs, cron schedules, and a bridge that turns a read-only
+tool's changing answer into events for servers that offer none.
 
 ## How it works
 
@@ -97,10 +99,118 @@ notification arrives only on a `subscriptions/listen` stream opted in with
 
 ### muster's own events
 
-muster can serve event types of its own next to the servers' (see
-[the API seam](#reference)). They are listed under their own names, polled from
-their source, and pushed by polling the source whenever it signals new
-occurrences. The current release registers no such source.
+muster serves three event types of its own next to the servers' (see
+[the API seam](#api-seam-for-musters-own-events)). They are listed first,
+under their own names, wherever muster's own tools are shown to the request:
+always without a toolset, and with one when it selects a core tool. Each is
+delivered by poll and push; push polls the type's source, at once when the
+source signals something new and otherwise at the interval its last poll
+recommended (`nextPollMs`). A poll answers at most `maxEvents` events (100
+by default, 500 at most) and says `hasMore` when there are more. Arguments
+the type does not define, or of the wrong type, are refused with
+`InvalidParams`.
+
+| Event type | Fires when | Visibility |
+|---|---|---|
+| `core_workflow_run` | A Workflow run started, waited, resumed, completed, failed or was cancelled | The runs `core_workflow_run_list` shows the caller |
+| `core_schedule` | A cron expression comes due | Everyone: it reads nothing |
+| `core_tool_changed` | A read-only tool's answer has an item that is new or changed | The tools the caller can call, as the caller |
+
+#### `core_workflow_run`: Workflow runs
+
+| Argument | Meaning |
+|---|---|
+| `workflow` | Only the runs of this Workflow |
+| `namespace` | Only the runs in this namespace |
+| `subject` | Only the runs about this subject (exact match) |
+| `types` | Only these events, a subset of `started`, `waiting`, `resumed`, `completed`, `failed`, `cancelled`; every one when empty |
+
+An event's `data` has `runId`, `workflow`, `namespace`, `subject` and
+`parentId` (when the run has them), `type`, `status` (the run's status after
+the event: `running` after `started` and `resumed`, else the event's own),
+`at` (when it happened) and, for `failed`, `error`. Its `eventId` is the
+event's sequence number in the run store.
+
+- **Cursor.** The position after an event. A null cursor starts from now: the
+  poll answers no events and the position after every event so far. With
+  `maxAgeMs`, it instead replays the events since then; with a cursor,
+  `maxAgeMs` leaves out what happened earlier. A poll that finds nothing still
+  moves the cursor on, so the next one does not read the same events again.
+- **No skipped events.** Postgres numbers run events as transactions append
+  them, but commits them in whatever order the transactions end. A cursor that
+  went on from the highest number it saw could pass an event committed later
+  with a lower one. muster keeps each event's transaction and reads in
+  transaction order, only up to the oldest transaction still open, so a cursor
+  never passes an event still being committed. Such a cursor reads
+  `<transaction>.<seq>`; with the memory store it is the sequence number alone.
+- **Retention.** Ended runs and their events are deleted after
+  `workflowRuns.retention`. A cursor behind the newest deleted event is
+  answered `truncated: true` and goes on from there.
+- **Push.** A stream on the replica whose run appended an event polls at once.
+  A run another replica drives reaches it at the next poll: run event polls
+  recommend `nextPollMs: 1000`.
+
+#### `core_schedule`: cron
+
+| Argument | Meaning |
+|---|---|
+| `cron` | Required. Five fields: minute, hour, day of month, month, day of week, such as `0 9 * * 1-5`. No descriptors (`@hourly`) and no time zone in the expression. |
+| `timeZone` | The IANA time zone the expression is read in, such as `Europe/Berlin`; default `UTC` |
+
+An event's `data` has `due` (the due time in the schedule's time zone,
+RFC 3339), `cron` and `timeZone`. Its `eventId` is the due time in UTC.
+
+- **Cursor.** The last due time delivered, or the time of the poll when it
+  delivered all of them. A null cursor starts from now: the first event is the
+  next due time. A poll answers every due time since the cursor, oldest first,
+  paged by `maxEvents`. More than 1000 missed due times are `truncated` to
+  the latest one. `maxAgeMs` replays the due times since then.
+- **Polling.** `nextPollMs` is the wait until the next due time, at least 1s
+  and at most 10 minutes. Times come from muster's clock, so scenarios move
+  them with `test_advance_clock`. The time zone database is built into muster.
+
+#### `core_tool_changed`: tools without events
+
+A bridge for servers that offer no events yet: muster calls a tool at an
+interval and fires once for each item of its answer that is new or changed.
+
+| Argument | Meaning |
+|---|---|
+| `tool` | Required. The tool's name as the caller sees it, such as `x_pro_list_issues`. It must declare `readOnlyHint: true` as the caller sees it. |
+| `arguments` | The tool's arguments |
+| `items` | jq yielding the array of items in the tool's answer; default `.` |
+| `key` | Required. jq yielding an item's key, a string (a number or boolean counts as its JSON) |
+| `version` | jq yielding an item's version; default a hash of the item |
+| `includeExisting` | Whether the first poll fires for every item there already is; default `true` |
+| `interval` | How often to call the tool, a duration; default `60s`, at least `10s` |
+
+An event's `data` has `key`, `version` and `item`, the item as the tool
+answered it. Its `eventId` is a short hash of the key and the version.
+
+- **What fires.** An item whose key the cursor has not seen, or whose version
+  changed. An unchanged item fires nothing, and neither does an item that
+  disappeared: the bridge reports what starts work, not what ends it. An item
+  that comes back is new again.
+- **The call.** muster calls the tool as the caller through the aggregator,
+  so the caller's visibility, grants and toolset apply. The tool's answer is
+  its structured content when it has one, else its text content parsed as JSON.
+  A tool the caller cannot call, one outside the request's toolset, and one
+  that does not declare `readOnlyHint: true` are refused with `InvalidParams`.
+  A call that fails, or whose answer the expressions cannot read, fails the
+  poll with an internal error, which the poller retries; it is never an empty
+  answer that would look as if every item had gone. An organization
+  principal's refused call is `Forbidden`.
+- **Cursor.** The snapshot of what the subscription has delivered: each key's
+  version, compressed. muster keeps no state. A snapshot keeps only the items
+  of the last answer, and a cursor of more than 256 KiB is refused with
+  `ResourceExhausted`. A cursor is bound to the subscription's `tool`,
+  `arguments`, `items`, `key` and `version`: another subscription's is
+  `InvalidParams`. With `hasMore`, the next poll calls the tool again and
+  fires the rest. On a stream only the last event of each call carries a
+  cursor: a client that resumes from an earlier one gets the call's events
+  again.
+- **Polling.** `nextPollMs` is the interval. Nothing tells muster when an
+  answer changes, so a stream calls the tool at that interval too.
 
 ### Protocol and transport
 
@@ -125,7 +235,7 @@ legacy SSE transports do not declare it.
 | Method | Answer |
 |---|---|
 | `events/list` | All event types the caller may subscribe to, in one page. muster's own types come first, then the servers' types by server name. `delivery` lists only `poll` and `push`. An event type offered only by webhook is left out. |
-| `events/poll` | The server's answer to the same poll made as the caller: `events` (renamed), `cursor`, `truncated`, `hasMore`, `nextPollMs`, and the application entries of its `_meta`. |
+| `events/poll` | For a server's event type, the server's answer to the same poll made as the caller: `events` (renamed), `cursor`, `truncated`, `hasMore`, `nextPollMs`, and the application entries of its `_meta`. For one of muster's own, its source's answer. |
 | `events/stream` | An SSE response. It starts with `notifications/events/active`, followed by `notifications/events/event`, `notifications/events/heartbeat` and `notifications/events/error`, and ends with `notifications/events/terminated` or the final result. Every notification carries the request ID in `_meta["io.modelcontextprotocol/subscriptionId"]`. |
 | `events/subscribe`, `events/unsubscribe` | `Unsupported` (`-32026`), `data: {"feature": "deliveryMode", "value": "webhook"}` |
 
@@ -140,9 +250,9 @@ interval passes without a message.
 |---|---|---|
 | `-32023` | `NotFound` | An unknown event name, an event of a server the caller does not see, or a server that does not declare the extension. `data: {"kind": "event"}` |
 | `-32024` | `Forbidden` | A server the caller sees but may not subscribe to, such as one it has not signed in to, or one an organization principal holds no `server:<name>` grant for. Also the server's own refusal. |
-| `-32025` | `ResourceExhausted` | The server's own refusal, passed on. |
+| `-32025` | `ResourceExhausted` | The server's own refusal, passed on, or a `core_tool_changed` cursor past 256 KiB. |
 | `-32026` | `Unsupported` | Webhook delivery, or a mode the event type does not offer (`data.value` names it). |
-| `-32602` | `InvalidParams` | Missing `params.name`, a `cursor` for `events/list`, or the server's own refusal. |
+| `-32602` | `InvalidParams` | Missing `params.name`, a `cursor` for `events/list`, arguments or a cursor one of muster's own types refuses, or the server's own refusal. |
 | `-32020` | `HeaderMismatch` | `Mcp-Method`, `Mcp-Name` or an `Mcp-Param-*` header that does not match the body (HTTP 400). |
 | `-32603` | Internal error | Any other failure of the server or the connection to it, naming the server. |
 
@@ -161,6 +271,21 @@ A package registers an `api.MCPEventSource` with
 
 muster serves the source on `events/list`, `events/poll` and `events/stream`.
 Its types are shown wherever muster's own services are shown to the request.
+Between waits, a stream's polling counts as work in flight on muster's clock,
+so a scenario's `test_wait_idle` returns once the stream waits for its next
+poll.
+
+The workflow service registers `core_workflow_run`; `internal/musterevents`
+registers `core_schedule` and `core_tool_changed`. `internal/mcpevents`
+holds what the sources share: strict decoding of a subscription's arguments,
+the `maxEvents` and `maxAgeMs` bounds and the `InvalidParams` refusal.
+
+### Metrics
+
+| Prometheus name | Labels | What it counts |
+|---|---|---|
+| `muster_mcp_events_polls_total` | `event`, `outcome` | Polls of muster's own event types, whether a client polled or a stream did. `outcome` is `ok`, `truncated`, the refusal (`invalid_params`, `not_found`, `forbidden`, `resource_exhausted`, `unsupported`) or `error`. |
+| `muster_mcp_events_tool_changed_cursor_size_bytes` | `outcome` | Histogram of the size of `core_tool_changed` cursors; `outcome="exceeded"` for those refused for passing 256 KiB. |
 
 The protocol mechanics are in `internal/mcpevents`. The `api.EventPoller`
 used by organization principals keeps its map-shaped signature; `PollEventsTyped`
@@ -171,15 +296,19 @@ next to it returns the extension's types.
 Scenarios declare event types on a streamable-http mock server
 (`mcp_servers[].config.events`). They use `test_events` to call
 `events/list`, `events/poll`, `events/stream` and `events/subscribe` through
-muster, and `test_emit_mock_events` to make events happen upstream. See
+muster, and `test_emit_mock_events` to make events happen upstream. A stream
+step's `then` calls tools once the stream is confirmed, such as a workflow or
+`test_advance_clock`. See
 [Scenarios](../contributing/testing/scenarios.md#mcp-events). The
 `mcp-events-*` scenarios cover listing across two backends, poll cursor resume,
-stream relay, a hidden server, webhook refusal and a legacy client.
+stream relay, a hidden server, webhook refusal and a legacy client;
+`mcp-events-own-*` cover muster's own event types.
 
 ## Related documentation
 
 - [MCP aggregation](mcp-aggregation.md): naming, visibility and relaying of tools
   and resource subscriptions.
 - [Toolsets](../reference/toolsets.md): the `X-Muster-Toolset` header.
+- [Workflows](components/workflows.md): runs, their store and their events.
 - [MCP 2026-07-28](mcp-2026-07-28/README.md): the protocol revision the extension
   builds on.

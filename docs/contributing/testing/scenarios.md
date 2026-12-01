@@ -1155,10 +1155,16 @@ needs `protocol_version: "2026-07-28"`):
 | Step | What it does |
 |------|--------------|
 | `test_events: {method, params}` | Sends `events/list`, `events/poll`, `events/subscribe` or `events/unsubscribe` with `params` and answers the result; a refusal fails the step with `<message> (code <code>, data <data>)` for `error_contains` |
-| `test_events: {method: events/stream, params, events, heartbeats, wait, emit}` | Holds `events/stream` open until it delivered `events` occurrences (default 1) and `heartbeats` heartbeats, or the server ended it, at most `wait` (default 20s); answers `active`, `events`, `heartbeats`, `cursor` and `terminated`. `emit` (`{server, event, occurrences}`) makes the mock's events happen once the stream is confirmed |
+| `test_events: {method: events/stream, params, events, heartbeats, wait, emit, then}` | Holds `events/stream` open until it delivered `events` occurrences (default 1) and `heartbeats` heartbeats, or the server ended it, at most `wait` (default 20s); answers `active`, `events`, `heartbeats`, `cursor` and `terminated`. `emit` (`{server, event, occurrences}`) makes the mock's events happen once the stream is confirmed. `then` (`[{tool, args}]`) calls tools in order once the stream is confirmed, muster's as the current user and test tools as a step would, while the stream is read; a call that cannot be made fails the step (a tool's error result does not) |
 | `test_emit_mock_events: {server, event, occurrences}` | Appends occurrences to a mock's event type and wakes its streams |
 
-The `mcp-events-*` scenarios show each of them.
+The `mcp-events-*` scenarios show each of them. muster's own event types
+(`core_workflow_run`, `core_schedule`, `core_tool_changed`) need no mock
+events: the `mcp-events-own-*` scenarios drive them with workflow calls,
+`test_advance_clock` and `test_set_mock_tool_responses`. A stream of one of
+them polls while it is not waiting, and that counts as work for
+`test_wait_idle`: `then: [test_wait_idle, test_advance_clock]` moves the clock
+only once the stream waits for its next poll, so the advance fires it.
 
 ### 6. Resource Management
 

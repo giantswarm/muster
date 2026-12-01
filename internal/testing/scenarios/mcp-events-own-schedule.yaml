@@ -1,0 +1,136 @@
+name: "mcp-events-own-schedule"
+protocol_version: "2026-07-28"
+description: "muster serves cron schedules itself as core_schedule, on its clock: a poll from now finds nothing and recommends polling at the next due time; after the clock moves, a poll from the cursor catches up on every due time since, pages them with maxEvents and hasMore, and reads the expression in its time zone; a stream fires when the clock reaches the next due time; an expression that is no five-field cron is refused"
+category: "behavioral"
+concept: "mcpserver"
+tags: ["mcp-events", "sep-3415", "streamable-http", "schedule", "cron", "clock", "frozen-clock"]
+timeout: "3m"
+
+# Given: a clock frozen at Monday 2026-12-07 06:30 UTC.
+# When:  the client polls core_schedule for "0 * * * *" from now, the clock
+#        moves 3h, and the client polls from the cursor it kept, with
+#        maxEvents 2, and resumes; it polls "0 9 * * 1-5" in Europe/Berlin
+#        from the first cursor; it streams "*/15 * * * *" from now while
+#        the clock moves 15m; it polls "every hour".
+# Then:  the first poll has no events, the cursor 06:30 and nextPollMs 10m
+#        (the next due time is 30m away, the wait is at most 10m); the next
+#        has 07:00, 08:00 and 09:00; maxEvents 2 answers 07:00 and 08:00
+#        with hasMore and the cursor 08:00, from which 09:00 follows; Berlin's
+#        09:00 is 08:00 UTC, its eventId; the stream delivers 09:45; "every
+#        hour" is InvalidParams.
+
+pre_configuration:
+  clock:
+    start: "2026-12-07T06:30:00Z"
+
+steps:
+  - id: "poll-from-now"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_schedule", arguments: { cron: "0 * * * *" }, cursor: null }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        events: []
+        cursor: "2026-12-07T06:30:00Z"
+        hasMore: false
+        truncated: false
+        nextPollMs: 600000
+
+  - id: "three-hours-pass"
+    tool: "test_advance_clock"
+    args:
+      duration: "3h"
+    expected:
+      success: true
+
+  - id: "poll-catches-up"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_schedule", arguments: { cron: "0 * * * *" }, cursor: "{{ poll-from-now.cursor }}" }
+    expected:
+      success: true
+      json_path:
+        events.0.name: "core_schedule"
+        events.0.eventId: "2026-12-07T07:00:00Z"
+        events.0.data.due: "2026-12-07T07:00:00Z"
+        events.0.data.cron: "0 * * * *"
+        events.0.data.timeZone: "UTC"
+        events.1.eventId: "2026-12-07T08:00:00Z"
+        events.2.eventId: "2026-12-07T09:00:00Z"
+        cursor: "2026-12-07T09:30:00Z"
+        hasMore: false
+        truncated: false
+      not_contains: ["06:00:00Z", "10:00:00Z"]
+
+  - id: "poll-two-at-a-time"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_schedule", arguments: { cron: "0 * * * *" }, cursor: "{{ poll-from-now.cursor }}", maxEvents: 2 }
+    expected:
+      success: true
+      json_path:
+        events.0.eventId: "2026-12-07T07:00:00Z"
+        events.1.eventId: "2026-12-07T08:00:00Z"
+        cursor: "2026-12-07T08:00:00Z"
+        hasMore: true
+      not_contains: ["09:00:00Z"]
+
+  - id: "resume-the-page"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_schedule", arguments: { cron: "0 * * * *" }, cursor: "{{ poll-two-at-a-time.cursor }}" }
+    expected:
+      success: true
+      json_path:
+        events.0.eventId: "2026-12-07T09:00:00Z"
+        hasMore: false
+      not_contains: ["08:00:00Z"]
+
+  - id: "poll-in-a-time-zone"
+    description: "9:00 on weekdays in Berlin is 08:00 UTC in winter"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_schedule", arguments: { cron: "0 9 * * 1-5", timeZone: "Europe/Berlin" }, cursor: "{{ poll-from-now.cursor }}" }
+    expected:
+      success: true
+      json_path:
+        events.0.eventId: "2026-12-07T08:00:00Z"
+        events.0.data.due: "2026-12-07T09:00:00+01:00"
+        events.0.data.timeZone: "Europe/Berlin"
+        hasMore: false
+
+  - id: "stream-fires-at-the-next-due-time"
+    description: "Once the stream waits for its next poll (idle), moving the clock to the due time fires it"
+    tool: "test_events"
+    args:
+      method: "events/stream"
+      params: { name: "core_schedule", arguments: { cron: "*/15 * * * *" }, cursor: null }
+      events: 1
+      wait: "30s"
+      then:
+        - { tool: "test_wait_idle", args: { timeout: "20s" } }
+        - { tool: "test_advance_clock", args: { duration: "15m" } }
+    expected:
+      success: true
+      json_path:
+        active.0.cursor: "2026-12-07T09:30:00Z"
+        events.0.name: "core_schedule"
+        events.0.eventId: "2026-12-07T09:45:00Z"
+        events.0.cursor: "2026-12-07T09:45:00Z"
+    timeout: "45s"
+
+  - id: "no-cron-refused"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_schedule", arguments: { cron: "every hour" }, cursor: null }
+    expected:
+      success: false
+      error_contains: ["code -32602", "five fields"]

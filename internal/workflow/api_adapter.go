@@ -39,6 +39,9 @@ type Adapter struct {
 
 	// runs drives every run of a workflow on the run store.
 	runs *driver
+	// runEvents wakes the followers of the run events (core_workflow_run)
+	// when a run on this replica appends one.
+	runEvents *runEventHub
 
 	// gate switches session-initiated spec mutations (create/update/delete)
 	// from the shared SA-backed client to a per-call client bearing the
@@ -105,6 +108,7 @@ func NewAdapterWithClient(musterClient client.MusterClient, namespace string, to
 		namespace:   namespace,
 		toolChecker: toolChecker,
 		gate:        callerwrite.NewGate("workflow changes"),
+		runEvents:   newRunEventHub(),
 	}
 
 	adapter.executor = NewWorkflowExecutor(toolCaller, adapter)
@@ -116,7 +120,7 @@ func NewAdapterWithClient(musterClient client.MusterClient, namespace string, to
 // runs for retention (DefaultRetention when zero).
 func (a *Adapter) newDriver(store runstore.Store, retention time.Duration) *driver {
 	return newDriver(driverConfig{
-		store:        store,
+		store:        runstore.Observed(store, a.runEvents.notify),
 		executor:     a.executor,
 		namespace:    a.namespace,
 		retention:    retention,
@@ -180,9 +184,11 @@ func (a *Adapter) describeWriteAuthError(err error, verb, name string) string {
 		"Workflow", "workflows.muster.giantswarm.io", name, a.namespace, "workflow-editor")
 }
 
-// Register registers this adapter with the API layer
+// Register registers this adapter with the API layer, and the run events
+// as one of muster's own MCP event types.
 func (a *Adapter) Register() {
 	api.RegisterWorkflow(a)
+	api.RegisterMCPEventSource(RunEventName, runEventSource{a: a})
 	logging.Debug("WorkflowAdapter", "Registered workflow adapter with API layer")
 }
 
