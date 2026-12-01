@@ -28,7 +28,10 @@ const (
 	// heartbeats (their count), cursor (the last one) and terminated (the
 	// error of notifications/events/terminated). `emit` ({server, event,
 	// occurrences}) makes a mock server's events happen once the stream is
-	// confirmed.
+	// confirmed; `then` ([{tool, args}]) calls tools in order once it is
+	// confirmed, muster's as the current user and test tools as a step
+	// would, and fails the step when a call cannot be made (a tool's error
+	// result does not).
 	TestToolEvents = "test_events"
 	// TestToolEmitMockEvents appends occurrences to an event type of a mock
 	// MCP server while it runs: {server, event, occurrences: [{id, data,
@@ -146,6 +149,20 @@ func (h *TestToolsHandler) streamEvents(ctx context.Context, conn mcpevents.Conn
 	}
 	streamCtx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
+	var thenDone chan error
+	if then, ok := args["then"].([]interface{}); ok && len(then) > 0 {
+		if sink.onActive != nil {
+			return nil, errors.New("emit and then cannot be combined: emit with test_emit_mock_events in then")
+		}
+		thenDone = make(chan error, 1)
+		// The calls go out while the stream is read, so the stream's
+		// notifications are not held up behind their answers, and outlive
+		// a stream that has what it waits for before they are answered.
+		sink.onActive = func() error {
+			go func() { thenDone <- h.callThen(ctx, then) }()
+			return nil
+		}
+	}
 	go func() {
 		select {
 		case <-sink.done:
@@ -155,6 +172,11 @@ func (h *TestToolsHandler) streamEvents(ctx context.Context, conn mcpevents.Conn
 	}()
 	err := mcpevents.Stream(streamCtx, conn, router, req, nil, sink, mcpevents.StreamOptions{ActivationTimeout: wait})
 	result := sink.result()
+	if thenDone != nil && sink.wasActive() {
+		if thenErr := <-thenDone; thenErr != nil {
+			return nil, fmt.Errorf("then: %w (the stream delivered %d events)", thenErr, len(result["events"].([]api.MCPEventOccurrence)))
+		}
+	}
 	var terminated *api.MCPEventError
 	switch {
 	case sink.met():
@@ -224,6 +246,12 @@ func (s *collectingSink) check() {
 	}
 }
 
+func (s *collectingSink) wasActive() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.active) > 0
+}
+
 func (s *collectingSink) met() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -239,6 +267,32 @@ func (s *collectingSink) result() map[string]interface{} {
 		"heartbeats": s.heartbeats,
 		"cursor":     s.cursor,
 	}
+}
+
+// callThen makes the calls of a stream step's then, in order: a test tool
+// as a step would, any other tool through muster as the current user.
+func (h *TestToolsHandler) callThen(ctx context.Context, calls []interface{}) error {
+	for i, raw := range calls {
+		call, ok := raw.(map[string]interface{})
+		tool, _ := call["tool"].(string)
+		if !ok || tool == "" {
+			return fmt.Errorf("then[%d] needs a tool", i)
+		}
+		args, _ := call["args"].(map[string]interface{})
+		if args == nil {
+			args = map[string]interface{}{}
+		}
+		var err error
+		if IsTestTool(tool) {
+			_, err = h.HandleTestTool(ctx, tool, args)
+		} else {
+			_, err = h.GetCurrentClient().CallTool(ctx, tool, args)
+		}
+		if err != nil {
+			return fmt.Errorf("then[%d] %s: %w", i, tool, err)
+		}
+	}
+	return nil
 }
 
 // handleEmitMockEvents runs test_emit_mock_events.
