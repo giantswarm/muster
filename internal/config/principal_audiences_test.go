@@ -189,8 +189,10 @@ func TestValidatePrincipalAudienceURLClusterService(t *testing.T) {
 // installation's private destinations of organizations, and for no other.
 func TestValidatePrincipalAudienceURLPrivateHost(t *testing.T) {
 	privateHosts := []string{"tools.internal.example.com"}
-	if err := validatePrincipalAudienceURL("http://Tools.Internal.Example.com:8080/mcp", privateHosts); err != nil {
-		t.Errorf("listed private host: %v, want nil", err)
+	for _, raw := range []string{"http://Tools.Internal.Example.com:8080/mcp", "http://tools.internal.example.com./mcp"} {
+		if err := validatePrincipalAudienceURL(raw, privateHosts); err != nil {
+			t.Errorf("listed private host %q: %v, want nil", raw, err)
+		}
 	}
 	if err := validatePrincipalAudienceURL("http://other.internal.example.com/mcp", privateHosts); err == nil {
 		t.Error("unlisted host over plain http accepted")

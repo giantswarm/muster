@@ -113,7 +113,7 @@ func validatePrincipalAudienceURL(raw string, privateHosts []string) error {
 		return nil
 	}
 	for _, listed := range privateHosts {
-		if strings.EqualFold(strings.TrimSuffix(listed, "."), host) {
+		if strings.EqualFold(strings.TrimSuffix(listed, "."), strings.TrimSuffix(host, ".")) {
 			return nil
 		}
 	}

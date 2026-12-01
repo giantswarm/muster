@@ -81,7 +81,14 @@ func organizationEgressEnv(musterConfigPath string) []string {
 	if err != nil {
 		return nil
 	}
-	return []string{"HTTP_PROXY=" + string(proxyURL), "HTTPS_PROXY=" + string(proxyURL), "NO_PROXY="}
+	// Both spellings: the lowercase ones win, and an inherited one would
+	// send the calls past the harness's proxy. Appended last, they override
+	// what the child inherited.
+	proxy := string(proxyURL)
+	return []string{
+		"HTTP_PROXY=" + proxy, "HTTPS_PROXY=" + proxy, "NO_PROXY=",
+		"http_proxy=" + proxy, "https_proxy=" + proxy, "no_proxy=",
+	}
 }
 
 // organizationProxy starts the harness's CONNECT proxy once and returns its
