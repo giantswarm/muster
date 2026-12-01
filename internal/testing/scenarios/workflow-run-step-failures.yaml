@@ -81,10 +81,10 @@ steps:
     success: false
     error_contains: ["Step 3 intentional failure"]
 
-- id: "verify-successful-execution-all-steps-completed"
+- id: "verify-successful-run-all-steps-completed"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-workflow-no-failures.execution_id }}"
+    run_id: "{{ execute-workflow-no-failures.run_id }}"
   expected:
     success: true
     contains: ["completed", "step_1", "step_2", "step_3"]

@@ -51,8 +51,8 @@ Each workflow definition automatically generates a corresponding execution tool:
 ### **Runs**
 - **One engine**: a `workflow_<name>` call creates a run in the run store, holds
   its lease and drives it inline, so a workflow without waits ends inside the
-  call and returns what it always returned, with the run's ID under
-  `execution_id`. See [Workflow runs](#workflow-runs).
+  call and returns its result, with the run's ID under `run_id`. See
+  [Workflow runs](#workflow-runs).
 - **History**: every run, its steps and its events are kept;
   `core_workflow_run_list` and `core_workflow_run_get` read them
 - **Cancel and retry**: `core_workflow_run_cancel` stops a run before its next

@@ -54,7 +54,7 @@ steps:
 
   - id: "retry"
     tool: "core_workflow_run_retry"
-    args: { run_id: "{{ run-fails.execution_id }}" }
+    args: { run_id: "{{ run-fails.run_id }}" }
     expected:
       success: true
       json_path: { status: "queued" }
@@ -71,7 +71,7 @@ steps:
 
   - id: "still-queued-after-the-restart"
     tool: "core_workflow_run_get"
-    args: { run_id: "{{ run-fails.execution_id }}" }
+    args: { run_id: "{{ run-fails.run_id }}" }
     expected:
       success: true
       json_path:
@@ -94,7 +94,7 @@ steps:
 
   - id: "resumed-by-the-new-process"
     tool: "core_workflow_run_get"
-    args: { run_id: "{{ run-fails.execution_id }}" }
+    args: { run_id: "{{ run-fails.run_id }}" }
     expected:
       success: true
       wait_for_state: "60s"
@@ -118,9 +118,9 @@ steps:
       success: true
       json_path:
         runs.0.status: "completed"
-        runs.0.parent_run_id: "{{ run-fails.execution_id }}"
+        runs.0.parent_run_id: "{{ run-fails.run_id }}"
         runs.1.status: "failed"
-        runs.1.parent_run_id: "{{ run-fails.execution_id }}"
+        runs.1.parent_run_id: "{{ run-fails.run_id }}"
 
 cleanup:
   - id: "delete-parent"

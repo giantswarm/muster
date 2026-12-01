@@ -24,7 +24,7 @@ steps:
       tool: "core_workflow_delete"
       args: { name: "cleanup-test-workflow" }
 
-# Execute multiple workflows to create execution history
+# Run the workflow several times to create run history
 - id: "execute-cleanup-workflow-1"
   tool: "workflow_cleanup-test-workflow"
   args:
@@ -46,7 +46,7 @@ steps:
   expected:
     success: true
 
-- id: "verify-all-executions-exist"
+- id: "verify-all-runs-exist"
   tool: "core_workflow_run_list"
   args:
     workflow_name: "cleanup-test-workflow"
@@ -54,31 +54,31 @@ steps:
     success: true
     contains: ["cleanup-test-workflow"]
 
-- id: "verify-first-execution-details"
+- id: "verify-first-run-details"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-cleanup-workflow-1.execution_id }}"
+    run_id: "{{ execute-cleanup-workflow-1.run_id }}"
   expected:
     success: true
     contains: ["cleanup-test-1", "cleanup_step"]
 
-- id: "verify-second-execution-details"
+- id: "verify-second-run-details"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-cleanup-workflow-2.execution_id }}"
+    run_id: "{{ execute-cleanup-workflow-2.run_id }}"
   expected:
     success: true
     contains: ["cleanup-test-2", "cleanup_step"]
 
-- id: "verify-third-execution-details"
+- id: "verify-third-run-details"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-cleanup-workflow-3.execution_id }}"
+    run_id: "{{ execute-cleanup-workflow-3.run_id }}"
   expected:
     success: true
     contains: ["cleanup-test-3", "cleanup_step"]
 
-- id: "test-execution-history-persistence"
+- id: "test-run-history-persistence"
   tool: "core_workflow_run_list"
   args:
     workflow_name: "cleanup-test-workflow"
@@ -87,7 +87,7 @@ steps:
     success: true
     contains: ["cleanup-test-workflow"]
 
-- id: "verify-execution-ordering"
+- id: "verify-run-ordering"
   tool: "core_workflow_run_list"
   args:
     workflow_name: "cleanup-test-workflow"

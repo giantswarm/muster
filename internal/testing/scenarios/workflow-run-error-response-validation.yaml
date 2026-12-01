@@ -54,11 +54,11 @@ steps:
     success: false
     error_contains: ["Validation test error", "structured-test"]
 
-# Validate failed execution response structure (as per issue #16)
-- id: "validate-failed-execution-structure"
+# Validate failed run response structure (as per issue #16)
+- id: "validate-failed-run-structure"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-failing-workflow.execution_id }}"
+    run_id: "{{ execute-failing-workflow.run_id }}"
   expected:
     success: true
     contains: [
@@ -71,7 +71,7 @@ steps:
 - id: "validate-error-field-content"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-failing-workflow.execution_id }}"
+    run_id: "{{ execute-failing-workflow.run_id }}"
   expected:
     success: true
     contains: [
@@ -82,7 +82,7 @@ steps:
 - id: "validate-failed-step-structure"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-failing-workflow.execution_id }}"
+    run_id: "{{ execute-failing-workflow.run_id }}"
     step_id: "failing_step"
   expected:
     success: true
@@ -96,7 +96,7 @@ steps:
 - id: "validate-successful-step-no-error"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-failing-workflow.execution_id }}"
+    run_id: "{{ execute-failing-workflow.run_id }}"
     step_id: "success_step"
   expected:
     success: true
@@ -111,7 +111,7 @@ steps:
 - id: "validate-unreachable-step-not-executed"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-failing-workflow.execution_id }}"
+    run_id: "{{ execute-failing-workflow.run_id }}"
     step_id: "unreachable_step"
   expected:
     success: false
@@ -121,16 +121,16 @@ steps:
 - id: "validate-workflow-failed-status"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-failing-workflow.execution_id }}"
+    run_id: "{{ execute-failing-workflow.run_id }}"
   expected:
     success: true
     contains: [
       "status", "failed",  # Basic status check
-      "error"  # Failed executions should have error field
+      "error"  # Failed runs have an error field
     ]
 
-# Validate failed execution in list results
-- id: "validate-failed-execution-in-list"
+# Validate failed run in list results
+- id: "validate-failed-run-in-list"
   tool: "core_workflow_run_list"
   args:
     workflow_name: "error-validation-workflow"
@@ -155,7 +155,7 @@ steps:
 - id: "validate-error-in-steps-array"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-failing-workflow.execution_id }}"
+    run_id: "{{ execute-failing-workflow.run_id }}"
     include_steps: true
   expected:
     success: true
@@ -168,7 +168,7 @@ steps:
 - id: "validate-error-in-summary"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-failing-workflow.execution_id }}"
+    run_id: "{{ execute-failing-workflow.run_id }}"
     include_steps: false
   expected:
     success: true
@@ -178,33 +178,33 @@ steps:
     ]
     not_contains: ["steps"]
 
-# Validate input is preserved even in failed execution
+# Validate input is preserved even in failed run
 - id: "validate-input-preserved-in-failure"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-failing-workflow.execution_id }}"
+    run_id: "{{ execute-failing-workflow.run_id }}"
   expected:
     success: true
     contains: [
       "input", "error_type", "structured-test"
     ]
 
-# Validate timing information is present for failed execution
-- id: "validate-timing-in-failed-execution"
+# Validate timing information is present for failed run
+- id: "validate-timing-in-failed-run"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-failing-workflow.execution_id }}"
+    run_id: "{{ execute-failing-workflow.run_id }}"
   expected:
     success: true
     contains: [
       "started_at", "ended_at", "duration_ms"
     ]
 
-# Validate that result field behavior in failed execution
+# Validate that result field behavior in failed run
 - id: "validate-result-field-in-failure"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-failing-workflow.execution_id }}"
+    run_id: "{{ execute-failing-workflow.run_id }}"
   expected:
     success: true
     # Result field should be present but may be null or contain partial results

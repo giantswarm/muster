@@ -14,7 +14,7 @@ import (
 
 // ExecuteWorkflow starts a run of the workflow as the caller of ctx and
 // drives it to its end: the result is what the workflow_<name> call
-// returns, with the run's ID under execution_id.
+// returns, with the run's ID under run_id.
 func (a *Adapter) ExecuteWorkflow(ctx context.Context, workflowName string, args map[string]interface{}) (*api.CallToolResult, error) {
 	workflowCRD, err := a.client.GetWorkflow(ctx, workflowName, a.namespace)
 	if err != nil {
@@ -47,9 +47,9 @@ func (a *Adapter) ExecuteWorkflow(ctx context.Context, workflowName string, args
 		a.generateCRDEvent(workflowName, events.ReasonWorkflowRunStarted, events.EventData{Operation: opExecute, StepCount: len(workflow.Steps), RunID: run.ID})
 		switch {
 		case result != nil:
-			result = withExecutionID(result, run.ID)
+			result = withRunID(result, run.ID)
 		case end.err != nil:
-			body, _ := json.Marshal(map[string]string{api.FieldExecutionID: run.ID, api.FieldError: end.err.Error()})
+			body, _ := json.Marshal(map[string]string{api.FieldRunID: run.ID, api.FieldError: end.err.Error()})
 			result = &mcp.CallToolResult{Content: []mcp.Content{mcp.NewTextContent(string(body))}, IsError: true}
 		}
 	}
@@ -83,14 +83,14 @@ func apiContent(result *mcp.CallToolResult) []interface{} {
 	return content
 }
 
-// withExecutionID names the run in a workflow's response: under
-// execution_id in a JSON object response, else in a content of its own.
-func withExecutionID(result *mcp.CallToolResult, runID string) *mcp.CallToolResult {
+// withRunID names the run in a workflow's response: under run_id in a
+// JSON object response, else in a content of its own.
+func withRunID(result *mcp.CallToolResult, runID string) *mcp.CallToolResult {
 	if len(result.Content) == 1 {
 		if text, ok := result.Content[0].(mcp.TextContent); ok {
 			var object map[string]interface{}
 			if json.Unmarshal([]byte(text.Text), &object) == nil && object != nil {
-				object[api.FieldExecutionID] = runID
+				object[api.FieldRunID] = runID
 				if body, err := json.Marshal(object); err == nil {
 					result.Content[0] = mcp.NewTextContent(string(body))
 					return result
@@ -98,7 +98,7 @@ func withExecutionID(result *mcp.CallToolResult, runID string) *mcp.CallToolResu
 			}
 		}
 	}
-	body, _ := json.Marshal(map[string]string{api.FieldExecutionID: runID})
+	body, _ := json.Marshal(map[string]string{api.FieldRunID: runID})
 	result.Content = append(result.Content, mcp.NewTextContent(string(body)))
 	return result
 }

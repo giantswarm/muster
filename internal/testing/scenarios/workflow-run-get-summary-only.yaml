@@ -33,10 +33,10 @@ steps:
   expected:
     success: true
 
-- id: "get-execution-summary-only"
+- id: "get-run-summary-only"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-summary-workflow.execution_id }}"
+    run_id: "{{ execute-summary-workflow.run_id }}"
     include_steps: false
   expected:
     success: true
@@ -46,7 +46,7 @@ steps:
 - id: "verify-summary-has-metadata"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-summary-workflow.execution_id }}"
+    run_id: "{{ execute-summary-workflow.run_id }}"
     include_steps: false
   expected:
     success: true
@@ -55,7 +55,7 @@ steps:
 - id: "verify-summary-excludes-step-details"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-summary-workflow.execution_id }}"
+    run_id: "{{ execute-summary-workflow.run_id }}"
     include_steps: false
   expected:
     success: true
@@ -64,7 +64,7 @@ steps:
 - id: "verify-summary-includes-timing"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-summary-workflow.execution_id }}"
+    run_id: "{{ execute-summary-workflow.run_id }}"
     include_steps: false
   expected:
     success: true
@@ -73,7 +73,7 @@ steps:
 - id: "verify-summary-includes-status"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-summary-workflow.execution_id }}"
+    run_id: "{{ execute-summary-workflow.run_id }}"
     include_steps: false
   expected:
     success: true
@@ -82,7 +82,7 @@ steps:
 - id: "verify-summary-includes-input-output"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-summary-workflow.execution_id }}"
+    run_id: "{{ execute-summary-workflow.run_id }}"
     include_steps: false
   expected:
     success: true

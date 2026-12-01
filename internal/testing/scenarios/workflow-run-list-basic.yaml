@@ -23,7 +23,7 @@ steps:
       tool: "core_workflow_delete"
       args: { name: "list-test-workflow" }
 
-- id: "list-executions-empty"
+- id: "list-runs-empty"
   tool: "core_workflow_run_list"
   args: {}
   expected:
@@ -50,21 +50,21 @@ steps:
   expected:
     success: true
 
-- id: "list-all-executions"
+- id: "list-all-runs"
   tool: "core_workflow_run_list"
   args: {}
   expected:
     success: true
     contains: ["run_id", "workflow_name", "status", "started_at"]
 
-- id: "list-executions-default-limit"
+- id: "list-runs-default-limit"
   tool: "core_workflow_run_list"
   args: {}
   expected:
     success: true
     contains: ["list-test-workflow"]
 
-- id: "verify-execution-count"
+- id: "verify-run-count"
   tool: "core_workflow_run_list"
   args:
     workflow_name: "list-test-workflow"
@@ -72,7 +72,7 @@ steps:
     success: true
     contains: ["list-test-workflow"]
 
-- id: "list-executions-small-limit"
+- id: "list-runs-small-limit"
   tool: "core_workflow_run_list"
   args:
     limit: 2

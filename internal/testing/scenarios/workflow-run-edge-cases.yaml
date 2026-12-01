@@ -119,7 +119,7 @@ steps:
 - id: "test-special-chars-step-id"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-special-name-workflow.execution_id }}"
+    run_id: "{{ execute-special-name-workflow.run_id }}"
     step_id: "special_step"
   expected:
     success: true
@@ -146,7 +146,7 @@ steps:
 - id: "validate-special-chars-preservation"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-special-name-workflow.execution_id }}"
+    run_id: "{{ execute-special-name-workflow.run_id }}"
   expected:
     success: true
     contains: [

@@ -48,7 +48,7 @@ steps:
       workflow: "persistence-regression-workflow"
 
 # The run is discoverable via the list tool.
-- id: "list-tracked-executions"
+- id: "list-tracked-runs"
   tool: "core_workflow_run_list"
   args:
     workflow_name: "persistence-regression-workflow"
@@ -57,20 +57,20 @@ steps:
     contains: ["persistence-regression-workflow", "completed"]
 
 # The full record (with steps) is retrievable and carries the recorded step data.
-- id: "get-tracked-execution-full"
+- id: "get-tracked-run-full"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-tracked-workflow.execution_id }}"
+    run_id: "{{ execute-tracked-workflow.run_id }}"
     include_steps: true
   expected:
     success: true
     contains: ["first_step", "second_step", "first_payload", "second_payload"]
 
-# The summary view (no steps) still returns execution metadata.
-- id: "get-tracked-execution-summary"
+# The summary view (no steps) still returns run metadata.
+- id: "get-tracked-run-summary"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-tracked-workflow.execution_id }}"
+    run_id: "{{ execute-tracked-workflow.run_id }}"
     include_steps: false
   expected:
     success: true
@@ -78,10 +78,10 @@ steps:
     not_contains: ["second_step"]
 
 # A single step is retrievable by id.
-- id: "get-tracked-execution-step"
+- id: "get-tracked-run-step"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-tracked-workflow.execution_id }}"
+    run_id: "{{ execute-tracked-workflow.run_id }}"
     step_id: "first_step"
   expected:
     success: true

@@ -31,7 +31,7 @@ merged on the Extensions Track with the `final` label and an
 > `workflow_<name>` call and resumable by any replica, and read with
 > `core_workflow_run_list` / `core_workflow_run_get`
 > ([Workflow runs](../components/workflows.md#workflow-runs)). The run ID
-> (still under `execution_id` in a call's response) is what a Tasks task ID
+> (`run_id` in a call's response, `execution_id` before) is what a Tasks task ID
 > maps to; the run statuses are `queued`, `running`, `waiting`,
 > `completed`, `failed` and `cancelled`. The sections below describe the
 > state this analysis started from.

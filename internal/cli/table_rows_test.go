@@ -16,7 +16,7 @@ import (
 // properties beside a "matches" array of row objects.
 const fleetImageScanResult = `{
   "clusters_scanned": 4,
-  "execution_id": "e77072f4-a18c-47f2-9210-1e8abe7966ce",
+  "run_id": "e77072f4-a18c-47f2-9210-1e8abe7966ce",
   "failures": [],
   "image": "quay.io/giantswarm/",
   "matches": [

@@ -124,7 +124,7 @@ failed:
 
 - `core_workflow_run_list` — recent runs and their status.
 - `core_workflow_run_get` — per-step detail (`completed`, `skipped`, `failed`,
-  timing and attempt) for a given run ID (a call's `execution_id`).
+  timing and attempt) for a given run ID (a call's `run_id`).
 
 Use this to confirm that conditions are skipping the steps you expect and that
 parallel groups are actually overlapping.

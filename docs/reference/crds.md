@@ -1054,7 +1054,7 @@ call or, in a `forEach` body only, a nested `forEach`.
 The optional workflow-level `output` field shapes the document returned to the
 caller. It is a templated object rendered once after all steps complete, against
 the same `.input` / `.results` / `.vars` context used by step args, and returned
-in place of the default `{execution_id, workflow, status, input, steps[], ...}`
+in place of the default `{run_id, workflow, status, input, steps[], ...}`
 response.
 
 ```yaml

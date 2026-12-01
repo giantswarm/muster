@@ -99,7 +99,7 @@ steps:
 - id: "verify-stored-values-tracked"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-storage-workflow.execution_id }}"
+    run_id: "{{ execute-storage-workflow.run_id }}"
   expected:
     success: true
     contains: ["initial_services", "config_data", "workflows_data"]
@@ -107,7 +107,7 @@ steps:
 - id: "verify-step-storage-metadata"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-storage-workflow.execution_id }}"
+    run_id: "{{ execute-storage-workflow.run_id }}"
     step_id: "initial_services"
   expected:
     success: true
@@ -116,7 +116,7 @@ steps:
 - id: "verify-all-stored-values"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-storage-workflow.execution_id }}"
+    run_id: "{{ execute-storage-workflow.run_id }}"
     include_steps: true
   expected:
     success: true

@@ -1360,7 +1360,7 @@ by offset.
 Get a workflow run with its steps.
 
 **Arguments:**
-- `run_id` (string, required) - The run's ID: the `execution_id` of a `workflow_<name>` call's response
+- `run_id` (string, required) - The run's ID: the `run_id` of a `workflow_<name>` call's response
 - `include_steps` (boolean, optional, default: true) - Include the run's steps. Without them, the run's result leaves out the step records of a workflow's default response (`steps`, `template_vars`) too.
 - `step_id` (string, optional) - Only the steps with this ID; the run then comes without its own input, result and error
 

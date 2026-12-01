@@ -39,7 +39,7 @@ steps:
 - id: "verify-all-steps-tracked"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-multi-step-workflow.execution_id }}"
+    run_id: "{{ execute-multi-step-workflow.run_id }}"
   expected:
     success: true
     contains: ["list_services", "get_config", "list_workflows", "list_services", "get_config", "list_workflows"]
@@ -47,7 +47,7 @@ steps:
 - id: "verify-step-order-and-timing"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-multi-step-workflow.execution_id }}"
+    run_id: "{{ execute-multi-step-workflow.run_id }}"
   expected:
     success: true
     contains: ["started_at", "ended_at", "duration_ms"]
@@ -55,7 +55,7 @@ steps:
 - id: "get-specific-step-result"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-multi-step-workflow.execution_id }}"
+    run_id: "{{ execute-multi-step-workflow.run_id }}"
     step_id: "list_services"
   expected:
     success: true

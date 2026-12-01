@@ -32,7 +32,7 @@ steps:
   expected:
     success: true
 
-- id: "verify-execution-tracked"
+- id: "verify-run-tracked"
   tool: "core_workflow_run_list"
   args:
     workflow_name: "basic-tracking-workflow"
@@ -41,18 +41,18 @@ steps:
     success: true
     contains: ["run_id", "workflow_name", "basic-tracking-workflow", "status"]
 
-- id: "get-execution-details"
+- id: "get-run-details"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-workflow-first-time.execution_id }}"
+    run_id: "{{ execute-workflow-first-time.run_id }}"
   expected:
     success: true
     contains: ["run_id", "workflow_name", "status", "started_at", "ended_at", "duration_ms", "input", "result", "steps"]
 
-- id: "verify-execution-data-integrity"
+- id: "verify-run-data-integrity"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-workflow-first-time.execution_id }}"
+    run_id: "{{ execute-workflow-first-time.run_id }}"
   expected:
     success: true
     contains: ["api-service", "list_services"]

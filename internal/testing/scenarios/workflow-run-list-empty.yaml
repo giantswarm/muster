@@ -5,13 +5,13 @@ tags: ["workflow", "run", "list", "empty"]
 timeout: "2m"
 
 steps:
-- id: "list-executions-when-empty"
+- id: "list-runs-when-empty"
   tool: "core_workflow_run_list"
   args: {}
   expected:
     success: true
 
-- id: "list-executions-with-limit-when-empty"
+- id: "list-runs-with-limit-when-empty"
   tool: "core_workflow_run_list"
   args:
     limit: 10

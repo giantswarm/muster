@@ -39,7 +39,7 @@ steps:
 - id: "get-first-step-only"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-specific-step-workflow.execution_id }}"
+    run_id: "{{ execute-specific-step-workflow.run_id }}"
     step_id: "first_step"
   expected:
     success: true
@@ -49,7 +49,7 @@ steps:
 - id: "get-second-step-only"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-specific-step-workflow.execution_id }}"
+    run_id: "{{ execute-specific-step-workflow.run_id }}"
     step_id: "second_step"
   expected:
     success: true
@@ -59,7 +59,7 @@ steps:
 - id: "get-third-step-only"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-specific-step-workflow.execution_id }}"
+    run_id: "{{ execute-specific-step-workflow.run_id }}"
     step_id: "third_step"
   expected:
     success: true
@@ -69,7 +69,7 @@ steps:
 - id: "verify-step-timing-data"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-specific-step-workflow.execution_id }}"
+    run_id: "{{ execute-specific-step-workflow.run_id }}"
     step_id: "first_step"
   expected:
     success: true

@@ -47,7 +47,7 @@ steps:
 
   - id: "failed-run"
     tool: "core_workflow_run_get"
-    args: { run_id: "{{ run-fails.execution_id }}" }
+    args: { run_id: "{{ run-fails.run_id }}" }
     expected:
       success: true
       json_path:
@@ -61,7 +61,7 @@ steps:
 
   - id: "retry"
     tool: "core_workflow_run_retry"
-    args: { run_id: "{{ run-fails.execution_id }}" }
+    args: { run_id: "{{ run-fails.run_id }}" }
     expected:
       success: true
       json_path:
@@ -69,7 +69,7 @@ steps:
 
   - id: "retried-run-completes"
     tool: "core_workflow_run_get"
-    args: { run_id: "{{ run-fails.execution_id }}" }
+    args: { run_id: "{{ run-fails.run_id }}" }
     expected:
       success: true
       wait_for_state: "30s"
@@ -99,14 +99,14 @@ steps:
 
   - id: "completed-run-is-not-retried"
     tool: "core_workflow_run_retry"
-    args: { run_id: "{{ run-fails.execution_id }}" }
+    args: { run_id: "{{ run-fails.run_id }}" }
     expected:
       success: false
       error_contains: ["only a failed workflow run can be retried"]
 
   - id: "completed-run-is-not-cancelled"
     tool: "core_workflow_run_cancel"
-    args: { run_id: "{{ run-fails.execution_id }}" }
+    args: { run_id: "{{ run-fails.run_id }}" }
     expected:
       success: false
       error_contains: ["already ended"]
@@ -124,7 +124,7 @@ steps:
     expected:
       success: true
       json_path:
-        runs.0.run_id: "{{ run-fails.execution_id }}"
+        runs.0.run_id: "{{ run-fails.run_id }}"
 
 cleanup:
   - id: "delete-workflow"

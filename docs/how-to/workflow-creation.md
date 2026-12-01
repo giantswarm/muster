@@ -126,7 +126,7 @@ steps:
 
 Without an [`output` template](#shaping-the-returned-result-output-template),
 a workflow returns the default response
-(`{execution_id, workflow, status, input, steps[], ...}`), and the exact shape
+(`{run_id, workflow, status, input, steps[], ...}`), and the exact shape
 depends on the last step:
 
 - each step marked `output: true` contributes its result under `steps[]`; and
@@ -141,7 +141,7 @@ replaces the response entirely (see below).
 ## Shaping the returned result (output template)
 
 By default a workflow returns a fixed response
-(`{execution_id, workflow, status, input, steps[], ...}`) where each `output`
+(`{run_id, workflow, status, input, steps[], ...}`) where each `output`
 step contributes its whole result. To return a small, shaped document instead,
 declare a workflow-level `output` template. It is rendered once after all
 steps complete, against `.input` / `.results` / `.vars`, and replaces the

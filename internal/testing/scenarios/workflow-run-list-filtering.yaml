@@ -53,7 +53,7 @@ steps:
   expected:
     success: true
 
-- id: "list-all-executions"
+- id: "list-all-runs"
   tool: "core_workflow_run_list"
   args: {}
   expected:

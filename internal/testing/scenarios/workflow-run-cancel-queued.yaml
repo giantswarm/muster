@@ -53,7 +53,7 @@ steps:
 
   - id: "retry"
     tool: "core_workflow_run_retry"
-    args: { run_id: "{{ run-fails.execution_id }}" }
+    args: { run_id: "{{ run-fails.run_id }}" }
     expected:
       success: true
       json_path: { status: "queued" }
@@ -65,7 +65,7 @@ steps:
 
   - id: "queued-for-its-tools"
     tool: "core_workflow_run_get"
-    args: { run_id: "{{ run-fails.execution_id }}", include_steps: false }
+    args: { run_id: "{{ run-fails.run_id }}", include_steps: false }
     expected:
       success: true
       json_path: { status: "queued" }
@@ -73,7 +73,7 @@ steps:
 
   - id: "cancel"
     tool: "core_workflow_run_cancel"
-    args: { run_id: "{{ run-fails.execution_id }}" }
+    args: { run_id: "{{ run-fails.run_id }}" }
     expected:
       success: true
       json_path: { status: "cancelled", cancel_requested: true }
@@ -97,7 +97,7 @@ steps:
 
   - id: "still-cancelled"
     tool: "core_workflow_run_get"
-    args: { run_id: "{{ run-fails.execution_id }}" }
+    args: { run_id: "{{ run-fails.run_id }}" }
     expected:
       success: true
       json_path: { status: "cancelled" }

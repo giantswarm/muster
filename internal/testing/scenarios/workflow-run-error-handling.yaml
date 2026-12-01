@@ -50,7 +50,7 @@ steps:
     success: false
     error_contains: ["Expected test failure"]
 
-- id: "verify-failed-execution-tracked"
+- id: "verify-failed-run-tracked"
   tool: "core_workflow_run_list"
   args:
     workflow_name: "failing-workflow"
@@ -59,26 +59,26 @@ steps:
     success: true
     contains: ["failing-workflow", "failed"]
 
-- id: "get-failed-execution-details"
+- id: "get-failed-run-details"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-failing-workflow.execution_id }}"
+    run_id: "{{ execute-failing-workflow.run_id }}"
   expected:
     success: true
     contains: ["run_id", "workflow_name", "status", "failed", "error", "Expected test failure"]
 
-- id: "verify-partial-step-execution"
+- id: "verify-partial-step-run"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-failing-workflow.execution_id }}"
+    run_id: "{{ execute-failing-workflow.run_id }}"
   expected:
     success: true
     contains: ["successful_step", "completed", "failing_step", "failed"]
 
-- id: "get-successful-step-from-failed-execution"
+- id: "get-successful-step-from-failed-run"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-failing-workflow.execution_id }}"
+    run_id: "{{ execute-failing-workflow.run_id }}"
     step_id: "successful_step"
   expected:
     success: true
@@ -87,7 +87,7 @@ steps:
 - id: "get-failed-step-details"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-failing-workflow.execution_id }}"
+    run_id: "{{ execute-failing-workflow.run_id }}"
     step_id: "failing_step"
   expected:
     success: true

@@ -22,7 +22,7 @@ steps:
     - tool: "core_workflow_delete"
       args: { name: "performance-workflow" }
 
-# Create multiple executions for performance testing
+# Create multiple runs for performance testing
 - id: "execute-batch-1"
   tool: "workflow_performance-workflow"
   args: { batch_id: "batch-1" }
@@ -119,7 +119,7 @@ steps:
     success: true
     contains: ["performance-workflow", "completed"]
 
-- id: "list-large-dataset-all-executions"
+- id: "list-large-dataset-all-runs"
   tool: "core_workflow_run_list"
   args:
     limit: 50

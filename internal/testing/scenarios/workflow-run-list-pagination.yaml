@@ -64,8 +64,8 @@ steps:
     success: true
     contains: ["pagination-workflow", "next_cursor"]
     json_path:
-      runs.0.run_id: "{{ .execute-workflow-5.execution_id }}"
-      runs.1.run_id: "{{ .execute-workflow-4.execution_id }}"
+      runs.0.run_id: "{{ .execute-workflow-5.run_id }}"
+      runs.1.run_id: "{{ .execute-workflow-4.run_id }}"
 
 - id: "list-next-page"
   tool: "core_workflow_run_list"
@@ -76,8 +76,8 @@ steps:
   expected:
     success: true
     json_path:
-      runs.0.run_id: "{{ .execute-workflow-3.execution_id }}"
-      runs.1.run_id: "{{ .execute-workflow-2.execution_id }}"
+      runs.0.run_id: "{{ .execute-workflow-3.run_id }}"
+      runs.1.run_id: "{{ .execute-workflow-2.run_id }}"
 
 - id: "list-last-page"
   tool: "core_workflow_run_list"
@@ -88,7 +88,7 @@ steps:
   expected:
     success: true
     json_path:
-      runs.0.run_id: "{{ .execute-workflow-1.execution_id }}"
+      runs.0.run_id: "{{ .execute-workflow-1.run_id }}"
     not_contains: ["next_cursor"]
 
 - id: "list-with-minimum-limit"

@@ -21,7 +21,7 @@ steps:
       tool: "core_workflow_delete"
       args: { name: "defaults-workflow" }
 
-# Create multiple executions to test default limit behavior
+# Create multiple runs to test default limit behavior
 - id: "execute-workflow-1"
   tool: "workflow_defaults-workflow"
   args: {}
@@ -72,7 +72,7 @@ steps:
 - id: "test-default-include-steps-no-param"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-workflow-1.execution_id }}"
+    run_id: "{{ execute-workflow-1.run_id }}"
   expected:
     success: true
     contains: ["steps", "defaults_step"]
@@ -80,7 +80,7 @@ steps:
 - id: "test-default-include-steps-explicit-true"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-workflow-1.execution_id }}"
+    run_id: "{{ execute-workflow-1.run_id }}"
     include_steps: true
   expected:
     success: true
@@ -117,7 +117,7 @@ steps:
 - id: "test-all-defaults-get"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-workflow-1.execution_id }}"
+    run_id: "{{ execute-workflow-1.run_id }}"
     # Only required arg, others should use defaults
   expected:
     success: true

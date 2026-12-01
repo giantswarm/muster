@@ -69,7 +69,7 @@ func (we *WorkflowExecutor) buildStepsArray(stepMetadata []stepMetadata, results
 	return steps
 }
 
-// buildResponse assembles the default workflow response (execution_id,
+// buildResponse assembles the default workflow response (run_id,
 // workflow, status, input, steps[], template_vars). includeAllResults surfaces
 // every recorded step result (debug/verbose); otherwise only output-flagged
 // steps surface theirs. extra carries additional top-level fields, e.g. the
@@ -77,12 +77,12 @@ func (we *WorkflowExecutor) buildStepsArray(stepMetadata []stepMetadata, results
 func (we *WorkflowExecutor) buildResponse(workflow *api.Workflow, execCtx *executionContext, status string, includeAllResults bool, extra map[string]interface{}) map[string]interface{} {
 	steps := we.buildStepsArray(execCtx.stepMetadata, execCtx.results, -1, "", includeAllResults)
 	resp := map[string]interface{}{
-		api.FieldExecutionID: "", // Will be filled by manager
-		"workflow":           workflow.Name,
-		api.FieldStatus:      status,
-		api.FieldInput:       execCtx.input,
-		api.FieldSteps:       steps,
-		"template_vars":      execCtx.templateVars,
+		api.FieldRunID:  "", // the run's ID, set by the adapter
+		"workflow":      workflow.Name,
+		api.FieldStatus: status,
+		api.FieldInput:  execCtx.input,
+		api.FieldSteps:  steps,
+		"template_vars": execCtx.templateVars,
 	}
 	for k, v := range extra {
 		resp[k] = v
@@ -134,12 +134,12 @@ func (we *WorkflowExecutor) failWorkflow(ctx context.Context, workflow *api.Work
 
 	steps := we.buildStepsArray(execCtx.stepMetadata, execCtx.results, outcome.failedRecord, outcome.errorMessage, false)
 	partialResult := map[string]interface{}{
-		api.FieldExecutionID: "",
-		"workflow":           workflow.Name,
-		api.FieldStatus:      statusFailed,
-		api.FieldInput:       execCtx.input,
-		api.FieldSteps:       steps,
-		"template_vars":      execCtx.templateVars,
+		api.FieldRunID:  "",
+		"workflow":      workflow.Name,
+		api.FieldStatus: statusFailed,
+		api.FieldInput:  execCtx.input,
+		api.FieldSteps:  steps,
+		"template_vars": execCtx.templateVars,
 	}
 	partialJSON, jsonErr := json.Marshal(partialResult)
 	if jsonErr != nil {
@@ -173,7 +173,7 @@ func (we *WorkflowExecutor) finish(workflow *api.Workflow, execCtx *executionCon
 			})
 			return runEnd{result: marshalResponse(resp, true), err: wrapped, failed: true, failure: wrapped.Error()}
 		}
-		// Debug mode keeps the full response (execution_id, status, steps[] with
+		// Debug mode keeps the full response (run_id, status, steps[] with
 		// every recorded result) and surfaces the rendered output template under
 		// "output" (#877). Default mode returns only the output template.
 		if st.Debug {
@@ -198,12 +198,12 @@ func (we *WorkflowExecutor) finish(workflow *api.Workflow, execCtx *executionCon
 	steps := we.buildStepsArray(execCtx.stepMetadata, execCtx.results, -1, "", st.Debug)
 
 	finalResult := map[string]interface{}{
-		api.FieldExecutionID: "", // Will be filled by manager
-		"workflow":           workflow.Name,
-		api.FieldStatus:      statusCompleted,
-		api.FieldInput:       execCtx.input,
-		api.FieldSteps:       steps,
-		"template_vars":      execCtx.templateVars,
+		api.FieldRunID:  "", // the run's ID, set by the adapter
+		"workflow":      workflow.Name,
+		api.FieldStatus: statusCompleted,
+		api.FieldInput:  execCtx.input,
+		api.FieldSteps:  steps,
+		"template_vars": execCtx.templateVars,
 	}
 
 	// If the last step isn't an output step, merge its result into the top level.

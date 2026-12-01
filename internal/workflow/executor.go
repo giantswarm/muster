@@ -41,7 +41,7 @@ const (
 )
 
 // debugArgKey is a reserved workflow-execution argument that switches the
-// response into a verbose debug response: the full {execution_id, status,
+// response into a verbose debug response: the full {run_id, status,
 // steps[]} response (with every recorded step result) plus, when the workflow
 // declares an output template, the rendered output template under "output". It is
 // consumed by the executor and stripped from the args before validation and

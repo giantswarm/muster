@@ -58,7 +58,7 @@ func TestAdapterRunsAWorkflowAndKeepsItsRun(t *testing.T) {
 	a, _ := runsAdapter(t)
 	res, body := call(t, a, "action_two", map[string]interface{}{})
 	require.False(t, res.IsError)
-	runID, _ := body[api.FieldExecutionID].(string)
+	runID, _ := body[api.FieldRunID].(string)
 	require.NotEmpty(t, runID, "the response names its run")
 
 	_, listed := call(t, a, "workflow_run_list", map[string]interface{}{"workflow_name": "two", "status": "completed"})
@@ -79,7 +79,7 @@ func TestAdapterRetriesAFailedRun(t *testing.T) {
 	*fail = true
 	res, body := call(t, a, "action_two", map[string]interface{}{})
 	require.True(t, res.IsError)
-	runID, _ := body[api.FieldExecutionID].(string)
+	runID, _ := body[api.FieldRunID].(string)
 	require.NotEmpty(t, runID, "a failed run's response names it too")
 
 	_, got := call(t, a, "workflow_run_get", map[string]interface{}{api.FieldRunID: runID})
@@ -137,14 +137,14 @@ func TestAdapterReportsAWorkflowItCannotFind(t *testing.T) {
 	assert.Equal(t, []interface{}{"workflow missing not found"}, res.Content)
 }
 
-func TestWithExecutionIDNamesTheRunBesideAResponseThatIsNoObject(t *testing.T) {
-	res := withExecutionID(mcp.NewToolResultText("plain text"), "run-1")
+func TestWithRunIDNamesTheRunBesideAResponseThatIsNoObject(t *testing.T) {
+	res := withRunID(mcp.NewToolResultText("plain text"), "run-1")
 	require.Len(t, res.Content, 2)
-	assert.Equal(t, `{"execution_id":"run-1"}`, res.Content[1].(mcp.TextContent).Text)
+	assert.Equal(t, `{"run_id":"run-1"}`, res.Content[1].(mcp.TextContent).Text)
 
-	res = withExecutionID(mcp.NewToolResultText(`{"a":1}`), "run-2")
+	res = withRunID(mcp.NewToolResultText(`{"a":1}`), "run-2")
 	require.Len(t, res.Content, 1)
-	assert.JSONEq(t, `{"a":1,"execution_id":"run-2"}`, res.Content[0].(mcp.TextContent).Text)
+	assert.JSONEq(t, `{"a":1,"run_id":"run-2"}`, res.Content[0].(mcp.TextContent).Text)
 }
 
 func TestRunToolsMetadata(t *testing.T) {

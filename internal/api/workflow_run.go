@@ -19,10 +19,6 @@ const (
 	WorkflowRunCancelled WorkflowRunStatus = "cancelled"
 )
 
-// FieldRunID is the argument and field that names a workflow run. A
-// workflow_<name> call's response names its run under FieldExecutionID.
-const FieldRunID = "run_id"
-
 // WorkflowRunSummary is a workflow run as a list shows it.
 type WorkflowRunSummary struct {
 	// RunID identifies the run (a UUID).

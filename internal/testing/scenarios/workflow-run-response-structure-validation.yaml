@@ -39,10 +39,10 @@ steps:
     success: true
 
 # Validate the run response structure
-- id: "validate-execution-response-structure"
+- id: "validate-run-response-structure"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.run_id }}"
   expected:
     success: true
     # The fields of a run
@@ -52,11 +52,11 @@ steps:
       "input", "result", "steps"
     ]
 
-# Validate execution-level metadata
-- id: "validate-execution-metadata"
+# Validate run-level metadata
+- id: "validate-run-metadata"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.run_id }}"
   expected:
     success: true
     contains: [
@@ -67,7 +67,7 @@ steps:
 - id: "validate-step-response-structure"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.run_id }}"
     step_id: "structure_step_1"
   expected:
     success: true
@@ -93,7 +93,7 @@ steps:
 - id: "validate-status-completed"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.run_id }}"
   expected:
     success: true
     contains: ["completed"]  # Should be exactly "completed"
@@ -102,7 +102,7 @@ steps:
 - id: "validate-timestamp-format"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.run_id }}"
   expected:
     success: true
     # Timestamps should be ISO 8601 format: "2024-01-01T00:00:00Z"
@@ -112,7 +112,7 @@ steps:
 - id: "validate-duration-numeric"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.run_id }}"
   expected:
     success: true
     contains: ["duration_ms"]
@@ -121,7 +121,7 @@ steps:
 - id: "validate-step-timing-structure"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.run_id }}"
     step_id: "structure_step_1"
   expected:
     success: true
@@ -131,7 +131,7 @@ steps:
 - id: "validate-input-output-structure"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.run_id }}"
   expected:
     success: true
     contains: ["input", "result", "validation-input", "100"]
@@ -140,7 +140,7 @@ steps:
 - id: "validate-steps-array-structure"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.run_id }}"
     include_steps: true
   expected:
     success: true
@@ -153,18 +153,18 @@ steps:
 - id: "validate-no-steps-when-false"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.run_id }}"
     include_steps: false
   expected:
     success: true
     contains: ["run_id", "workflow_name", "status", "input", "result"]
     not_contains: ["steps", "structure_step_1", "structure_step_2"]
 
-# Validate error field is null/absent for successful execution
+# Validate error field is null/absent for successful run
 - id: "validate-no-error-in-success"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.run_id }}"
   expected:
     success: true
     contains: ["completed", "status"]
@@ -174,7 +174,7 @@ steps:
 - id: "validate-complete-step-structure"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.run_id }}"
     step_id: "structure_step_2"
   expected:
     success: true

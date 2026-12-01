@@ -8,7 +8,7 @@ timeout: "3m"
 steps:
 # A workflow whose output template renders a payload far larger than the
 # persistence guard threshold (~256 KB). repeat keeps the scenario file tiny
-# while producing a multi-hundred-KB blob at execution time.
+# while producing a multi-hundred-KB blob at run time.
 - id: "create-large-payload-workflow"
   tool: "core_workflow_create"
   args:
@@ -24,7 +24,7 @@ steps:
     - tool: "core_workflow_delete"
       args: { name: "large-payload-workflow" }
 
-# The live execution returns the full oversized document to the caller.
+# The live run returns the full oversized document to the caller.
 - id: "execute-large-payload-workflow"
   tool: "workflow_large-payload-workflow"
   args: {}
@@ -36,7 +36,7 @@ steps:
 - id: "verify-stored-record-truncated"
   tool: "core_workflow_run_get"
   args:
-    run_id: "{{ execute-large-payload-workflow.execution_id }}"
+    run_id: "{{ execute-large-payload-workflow.run_id }}"
   expected:
     success: true
     contains: ["truncated"]
