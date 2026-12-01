@@ -193,6 +193,22 @@ muster does not rely on the policy being there. In Kubernetes mode it reads none
 
 Whoever writes it, muster never reads for an MCPServer its own Secrets (`secretBinding.protectedSecrets`, [configuration](configuration.md#protected-secrets)) or Secrets of type `helm.sh/release.v1`, `kubernetes.io/tls`, `kubernetes.io/service-account-token`, `bootstrap.kubernetes.io/token`, `kubernetes.io/dockerconfigjson` and `kubernetes.io/dockercfg`: the server reads `Failed` with the reason in `status.lastError`. A Secret muster's configuration names (a provider App's client, a broker target's credentials) is an ordinary Secret here: an MCPServer may share it.
 
+#### Rules of the installation
+
+Some rules muster applies to an MCPServer depend on the installation: its mode, its namespace and its configuration. muster checks them when it reconciles and connects a server, and the server reads `Failed` when one fails. The chart's ValidatingAdmissionPolicy `<fullname>-mcpserver-installation-rules` (Helm: `mcpServerInstallationRules.enabled`, default `true`) gives the same answer when the MCPServer is written. It reads the values muster reads, so the two agree:
+
+| Rule | Refused write reads |
+|------|---------------------|
+| No `type: stdio`: the chart runs muster in Kubernetes mode | `type "stdio" is not supported in Kubernetes mode: ...` |
+| Outside muster's namespace, no `family`, `auth.requiredAudiences`, `auth.forwardToken`, `auth.forwardIdentity`, `auth.tokenExchange` or `auth.type: sigv4` (and so no `auth.providerApps`) | `an MCPServer outside muster's namespace gets no identity from muster: ...` |
+| Outside muster's namespace, a `clientCredentialsSecretRef.namespace` is empty or the server's own | `an MCPServer outside muster's namespace reads Secrets of its own namespace only: ...` |
+| No reference muster reads (`headersFrom`, `auth.authorizationServer`'s, an enabled `auth.tokenExchange`'s) resolves to one of muster's own Secrets in its namespace (`secretBinding.protectedSecrets` as the chart renders it) | `muster never reads this Secret for an MCPServer: <namespace>/<name> is one of muster's own; ...` |
+| `auth.principalAudience` and the server's `url` are listed in `muster.oauth.server.principalAudiences`, compared as muster compares them, and the installation has organization principals and `muster.oauth.server.enabled`. When the host of the server's URL or of a URL listed for its audience has a non-ASCII character (also percent-encoded), the audience must be listed and muster's own check compares the URLs | `principalAudience <audience> may not be sent to <url>: ...` |
+
+The policy checks every create and every update that changes `spec`, like the Secret-reference policy. Its bindings select the MCPServers muster serves: those of muster's namespace and, when `muster.mcpServerNamespaceSelector` is set, of the namespaces it selects, narrowed by `muster.mcpServerSelector` on the object's new labels, so an update that takes a server out of muster's selection is admitted. An MCPServer written before the policy, or while it is disabled, is not refused until its `spec` changes; muster's own checks still refuse it.
+
+A rule that looks at other MCPServers stays with muster: a server of muster's namespace that takes the exposed names of another namespace's servers makes those read `Failed` ([configuration](configuration.md)).
+
 #### Credentials in the definition
 
 A person who can read an MCPServer can read every field of it. So a credential goes in a Secret that `headersFrom` refers to, never in `headers`, `url` or `env`:

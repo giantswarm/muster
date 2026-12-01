@@ -148,6 +148,19 @@ rbac:
 mcpServerSecretReferences:
   enabled: true
 
+# A ValidatingAdmissionPolicy that refuses, when it is written, an MCPServer
+# muster would refuse to run on this installation: type stdio (the chart runs
+# muster in Kubernetes mode); outside muster's namespace an identity from
+# muster (family, auth.requiredAudiences, auth.forwardToken,
+# auth.forwardIdentity, auth.tokenExchange, auth.type sigv4) or a
+# clientCredentialsSecretRef in another namespace; a reference to one of
+# muster's own Secrets; and a principalAudience whose audience and URL
+# muster.oauth.server.principalAudiences does not list. It reads the values
+# muster reads, and applies to the MCPServers muster serves. muster refuses
+# the same definitions when it runs them, with or without the policy.
+mcpServerInstallationRules:
+  enabled: true
+
 # A ValidatingAdmissionPolicy on Secret creates in muster's namespace: a
 # writer who may not get the Secret (an mcpserver-editor, who holds create
 # alone, for clientCredentials) creates only a connector's client, an Opaque

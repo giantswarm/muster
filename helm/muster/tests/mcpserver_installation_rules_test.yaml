@@ -1,0 +1,140 @@
+suite: mcpserver-installation-rules admission policy tests
+templates:
+  - templates/admission-mcpserver-installation-rules.yaml
+
+tests:
+  - it: binds the policy to muster's namespace only, denying, when muster serves no other
+    set:
+      muster.namespace: mcp-servers
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isKind:
+          of: ValidatingAdmissionPolicy
+        documentIndex: 0
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+        documentIndex: 0
+      - equal:
+          path: spec.policyName
+          value: RELEASE-NAME-muster-mcpserver-installation-rules
+        documentIndex: 1
+      - equal:
+          path: spec.validationActions
+          value: [Deny]
+        documentIndex: 1
+      - equal:
+          path: spec.matchResources
+          value:
+            namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: mcp-servers
+        documentIndex: 1
+
+  - it: adds a binding for the namespaces and objects muster selects
+    set:
+      muster.mcpServerNamespaceSelector:
+        matchLabels:
+          giantswarm.io/organization: acme
+      muster.mcpServerSelector:
+        matchLabels:
+          served: "true"
+    asserts:
+      - hasDocuments:
+          count: 3
+      - equal:
+          path: spec.matchResources.objectSelector
+          value:
+            matchLabels:
+              served: "true"
+        documentIndex: 1
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-muster-mcpserver-installation-rules-selected-namespaces
+        documentIndex: 2
+      - equal:
+          path: spec.matchResources
+          value:
+            namespaceSelector:
+              matchLabels:
+                giantswarm.io/organization: acme
+            objectSelector:
+              matchLabels:
+                served: "true"
+        documentIndex: 2
+
+  - it: checks the new labels against muster's MCPServer selector
+    set:
+      muster.mcpServerSelector:
+        matchExpressions:
+          - key: muster.giantswarm.io/served
+            operator: NotIn
+            values: ["false"]
+    asserts:
+      - equal:
+          path: spec.matchConditions[?(@.name == "served-object")].expression
+          value: '!((has(object.metadata.labels) && "muster.giantswarm.io/served" in object.metadata.labels) && object.metadata.labels["muster.giantswarm.io/served"] in ["false"])'
+        documentIndex: 0
+
+  - it: adds no selector condition when muster serves every MCPServer
+    asserts:
+      - lengthEqual:
+          path: spec.matchConditions
+          count: 1
+        documentIndex: 0
+
+  - it: lists no principal audience while muster's OAuth server is disabled
+    set:
+      muster.oauth.server.enabled: false
+      muster.oauth.server.organizationPrincipals:
+        - organization: acme
+          namespace: org-acme
+          clientId: acme-principal
+      muster.oauth.server.principalAudiences:
+        - audience: pro
+          urls: ["https://pro.example.com/mcp"]
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "principalAudiences")].expression
+          value: "[]"
+        documentIndex: 0
+
+  - it: reads muster's protected Secrets and principal audiences from the values muster reads
+    set:
+      muster.oauth.server.enabled: true
+      muster.secretBinding.protectedSecrets: [extra]
+      muster.oauth.server.organizationPrincipals:
+        - organization: acme
+          namespace: org-acme
+          clientId: acme-principal
+      muster.oauth.server.principalAudiences:
+        - audience: pro
+          urls: ["https://pro.example.com/mcp"]
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "protectedSecrets")].expression
+          value: '["RELEASE-NAME-muster-oauth","RELEASE-NAME-muster-encryption-key","extra"]'
+        documentIndex: 0
+      - equal:
+          path: spec.variables[?(@.name == "principalAudiences")].expression
+          value: '[["pro","https://pro.example.com/mcp"]]'
+        documentIndex: 0
+
+  - it: lists no principal audience without organization principals
+    set:
+      muster.oauth.server.principalAudiences:
+        - audience: pro
+          urls: ["https://pro.example.com/mcp"]
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "principalAudiences")].expression
+          value: "[]"
+        documentIndex: 0
+
+  - it: renders nothing when disabled
+    set:
+      mcpServerInstallationRules.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
