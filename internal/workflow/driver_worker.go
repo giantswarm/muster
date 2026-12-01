@@ -151,20 +151,17 @@ func (d *driver) resume(ctx context.Context, c runstore.Claimed) {
 		return
 	}
 	st.RunID = run.ID
+	asStarter, actErr := actAs(ctx, run.Starter)
 	if run.CancelRequested {
-		// Cancelled while no replica ran it: it ends before its next step.
-		c := &checkpointer{d: d, run: run, workflow: &workflow, recorded: st.Input}
-		failure := fmt.Sprintf("workflow run %s was cancelled", run.ID)
-		d.finish(ctx, c, st, runEnd{cancelled: true, failure: failure})
+		d.endCancelled(ctx, asStarter, actErr, run, &workflow, st)
 		return
 	}
 	if st.Redacted {
 		d.fail(ctx, run, &workflow, st, "the run's input held a value for a sensitive argument, which muster does not keep, so the run cannot go on: start a new run")
 		return
 	}
-	asStarter, err := actAs(ctx, run.Starter)
-	if err != nil {
-		d.fail(ctx, run, &workflow, st, err.Error())
+	if actErr != nil {
+		d.fail(ctx, run, &workflow, st, actErr.Error())
 		return
 	}
 	if d.cfg.missingTools != nil {
@@ -180,9 +177,15 @@ func (d *driver) resume(ctx context.Context, c runstore.Claimed) {
 		}
 	}
 
-	eventType := runstore.EventResumed
-	if c.Was == runstore.StatusQueued && st.StepSeq == 0 && st.Next == 0 {
-		eventType = runstore.EventStarted
+	// A waiting run that woke goes on quietly: most wakes are a check that
+	// does not hold, and the run waits again. What it does next -- wait for
+	// something else, end -- is its next event.
+	var events []runstore.Event
+	switch {
+	case c.Was == runstore.StatusQueued && st.StepSeq == 0 && st.Next == 0:
+		events = []runstore.Event{d.event(run, runstore.EventStarted, nil)}
+	case c.Was != runstore.StatusWaiting:
+		events = []runstore.Event{d.event(run, runstore.EventResumed, nil)}
 	}
 	st.InFlight, st.WaitingForTools = st.Next < len(workflow.Steps), nil
 	recorded := st.Input
@@ -190,11 +193,29 @@ func (d *driver) resume(ctx context.Context, c runstore.Claimed) {
 		d.fail(ctx, run, &workflow, st, err.Error())
 		return
 	}
-	if _, err := d.cfg.store.Checkpoint(ctx, d.cfg.owner, run, nil, []runstore.Event{d.event(run, eventType, nil)}); err != nil {
+	if _, err := d.cfg.store.Checkpoint(ctx, d.cfg.owner, run, nil, events); err != nil {
 		logging.Warn("WorkflowRuns", "Failed to resume run %s: %v", run.ID, err)
 		return // its lease expires, and it is claimed again
 	}
-	d.execute(asStarter, run, &workflow, st, recorded)
+	d.execute(asStarter, run, &workflow, st, recorded, true)
+}
+
+// endCancelled ends a run cancelled while no replica ran it, before its next
+// step: its open children are cancelled and its onCancel steps run as its
+// starter (asStarter), unless muster cannot act as them any more (actErr).
+func (d *driver) endCancelled(ctx, asStarter context.Context, actErr error, run *runstore.Run, workflow *api.Workflow, st *runState) {
+	c := &checkpointer{d: d, run: run, workflow: workflow, recorded: st.Input}
+	end := runEnd{cancelled: true, failure: fmt.Sprintf("workflow run %s was cancelled", run.ID)}
+	if actErr != nil {
+		logging.Warn("WorkflowRuns", "Run %s of workflow %s is cancelled without its onCancel steps: %v", run.ID, run.Workflow, actErr)
+		d.cancelChildren(ctx, run)
+		d.finish(ctx, c, st, end)
+		return
+	}
+	stopRenewing := d.renew(asStarter, c)
+	end = d.cancelled(asStarter, c, st, end)
+	stopRenewing()
+	d.finish(asStarter, c, st, end)
 }
 
 // interrupted says why the step a crash interrupted cannot be repeated, ""
@@ -230,31 +251,22 @@ func toolHints(ctx context.Context) map[string]bool {
 }
 
 // stepTools are the tools a top-level step calls: its own, its condition's
-// and those of its sub-steps.
+// and those of its sub-steps. A child workflow step calls none: its child
+// run's ID is derived from the step, so starting it again finds the child it
+// started.
 func stepTools(step api.WorkflowStep) []string {
 	var tools []string
-	add := func(tool string, cond *api.WorkflowCondition) {
-		if tool != "" {
-			tools = append(tools, tool)
+	for _, s := range api.StepToolSteps(step) {
+		if s.Child {
+			continue
 		}
-		if cond != nil && cond.Tool != "" {
-			tools = append(tools, cond.Tool)
+		if s.Tool != "" {
+			tools = append(tools, s.Tool)
 		}
-	}
-	var addSubs func([]api.WorkflowSubStep)
-	addSubs = func(subs []api.WorkflowSubStep) {
-		for _, s := range subs {
-			add(s.Tool, s.Condition)
-			if s.ForEach != nil {
-				addSubs(s.ForEach.Steps)
-			}
+		if s.Condition != nil && s.Condition.Tool != "" {
+			tools = append(tools, s.Condition.Tool)
 		}
 	}
-	add(step.Tool, step.Condition)
-	if step.ForEach != nil {
-		addSubs(step.ForEach.Steps)
-	}
-	addSubs(step.Parallel)
 	return tools
 }
 

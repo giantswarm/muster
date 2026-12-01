@@ -155,6 +155,11 @@ const (
 	EventCompleted EventType = "completed"
 	EventFailed    EventType = "failed"
 	EventCancelled EventType = "cancelled"
+	// EventSignalled is a signal sent to the run; its data is
+	// {"name": ..., "data": ...}. The run reads its signals from these
+	// events, so a signal sent while a replica drives the run is never lost
+	// to that replica's next checkpoint.
+	EventSignalled EventType = "signalled"
 )
 
 // Event is a change of a run. Seq is assigned by the store, increasing
@@ -186,6 +191,8 @@ type ListOptions struct {
 	Workflow   string
 	Status     Status
 	Subject    string
+	// ParentID selects the child runs of a run.
+	ParentID string
 	// After is the cursor a previous page returned in Page.Next.
 	After string
 	// Limit bounds the page; DefaultListLimit when zero, at most
@@ -214,12 +221,18 @@ type EventFilter struct {
 	// StartedBy. With neither, every run's events are read.
 	Namespaces []string
 	StartedBy  string
-	// Namespace, Workflow, Subject and RunID narrow the runs down.
+	// Namespace, Workflow and Subject narrow the runs down.
 	Namespace string
 	Workflow  string
 	Subject   string
-	RunID     string
-	Types     []EventType
+	// RunID narrows the events down to one run's, read in Seq order after
+	// AfterSeq and up to its newest event; After and Upto do not apply.
+	// Every event of a run is appended under the lock of its row, so they
+	// commit in Seq order: a reader that goes on from the last Seq it read
+	// misses none, and need not stop at the head.
+	RunID    string
+	AfterSeq int64
+	Types    []EventType
 	// Since selects the events that happened at or after it, when set.
 	Since time.Time
 	// Limit bounds the events returned; DefaultListLimit when zero, at most

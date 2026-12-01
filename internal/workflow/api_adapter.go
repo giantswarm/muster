@@ -125,6 +125,7 @@ func (a *Adapter) newDriver(store runstore.Store, retention time.Duration) *driv
 		namespace:    a.namespace,
 		retention:    retention,
 		missingTools: a.findMissingTools,
+		lookup:       a.lookupWorkflow,
 	})
 }
 
@@ -248,6 +249,15 @@ func (a *Adapter) getWorkflow(ctx context.Context, name string) (*api.Workflow, 
 	return workflow, nil
 }
 
+// lookupWorkflow returns a workflow's definition, as a run keeps it.
+func (a *Adapter) lookupWorkflow(ctx context.Context, name string) (*api.Workflow, error) {
+	workflowCRD, err := a.client.GetWorkflow(ctx, name, a.namespace)
+	if err != nil {
+		return nil, api.NewWorkflowNotFoundError(name)
+	}
+	return a.convertCRDToWorkflow(workflowCRD), nil
+}
+
 // createWorkflow validates the structured arguments, converts them to a
 // Workflow CR, and creates it through writer — the caller's own identity for
 // session-initiated mutations in Kubernetes mode, the shared local client in
@@ -353,15 +363,10 @@ func (a *Adapter) ValidateWorkflowFromStructured(args map[string]interface{}) er
 		}
 		stepIDs[step.ID] = true
 
-		// A step must be exactly one of: tool call, forEach loop, or parallel group.
-		composite := step.ForEach != nil || len(step.Parallel) > 0
-		switch {
-		case step.Tool == "" && !composite:
-			return fail(fmt.Errorf("step %d (%s): one of tool, forEach, or parallel is required", i, step.ID))
-		case step.Tool != "" && composite:
-			return fail(fmt.Errorf("step %d (%s): tool is mutually exclusive with forEach/parallel", i, step.ID))
-		case step.ForEach != nil && len(step.Parallel) > 0:
-			return fail(fmt.Errorf("step %d (%s): forEach and parallel are mutually exclusive", i, step.ID))
+		// A step is exactly one kind: a tool call, a forEach loop, a
+		// parallel group, a wait, a repeat, a child workflow or an end.
+		if err := api.ValidateStepKind(fmt.Sprintf("step %d (%s)", i, step.ID), step); err != nil {
+			return fail(err)
 		}
 
 		if err := validateWorkflowCondition(step.Condition); err != nil {
@@ -386,6 +391,9 @@ func (a *Adapter) ValidateWorkflowFromStructured(args map[string]interface{}) er
 	}
 
 	if err := api.ValidateLoopsPagingAndJQ(&wf, jq.Check); err != nil {
+		return fail(err)
+	}
+	if err := validateLongSteps(&wf); err != nil {
 		return fail(err)
 	}
 
@@ -554,6 +562,7 @@ func (a *Adapter) convertCRDToWorkflow(workflowCRD *musterv1alpha1.Workflow) *ap
 	if len(workflowCRD.Spec.Output) > 0 {
 		workflow.Output = a.convertRawExtensionMap(workflowCRD.Spec.Output)
 	}
+	a.cancellingFromCRD(&workflowCRD.Spec, workflow)
 
 	// Use modification time if available
 	if workflowCRD.Status.Conditions != nil {
@@ -569,7 +578,7 @@ func (a *Adapter) convertCRDToWorkflow(workflowCRD *musterv1alpha1.Workflow) *ap
 
 // convertWorkflowToCRD converts an internal API workflow to CRD format
 func (a *Adapter) convertWorkflowToCRD(workflow *api.Workflow) *musterv1alpha1.Workflow {
-	return &musterv1alpha1.Workflow{
+	crd := &musterv1alpha1.Workflow{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        workflow.Name,
 			Namespace:   a.namespace,
@@ -583,6 +592,8 @@ func (a *Adapter) convertWorkflowToCRD(workflow *api.Workflow) *musterv1alpha1.W
 			Output:      a.workflowOutputToCRD(workflow.Output),
 		},
 	}
+	a.cancellingToCRD(workflow, &crd.Spec)
+	return crd
 }
 
 // workflowOutputToCRD converts an internal output template to CRD raw-JSON
@@ -637,7 +648,11 @@ func (a *Adapter) convertWorkflowSteps(crdSteps []musterv1alpha1.WorkflowStep) [
 			Description:  crdStep.Description,
 			Paginate:     convertPaginateFromCRD(crdStep.Paginate),
 			JQ:           crdStep.JQ,
+			Workflow:     crdStep.Workflow,
+			Subject:      crdStep.Subject,
+			End:          crdStep.End,
 		}
+		a.longStepFromCRD(crdStep.Wait, crdStep.Repeat, &step)
 
 		if crdStep.Condition != nil {
 			step.Condition = a.convertWorkflowCondition(crdStep.Condition)
@@ -672,6 +687,11 @@ func (a *Adapter) convertWorkflowStepsToCRD(steps []api.WorkflowStep) []musterv1
 			Description:  step.Description,
 			Paginate:     convertPaginateToCRD(step.Paginate),
 			JQ:           step.JQ,
+			Wait:         a.waitToCRD(step.Wait),
+			Repeat:       a.repeatToCRD(step.Repeat),
+			Workflow:     step.Workflow,
+			Subject:      step.Subject,
+			End:          step.End,
 		}
 
 		if step.Condition != nil {
@@ -907,23 +927,6 @@ func (a *Adapter) isWorkflowAvailable(ctx context.Context, workflow *api.Workflo
 	return len(a.findMissingTools(ctx, workflow)) == 0
 }
 
-// workflowManagementTools are the meta-tools exposed under the workflow_
-// prefix. They are provided by muster itself and are always available, so they
-// must not be treated as nested workflow execution tools.
-var workflowManagementTools = map[string]struct{}{
-	"workflow_list":       {},
-	"workflow_get":        {},
-	"workflow_create":     {},
-	"workflow_update":     {},
-	"workflow_delete":     {},
-	"workflow_validate":   {},
-	"workflow_available":  {},
-	"workflow_run_list":   {},
-	"workflow_run_get":    {},
-	"workflow_run_cancel": {},
-	"workflow_run_retry":  {},
-}
-
 // nestedWorkflowName reports whether toolName is a nested workflow execution
 // tool (workflow_<name>) and, if so, returns the referenced workflow name. The
 // workflow_ management meta-tools (workflow_list, workflow_get, ...) are not
@@ -933,7 +936,7 @@ func nestedWorkflowName(toolName string) (string, bool) {
 	if !strings.HasPrefix(toolName, prefix) {
 		return "", false
 	}
-	if _, isManagement := workflowManagementTools[toolName]; isManagement {
+	if api.IsWorkflowManagementTool(toolName) {
 		return "", false
 	}
 	return strings.TrimPrefix(toolName, prefix), true
@@ -1017,31 +1020,16 @@ func (a *Adapter) findMissingTools(ctx context.Context, workflow *api.Workflow) 
 // instead of looping forever; seen deduplicates the recorded tool names across
 // the whole tree.
 func (a *Adapter) walkStepTools(ctx context.Context, workflow *api.Workflow, path, seen map[string]struct{}, ordered *[]string, knownMissing map[string]struct{}) {
-	// Gather every tool whose availability matters: top-level step tools, the
-	// tools of forEach/parallel sub-steps (a nested forEach's included), and
-	// onFailure handler tools.
+	// Gather every tool whose availability matters: the tools of the steps
+	// and sub-steps wherever they are, and the workflow_<name> of every
+	// child workflow a step starts.
 	var tools []string
-	var addSubs func(subs []api.WorkflowSubStep)
-	addSubs = func(subs []api.WorkflowSubStep) {
-		for _, sub := range subs {
-			if sub.Tool != "" {
-				tools = append(tools, sub.Tool)
-			}
-			if sub.ForEach != nil {
-				addSubs(sub.ForEach.Steps)
-			}
+	_ = api.VisitToolSteps(workflow, func(s api.WorkflowToolStep) error {
+		if s.Tool != "" {
+			tools = append(tools, s.Tool)
 		}
-	}
-	for _, step := range workflow.Steps {
-		if step.Tool != "" {
-			tools = append(tools, step.Tool)
-		}
-		if step.ForEach != nil {
-			addSubs(step.ForEach.Steps)
-		}
-		addSubs(step.Parallel)
-	}
-	addSubs(workflow.OnFailure)
+		return nil
+	})
 
 	for _, tool := range tools {
 		name, isNested := nestedWorkflowName(tool)
@@ -1123,7 +1111,7 @@ func (a *Adapter) GetTools() []api.ToolMetadata {
 			Name:        "workflow_create",
 			Annotations: api.WriteAnnotations(false, false),
 			Description: "Create a new workflow",
-			Args: []api.ArgMetadata{
+			Args: append([]api.ArgMetadata{
 				{
 					Name:        "name",
 					Type:        api.ArgTypeString,
@@ -1165,13 +1153,13 @@ func (a *Adapter) GetTools() []api.ToolMetadata {
 					Description: "Optional output template that shapes the returned document",
 					Schema:      getWorkflowOutputSchema(),
 				},
-			},
+			}, longWorkflowArgs()...),
 		},
 		{
 			Name:        "workflow_update",
 			Annotations: api.WriteAnnotations(true, true),
 			Description: "Update an existing workflow",
-			Args: []api.ArgMetadata{
+			Args: append([]api.ArgMetadata{
 				{
 					Name:        "name",
 					Type:        api.ArgTypeString,
@@ -1213,7 +1201,7 @@ func (a *Adapter) GetTools() []api.ToolMetadata {
 					Description: "Optional output template that shapes the returned document",
 					Schema:      getWorkflowOutputSchema(),
 				},
-			},
+			}, longWorkflowArgs()...),
 		},
 		{
 			Name:        "workflow_delete",
@@ -1232,7 +1220,7 @@ func (a *Adapter) GetTools() []api.ToolMetadata {
 			Name:        "workflow_validate",
 			Annotations: api.ReadOnlyAnnotations(),
 			Description: "Validate a workflow definition",
-			Args: []api.ArgMetadata{
+			Args: append([]api.ArgMetadata{
 				{
 					Name:        "name",
 					Type:        api.ArgTypeString,
@@ -1274,7 +1262,7 @@ func (a *Adapter) GetTools() []api.ToolMetadata {
 					Description: "Optional output template that shapes the returned document",
 					Schema:      getWorkflowOutputSchema(),
 				},
-			},
+			}, longWorkflowArgs()...),
 		},
 		{
 			Name:        "workflow_available",
@@ -1335,6 +1323,8 @@ func (a *Adapter) ExecuteTool(ctx context.Context, toolName string, args map[str
 		return a.handleRunCancel(ctx, args)
 	case toolName == "workflow_run_retry":
 		return a.handleRunRetry(ctx, args)
+	case toolName == "workflow_run_signal":
+		return a.handleRunSignal(ctx, args)
 
 	case strings.HasPrefix(toolName, "action_"):
 		// Execute workflow
@@ -1427,8 +1417,8 @@ func (a *Adapter) handleGet(ctx context.Context, args map[string]interface{}) (*
 	}
 
 	result := map[string]interface{}{
-		"workflow": workflow,
-		"yaml":     string(yamlData),
+		fieldWorkflow: workflow,
+		"yaml":        string(yamlData),
 	}
 
 	return &api.CallToolResult{
@@ -1706,6 +1696,11 @@ func convertToWorkflow(args map[string]interface{}) (api.Workflow, error) {
 		wf.Output = outputParam
 	}
 
+	// Convert cancelWhen and onCancel (optional)
+	if err := convertCancelling(args, &wf); err != nil {
+		return wf, fmt.Errorf("validation failed: %v", err)
+	}
+
 	// Set timestamps
 	wf.CreatedAt = time.Now()
 	wf.LastModified = time.Now()
@@ -1793,21 +1788,20 @@ func convertWorkflowSteps(stepsParam []interface{}) ([]api.WorkflowStep, error) 
 			step.Parallel = subSteps
 		}
 
-		// Tool (optional when forEach or parallel is provided)
-		composite := step.ForEach != nil || len(step.Parallel) > 0
+		// wait, repeat, workflow (with subject) and end (optional)
+		if err := convertLongStep(stepMap, &step); err != nil {
+			return nil, fmt.Errorf("step %d (%s): %v", i, step.ID, err)
+		}
+
+		// Tool, or exactly one of the other kinds
 		if tool, ok := stepMap["tool"].(string); ok {
 			if tool == "" {
 				return nil, fmt.Errorf("step %d (%s): tool cannot be empty", i, step.ID)
 			}
 			step.Tool = tool
-		} else if !composite {
-			return nil, fmt.Errorf("step %d (%s): one of tool, forEach, or parallel is required", i, step.ID)
 		}
-		if step.Tool != "" && composite {
-			return nil, fmt.Errorf("step %d (%s): tool is mutually exclusive with forEach/parallel", i, step.ID)
-		}
-		if step.ForEach != nil && len(step.Parallel) > 0 {
-			return nil, fmt.Errorf("step %d (%s): forEach and parallel are mutually exclusive", i, step.ID)
+		if err := api.ValidateStepKind(fmt.Sprintf("step %d (%s)", i, step.ID), step); err != nil {
+			return nil, err
 		}
 
 		// Condition (optional)
@@ -2211,54 +2205,59 @@ func getWorkflowSubStepSchema(nested bool) map[string]interface{} {
 func getWorkflowStepsSchema() map[string]interface{} {
 	return map[string]interface{}{
 		api.SchemaKeyType:        string(api.ArgTypeArray),
-		api.SchemaKeyDescription: "Workflow steps defining the sequence of operations. Each step is exactly one of: a tool call, a forEach loop, or a parallel group.",
-		api.SchemaKeyItems: map[string]interface{}{
-			api.SchemaKeyType:                 string(api.ArgTypeObject),
-			api.SchemaKeyDescription:          "Individual workflow step configuration",
-			api.SchemaKeyAdditionalProperties: false,
-			api.SchemaKeyProperties: map[string]interface{}{
-				"id": map[string]interface{}{
-					api.SchemaKeyType:        string(api.ArgTypeString),
-					api.SchemaKeyDescription: "Unique identifier for this step within the workflow",
-				},
-				"tool": map[string]interface{}{
-					api.SchemaKeyType:        string(api.ArgTypeString),
-					api.SchemaKeyDescription: "Name of the tool to execute for this step (mutually exclusive with forEach/parallel)",
-				},
-				"args": map[string]interface{}{
-					api.SchemaKeyType:        string(api.ArgTypeObject),
-					api.SchemaKeyDescription: "Arguments to pass to the tool, supporting templating with {{.input.argName}} for workflow args and {{.results.stepId.field}} for stored step results",
-				},
-				"condition": getWorkflowConditionSchema(),
-				"paginate":  getWorkflowPaginateSchema(),
-				"jq":        getWorkflowJQSchema(),
-				"forEach":   getWorkflowForEachSchema("Run a body of sub-steps once per item of a list; a body sub-step may itself be a forEach, one level deep", true),
-				"parallel": map[string]interface{}{
-					api.SchemaKeyType:        string(api.ArgTypeArray),
-					api.SchemaKeyDescription: "Sub-steps to execute concurrently (mutually exclusive with tool/forEach)",
-					api.SchemaKeyItems:       getWorkflowSubStepSchema(false),
-					"minItems":               1,
-				},
-				"allowFailure": map[string]interface{}{
-					api.SchemaKeyType:        string(api.ArgTypeBoolean),
-					api.SchemaKeyDescription: "Whether this step is allowed to fail without failing the workflow. On a forEach or parallel step this tolerates a failure of the whole group.",
-				},
-				"output": map[string]interface{}{
-					api.SchemaKeyType:        string(api.ArgTypeBoolean),
-					api.SchemaKeyDescription: "Include this step's result in the workflow's answer; later steps read every result via {{.results.stepId.field}} either way.",
-				},
-				"store": map[string]interface{}{
-					api.SchemaKeyType:        string(api.ArgTypeBoolean),
-					api.SchemaKeyDescription: "Deprecated alias for output; kept for backwards compatibility",
-				},
-				api.SchemaKeyDescription: map[string]interface{}{
-					api.SchemaKeyType:        string(api.ArgTypeString),
-					api.SchemaKeyDescription: "Human-readable documentation for this step's purpose",
-				},
+		api.SchemaKeyDescription: "Workflow steps defining the sequence of operations. Each step is exactly one of: a tool call, a forEach loop, a parallel group, a wait, a repeat, a child workflow or an end.",
+		api.SchemaKeyItems:       withLongStepSchemas(getWorkflowStepSchema()),
+		"minItems":               1,
+	}
+}
+
+// getWorkflowStepSchema returns the schema of one workflow step.
+func getWorkflowStepSchema() map[string]interface{} {
+	return map[string]interface{}{
+		api.SchemaKeyType:                 string(api.ArgTypeObject),
+		api.SchemaKeyDescription:          "Individual workflow step configuration",
+		api.SchemaKeyAdditionalProperties: false,
+		api.SchemaKeyProperties: map[string]interface{}{
+			"id": map[string]interface{}{
+				api.SchemaKeyType:        string(api.ArgTypeString),
+				api.SchemaKeyDescription: "Unique identifier for this step within the workflow",
 			},
-			api.SchemaKeyRequired: []string{"id"},
+			"tool": map[string]interface{}{
+				api.SchemaKeyType:        string(api.ArgTypeString),
+				api.SchemaKeyDescription: "Name of the tool to execute for this step (mutually exclusive with forEach/parallel)",
+			},
+			"args": map[string]interface{}{
+				api.SchemaKeyType:        string(api.ArgTypeObject),
+				api.SchemaKeyDescription: "Arguments to pass to the tool, supporting templating with {{.input.argName}} for workflow args and {{.results.stepId.field}} for stored step results",
+			},
+			"condition": getWorkflowConditionSchema(),
+			"paginate":  getWorkflowPaginateSchema(),
+			"jq":        getWorkflowJQSchema(),
+			"forEach":   getWorkflowForEachSchema("Run a body of sub-steps once per item of a list; a body sub-step may itself be a forEach, one level deep", true),
+			"parallel": map[string]interface{}{
+				api.SchemaKeyType:        string(api.ArgTypeArray),
+				api.SchemaKeyDescription: "Sub-steps to execute concurrently (mutually exclusive with tool/forEach)",
+				api.SchemaKeyItems:       getWorkflowSubStepSchema(false),
+				"minItems":               1,
+			},
+			"allowFailure": map[string]interface{}{
+				api.SchemaKeyType:        string(api.ArgTypeBoolean),
+				api.SchemaKeyDescription: "Whether this step is allowed to fail without failing the workflow. On a forEach or parallel step this tolerates a failure of the whole group.",
+			},
+			"output": map[string]interface{}{
+				api.SchemaKeyType:        string(api.ArgTypeBoolean),
+				api.SchemaKeyDescription: "Include this step's result in the workflow's answer; later steps read every result via {{.results.stepId.field}} either way.",
+			},
+			"store": map[string]interface{}{
+				api.SchemaKeyType:        string(api.ArgTypeBoolean),
+				api.SchemaKeyDescription: "Deprecated alias for output; kept for backwards compatibility",
+			},
+			api.SchemaKeyDescription: map[string]interface{}{
+				api.SchemaKeyType:        string(api.ArgTypeString),
+				api.SchemaKeyDescription: "Human-readable documentation for this step's purpose",
+			},
 		},
-		"minItems": 1,
+		api.SchemaKeyRequired: []string{"id"},
 	}
 }
 

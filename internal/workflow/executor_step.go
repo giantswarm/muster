@@ -66,17 +66,35 @@ type stepOutcome struct {
 	// ambiguous: a forEach body step has one record per iteration, and an
 	// onFailure step may reuse a step's ID.
 	failedRecord int
+	// suspend is set when the step made the run wait.
+	suspend *suspension
+	// end is set when an end step ended the run.
+	end bool
 }
 
 // templateContext builds the variable context exposed to templates: workflow
 // input, user/loop variables, and previous step results.
 func (we *WorkflowExecutor) templateContext(execCtx *executionContext) map[string]interface{} {
-	return map[string]interface{}{
+	tctx := map[string]interface{}{
 		api.FieldInput: execCtx.input,
 		"vars":         execCtx.variables,
 		"results":      execCtx.results,
 		"context":      execCtx.results, // Alias for results to support .context.variable syntax
+		"signals":      map[string]interface{}{},
 	}
+	for c := execCtx; c != nil; c = c.outer {
+		if c.signals != nil {
+			tctx["signals"] = c.signals
+			break
+		}
+	}
+	for c := execCtx; c != nil; c = c.outer {
+		if c.repeat != nil {
+			tctx["repeat"] = c.repeat
+			break
+		}
+	}
+	return tctx
 }
 
 // isConditionTrue interprets a rendered template-condition result as a boolean.

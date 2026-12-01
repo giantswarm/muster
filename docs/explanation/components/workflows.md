@@ -15,9 +15,11 @@ Executes multi-step workflows with advanced templating, state tracking, and dyna
 
 ### Key Files
 - `executor.go`: The step machine: runs a workflow's top-level steps from a run's state
+- `executor_long.go`, `executor_repeat.go`: The steps that make a run wait, loop, start a child or end
 - `driver.go`, `driver_worker.go`: Start runs inline, commit each step, resume due runs on any replica
+- `driver_long.go`, `driver_cancel.go`, `driver_enqueue.go`, `driver_task.go`: Waiting runs, signals, cancelling, child runs and runs of MCP tasks
 - `runstore/`: The run store: Postgres for several replicas, memory for one
-- `api_adapter.go`, `api_adapter_runs.go`: API integration and the run tools
+- `api_adapter.go`, `api_adapter_runs.go`, `api_adapter_run_tools.go`: API integration and the run tools
 
 ### Tool Generation Pattern
 Each workflow definition automatically generates a corresponding execution tool:
@@ -58,6 +60,9 @@ Each workflow definition automatically generates a corresponding execution tool:
 - **Cancel and retry**: `core_workflow_run_cancel` stops a run before its next
   step; `core_workflow_run_retry` queues a failed run again from the step that
   failed
+- **Long work**: `wait`, `repeat`, child `workflow` and `end` steps,
+  `cancelWhen`, `onCancel` and signals let a run wait for days while it holds
+  nothing; see [Steps that wait](#steps-that-wait)
 
 ### **Tool Integration Patterns**
 Workflows seamlessly orchestrate across tool types:
@@ -132,6 +137,15 @@ Statuses: `queued`, `running`, `waiting` (open) and `completed`, `failed`,
 `cancelled` (ended). A step that returns an error result without
 `allowFailure` fails its run (the call still returns that error result).
 
+- **queued**: no replica drives the run yet -- a child run, a retried run, a
+  run whose tools were missing on resume. A worker claims it when it is due.
+- **running**: the replica holding the run's lease runs its steps.
+- **waiting**: a step made the run wait ([Steps that wait](#steps-that-wait)).
+  The run holds no lease, no goroutine and no memory: it is a row with a wake
+  time -- its next check, its deadline -- or none while only a signal, the end
+  of the child it waits for or a cancel can wake it. A worker claims it when it
+  is due, as any due run.
+
 ### Driving runs
 
 - The replica that receives a `workflow_<name>` call creates the run with a
@@ -161,9 +175,12 @@ A forEach or parallel step counts as one step.
 
 Every tool call a run makes carries `_meta["giantswarm.io/idempotency-key"] =
 "<run>/<step>/<attempt>"`. `<step>` is the step's ID with `_<index>` per
-forEach iteration (as in its result key), `.condition` for a condition's
-tool, `.page<n>` for later pages of a paginated step and an `onFailure.`
-prefix for cleanup steps. A repeat after a crash sends the same key, so a
+forEach iteration (as in its result key), `_<check>` per check of a wait or
+of cancelWhen, `_<round>` per round of a repeat, `.condition` for a
+condition's tool, `.page<n>` for later pages of a paginated step and an
+`onFailure.`, `onCancel.` or `cancelWhen.` prefix for those steps. A child
+run's ID is derived from the key of its workflow step, so a step repeated
+after a crash finds the child it started instead of starting another. A repeat after a crash sends the same key, so a
 tool that honours keys makes its effect once. A retry is a new attempt and
 sends a new key.
 
@@ -176,8 +193,9 @@ value, so it cannot resume after a crash or be retried.
 | --- | --- |
 | `core_workflow_run_list` | Runs, newest first, filtered by `workflow_name`, `status` and `subject`; pages of `limit` (default 50, at most 1000) follow each other by `cursor` (the previous page's `next_cursor`) |
 | `core_workflow_run_get` | A run with its steps (`include_steps`, default true), or the steps of one `step_id` |
-| `core_workflow_run_cancel` | Cancels a queued or waiting run at once and a running run before its next step; no `onFailure` steps run |
+| `core_workflow_run_cancel` | Cancels a run and its open children: a queued or waiting run at once (once its `onCancel` steps ran), a running run before its next step; no `onFailure` steps run |
 | `core_workflow_run_retry` | Queues a failed run again from the step that failed, as that step's next attempt; it acts as its starter, and a person retrying their own run lends it their current session |
+| `core_workflow_run_signal` | Sends a signal to an open run (`run_id`, `name`, `data`): the run sees it as `.signals.<name>`, and a waiting run wakes at once |
 
 **Who sees a run:** the caller who started it, and every caller who sees the
 Workflows of its namespace. Workflows are read in muster's namespace and every
@@ -197,12 +215,196 @@ runs are all gone. The memory store also keeps at most 10,000 ended runs.
 `muster_workflow_runs_total` and `muster_workflow_run_duration_seconds` (by
 `workflow` and `status`), `muster_workflow_run_store_errors_total` and the
 gauge `muster_workflow_runs_open` (open runs by `workflow` and `status`). The
+counters `muster_workflow_run_wait_timeouts_total` (waits that reached their
+timeout), `muster_workflow_run_signals_total` (signals sent) and
+`muster_workflow_run_children_total` (child runs workflow steps started, by
+the child's workflow) count the work of long runs. The
 Kubernetes events are `WorkflowRunStarted`, `WorkflowRunCompleted`,
 `WorkflowRunFailed` and `WorkflowRunCancelled`. The run store also keeps run
-events (`started`, `waiting`, `resumed`, `completed`, `failed`, `cancelled`)
-with a store-wide sequence number and the transaction that appended them.
-Clients follow them as the MCP event type `core_workflow_run`: by poll or
-stream, narrowed by workflow, namespace, subject and type, for the runs
-`core_workflow_run_list` shows them, from a cursor that never passes an event
-still being committed. See
+events (`started`, `waiting`, `resumed`, `completed`, `failed`, `cancelled`,
+and `signalled` for a signal) with a store-wide sequence number and the
+transaction that appended them. Clients follow them as the MCP event type
+`core_workflow_run`: by poll or stream, narrowed by workflow, namespace,
+subject and type, for the runs `core_workflow_run_list` shows them, from a
+cursor that never passes an event still being committed. See
 [muster's own events](../mcp-events.md#core_workflow_run-workflow-runs).
+
+## Steps that wait
+
+A step is exactly one of `tool`, `forEach`, `parallel`, `wait`, `repeat`,
+`workflow` or `end`. The last four let one run carry work that takes days --
+waiting on CI, on a person's decision, on a child run -- while it holds
+nothing: whenever one of them has to wait, the run is kept as `waiting` and
+gives up its lease, and a worker on any replica goes on with it when it is
+due. A workflow without them behaves exactly as before; there is no mode.
+`id`, `condition`, `allowFailure`, `output` and `description` apply to them
+as to tool steps. Durations are Go durations (`90s`, `30m`, `720h`).
+
+Templates in these steps (and in every other step) see `.input`, `.results`,
+`.vars`, `.signals` and, in a repeat body, `.repeat`. Templates fail on a
+missing key, so test for a signal that may not have come yet with
+`hasKey .signals "decision"` or `index .signals "decision"`.
+
+### wait
+
+```yaml
+- id: ci
+  wait:
+    steps:                         # read steps, run on every check
+      - id: checks
+        tool: x_github_pr_checks
+        args: { pr: "{{ .input.pr }}" }
+    until: "{{ eq .results.checks.state \"success\" }}"
+    every: 5m                      # default 1m with steps, at least 10s
+    signal: proof                  # also check at once when it arrives
+    timeout: 72h                   # required
+  allowFailure: true               # go on when it times out
+```
+
+A wait checks at once, then whenever a check is due: its interval passed, a
+signal arrived, or its deadline came. A check runs its read steps one after
+another (their results are `.results.<id>`, as for other steps) and renders
+`until`. Without `until`, a wait with a `signal` is over once a signal of
+that name arrives that no earlier wait took. At the deadline it checks once
+more and then fails as timed out; `allowFailure` lets the run go on. A read
+step that fails without `allowFailure` fails the wait. Between checks the
+run waits until the next check or the deadline, whichever comes first. Only
+the check that ended the wait keeps its read steps' rows in the run's
+history. The wait's result is `{satisfied, timedOut, checks, since}`.
+
+### repeat
+
+```yaml
+- id: implementing
+  repeat:
+    steps:                         # tool, wait, workflow and end steps
+      - id: change
+        workflow: sdlc-change
+        args: { item: "{{ .input.item }}", round: "{{ .repeat.round }}" }
+      - id: review
+        wait: { signal: decision, timeout: 168h }
+    until: "{{ eq .signals.decision.data.verdict \"approved\" }}"
+    max: 3                         # 1-1000; the step fails after the last round
+```
+
+A repeat runs its body, then renders `until`, round after round until it
+holds, at most `max` rounds; then the step fails (allowFailure applies).
+`.repeat.round` counts from 1. Each round starts with the body's results
+cleared, and its calls are named `<step>_<round>`. A body holds tool, wait,
+workflow and end steps (no forEach, parallel or nested repeat: the CRD's
+schema cannot recurse); a wait or workflow step in it makes the run wait
+where it is. An `end` in the body ends the whole run. The repeat's result is
+`{rounds, satisfied}`.
+
+### workflow
+
+```yaml
+- id: change
+  workflow: sdlc-change
+  subject: "{{ .input.pr_url }}"   # what the child run is about
+  args: { pr: "{{ .input.pr }}" }
+```
+
+A workflow step starts a run of another workflow as its child: in the same
+namespace, acting as whoever started this run, with `args` as its input and
+`parent_run_id` naming this run. The child is queued and a worker runs it;
+this run waits (no wake time) until the child ended, which wakes it. The
+step's result is `{runId, status, output, error}`, `output` being what the
+child returned; a child that failed or was cancelled fails the step
+(allowFailure applies). Children nest at most 8 deep, so a workflow that
+starts itself stops there. A child always runs on a worker, and muster keeps
+no value passed to a sensitive tool argument (see
+[Crashes and idempotency](#crashes-and-idempotency)): a child whose input
+holds one fails. Call `workflow_<name>` as a tool step instead to run such a
+workflow inside the step, as before.
+
+### end
+
+```yaml
+- id: nothing-to-do
+  end: true
+  condition: { template: "{{ .results.item.closed }}" }
+```
+
+An end step ends the run here as completed when its condition holds (always
+without one); the workflow's `output` renders as at the end of its steps.
+
+### cancelWhen and onCancel
+
+```yaml
+cancelWhen:
+  steps:
+    - { id: issue, tool: x_github_issue, args: { url: "{{ .input.issue }}" } }
+  until: "{{ eq .results.issue.state \"closed\" }}"
+  every: 15m
+onCancel:
+  - { id: unclaim, tool: x_board_unclaim, args: { item: "{{ .input.item }}" } }
+```
+
+`cancelWhen` is checked when a run starts or wakes, and between steps once
+`every` passed since its last check (at every step without steps or
+`every`); `every` also bounds how long a waiting run sleeps. When `until`
+holds, the run is cancelled. A read step of `cancelWhen` that fails counts
+as not holding.
+
+Cancelling a run -- by `cancelWhen` or `core_workflow_run_cancel` -- cancels
+its open children, then runs its `onCancel` steps (tool calls, best effort,
+as whoever started the run), before the run ends as `cancelled`. A waiting
+or queued run with `onCancel` steps is woken for a worker to run them. A
+cancelled run runs no `onFailure` steps.
+
+### Signals
+
+`core_workflow_run_signal {run_id, name, data}` sends a signal to an open
+run. The run keeps each signal as a `signalled` run event, never lost to a
+replica that drives the run as it arrives, and sees the latest of each name
+as `.signals.<name>` (`{data, at}`). A signal wakes a waiting run at once,
+whatever it waits for: a wait checks again, `cancelWhen` is checked again. A
+wait on a signal takes the signal that ended it, so a later wait on the same
+name -- the next round of a repeat -- needs a newer one. A signal to a run
+that ended is refused.
+
+### Calls that wait
+
+A `workflow_<name>` call drives its run inline until the run ends -- a
+workflow without these steps always does -- or until a step makes it wait.
+Then the call returns a normal result and the run goes on without the
+caller:
+
+```json
+{"run_id": "0b5c...", "status": "waiting",
+ "waiting": {"step": "ci", "for": "its until condition or signal proof",
+             "signal": "proof", "next_check": "2026-12-01T09:05:00Z", "deadline": "2026-12-04T09:00:00Z"}}
+```
+
+`core_workflow_run_get` shows the same `waiting` while the run waits, and
+the run's result once it ended.
+
+### MCP tasks
+
+`call_tool` and every workflow tool declare `execution.taskSupport:
+optional`. A task-augmented `call_tool` of a workflow tool
+([MCP tasks](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks),
+revision 2025-11-25) is answered at once with a task whose `taskId` is the
+run's ID, and the run goes on without the caller. mcp-go keeps the tasks it
+serves in its own process, so muster serves the tasks of runs itself, from
+the run store, in front of the Streamable HTTP transport: they work on any
+replica and after a restart.
+
+- The call goes on as a plain call -- through the toolset, approval and
+  principal gates of any call -- carrying the task; the workflow starts its
+  run in the background and the call's answer is replaced by the task.
+  A call whose arguments do not validate is answered as a plain call.
+- `tasks/get` maps the run's status: `queued`, `running` and `waiting` are
+  `working` (the status message says what a waiting run waits for),
+  `completed`, `failed` and `cancelled` map to themselves.
+- `tasks/result` blocks until the run ended and answers what the call would
+  have returned: the run's result with its `run_id`, or an error result
+  naming the run and why it failed or was cancelled.
+- `tasks/cancel` cancels the run (as `core_workflow_run_cancel`); a run that
+  ended cannot be cancelled.
+- `tasks/list` lists the runs the caller started.
+
+A task for any other tool is answered as a plain call. The stdio and SSE
+transports do not serve the tasks of runs: there mcp-go keeps a task in its
+own process.

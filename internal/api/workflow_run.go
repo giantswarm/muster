@@ -52,9 +52,38 @@ type WorkflowRunSummary struct {
 // WorkflowRun is a workflow run with its input, result and steps.
 type WorkflowRun struct {
 	WorkflowRunSummary
-	Input  interface{}       `json:"input,omitempty"`
-	Result interface{}       `json:"result,omitempty"`
-	Steps  []WorkflowRunStep `json:"steps,omitempty"`
+	// Waiting is what a waiting run waits for.
+	Waiting *WorkflowRunWait  `json:"waiting,omitempty"`
+	Input   interface{}       `json:"input,omitempty"`
+	Result  interface{}       `json:"result,omitempty"`
+	Steps   []WorkflowRunStep `json:"steps,omitempty"`
+}
+
+// WorkflowRunWait is what a waiting run waits for, and until when.
+type WorkflowRunWait struct {
+	// Step is the step that waits: its ID, in a repeat body qualified by
+	// the repeat's ("loop.ci").
+	Step string `json:"step"`
+	// For says what the step waits for, in words.
+	For string `json:"for"`
+	// Signal is the signal that ends a wait on one.
+	Signal string `json:"signal,omitempty"`
+	// ChildRunID is the child run a workflow step waits for.
+	ChildRunID string `json:"child_run_id,omitempty"`
+	// NextCheck is when a wait checks again; Deadline is when it times
+	// out.
+	NextCheck *time.Time `json:"next_check,omitempty"`
+	Deadline  *time.Time `json:"deadline,omitempty"`
+}
+
+// SignalWorkflowRunRequest names a signal sent to a workflow run.
+type SignalWorkflowRunRequest struct {
+	RunID string `json:"run_id"`
+	// Name is the signal's name (ValidateSignalName).
+	Name string `json:"name"`
+	// Data is what the signal carries; the run sees it as
+	// .signals.<name>.data.
+	Data interface{} `json:"data,omitempty"`
 }
 
 // WorkflowRunStep is one step a run ran, as its history keeps it.
@@ -85,6 +114,8 @@ type ListWorkflowRunsRequest struct {
 	Cursor string `json:"cursor,omitempty"`
 	// Limit bounds the page (default 50, at most 1000).
 	Limit int `json:"limit,omitempty"`
+	// Mine lists only the runs the caller started.
+	Mine bool `json:"-"`
 }
 
 // ListWorkflowRunsResponse is a page of workflow runs, newest first.
@@ -140,4 +171,20 @@ func GetWorkflowRunIdentity() WorkflowRunIdentity {
 	workflowRunIdentityMutex.RLock()
 	defer workflowRunIdentityMutex.RUnlock()
 	return workflowRunIdentity
+}
+
+// workflowManagementTools are the tools under the workflow_ prefix that
+// manage workflows and their runs rather than run a workflow.
+var workflowManagementTools = map[string]bool{
+	"workflow_list": true, "workflow_get": true, "workflow_create": true, "workflow_update": true,
+	"workflow_delete": true, "workflow_validate": true, "workflow_available": true,
+	"workflow_run_list": true, "workflow_run_get": true, "workflow_run_cancel": true,
+	"workflow_run_retry": true, "workflow_run_signal": true,
+}
+
+// IsWorkflowManagementTool reports whether name (workflow_<verb>, without
+// the core_ prefix) manages workflows or their runs rather than running a
+// workflow_<name>.
+func IsWorkflowManagementTool(name string) bool {
+	return workflowManagementTools[name]
 }

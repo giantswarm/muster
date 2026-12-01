@@ -364,6 +364,7 @@ var testToolNames = []string{
 	TestToolValkeyFootprint,
 	TestToolDecideApproval,
 	TestToolApprovalAPI,
+	TestToolMCPTask,
 	TestToolEvents,
 	TestToolEmitMockEvents,
 }
@@ -458,6 +459,8 @@ func (h *TestToolsHandler) HandleTestTool(ctx context.Context, toolName string, 
 		return h.handleDeleteCR(ctx, args)
 	case TestToolCallMetaTool:
 		return h.handleCallMetaTool(ctx, h.GetCurrentClient(), args)
+	case TestToolMCPTask:
+		return h.handleMCPTask(ctx, h.GetCurrentClient(), args)
 	case TestToolScrapeMetrics:
 		return h.handleScrapeMetrics(ctx, args)
 	case TestToolGetServerInfo:

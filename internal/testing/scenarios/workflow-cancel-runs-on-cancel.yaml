@@ -1,0 +1,108 @@
+name: "workflow-cancel-runs-on-cancel"
+description: "core_workflow_run_cancel on a run that waits for its child cancels the child first, then runs the parent's onCancel steps as its starter before the parent ends as cancelled; a run without onCancel steps ends at once."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "cancel", "onCancel", "child"]
+timeout: "3m"
+
+pre_configuration:
+  mcp_servers:
+    - name: "forge"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "close_pr"
+            description: "Closes a pull request, keeping its branch"
+            responses: [ { response: { closed: true } } ]
+
+steps:
+  - id: "create-child"
+    tool: "core_workflow_create"
+    args:
+      name: "await-review"
+      steps:
+        - id: "review"
+          wait: { signal: "review", timeout: "720h" }
+    expected: { success: true }
+
+  - id: "create-parent"
+    tool: "core_workflow_create"
+    args:
+      name: "change-with-review"
+      steps:
+        - { id: "review", workflow: "await-review" }
+      onCancel: [ { id: "close", tool: "x_forge_close_pr" } ]
+    expected: { success: true }
+
+  - id: "parent-waits"
+    tool: "workflow_change-with-review"
+    args: {}
+    expected:
+      success: true
+      json_path: { status: "waiting", waiting.step: "review" }
+
+  - id: "child-waits-too"
+    tool: "core_workflow_run_list"
+    args: { workflow_name: "await-review" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        runs.0.status: "waiting"
+        runs.0.parent_run_id: "{{ parent-waits.run_id }}"
+
+  - id: "cancel"
+    tool: "core_workflow_run_cancel"
+    args: { run_id: "{{ parent-waits.run_id }}" }
+    expected:
+      success: true
+      json_path: { cancel_requested: true }
+
+  - id: "child-cancelled"
+    tool: "core_workflow_run_list"
+    args: { workflow_name: "await-review" }
+    expected:
+      success: true
+      json_path: { runs.0.status: "cancelled" }
+
+  - id: "parent-cancelled-after-its-cleanup"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ parent-waits.run_id }}" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        status: "cancelled"
+        steps.0.step_id: "close"
+        steps.0.status: "completed"
+
+  - id: "closed-once"
+    tool: "test_get_mock_calls"
+    args: { server: "forge", tool: "close_pr" }
+    expected:
+      success: true
+      json_path: { count: 1 }
+
+  - id: "lone-child"
+    tool: "workflow_await-review"
+    args: {}
+    expected:
+      success: true
+      json_path: { status: "waiting" }
+
+  - id: "cancel-lone-child"
+    tool: "core_workflow_run_cancel"
+    args: { run_id: "{{ lone-child.run_id }}" }
+    expected:
+      success: true
+      json_path: { status: "cancelled" }
+
+cleanup:
+  - id: "delete-parent"
+    tool: "core_workflow_delete"
+    args: { name: "change-with-review" }
+    expected: { success: true }
+  - id: "delete-child"
+    tool: "core_workflow_delete"
+    args: { name: "await-review" }
+    expected: { success: true }

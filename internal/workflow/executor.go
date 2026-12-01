@@ -96,6 +96,10 @@ type stepMetadata struct {
 	// Error is why the step failed: its error, or the text of the error
 	// result its tool returned.
 	Error string `json:"-"`
+	// result is the step's result when it was recorded, for a step whose
+	// result key a later round of a repeat reuses; nil reads the result
+	// key.
+	result interface{}
 }
 
 // executionContext holds the state during workflow execution.
@@ -111,6 +115,12 @@ type executionContext struct {
 	// stay visible to a fromStep condition. Nil for the workflow's own context.
 	outer        *executionContext
 	outerRecords int
+
+	// signals are the run's signals as templates see them (.signals), and
+	// repeat the round of the repeat running now (.repeat); set on the
+	// workflow's own context, read through outer.
+	signals map[string]interface{}
+	repeat  map[string]interface{}
 }
 
 // latestRecord returns the newest step record with the given id, looking at
@@ -221,8 +231,11 @@ type runEnd struct {
 	// result), as it always has.
 	failed  bool
 	failure string
-	// cancelled marks a run stopped by a cancel request.
+	// cancelled marks a run stopped by a cancel request or cancelWhen.
 	cancelled bool
+	// suspended is set when a step made the run wait: the run is not over,
+	// and goes on when it is woken.
+	suspended *suspension
 	// records are the step records made since the last afterStep: those of
 	// a failed step and of the onFailure steps.
 	records []stepMetadata
@@ -246,7 +259,9 @@ func (we *WorkflowExecutor) run(ctx context.Context, workflow *api.Workflow, st 
 		stepCtx := withRunCalls(ctx, st.RunID, st.attempt())
 		first := len(execCtx.stepMetadata)
 
-		// Dispatch by step kind: forEach loop, parallel group, or plain tool call.
+		// Dispatch by step kind: forEach loop, parallel group, a step that
+		// may make the run wait (wait, repeat, workflow) or end it, or plain
+		// tool call.
 		var outcome stepOutcome
 		var err error
 		switch {
@@ -254,8 +269,17 @@ func (we *WorkflowExecutor) run(ctx context.Context, workflow *api.Workflow, st 
 			outcome, err = we.runForEach(stepCtx, workflow.Name, step, execCtx)
 		case len(step.Parallel) > 0:
 			outcome, err = we.runParallel(stepCtx, workflow.Name, step, execCtx)
+		case isLongStep(step):
+			outcome, err = we.runLong(stepCtx, longRunOf(hooks), workflow.Name, step, &st.Progress, execCtx, st)
 		default:
 			outcome, err = we.runStep(stepCtx, workflow.Name, plainStepView(step), execCtx)
+		}
+		if err != nil || outcome.stop {
+			st.Progress = nil
+		}
+		if outcome.suspend != nil {
+			st.sync(execCtx)
+			return runEnd{suspended: outcome.suspend, records: execCtx.stepMetadata[first:]}
 		}
 
 		// A Go error (e.g. argument or condition resolution failure) is fatal;
@@ -274,7 +298,10 @@ func (we *WorkflowExecutor) run(ctx context.Context, workflow *api.Workflow, st 
 			st.noteLast(step.ID, outcome.result)
 		}
 		attempt := st.attempt()
-		st.Next, st.Attempt = i+1, 0
+		st.Next, st.Attempt, st.Waiting = i+1, 0, nil
+		if outcome.end {
+			st.Next = len(workflow.Steps)
+		}
 		st.sync(execCtx)
 		if hooks != nil {
 			if end := hooks.afterStep(ctx, st, execCtx.stepMetadata[first:], attempt); end != nil {

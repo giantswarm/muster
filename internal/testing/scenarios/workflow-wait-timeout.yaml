@@ -1,0 +1,111 @@
+name: "workflow-wait-timeout"
+description: "A wait that reaches its timeout checks once more at the deadline and then fails as timed out: without allowFailure the run fails and its onFailure steps run, with allowFailure the run goes on and sees the wait's result as timedOut."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "wait", "timeout", "clock"]
+timeout: "3m"
+
+pre_configuration:
+  clock: { start: "2026-12-01T09:00:00Z" }
+  mcp_servers:
+    - name: "board"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "approved"
+            description: "Reads whether an item is approved"
+            responses: [ { response: { approved: false } } ]
+          - name: "escalate"
+            description: "Escalates an item to its owner"
+            responses: [ { response: { escalated: true } } ]
+
+steps:
+  - id: "create-strict"
+    tool: "core_workflow_create"
+    args:
+      name: "await-approval-strict"
+      steps:
+        - id: "approval"
+          wait:
+            steps: [ { id: "item", tool: "x_board_approved" } ]
+            until: "{{ .results.item.approved }}"
+            every: "10m"
+            timeout: "30m"
+      onFailure: [ { id: "escalate", tool: "x_board_escalate" } ]
+    expected: { success: true }
+
+  - id: "create-lenient"
+    tool: "core_workflow_create"
+    args:
+      name: "await-approval-lenient"
+      steps:
+        - id: "approval"
+          allowFailure: true
+          wait: { signal: "approve", timeout: "30m" }
+      output:
+        timedOut: "{{ .results.approval.timedOut }}"
+        checks: "{{ .results.approval.checks }}"
+    expected: { success: true }
+
+  - id: "strict-waits"
+    tool: "workflow_await-approval-strict"
+    args: {}
+    expected:
+      success: true
+      json_path: { status: "waiting", waiting.next_check: "2026-12-01T09:10:00Z" }
+
+  - id: "lenient-waits"
+    tool: "workflow_await-approval-lenient"
+    args: {}
+    expected:
+      success: true
+      json_path: { status: "waiting", waiting.deadline: "2026-12-01T09:30:00Z" }
+
+  - id: "past-the-deadline"
+    tool: "test_advance_clock"
+    args: { duration: "30m", step: "10m" }
+    expected: { success: true }
+
+  - id: "strict-failed"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ strict-waits.run_id }}", include_steps: false }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path: { status: "failed" }
+      contains: ["wait approval timed out after 30m (4 checks)"]
+
+  - id: "escalated-once"
+    tool: "test_get_mock_calls"
+    args: { server: "board", tool: "escalate" }
+    expected:
+      success: true
+      json_path: { count: 1 }
+
+  - id: "read-at-every-check"
+    tool: "test_get_mock_calls"
+    args: { server: "board", tool: "approved" }
+    expected:
+      success: true
+      json_path: { count: 4 }
+
+  - id: "lenient-went-on"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ lenient-waits.run_id }}", include_steps: false }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        status: "completed"
+        result.timedOut: true
+        result.checks: 2
+
+cleanup:
+  - id: "delete-strict"
+    tool: "core_workflow_delete"
+    args: { name: "await-approval-strict" }
+    expected: { success: true }
+  - id: "delete-lenient"
+    tool: "core_workflow_delete"
+    args: { name: "await-approval-lenient" }
+    expected: { success: true }

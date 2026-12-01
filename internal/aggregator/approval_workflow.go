@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,16 +30,10 @@ import (
 // workflows; a deeper one counts as asking.
 const maxWorkflowDepth = 4
 
-// workflowManagementTools are the workflow_ tools that manage workflows
-// rather than run one.
-var workflowManagementTools = []string{"workflow_list", "workflow_get", "workflow_create",
-	"workflow_update", "workflow_delete", "workflow_validate", "workflow_available",
-	"workflow_run_list", "workflow_run_get", "workflow_run_cancel", "workflow_run_retry"}
-
 // isWorkflowRun reports whether a core tool name runs a workflow.
 func isWorkflowRun(toolName string) bool {
 	name := strings.TrimPrefix(toolName, "core_")
-	return strings.HasPrefix(name, "workflow_") && !slices.Contains(workflowManagementTools, name)
+	return strings.HasPrefix(name, "workflow_") && !api.IsWorkflowManagementTool(name)
 }
 
 // workflowRun is what the up-front check of a run found.
@@ -175,10 +168,12 @@ func lookupWorkflow(name string) (*api.Workflow, error) {
 // target, so an approval of the old one does not run it.
 func workflowDefinitionHash(workflow *api.Workflow) string {
 	raw, _ := json.Marshal(struct {
-		Args      map[string]api.ArgDefinition `json:"args"`
-		Steps     []api.WorkflowStep           `json:"steps"`
-		OnFailure []api.WorkflowSubStep        `json:"onFailure"`
-	}{workflow.Args, workflow.Steps, workflow.OnFailure})
+		Args       map[string]api.ArgDefinition `json:"args"`
+		Steps      []api.WorkflowStep           `json:"steps"`
+		OnFailure  []api.WorkflowSubStep        `json:"onFailure"`
+		CancelWhen *api.WorkflowCancelWhen      `json:"cancelWhen,omitempty"`
+		OnCancel   []api.WorkflowSubStep        `json:"onCancel,omitempty"`
+	}{workflow.Args, workflow.Steps, workflow.OnFailure, workflow.CancelWhen, workflow.OnCancel})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
@@ -206,45 +201,20 @@ func (a *AggregatorServer) planWorkflow(ctx context.Context, workflow *api.Workf
 	if depth > 0 {
 		owner = workflow.Name
 	}
-	visit := func(id, tool, description string, args map[string]any, condition *api.WorkflowCondition) error {
-		if condition != nil && condition.Tool != "" {
-			if err := a.planStep(ctx, owner, id+" (condition)", condition.Tool, "", condition.Args, plan, depth); err != nil {
+	// Every step that calls a tool, wherever it is (api.VisitToolSteps); a
+	// child workflow step shows its workflow_<name> tool, which the plan
+	// follows like a workflow a step calls.
+	return api.VisitToolSteps(workflow, func(s api.WorkflowToolStep) error {
+		if s.Condition != nil && s.Condition.Tool != "" {
+			if err := a.planStep(ctx, owner, s.Path+" (condition)", s.Condition.Tool, "", s.Condition.Args, plan, depth); err != nil {
 				return err
 			}
 		}
-		if tool == "" {
+		if s.Tool == "" {
 			return nil
 		}
-		return a.planStep(ctx, owner, id, tool, description, args, plan, depth)
-	}
-	var visitSubs func(prefix string, subs []api.WorkflowSubStep) error
-	visitSubs = func(prefix string, subs []api.WorkflowSubStep) error {
-		for _, sub := range subs {
-			if err := visit(prefix+sub.ID, sub.Tool, sub.Description, sub.Args, sub.Condition); err != nil {
-				return err
-			}
-			if sub.ForEach != nil {
-				if err := visitSubs(prefix+sub.ID+".", sub.ForEach.Steps); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-	for _, step := range workflow.Steps {
-		if err := visit(step.ID, step.Tool, step.Description, step.Args, step.Condition); err != nil {
-			return err
-		}
-		if step.ForEach != nil {
-			if err := visitSubs(step.ID+".", step.ForEach.Steps); err != nil {
-				return err
-			}
-		}
-		if err := visitSubs(step.ID+".", step.Parallel); err != nil {
-			return err
-		}
-	}
-	return visitSubs("onFailure.", workflow.OnFailure)
+		return a.planStep(ctx, owner, s.Path, s.Tool, s.Description, s.Args, plan, depth)
+	})
 }
 
 // planStep resolves one step's tool. Steps of nested workflows are shown

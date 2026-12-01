@@ -22,8 +22,8 @@ import (
 // tool through call_tool or a workflow step called it.
 
 // principalCoreTools are the core tools an organization principal may call
-// within its toolset: muster's reads, and the cancel and retry of the
-// workflow runs it sees. Newly registered core tools require an explicit
+// within its toolset: muster's reads, and the cancel, retry and signal of
+// the workflow runs it sees. Newly registered core tools require an explicit
 // decision here.
 var principalCoreTools = map[string]bool{
 	"core_config_get":            true,
@@ -39,6 +39,7 @@ var principalCoreTools = map[string]bool{
 	"core_workflow_run_get":      true,
 	"core_workflow_run_list":     true,
 	"core_workflow_run_retry":    true,
+	"core_workflow_run_signal":   true,
 	"core_workflow_get":          true,
 	"core_workflow_list":         true,
 	"core_workflow_validate":     true,

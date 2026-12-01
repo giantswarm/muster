@@ -196,6 +196,11 @@ func (f *Formatters) formatToolDetailJSON(tool mcp.Tool, connectorAdmin *bool, c
 	if schema := outputSchemaOf(tool); schema != nil {
 		toolInfo[api.FieldOutputSchema] = schema
 	}
+	// Execution: whether a call may be a task (a workflow's run goes on
+	// without its caller).
+	if tool.Execution != nil {
+		toolInfo["execution"] = tool.Execution
+	}
 
 	jsonData, err := json.MarshalIndent(toolInfo, "", "  ")
 	if err != nil {

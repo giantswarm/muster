@@ -78,7 +78,7 @@ func (we *WorkflowExecutor) buildResponse(workflow *api.Workflow, execCtx *execu
 	steps := we.buildStepsArray(execCtx.stepMetadata, execCtx.results, -1, "", includeAllResults)
 	resp := map[string]interface{}{
 		api.FieldRunID:  "", // the run's ID, set by the adapter
-		"workflow":      workflow.Name,
+		fieldWorkflow:   workflow.Name,
 		api.FieldStatus: status,
 		api.FieldInput:  execCtx.input,
 		api.FieldSteps:  steps,
@@ -108,16 +108,22 @@ func marshalResponse(resp map[string]interface{}, isError bool) *mcp.CallToolRes
 // runOnFailure runs the workflow's onFailure handlers best-effort: each is
 // forced to allow failure so cleanup proceeds even if individual steps error.
 func (we *WorkflowExecutor) runOnFailure(ctx context.Context, workflow *api.Workflow, execCtx *executionContext) {
-	if len(workflow.OnFailure) == 0 {
+	we.runCleanup(ctx, workflow.Name, "onFailure", workflow.OnFailure, execCtx)
+}
+
+// runCleanup runs cleanup steps (onFailure, onCancel) best-effort, each
+// forced to allow failure, their calls named "<kind>.<step>".
+func (we *WorkflowExecutor) runCleanup(ctx context.Context, workflowName, kind string, steps []api.WorkflowSubStep, execCtx *executionContext) {
+	if len(steps) == 0 {
 		return
 	}
-	logging.Debug("WorkflowExecutor", "Running %d onFailure step(s) for workflow %s", len(workflow.OnFailure), workflow.Name)
-	ctx = withCallPrefix(ctx, "onFailure.")
-	for _, ss := range workflow.OnFailure {
+	logging.Debug("WorkflowExecutor", "Running %d %s step(s) for workflow %s", len(steps), kind, workflowName)
+	ctx = withCallPrefix(ctx, kind+".")
+	for _, ss := range steps {
 		view := subStepViewFrom(ss)
 		view.AllowFailure = true
-		if _, err := we.runStep(ctx, workflow.Name, view, execCtx); err != nil {
-			logging.Error("WorkflowExecutor", err, "onFailure step %s errored", ss.ID)
+		if _, err := we.runStep(ctx, workflowName, view, execCtx); err != nil {
+			logging.Error("WorkflowExecutor", err, "%s step %s errored", kind, ss.ID)
 		}
 	}
 }
@@ -135,7 +141,7 @@ func (we *WorkflowExecutor) failWorkflow(ctx context.Context, workflow *api.Work
 	steps := we.buildStepsArray(execCtx.stepMetadata, execCtx.results, outcome.failedRecord, outcome.errorMessage, false)
 	partialResult := map[string]interface{}{
 		api.FieldRunID:  "",
-		"workflow":      workflow.Name,
+		fieldWorkflow:   workflow.Name,
 		api.FieldStatus: statusFailed,
 		api.FieldInput:  execCtx.input,
 		api.FieldSteps:  steps,
@@ -199,7 +205,7 @@ func (we *WorkflowExecutor) finish(workflow *api.Workflow, execCtx *executionCon
 
 	finalResult := map[string]interface{}{
 		api.FieldRunID:  "", // the run's ID, set by the adapter
-		"workflow":      workflow.Name,
+		fieldWorkflow:   workflow.Name,
 		api.FieldStatus: statusCompleted,
 		api.FieldInput:  execCtx.input,
 		api.FieldSteps:  steps,

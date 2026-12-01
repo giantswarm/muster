@@ -26,6 +26,10 @@ type checkpointer struct {
 	// flight: what a failed run keeps, so a retry goes on from that step.
 	good json.RawMessage
 
+	// woke is set until the first step this replica runs of the run: it
+	// started, or woke, and cancelWhen is checked then.
+	woke bool
+
 	mu              sync.Mutex
 	cancelRequested bool
 	leaseLost       bool
@@ -34,8 +38,9 @@ type checkpointer struct {
 var _ runHooks = (*checkpointer)(nil)
 
 // beforeStep implements runHooks: a run stops before its next step once
-// someone asked to cancel it, or once another replica took its lease.
-func (c *checkpointer) beforeStep(_ context.Context, st *runState) *runEnd {
+// someone asked to cancel it, once another replica took its lease, or when
+// its cancelWhen holds.
+func (c *checkpointer) beforeStep(ctx context.Context, st *runState) *runEnd {
 	c.mu.Lock()
 	cancel, lost := c.cancelRequested, c.leaseLost
 	c.mu.Unlock()
@@ -50,7 +55,7 @@ func (c *checkpointer) beforeStep(_ context.Context, st *runState) *runEnd {
 		failure := fmt.Sprintf("workflow run %s was cancelled before step %s", c.run.ID, step)
 		return &runEnd{err: errors.New(failure), cancelled: true, failure: failure}
 	}
-	return nil
+	return c.checkCancelWhen(ctx, st)
 }
 
 // afterStep implements runHooks.
@@ -106,7 +111,11 @@ func (c *checkpointer) rows(st *runState, records []stepMetadata, attempt int) [
 			row.Input, inputCut = runstore.Cap(redactedArgs(r.Tool, r.Input))
 		}
 		if r.Status != statusSkipped {
-			row.Result, resultCut = runstore.Cap(st.Results[key])
+			result := r.result
+			if result == nil {
+				result = st.Results[key]
+			}
+			row.Result, resultCut = runstore.Cap(result)
 		}
 		row.Truncated = inputCut || resultCut
 		c.run.Truncated = c.run.Truncated || row.Truncated

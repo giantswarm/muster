@@ -210,6 +210,12 @@ func (p *Postgres) List(ctx context.Context, opts ListOptions) (Page, error) {
 	if opts.Subject != "" {
 		where = append(where, "subject = "+arg(opts.Subject))
 	}
+	if opts.ParentID != "" {
+		if !isUUID(opts.ParentID) {
+			return Page{}, nil
+		}
+		where = append(where, "parent_id = "+arg(opts.ParentID)+"::uuid")
+	}
 	if opts.After != "" {
 		c, err := decodeCursor(opts.After)
 		if err != nil {
