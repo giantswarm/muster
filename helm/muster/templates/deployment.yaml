@@ -32,9 +32,6 @@ spec:
         {{- with include "muster.valkeySecretChecksum" . }}
         checksum/valkey-secret: {{ . | quote }}
         {{- end }}
-        {{- with include "muster.postgresSecretChecksum" . }}
-        checksum/postgres-secret: {{ . | quote }}
-        {{- end }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -190,7 +187,7 @@ spec:
             - name: config
               mountPath: /etc/muster
               readOnly: true
-            {{- if or .Values.muster.oauth.server.enabled (include "muster.postgresSecret" .) }}
+            {{- if .Values.muster.oauth.server.enabled }}
             - name: oauth-secrets
               mountPath: /etc/muster/secrets
               readOnly: true
@@ -261,18 +258,14 @@ spec:
               - key: {{ $key.key }}
                 path: oauth-encryption-key
         {{- end }}
-        {{- if or .Values.muster.oauth.server.enabled (include "muster.postgresSecret" .) }}
-        # The secrets muster reads from files: the OAuth credentials and,
-        # for durable runs, the Postgres DSNs.
+        {{- if .Values.muster.oauth.server.enabled }}
         - name: oauth-secrets
           projected:
             defaultMode: 0440
             sources:
-              {{- if .Values.muster.oauth.server.enabled }}
               # OAuth credentials (dex-client-secret, registration-token)
               - secret:
                   name: {{ .Values.muster.oauth.server.existingSecret | default (printf "%s-oauth" (include "muster.fullname" .)) }}
-              {{- end }}
               {{- if and .Values.muster.oauth.server.enabled (eq .Values.muster.oauth.server.storage.type "valkey") (or .Values.muster.oauth.server.storage.valkey.existingSecret .Values.muster.oauth.server.existingSecret .Values.muster.oauth.server.storage.valkey.password) }}
               # Valkey password (mounted as valkey-password)
               - secret:
@@ -280,24 +273,6 @@ spec:
                   items:
                     - key: {{ .Values.muster.oauth.server.storage.valkey.secretKeyPassword | default "valkey-password" }}
                       path: valkey-password
-              {{- end }}
-              {{- with include "muster.postgresSecret" . }}
-              # Postgres DSN of muster's runtime role (mounted as postgres-dsn)
-              - secret:
-                  name: {{ . }}
-                  items:
-                    - key: {{ $.Values.muster.procedures.postgres.secretKey | default "dsn" }}
-                      path: postgres-dsn
-              {{- with $.Values.muster.procedures.postgres.migrateSecretKey }}
-              # Postgres DSN of the schema's owner (mounted as
-              # postgres-migrate-dsn), when the Secret holds one
-              - secret:
-                  name: {{ include "muster.postgresSecret" $ }}
-                  optional: true
-                  items:
-                    - key: {{ . }}
-                      path: postgres-migrate-dsn
-              {{- end }}
               {{- end }}
         {{- end }}
         - name: sa-token

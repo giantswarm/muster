@@ -6,7 +6,7 @@ release:
   name: muster
 tests:
   - it: renders neither policy when disabled with the Cilium flavor
-    values: [values/durable-egress.yaml]
+    values: [values/principal-egress.yaml]
     set:
       networkPolicy.enabled: false
     asserts:
@@ -14,7 +14,7 @@ tests:
           count: 0
 
   - it: renders neither policy when disabled with the Kubernetes flavor
-    values: [values/durable-egress.yaml]
+    values: [values/principal-egress.yaml]
     set:
       networkPolicy.enabled: false
       networkPolicy.flavor: kubernetes

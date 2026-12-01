@@ -62,7 +62,7 @@ func validatePendingMarker(pending string) error {
 	}
 	slice, reason, ok := strings.Cut(pending, ": ")
 	if !ok || strings.TrimSpace(slice) == "" || strings.TrimSpace(reason) == "" {
-		return fmt.Errorf("pending must read \"<slice>: <reason>\", e.g. \"giantswarm/muster#1934: durable runs do not exist yet\", got %q", pending)
+		return fmt.Errorf("pending must read \"<slice>: <reason>\", e.g. \"giantswarm/muster#1234: waits do not exist yet\", got %q", pending)
 	}
 	return nil
 }

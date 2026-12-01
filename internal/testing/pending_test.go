@@ -10,11 +10,11 @@ import (
 	"time"
 )
 
-const pendingScenarioYAML = `name: "durable-run-waits"
+const pendingScenarioYAML = `name: "workflow-run-waits"
 category: "behavioral"
 concept: "workflow"
 description: "A run waits on its deadline"
-pending: "giantswarm/muster#1934: durable runs do not exist yet"
+pending: "giantswarm/muster#1234: waits do not exist yet"
 pre_configuration:
   mode: kubernetes
   postgres: true
@@ -33,19 +33,10 @@ pre_configuration:
   clock:
     start: "2026-11-23T09:00:00Z"
   upgrade_from: self
-  components:
-    beekeeper: {}
-    pro: {}
-    devctl: {}
-  fake_github:
-    installations:
-      - {id: 101, account: giantswarm}
-  fake_runners:
-    - {name: laptop-a, slots: 2}
 steps:
   - id: "start"
     tool: "core_workflow_run_start"
-    args: {workflow: sdlc}
+    args: {workflow: release}
     replica: 1
     as_principal: team-a
     expected:
@@ -66,14 +57,14 @@ func loadScenarioText(t *testing.T, content string) (TestScenario, error) {
 	return NewTestScenarioLoader(false).(*scenarioLoader).loadScenarioFromFile(writeScenario(t, content))
 }
 
-func TestPendingScenarioLoadsWithTheDurableEnvironment(t *testing.T) {
+func TestPendingScenarioLoadsWithTheInstanceEnvironment(t *testing.T) {
 	scenario, err := loadScenarioText(t, pendingScenarioYAML)
 	if err != nil {
 		t.Fatalf("pending scenario rejected: %v", err)
 	}
 	pre := scenario.PreConfiguration
 	if !pre.Postgres || pre.Replicas != 2 || pre.UpgradeFrom != UpgradeFromSelf {
-		t.Errorf("durable environment not decoded: %+v", pre.DurableEnvironment)
+		t.Errorf("instance environment not decoded: %+v", pre.InstanceEnvironment)
 	}
 	if len(pre.Organizations) != 1 || pre.Organizations[0].Name != "team-a" ||
 		pre.Organizations[0].ClientID != "team-a-principal" || len(pre.Organizations[0].Toolset) != 2 {
@@ -89,9 +80,6 @@ func TestPendingScenarioLoadsWithTheDurableEnvironment(t *testing.T) {
 	if len(pre.MCPServers) != 1 || pre.MCPServers[0].Namespace != "team-a" {
 		t.Errorf("mcp server namespace not decoded: %+v", pre.MCPServers)
 	}
-	if pre.Components["beekeeper"] == nil || pre.FakeGitHub["installations"] == nil || len(pre.FakeRunners) != 1 {
-		t.Errorf("components, fake_github or fake_runners not decoded: %+v", pre.DurableEnvironment)
-	}
 	if step := scenario.Steps[0]; step.Replica == nil || *step.Replica != 1 || step.AsPrincipal != "team-a" {
 		t.Errorf("step fields not decoded: replica %v, as_principal %q", step.Replica, step.AsPrincipal)
 	}
@@ -103,34 +91,13 @@ func TestPendingScenarioIsDecodedStrictly(t *testing.T) {
 		t.Fatalf("unknown key in a pending scenario: err = %v, want it named", err)
 	}
 	// A scenario that is not pending keeps today's lenient decoding.
-	lenient := strings.Replace(strings.Replace(typo, "pending: ", "description2: ", 1), "durable-run-waits", "lenient", 1)
+	lenient := strings.Replace(strings.Replace(typo, "pending: ", "description2: ", 1), "workflow-run-waits", "lenient", 1)
 	lenient = strings.NewReplacer("  replicas: 2\n", "", "  organizations:\n    - name: team-a\n      client_id: team-a-principal\n      toolset: [\"tool:x_org-team-a_notes_list_notes\", \"preset:full\"]\n", "",
 		"  resources:\n    - namespace: org-team-a\n      manifest: {apiVersion: v1, kind: ConfigMap, metadata: {name: x}}\n", "",
 		"  clock:\n    start: \"2026-11-23T09:00:00Z\"\n", "", "  upgrade_from: self\n", "",
-		"  components:\n    beekeeper: {}\n    pro: {}\n    devctl: {}\n", "",
-		"  fake_github:\n    installations:\n      - {id: 101, account: giantswarm}\n", "",
-		"  fake_runners:\n    - {name: laptop-a, slots: 2}\n", "",
 		"    replica: 1\n", "", "    as_principal: team-a\n", "", "      namespace: team-a\n", "").Replace(lenient)
 	if _, err := loadScenarioText(t, lenient); err != nil {
 		t.Fatalf("unknown key in a scenario that is not pending: %v", err)
-	}
-}
-
-func TestRunningScenarioRefusesUnbuiltDurableFeatures(t *testing.T) {
-	cases := map[string]string{
-		"components":   "  components:\n    beekeeper: {}\n",
-		"fake_github":  "  fake_github:\n    installations: [{id: 101}]\n",
-		"fake_runners": "  fake_runners:\n    - name: laptop-a\n",
-	}
-	for name, block := range cases {
-		t.Run(name, func(t *testing.T) {
-			content := "name: x\ncategory: behavioral\nconcept: workflow\npre_configuration:\n" + block +
-				"steps:\n  - id: s\n    tool: core_service_list\n    expected: {success: true}\n"
-			_, err := loadScenarioText(t, content)
-			if err == nil || !strings.Contains(err.Error(), "not implemented yet") {
-				t.Fatalf("err = %v, want a not-implemented refusal", err)
-			}
-		})
 	}
 }
 
@@ -180,7 +147,7 @@ func TestRunningScenarioMayFreezeTheClock(t *testing.T) {
 	}
 }
 
-func TestDurableEnvironmentValuesAreChecked(t *testing.T) {
+func TestInstanceEnvironmentValuesAreChecked(t *testing.T) {
 	for name, block := range map[string]string{
 		"upgrade_from": "  upgrade_from: yesterday\n",
 		"replicas":     "  replicas: -1\n",
@@ -189,7 +156,7 @@ func TestDurableEnvironmentValuesAreChecked(t *testing.T) {
 		"clock":        "  clock: {}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			content := "name: x\ncategory: behavioral\nconcept: workflow\npending: \"giantswarm/muster#1934: later\"\npre_configuration:\n" + block +
+			content := "name: x\ncategory: behavioral\nconcept: workflow\npending: \"giantswarm/muster#1234: later\"\npre_configuration:\n" + block +
 				"steps:\n  - id: s\n    tool: core_service_list\n    expected: {success: true}\n"
 			if _, err := loadScenarioText(t, content); err == nil {
 				t.Fatal("invalid value accepted")
@@ -199,12 +166,12 @@ func TestDurableEnvironmentValuesAreChecked(t *testing.T) {
 }
 
 func TestValidatePendingMarker(t *testing.T) {
-	for _, ok := range []string{"", "giantswarm/muster#1934: durable runs do not exist yet"} {
+	for _, ok := range []string{"", "giantswarm/muster#1234: waits do not exist yet"} {
 		if err := validatePendingMarker(ok); err != nil {
 			t.Errorf("%q rejected: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"later", "giantswarm/muster#1934:", ": no slice", "giantswarm/muster#1934:  "} {
+	for _, bad := range []string{"later", "giantswarm/muster#1234:", ": no slice", "giantswarm/muster#1234:  "} {
 		if err := validatePendingMarker(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
@@ -212,7 +179,7 @@ func TestValidatePendingMarker(t *testing.T) {
 }
 
 func TestPendingScenarioIsReportedWithoutRunning(t *testing.T) {
-	scenario := TestScenario{Name: "later", Pending: "giantswarm/muster#1934: durable runs do not exist yet"}
+	scenario := TestScenario{Name: "later", Pending: "giantswarm/muster#1234: waits do not exist yet"}
 	// A zero runner has no instance manager: running the scenario would
 	// panic, so a pending result proves nothing was started.
 	r := &testRunner{}
@@ -223,7 +190,7 @@ func TestPendingScenarioIsReportedWithoutRunning(t *testing.T) {
 }
 
 func TestRunsPending(t *testing.T) {
-	scenario := TestScenario{Name: "later", Pending: "giantswarm/muster#1934: later"}
+	scenario := TestScenario{Name: "later", Pending: "giantswarm/muster#1234: later"}
 	if runsPending(scenario, TestConfiguration{}) {
 		t.Error("pending scenario runs by default")
 	}
@@ -236,7 +203,7 @@ func TestRunsPending(t *testing.T) {
 }
 
 func TestPendingOutcome(t *testing.T) {
-	scenario := TestScenario{Name: "later", Pending: "giantswarm/muster#1934: later"}
+	scenario := TestScenario{Name: "later", Pending: "giantswarm/muster#1234: later"}
 	passed := pendingOutcome(TestScenarioResult{Scenario: scenario, Result: ResultPassed})
 	if passed.Result != ResultFailed || !strings.Contains(passed.Error, "remove the pending marker") {
 		t.Errorf("a pending scenario that passes: %s %q, want FAILED asking to remove the marker", passed.Result, passed.Error)
@@ -258,11 +225,11 @@ func TestPendingScenarioSchemaValidation(t *testing.T) {
 		"core_service_list": map[string]interface{}{"properties": map[string]interface{}{}},
 	}
 	steps := []TestStep{
-		{ID: "unbuilt-core", Tool: "core_workflow_run_start", Args: map[string]interface{}{"workflow": "sdlc"}},
+		{ID: "unbuilt-core", Tool: "core_workflow_run_start", Args: map[string]interface{}{"workflow": "release"}},
 		{ID: "new-arg", Tool: "core_service_list", Args: map[string]interface{}{"organization": "team-a"}},
 		{ID: "unbuilt-test", Tool: "test_github_requests"},
 	}
-	pending := ValidateScenariosAgainstSchema([]TestScenario{{Name: "later", Pending: "giantswarm/muster#1934: later", Steps: steps}}, schemaWithTools(schemas), false, false)
+	pending := ValidateScenariosAgainstSchema([]TestScenario{{Name: "later", Pending: "giantswarm/muster#1234: later", Steps: steps}}, schemaWithTools(schemas), false, false)
 	if pending.TotalErrors != 0 {
 		t.Fatalf("pending scenario has %d validation errors: %+v", pending.TotalErrors, pending.ScenarioResults[0].Errors)
 	}

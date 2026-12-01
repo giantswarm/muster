@@ -48,9 +48,6 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | mcpServerSecretReferences.enabled | bool | `true` |  |
 | mcpServerInstallationRules.enabled | bool | `true` |  |
 | mcpServerClientSecrets.enabled | bool | `true` |  |
-| procedures.admissionPolicy.enabled | bool | `true` |  |
-| procedures.admissionPolicy.definitionWriters[0] | string | `"system:serviceaccount:flux-system:kustomize-controller"` |  |
-| procedures.admissionPolicy.runWriters | list | `[]` |  |
 | podAnnotations | object | `{}` |  |
 | podLabels | object | `{}` |  |
 | podSecurityContext.runAsUser | int | `1000` |  |
@@ -115,14 +112,6 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | muster.secretBinding.protectedSecrets | list | `[]` |  |
 | muster.governance | object | `{}` |  |
 | muster.approval | object | `{}` |  |
-| muster.observations.interval.min | string | `"1s"` |  |
-| muster.observations.interval.max | string | `"10m"` |  |
-| muster.procedures.enabled | bool | `false` |  |
-| muster.procedures.dryRun.trustedServers | list | `[]` |  |
-| muster.procedures.postgres.existingSecret | string | `""` |  |
-| muster.procedures.postgres.secretKey | string | `"dsn"` |  |
-| muster.procedures.postgres.migrateSecretKey | string | `"migrate-dsn"` |  |
-| muster.procedures.postgres.existingSecretChecksum | string | `""` |  |
 | muster.toolsetPresets | object | `{}` |  |
 | muster.providerApps | list | `[]` |  |
 | muster.credentialProvider.enabled | bool | `false` |  |
@@ -241,7 +230,7 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | networkPolicy.flavor | string | `"cilium"` |  |
 | networkPolicy.labels | object | `{}` |  |
 | networkPolicy.annotations | object | `{}` |  |
-| networkPolicy.postgres | object | `{"cidr":"","namespace":"","podLabels":{"cnpg.io/cluster":"muster-history"},"port":5432}` | Destination for run history, used only with durable runs and a Postgres Secret. |
+| networkPolicy.postgres | object | `{"cidr":"","namespace":"","podLabels":{"cnpg.io/cluster":"muster-history"},"port":5432}` | Destination of muster's Postgres database. Not rendered yet: no muster feature uses Postgres in this release. |
 | networkPolicy.postgres.cidr | string | `""` | External database CIDR. When set, this replaces namespace and podLabels. |
 | networkPolicy.postgres.namespace | string | `""` | Database pod namespace. An empty value uses the Helm release namespace. |
 | networkPolicy.postgres.podLabels | object | `{"cnpg.io/cluster":"muster-history"}` | Labels of the database pods. The default selects a CloudNativePG cluster. |
@@ -350,28 +339,6 @@ Every subject bound to the binder is trusted to send grant marks, and every subj
 bound to the decider can approve for any person whose token it holds. Never bind a
 group "to make it work".
 
-## Durable runs RBAC
-
-When `muster.procedures.enabled` is true (the default) and `rbac.create` is true,
-the chart grants muster's ServiceAccount:
-
-* Through the `ClusterRole`: `get`, `list`, `watch` on `procedures`,
-  `procedureruns`, `triggers` and `queues`; `get` and `list` on `observations`
-  (a new term reads back the Observations it published); `update` and `patch`
-  on `procedures` and `procedureruns` (for finalizers, child cancellation and
-  the run cancel tool); `get`, `update`, `patch` on `procedures/status`,
-  `procedureruns/status` (also the run signal tool), `triggers/status` and
-  `queues/status`; and the writes it makes in the namespaces it drives:
-  `create` on `procedureruns` for triggered, child and tool-started runs,
-  `create` and `delete` on `observations` and `update` on `observations/status`.
-  muster drives its own namespace and each organization namespace configured in
-  `muster.oauth.server.organizationPrincipals`, and no other: the engine scopes
-  these writes by principal. The chart binds nothing in an organization's
-  namespace, since a platform may refuse a RoleBinding there to another
-  namespace's ServiceAccount.
-* Through the `<fullname>-leader-election` `Role` and `RoleBinding` in
-  `muster.namespace`: `get`, `create`, `update` on `leases` (`coordination.k8s.io`).
-
 ## Rolling on credential rotation
 
 Token encryption and a shared requestState sealing key are enabled by default, even with inbound OAuth
@@ -401,9 +368,8 @@ Use Helm install/upgrade or Flux helm-controller to preserve it; for render-and-
 an externally managed key. Restore the encryption key with any backup of encrypted token storage.
 
 muster reads its OAuth credentials (the Dex or Google client secret, the registration token, the token
-encryption key), the Valkey password and the Postgres DSNs of durable runs from Secrets projected into the
-pod at start and never again. The pod template carries a checksum over them beside `checksum/config`, so a
-rotated credential restarts muster:
+encryption key) and the Valkey password from Secrets projected into the pod at start and never again. The
+pod template carries a checksum over them beside `checksum/config`, so a rotated credential restarts muster:
 
 - With `muster.oauth.server.existingSecret` empty the chart renders the Secret `<fullname>-oauth` from the
   values; `checksum/oauth-secret` is the SHA-256 of that Secret's data and follows every change of those
@@ -411,10 +377,8 @@ rotated credential restarts muster:
 - With `muster.oauth.server.existingSecret` set the chart cannot read the Secret; `checksum/oauth-secret` is
   `muster.oauth.server.existingSecretChecksum` verbatim. A Valkey password in a Secret of its own
   (`muster.oauth.server.storage.valkey.existingSecret`) is marked the same way by
-  `muster.oauth.server.storage.valkey.existingSecretChecksum`, rendered as `checksum/valkey-secret`, and the
-  Postgres DSNs (`muster.procedures.postgres.existingSecret`) by
-  `muster.procedures.postgres.existingSecretChecksum`, rendered as `checksum/postgres-secret`. Change the
-  mark in the same change that rotates the Secret (a hash over the new data, a counter, a date); a Flux
+  `muster.oauth.server.storage.valkey.existingSecretChecksum`, rendered as `checksum/valkey-secret`. Change
+  the mark in the same change that rotates the Secret (a hash over the new data, a counter, a date); a Flux
   `HelmRelease` can feed it from a Secret or ConfigMap key through a `valuesFrom` entry with `targetPath`, so it
   changes with the rotation on its own. While a mark is empty, a rotation of that Secret alone leaves the
   running muster on the old values.

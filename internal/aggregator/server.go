@@ -2361,7 +2361,6 @@ func (a *AggregatorServer) isCoreToolByName(toolName string) bool {
 		"core_service_",
 		"core_config_",
 		"core_mcpserver_",
-		"core_procedure_run_",
 		"core_approval_",
 		"core_events",
 		"core_auth_", // Authentication tools (core_auth_login, core_auth_logout)
@@ -2430,16 +2429,6 @@ func (a *AggregatorServer) callCoreToolDirectly(ctx context.Context, toolName st
 		provider := api.GetApprovalTools()
 		if provider == nil {
 			return nil, fmt.Errorf("approval tools are unavailable")
-		}
-		result, err := provider.ExecuteTool(ctx, originalToolName, args)
-		if err != nil {
-			return nil, err
-		}
-		return convertToMCPResult(result), nil
-	case strings.HasPrefix(originalToolName, "procedure_run_"):
-		provider := api.GetProcedureRunTools()
-		if provider == nil {
-			return nil, fmt.Errorf("procedure run tools are unavailable")
 		}
 		result, err := provider.ExecuteTool(ctx, originalToolName, args)
 		if err != nil {

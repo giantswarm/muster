@@ -246,8 +246,9 @@ type MusterPreConfiguration struct {
 	// test_advance_clock instead. See IntervalsShort and IntervalsProduction.
 	Intervals string `yaml:"intervals,omitempty"`
 
-	// The durable-runs environment; see types_durable.go.
-	DurableEnvironment `yaml:",inline"`
+	// What the harness provides around the instance; see
+	// types_environment.go.
+	InstanceEnvironment `yaml:",inline"`
 }
 
 // APIServerConfig describes how the API server behaves towards a
@@ -463,8 +464,7 @@ type MusterInstance struct {
 	// never goes back.
 	ClockOffset time.Duration
 	// ReplicaID is the MUSTER_REPLICA_ID of the instance's own process,
-	// replica-0 in Kubernetes mode (the identity it holds a Lease as), ""
-	// in filesystem mode.
+	// replica-0 in Kubernetes mode, "" in filesystem mode.
 	ReplicaID string
 	// ServeBinaryPath is the binary the instance's own process runs when it
 	// is not the binary under test (pre_configuration.upgrade_from until

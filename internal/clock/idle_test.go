@@ -24,13 +24,13 @@ func TestTrackOnTheSystemTimeIsANoop(t *testing.T) {
 func TestIdleAsksTheBusyProbes(t *testing.T) {
 	c := useForTest(t, newControllable(testStart, 0))
 	queued := 2
-	unregisterQueue := RegisterBusyProbe("durable-run queue", func() (bool, string) {
+	unregisterQueue := RegisterBusyProbe("work queue", func() (bool, string) {
 		return queued > 0, "items queued"
 	})
 	unregisterQuiet := RegisterBusyProbe("quiet", func() (bool, string) { return false, "never" })
 	defer unregisterQuiet()
 	unregisterBare := RegisterBusyProbe("bare", func() (bool, string) { return true, "" })
-	require.Equal(t, []string{"bare: busy", "durable-run queue: items queued"}, c.busy())
+	require.Equal(t, []string{"bare: busy", "work queue: items queued"}, c.busy())
 
 	unregisterBare()
 	unregisterBare() // idempotent

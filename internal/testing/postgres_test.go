@@ -34,7 +34,7 @@ var postgresIdentifier = regexp.MustCompile(`^[a-z0-9_]{1,63}$`)
 func TestPostgresNamesAreUniqueIdentifiers(t *testing.T) {
 	long := "test-" + strings.Repeat("a-very-long-scenario-name-", 4)
 	seen := map[string]bool{}
-	for _, id := range []string{"test-durable-run-1", long + "1", long + "2", "TEST/Ünïcode-1"} {
+	for _, id := range []string{"test-workflow-run-1", long + "1", long + "2", "TEST/Ünïcode-1"} {
 		database, owner, runtime := postgresNames(id)
 		for _, name := range []string{database, owner, runtime} {
 			require.Regexp(t, postgresIdentifier, name)
@@ -209,7 +209,7 @@ func TestPostgresUnavailableReason(t *testing.T) {
 
 	m := newPostgresTestManager(t, "")
 	r := &testRunner{instanceManager: m}
-	scenario := TestScenario{PreConfiguration: &MusterPreConfiguration{DurableEnvironment: DurableEnvironment{Postgres: true}}}
+	scenario := TestScenario{PreConfiguration: &MusterPreConfiguration{InstanceEnvironment: InstanceEnvironment{Postgres: true}}}
 	require.NotEmpty(t, r.postgresUnavailableReason(scenario))
 	require.Empty(t, r.postgresUnavailableReason(TestScenario{}), "a scenario without postgres needs none")
 	m.UsePostgresDSN("postgres://x@127.0.0.1/postgres")
@@ -300,7 +300,7 @@ func TestStaleSweepCoversTheHarnessesPostgres(t *testing.T) {
 }
 
 func TestPostgresOnlyFilter(t *testing.T) {
-	withPostgres := TestScenario{Name: "a", PreConfiguration: &MusterPreConfiguration{DurableEnvironment: DurableEnvironment{Postgres: true}}}
+	withPostgres := TestScenario{Name: "a", PreConfiguration: &MusterPreConfiguration{InstanceEnvironment: InstanceEnvironment{Postgres: true}}}
 	without := TestScenario{Name: "b"}
 	loader := NewTestScenarioLoader(false)
 	require.Len(t, loader.FilterScenarios([]TestScenario{withPostgres, without}, TestConfiguration{}), 2)
@@ -339,7 +339,7 @@ func TestPostgresStartFailsWithoutPostgres(t *testing.T) {
 	t.Setenv(PostgresBinEnv, "")
 	t.Setenv("PATH", t.TempDir())
 	m := newPostgresTestManager(t, "")
-	pre := &MusterPreConfiguration{DurableEnvironment: DurableEnvironment{Postgres: true}}
+	pre := &MusterPreConfiguration{InstanceEnvironment: InstanceEnvironment{Postgres: true}}
 	err := m.startPostgres(context.Background(), "inst", t.TempDir(), pre, m.logger)
 	require.ErrorContains(t, err, "pre_configuration.postgres")
 	require.NoError(t, m.startPostgres(context.Background(), "inst", t.TempDir(), nil, m.logger), "nothing to start without postgres")
@@ -348,7 +348,7 @@ func TestPostgresStartFailsWithoutPostgres(t *testing.T) {
 
 func TestPostgresStartRefusesAnUnusableDSN(t *testing.T) {
 	m := newPostgresTestManager(t, "host=/run/postgresql user=postgres")
-	pre := &MusterPreConfiguration{DurableEnvironment: DurableEnvironment{Postgres: true}}
+	pre := &MusterPreConfiguration{InstanceEnvironment: InstanceEnvironment{Postgres: true}}
 	err := m.startPostgres(context.Background(), "inst", t.TempDir(), pre, m.logger)
 	require.ErrorContains(t, err, "Unix socket")
 }

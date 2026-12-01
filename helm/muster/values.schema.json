@@ -942,24 +942,6 @@
                         }
                     }
                 },
-                "observations": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                        "interval": {
-                            "type": "object",
-                            "additionalProperties": false,
-                            "properties": {
-                                "max": {
-                                    "type": "string"
-                                },
-                                "min": {
-                                    "type": "string"
-                                }
-                            }
-                        }
-                    }
-                },
                 "outbound": {
                     "type": "object",
                     "additionalProperties": false,
@@ -1002,45 +984,6 @@
                                     "type": "string"
                                 },
                                 "noProxy": {
-                                    "type": "string"
-                                }
-                            }
-                        }
-                    }
-                },
-                "procedures": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                        "dryRun": {
-                            "type": "object",
-                            "additionalProperties": false,
-                            "properties": {
-                                "trustedServers": {
-                                    "type": "array",
-                                    "items": {
-                                        "type": "string"
-                                    }
-                                }
-                            }
-                        },
-                        "enabled": {
-                            "type": "boolean"
-                        },
-                        "postgres": {
-                            "type": "object",
-                            "additionalProperties": false,
-                            "properties": {
-                                "existingSecret": {
-                                    "type": "string"
-                                },
-                                "existingSecretChecksum": {
-                                    "type": "string"
-                                },
-                                "migrateSecretKey": {
-                                    "type": "string"
-                                },
-                                "secretKey": {
                                     "type": "string"
                                 }
                             }
@@ -1255,7 +1198,7 @@
                 },
                 "postgres": {
                     "type": "object",
-                    "description": "Destination for run history, used only with durable runs and a Postgres Secret.",
+                    "description": "Destination of muster's Postgres database. Not rendered yet: no muster feature uses Postgres in this release.",
                     "required": [
                         "podLabels",
                         "port"
@@ -1408,33 +1351,6 @@
                 },
                 "runAsUser": {
                     "type": "integer"
-                }
-            }
-        },
-        "procedures": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "admissionPolicy": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                        "definitionWriters": {
-                            "type": "array",
-                            "items": {
-                                "type": "string"
-                            }
-                        },
-                        "enabled": {
-                            "type": "boolean"
-                        },
-                        "runWriters": {
-                            "type": "array",
-                            "items": {
-                                "type": "string"
-                            }
-                        }
-                    }
                 }
             }
         },

@@ -135,8 +135,7 @@ func GetMCPServerVisibility() MCPServerVisibilityHandler {
 
 // CallerVisibility returns the view of the caller of ctx: every server when
 // no visibility handler is registered. An organization principal sees the
-// servers of its namespace, whether or not a handler is registered; muster
-// calling as itself (WithMusterCaller) sees the servers of its own namespace.
+// servers of its namespace, whether or not a handler is registered.
 func CallerVisibility(ctx context.Context) ServerVisibility {
 	if p, ok := OrganizationPrincipalFromContext(ctx); ok {
 		return p.Visibility()
@@ -144,12 +143,6 @@ func CallerVisibility(ctx context.Context) ServerVisibility {
 	h := GetMCPServerVisibility()
 	if h == nil {
 		return AllServersVisible()
-	}
-	if IsMusterCaller(ctx) {
-		if m, ok := h.(MusterVisibilityHandler); ok {
-			return m.MusterVisibility()
-		}
-		return NoServerVisible("the visibility handler cannot tell which MCP servers muster itself may see")
 	}
 	return h.CallerVisibility(ctx)
 }

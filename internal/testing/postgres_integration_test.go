@@ -43,7 +43,7 @@ func TestPostgresServerGivesEachInstanceItsDatabase(t *testing.T) {
 	m := newPostgresTestManager(t, requirePostgresDSN(t))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	pre := &MusterPreConfiguration{DurableEnvironment: DurableEnvironment{Postgres: true}}
+	pre := &MusterPreConfiguration{InstanceEnvironment: InstanceEnvironment{Postgres: true}}
 	dirA, dirB := t.TempDir(), t.TempDir()
 	require.NoError(t, m.startPostgres(ctx, "test-pg-a-1", dirA, pre, m.logger))
 	t.Cleanup(func() { m.stopPostgres("test-pg-a-1", m.logger) })
@@ -180,7 +180,7 @@ func TestPostgresLocalServer(t *testing.T) {
 	m := newPostgresTestManager(t, "")
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	pre := &MusterPreConfiguration{DurableEnvironment: DurableEnvironment{Postgres: true}}
+	pre := &MusterPreConfiguration{InstanceEnvironment: InstanceEnvironment{Postgres: true}}
 	dir := t.TempDir()
 	require.NoError(t, m.startPostgres(ctx, "test-pg-local-1", dir, pre, m.logger))
 	local := m.postgres.local

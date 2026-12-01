@@ -241,7 +241,6 @@ func (a *AggregatorServer) buildCoreTools() ([]mcp.Tool, map[string][]string) {
 		api.GetConfigHandler(),
 		api.GetMCPServerManager(),
 		api.GetEventManager(),
-		api.GetProcedureRunTools(),
 		api.GetApprovalTools(),
 	}
 

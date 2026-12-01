@@ -111,8 +111,8 @@ have to be in the image; register remote servers (`streamable-http`, `sse`) inst
 ## Helm chart
 
 The chart is published in the Giant Swarm catalog. It deploys muster in *Kubernetes mode*:
-`MCPServer`, `Workflow`, `WorkflowExecution`, `Procedure` and `ProcedureRun` are custom resources
-in the release namespace, reconciled by muster, and the CRDs ship with the chart.
+`MCPServer`, `Workflow` and `WorkflowExecution` are custom resources in the release namespace,
+reconciled by muster, and the CRDs ship with the chart.
 
 The chart installs a CiliumNetworkPolicy by default. On clusters without the Cilium CRD,
 set `networkPolicy.flavor: kubernetes`. For default-deny egress, also set
@@ -291,14 +291,7 @@ MUSTER_HELM_TEST_IMAGE_TAG=your-image-tag \
   `networkPolicy.enabled: true` unless the installation supplies its own policy.
 - `muster.extraCaFile` mounts additional CA certificates for MCP servers behind a private CA.
 
-### Egress for durable runs
-
-When `muster.procedures.enabled` is true and `muster.procedures.postgres.existingSecret`
-names the DSN Secret, the policy allows TCP 5432 to pods labeled
-`cnpg.io/cluster: muster-history` in the release namespace. Configure `networkPolicy.postgres`
-to match the database behind the DSNs. For an external database, set `cidr` and `port`.
-A CIDR replaces the pod selector. When changing pod label keys in Helm values, set any
-unwanted default key to `null` so Helm removes it during the values merge.
+### Egress for organization principals
 
 List each in-cluster MCP backend called with `spec.auth.principalAudience` under
 `networkPolicy.principalAudienceServers`. Each entry allows one TCP pod port in one namespace.

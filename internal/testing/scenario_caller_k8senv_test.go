@@ -18,7 +18,6 @@ import (
 	"gopkg.in/yaml.v3"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
@@ -46,7 +45,6 @@ func TestScenarioCallerK8senv(t *testing.T) {
 	subject := "system:serviceaccount:" + ik.namespace + ":" + scenarioCallerName
 
 	checkCallerClaims(t, token, subject, m.controlPlane.issuer.url, resource)
-	checkCallerRole(t, m.controlPlane.client, ik.namespace)
 
 	cfg := rest.AnonymousClientConfig(m.controlPlane.config)
 	anon, err := discovery.NewDiscoveryClientForConfig(cfg)
@@ -133,18 +131,6 @@ func checkCallerClaims(t *testing.T, token, subject, issuer, audience string) {
 	require.ElementsMatch(t, []any{audience, kubernetesAPIAudience}, claims["aud"])
 	require.NotEmpty(t, claims["exp"])
 	require.NotContains(t, claims, "email")
-}
-
-func checkCallerRole(t *testing.T, kube client.Client, namespace string) {
-	t.Helper()
-	var role rbacv1.Role
-	key := client.ObjectKey{Namespace: namespace, Name: scenarioCallerName}
-	require.NoError(t, kube.Get(t.Context(), key, &role))
-	require.Equal(t, []rbacv1.PolicyRule{{APIGroups: []string{"muster.giantswarm.io"}, Resources: []string{"procedureruns"}, Verbs: []string{"create", "get", "list", "patch"}}}, role.Rules)
-	var binding rbacv1.RoleBinding
-	require.NoError(t, kube.Get(t.Context(), key, &binding))
-	require.Equal(t, rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: role.Name}, binding.RoleRef)
-	require.Equal(t, []rbacv1.Subject{{Kind: "ServiceAccount", Namespace: namespace, Name: scenarioCallerName}}, binding.Subjects)
 }
 
 func TestScenarioCallerExplicitMockK8senv(t *testing.T) {
