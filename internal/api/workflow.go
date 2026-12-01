@@ -17,6 +17,10 @@ type Workflow struct {
 	// Name is the unique identifier for this workflow
 	Name string `yaml:"name" json:"name"`
 
+	// Namespace is the namespace the workflow is in: muster's, or an
+	// organization's. Its runs are in it.
+	Namespace string `yaml:"namespace,omitempty" json:"namespace,omitempty"`
+
 	// Description provides human-readable documentation for the workflow's purpose
 	Description string `yaml:"description" json:"description"`
 
@@ -58,6 +62,13 @@ type Workflow struct {
 	// cancelled, before it ends as cancelled. Their own failures are
 	// tolerated.
 	OnCancel []WorkflowSubStep `yaml:"onCancel,omitempty" json:"onCancel,omitempty"`
+
+	// On starts a run for each new occurrence of an MCP event type; valid
+	// only in an organization's namespace.
+	On []WorkflowSubscription `yaml:"on,omitempty" json:"on,omitempty"`
+
+	// Concurrency limits how many runs run at once, per key.
+	Concurrency []WorkflowConcurrency `yaml:"concurrency,omitempty" json:"concurrency,omitempty"`
 
 	// Runtime state fields (for API responses only) - Dynamic runtime information
 

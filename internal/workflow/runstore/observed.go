@@ -1,6 +1,9 @@
 package runstore
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Observed returns store with observe called with the events each write
 // appended, once the write succeeded: followers of the run events on this
@@ -23,6 +26,15 @@ func (o *observed) Create(ctx context.Context, run *Run, events ...Event) error 
 	}
 	o.appended(events)
 	return nil
+}
+
+// ClaimRun implements Store.
+func (o *observed) ClaimRun(ctx context.Context, id, owner string, now time.Time, lease time.Duration, events ...Event) (*Run, bool, error) {
+	run, ok, err := o.Store.ClaimRun(ctx, id, owner, now, lease, events...)
+	if ok {
+		o.appended(events)
+	}
+	return run, ok, err
 }
 
 // Checkpoint implements Store.

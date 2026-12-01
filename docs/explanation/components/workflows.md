@@ -103,10 +103,14 @@ This architecture transforms complex, error-prone manual procedures into reliabl
 
 ## Workflow runs
 
-Every run of a workflow is a row in muster's run store, whatever started it.
-Workflows without waits behave as they always did: the run ends inside the
-`workflow_<name>` call. What changes is that the run is kept, and that a run
-can go on without the process that started it.
+Every run of a workflow is a row in muster's run store, whatever started it:
+a `workflow_<name>` call, a parent's `workflow:` step, or an MCP event a
+Workflow subscribes to with `on:`. Workflows without waits behave as they
+always did: the run ends inside the `workflow_<name>` call. What changes is
+that the run is kept, and that a run can go on without the process that
+started it. Runs started by events, the Workflows of organizations'
+namespaces, waits on events and concurrency limits are described in
+[Workflows started by events](workflow-events.md).
 
 ### The run store
 
@@ -118,7 +122,8 @@ can go on without the process that started it.
 - **Memory** otherwise: one replica only (as for Valkey-less OAuth state),
   local mode and tests. Runs are lost when the process ends, and they do not
   move between replicas; the chart does not refuse several replicas without a
-  database, but each runs its own.
+  database, but each runs its own, and polls its own event subscriptions:
+  more than one replica needs Postgres.
 - A configured database is never replaced by memory: muster waits for it at
   start, and fails its start when it does not answer.
 - When the store cannot keep a run (a database outage), the call fails with
@@ -138,7 +143,9 @@ Statuses: `queued`, `running`, `waiting` (open) and `completed`, `failed`,
 `allowFailure` fails its run (the call still returns that error result).
 
 - **queued**: no replica drives the run yet -- a child run, a retried run, a
-  run whose tools were missing on resume. A worker claims it when it is due.
+  run an event started, a run whose tools were missing on resume. A worker
+  claims it when it is due. A run a concurrency limit holds is queued too,
+  and not due until it is admitted (its `held` says why).
 - **running**: the replica holding the run's lease runs its steps.
 - **waiting**: a step made the run wait ([Steps that wait](#steps-that-wait)).
   The run holds no lease, no goroutine and no memory: it is a row with a wake
@@ -198,9 +205,10 @@ value, so it cannot resume after a crash or be retried.
 | `core_workflow_run_signal` | Sends a signal to an open run (`run_id`, `name`, `data`): the run sees it as `.signals.<name>`, and a waiting run wakes at once |
 
 **Who sees a run:** the caller who started it, and every caller who sees the
-Workflows of its namespace. Workflows are read in muster's namespace and every
-caller sees them, so every caller sees the runs there. Who sees a run can
-cancel and retry it, as who sees a Workflow can run it. List and get are
+Workflows of its namespace. Every caller sees the Workflows of muster's
+namespace, so every caller sees the runs there; the runs of an organization's
+namespace are seen by whoever sees its MCPServers. Who sees a run can cancel
+and retry it, as who sees a Workflow can run it. List and get are
 read-only (on the governance safe list); cancel and retry are writes.
 
 ### Retention
@@ -218,15 +226,19 @@ gauge `muster_workflow_runs_open` (open runs by `workflow` and `status`). The
 counters `muster_workflow_run_wait_timeouts_total` (waits that reached their
 timeout), `muster_workflow_run_signals_total` (signals sent) and
 `muster_workflow_run_children_total` (child runs workflow steps started, by
-the child's workflow) count the work of long runs. The
+the child's workflow) count the work of long runs; the metrics of
+subscriptions and concurrency are in
+[Workflows started by events](workflow-events.md#metrics). The
 Kubernetes events are `WorkflowRunStarted`, `WorkflowRunCompleted`,
 `WorkflowRunFailed` and `WorkflowRunCancelled`. The run store also keeps run
 events (`started`, `waiting`, `resumed`, `completed`, `failed`, `cancelled`,
-and `signalled` for a signal) with a store-wide sequence number and the
-transaction that appended them. Clients follow them as the MCP event type
+`held` for a run a concurrency limit holds, and `signalled` for a signal,
+`delivered` for an MCP event occurrence a run received) with a store-wide
+sequence number and the transaction that appended them. Clients follow them as the MCP event type
 `core_workflow_run`: by poll or stream, narrowed by workflow, namespace,
 subject and type, for the runs `core_workflow_run_list` shows them, from a
-cursor that never passes an event still being committed. See
+cursor that never passes an event still being committed; a run's signals and
+deliveries are its own and are not followed. See
 [muster's own events](../mcp-events.md#core_workflow_run-workflow-runs).
 
 ## Steps that wait
@@ -241,7 +253,9 @@ due. A workflow without them behaves exactly as before; there is no mode.
 as to tool steps. Durations are Go durations (`90s`, `30m`, `720h`).
 
 Templates in these steps (and in every other step) see `.input`, `.results`,
-`.vars`, `.signals` and, in a repeat body, `.repeat`. Templates fail on a
+`.vars`, `.signals` and, in a repeat body, `.repeat`; a wait or cancelWhen on
+an MCP event sees the occurrence as `.event`
+([waits on events](workflow-events.md#waits-and-cancelwhen-on-events)). Templates fail on a
 missing key, so test for a signal that may not have come yet with
 `hasKey .signals "decision"` or `index .signals "decision"`.
 

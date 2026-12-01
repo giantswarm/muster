@@ -79,6 +79,19 @@ type WorkflowHandler interface {
 	//   - error: Error if the workflow doesn't exist
 	GetWorkflow(name string) (*Workflow, error)
 
+	// GetWorkflowIn returns a workflow of namespace: muster's when empty,
+	// else one with an organization principal.
+	GetWorkflowIn(namespace, name string) (*Workflow, error)
+
+	// IsOrganizationNamespace reports whether muster reads the Workflows of
+	// namespace as an organization's: it has an organization principal,
+	// which an on: subscribes as.
+	IsOrganizationNamespace(namespace string) bool
+
+	// WorkflowsChanged tells the handler that a Workflow was created,
+	// changed or deleted: its subscriptions follow at once.
+	WorkflowsChanged()
+
 	// Workflow lifecycle management
 	//
 	// Workflow spec mutations (create/update/delete) are deliberately NOT part

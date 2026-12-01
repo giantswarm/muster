@@ -53,6 +53,7 @@ func (d *driver) stopWorker() {
 	}
 	d.stop()
 	<-d.done
+	d.subs.stopPolls()
 	finished := make(chan struct{})
 	go func() {
 		d.resumes.Wait()
@@ -83,6 +84,7 @@ func (d *driver) work(ctx context.Context) {
 	for {
 		wakes := d.wakes.Load()
 		d.claim(ctx)
+		d.subs.tick(ctx)
 		d.wakes.Add(-wakes)
 		now := d.now()
 		if !now.Before(nextPrune) {
@@ -330,6 +332,14 @@ func (d *driver) prune(ctx context.Context) {
 	if deleted > 0 {
 		logging.Info("WorkflowRuns", "Deleted %d workflow run(s) past retention", deleted)
 	}
+	dropped, err := d.cfg.store.DropSubscriptions(ctx, d.now().Add(-subscriptionGrace))
+	if err != nil {
+		logging.Warn("WorkflowRuns", "Failed to drop unused event subscriptions: %v", err)
+		return
+	}
+	if dropped > 0 {
+		logging.Info("WorkflowRuns", "Dropped %d event subscription(s) no Workflow or open run uses", dropped)
+	}
 }
 
 // count refreshes the gauge of open runs.
@@ -340,4 +350,10 @@ func (d *driver) count(ctx context.Context) {
 		return
 	}
 	d.cfg.metrics.setOpenRuns(counts)
+	subs, err := d.cfg.store.Subscriptions(ctx)
+	if err != nil {
+		logging.Warn("WorkflowRuns", "Failed to count event subscriptions: %v", err)
+		return
+	}
+	d.cfg.metrics.setSubscriptions(subs)
 }

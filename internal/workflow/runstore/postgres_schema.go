@@ -11,13 +11,18 @@ import (
 
 // The tables of the run store.
 const (
-	runsTable   = "workflow_runs"
-	stepsTable  = "workflow_run_steps"
-	eventsTable = "workflow_run_events"
-	eventsSeq   = "workflow_run_events_seq"
-	prunedTable = "workflow_run_events_pruned"
-	schemaTable = "workflow_run_store_schema"
+	runsTable          = "workflow_runs"
+	stepsTable         = "workflow_run_steps"
+	eventsTable        = "workflow_run_events"
+	eventsSeq          = "workflow_run_events_seq"
+	prunedTable        = "workflow_run_events_pruned"
+	subscriptionsTable = "event_subscriptions"
+	deliveriesTable    = "event_deliveries"
+	schemaTable        = "workflow_run_store_schema"
 )
+
+// openStatuses is the SQL list of the statuses of an open run.
+const openStatuses = `('queued', 'running', 'waiting')`
 
 // The advisory locks the run store takes, so replicas starting or
 // maintaining at once do not apply the same change twice. The class keeps
@@ -27,6 +32,9 @@ const (
 	lockClass       = 0x6d757374
 	migrateLockKey  = 1
 	maintainLockKey = 2
+	// workflowLockClass keys the lock of one workflow in one namespace
+	// (lockWorkflows) by a hash of the two.
+	workflowLockClass = lockClass + 1
 )
 
 // migrations are the schema's versions in order; a database at version n has
@@ -121,6 +129,55 @@ var migrations = []string{
 		seq       bigint  NOT NULL
 	);
 	INSERT INTO ` + prunedTable + ` (xid, seq) VALUES ('0', 0);`,
+
+	// 3: concurrency limits, event subscriptions and their deliveries. A
+	// run keeps the keys of its limits and, while a limit holds it back,
+	// why: a held run is not due. It keeps the subscriptions whose
+	// occurrences it receives. A subscription is shared by key and leased
+	// to the replica that polls it; a delivery records an occurrence once.
+	`ALTER TABLE ` + runsTable + ` ADD COLUMN limit_keys text[], ADD COLUMN limits jsonb,
+		ADD COLUMN held text, ADD COLUMN subscriptions uuid[];
+	ALTER TABLE ` + runsTable + ` DROP COLUMN due_at;
+	ALTER TABLE ` + runsTable + ` ADD COLUMN due_at timestamptz GENERATED ALWAYS AS (CASE status
+		WHEN 'queued' THEN CASE WHEN held IS NULL THEN coalesce(wake_at, created_at) END
+		WHEN 'waiting' THEN wake_at
+		WHEN 'running' THEN lease_until END) STORED;
+	CREATE INDEX workflow_runs_due ON ` + runsTable + ` (due_at) WHERE due_at IS NOT NULL;
+	CREATE INDEX workflow_runs_open_subject ON ` + runsTable + ` (namespace, workflow, subject)
+		WHERE subject IS NOT NULL AND status IN ` + openStatuses + `;
+	CREATE INDEX workflow_runs_admitted ON ` + runsTable + ` USING gin (limit_keys)
+		WHERE held IS NULL AND status IN ` + openStatuses + `;
+	CREATE INDEX workflow_runs_held ON ` + runsTable + ` (namespace, workflow, created_at) WHERE held IS NOT NULL;
+	CREATE INDEX workflow_runs_subscribed ON ` + runsTable + ` USING gin (subscriptions) WHERE status IN ` + openStatuses + `;
+
+	CREATE TABLE ` + subscriptionsTable + ` (
+		id               uuid        PRIMARY KEY,
+		key              text        NOT NULL UNIQUE,
+		namespace        text        NOT NULL,
+		event            text        NOT NULL,
+		arguments        jsonb       NOT NULL,
+		starter          jsonb       NOT NULL,
+		cursor           text,
+		next_poll_at     timestamptz NOT NULL,
+		last_success_at  timestamptz,
+		condition        text        NOT NULL,
+		condition_since  timestamptz,
+		condition_reason text,
+		failures         integer     NOT NULL DEFAULT 0,
+		used_at          timestamptz NOT NULL,
+		created_at       timestamptz NOT NULL,
+		lease_owner      text,
+		lease_until      timestamptz
+	);
+	CREATE INDEX event_subscriptions_due ON ` + subscriptionsTable + ` (next_poll_at);
+	CREATE INDEX event_subscriptions_used ON ` + subscriptionsTable + ` (used_at);
+	CREATE TABLE ` + deliveriesTable + ` (
+		subscription_id uuid        NOT NULL,
+		event_id        text        NOT NULL,
+		delivered_at    timestamptz NOT NULL,
+		PRIMARY KEY (subscription_id, event_id)
+	);
+	CREATE INDEX event_deliveries_by_time ON ` + deliveriesTable + ` (delivered_at);`,
 }
 
 // SchemaVersion is the version of the schema this build writes.
@@ -180,6 +237,8 @@ func migrate(ctx context.Context, pool *pgxpool.Pool, runtimeRole string) error 
 			"GRANT SELECT, INSERT ON " + stepsTable + ", " + eventsTable + " TO " + role,
 			"GRANT USAGE ON SEQUENCE " + eventsSeq + " TO " + role,
 			"GRANT SELECT, UPDATE ON " + prunedTable + " TO " + role,
+			"GRANT SELECT, INSERT, UPDATE, DELETE ON " + subscriptionsTable + " TO " + role,
+			"GRANT SELECT, INSERT, DELETE ON " + deliveriesTable + " TO " + role,
 			"GRANT SELECT ON " + schemaTable + " TO " + role,
 		} {
 			if _, err := tx.Exec(ctx, grant); err != nil {

@@ -51,6 +51,11 @@ type WorkflowWait struct {
 	// Timeout bounds the wait (a Go duration): at its deadline the run
 	// checks once more, and the step then fails as timed out.
 	Timeout string `yaml:"timeout" json:"timeout"`
+
+	// Event makes the wait subscribe to an MCP event type: it is over when
+	// an occurrence arrives for which Until holds (any occurrence without
+	// Until).
+	Event *WorkflowEvent `yaml:"event,omitempty" json:"event,omitempty"`
 }
 
 // WorkflowRepeat runs Steps, then evaluates Until, until it holds, at most
@@ -81,6 +86,10 @@ type WorkflowCancelWhen struct {
 	// Until is a Go template that renders true when the run is to be
 	// cancelled.
 	Until string `yaml:"until" json:"until"`
+
+	// Event makes cancelWhen subscribe to an MCP event type: Until is
+	// checked for each occurrence.
+	Event *WorkflowEvent `yaml:"event,omitempty" json:"event,omitempty"`
 }
 
 // CheckInterval is how often checks with steps, at every, happen: every
@@ -158,6 +167,9 @@ func ValidateLongSteps(wf *Workflow, checkJQ func(program string) error) error {
 			return err
 		}
 	}
+	if err := validateEvents(wf); err != nil {
+		return err
+	}
 	if c := wf.CancelWhen; c != nil {
 		if c.Until == "" {
 			return fmt.Errorf("cancelWhen: until is required")
@@ -196,8 +208,10 @@ func validateWait(label string, w *WorkflowWait, checkJQ func(string) error) err
 		return fmt.Errorf("%s: timeout is required", label)
 	case err != nil || timeout <= 0:
 		return fmt.Errorf("%s: timeout %q is not a positive Go duration (such as 30m or 720h)", label, w.Timeout)
+	case w.Event != nil:
+		return validateEventWait(label, w)
 	case w.Until == "" && w.Signal == "":
-		return fmt.Errorf("%s: until or signal is required", label)
+		return fmt.Errorf("%s: until, signal or event is required", label)
 	case w.Until == "" && len(w.Steps) > 0:
 		return fmt.Errorf("%s: until is required with steps: it says what the steps' results must show", label)
 	}

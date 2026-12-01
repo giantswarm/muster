@@ -40,8 +40,10 @@ type WorkflowRunSummary struct {
 	// DurationMs is how long an ended run ran; 0 while it is open.
 	DurationMs int64 `json:"duration_ms"`
 	// WakeAt is when a waiting run is due again.
-	WakeAt          *time.Time `json:"wake_at,omitempty"`
-	CancelRequested bool       `json:"cancel_requested,omitempty"`
+	WakeAt *time.Time `json:"wake_at,omitempty"`
+	// Held says which concurrency limit holds a queued run back.
+	Held            string `json:"held,omitempty"`
+	CancelRequested bool   `json:"cancel_requested,omitempty"`
 	// Error is why a failed run failed.
 	Error string `json:"error,omitempty"`
 	// Truncated is set when a payload of the run or of one of its steps was
@@ -52,7 +54,8 @@ type WorkflowRunSummary struct {
 // WorkflowRun is a workflow run with its input, result and steps.
 type WorkflowRun struct {
 	WorkflowRunSummary
-	// Waiting is what a waiting run waits for.
+	// Waiting is what a waiting run waits for, or the limit a held run
+	// waits for room in.
 	Waiting *WorkflowRunWait  `json:"waiting,omitempty"`
 	Input   interface{}       `json:"input,omitempty"`
 	Result  interface{}       `json:"result,omitempty"`
@@ -63,13 +66,15 @@ type WorkflowRun struct {
 type WorkflowRunWait struct {
 	// Step is the step that waits: its ID, in a repeat body qualified by
 	// the repeat's ("loop.ci").
-	Step string `json:"step"`
+	Step string `json:"step,omitempty"`
 	// For says what the step waits for, in words.
 	For string `json:"for"`
 	// Signal is the signal that ends a wait on one.
 	Signal string `json:"signal,omitempty"`
 	// ChildRunID is the child run a workflow step waits for.
 	ChildRunID string `json:"child_run_id,omitempty"`
+	// Event is the MCP event type a wait on an event waits for.
+	Event string `json:"event,omitempty"`
 	// NextCheck is when a wait checks again; Deadline is when it times
 	// out.
 	NextCheck *time.Time `json:"next_check,omitempty"`

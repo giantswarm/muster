@@ -44,6 +44,10 @@ type KubernetesDetector struct {
 	// mcpServerNamespaces (WatchMCPServerScope).
 	mcpServersInAllNamespaces bool
 
+	// workflowNamespaces are the namespaces besides namespace whose
+	// Workflow objects are watched: the organizations' (WatchWorkflowNamespaces).
+	workflowNamespaces []string
+
 	// mcpServerNamespaces selects the namespaces besides namespace whose
 	// servers are served; nil, none.
 	mcpServerNamespaces labels.Selector
@@ -187,8 +191,9 @@ func (d *KubernetesDetector) Start(ctx context.Context, changes chan<- ChangeEve
 }
 
 // cacheOptions scopes the watch per resource type: every type to the
-// detector's namespace (all namespaces when it is empty), and MCPServer
-// objects to all namespaces when the detector is told so.
+// detector's namespace (all namespaces when it is empty), MCPServer objects
+// to all namespaces and Workflow objects to the organizations' namespaces as
+// well when the detector is told so.
 func (d *KubernetesDetector) cacheOptions() cache.Options {
 	opts := cache.Options{
 		Scheme: d.scheme,
@@ -199,11 +204,22 @@ func (d *KubernetesDetector) cacheOptions() cache.Options {
 	opts.DefaultNamespaces = map[string]cache.Config{
 		d.namespace: {},
 	}
+	byObject := func(obj client.Object, namespaces map[string]cache.Config) {
+		if opts.ByObject == nil {
+			opts.ByObject = map[client.Object]cache.ByObject{}
+		}
+		opts.ByObject[obj] = cache.ByObject{Namespaces: namespaces}
+	}
 	if d.mcpServersInAllNamespaces {
 		// An empty, non-nil map caches the type in all namespaces.
-		opts.ByObject = map[client.Object]cache.ByObject{
-			&musterv1alpha1.MCPServer{}: {Namespaces: map[string]cache.Config{}},
+		byObject(&musterv1alpha1.MCPServer{}, map[string]cache.Config{})
+	}
+	if len(d.workflowNamespaces) > 0 {
+		namespaces := map[string]cache.Config{d.namespace: {}}
+		for _, ns := range d.workflowNamespaces {
+			namespaces[ns] = cache.Config{}
 		}
+		byObject(&musterv1alpha1.Workflow{}, namespaces)
 	}
 	return opts
 }

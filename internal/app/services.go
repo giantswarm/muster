@@ -415,8 +415,9 @@ func InitializeServices(cfg *Config) (*Services, error) {
 			FilesystemPath: cfg.ConfigPath,
 			Namespace:      namespace,
 			// MCPServer objects in all namespaces when the setting is on;
-			// Workflow objects stay in muster's namespace.
+			// Workflow objects in muster's namespace and the organizations'.
 			MCPServerNamespaceSelector: scope.Namespaces,
+			WorkflowNamespaces:         organizationNamespaces(),
 			MCPServerSelector:          scope.Servers,
 			Synced:                     mcpServersListed,
 			WorkerCount:                2,

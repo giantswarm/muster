@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -65,6 +66,20 @@ func TestLongStepsCELEnvtest(t *testing.T) {
 			CancelWhen: &musterv1alpha1.WorkflowCancelWhen{Steps: read, Until: "{{ false }}", Every: "10m"},
 			OnCancel:   []musterv1alpha1.WorkflowNestedStep{{ID: "unclaim", Tool: "x_unclaim"}},
 		}},
+		{name: "events", spec: musterv1alpha1.WorkflowSpec{
+			Steps: []musterv1alpha1.WorkflowStep{{ID: "ci", Wait: &musterv1alpha1.WorkflowWait{
+				Event: &musterv1alpha1.WorkflowEvent{Name: "x_ci_finished", Arguments: map[string]apiextensionsv1.JSON{"pr": {Raw: []byte(`"{{ .input.pr }}"`)}}},
+				Until: "{{ .event.data.green }}", Timeout: "24h",
+			}}},
+			CancelWhen: &musterv1alpha1.WorkflowCancelWhen{Event: &musterv1alpha1.WorkflowEvent{Name: "x_issue_closed"}, Until: "{{ true }}"},
+			On: []musterv1alpha1.WorkflowSubscription{{
+				Event: "x_pro_board_item_changed", Arguments: map[string]apiextensionsv1.JSON{"status": {Raw: []byte(`"Up Next"`)}},
+				When: "{{ .event.data.ready }}", Subject: "{{ .event.data.key }}", Args: map[string]apiextensionsv1.JSON{"item": {Raw: []byte(`"{{ .event.data.url }}"`)}},
+			}},
+			Concurrency: []musterv1alpha1.WorkflowConcurrency{{Key: "{{ .input.owner }}", Max: 2}, {Key: "{{ .input.repo }}", Max: 1}},
+		}},
+		{name: "concurrency-max-zero", spec: musterv1alpha1.WorkflowSpec{Steps: []musterv1alpha1.WorkflowStep{{ID: "s", Tool: "x"}},
+			Concurrency: []musterv1alpha1.WorkflowConcurrency{{Key: "k"}}}, rejected: "spec.concurrency[0].max"},
 		{name: "tool-and-wait", spec: musterv1alpha1.WorkflowSpec{Steps: []musterv1alpha1.WorkflowStep{{ID: "s", Tool: "x", Wait: wait}}},
 			rejected: "exactly one of tool, forEach, parallel, wait, repeat, workflow or end must be set"},
 		{name: "end-false", spec: musterv1alpha1.WorkflowSpec{Steps: []musterv1alpha1.WorkflowStep{{ID: "s", End: false}}},
@@ -93,6 +108,8 @@ func TestLongStepsCELEnvtest(t *testing.T) {
 			require.Equal(t, tt.spec.Steps, got.Spec.Steps)
 			require.Equal(t, tt.spec.CancelWhen, got.Spec.CancelWhen)
 			require.Equal(t, tt.spec.OnCancel, got.Spec.OnCancel)
+			require.Equal(t, tt.spec.On, got.Spec.On)
+			require.Equal(t, tt.spec.Concurrency, got.Spec.Concurrency)
 		})
 	}
 }

@@ -50,6 +50,10 @@ func (fakePrincipals) PrincipalOf(string) (api.OrganizationPrincipal, bool) {
 	return testPrincipal, true
 }
 
+func (fakePrincipals) Namespaces() []string {
+	return []string{testPrincipal.Namespace}
+}
+
 func (fakePrincipals) ActAs(ctx context.Context, _ string) (context.Context, error) {
 	return ctx, errors.New("not in this test")
 }

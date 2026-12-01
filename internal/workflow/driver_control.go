@@ -11,14 +11,17 @@ import (
 )
 
 // Who sees a run: the caller who started it, and every caller who sees the
-// Workflows of its namespace. Workflows are read in muster's namespace and
-// every caller sees them, so every caller sees the runs there; a run another
-// namespace's Workflow started is seen by its starter only, until Workflows
-// are read in more namespaces.
+// Workflows of its namespace. Every caller sees the Workflows of muster's
+// namespace, so every caller sees the runs there; the runs of an
+// organization's namespace are seen by whoever sees its MCPServers
+// (namespaces.go).
 
 // visibleNamespaces are the namespaces whose runs the caller of ctx sees.
-func (d *driver) visibleNamespaces(_ context.Context) []string {
-	return []string{d.cfg.namespace}
+func (d *driver) visibleNamespaces(ctx context.Context) []string {
+	if d.cfg.namespaces == nil {
+		return []string{d.cfg.namespace}
+	}
+	return d.cfg.namespaces(ctx)
 }
 
 // visible reports whether the caller of ctx sees run.
@@ -78,7 +81,10 @@ func (d *driver) get(ctx context.Context, req *api.GetWorkflowRunRequest) (*api.
 		return nil, err
 	}
 	out := &api.WorkflowRun{WorkflowRunSummary: summaryOf(run), Input: decoded(run.Input), Result: decoded(run.Result)}
-	if run.Status == runstore.StatusWaiting {
+	switch {
+	case run.Held != "":
+		out.Waiting = &api.WorkflowRunWait{For: run.Held}
+	case run.Status == runstore.StatusWaiting:
 		if st, err := decodeRunState(run.State); err == nil {
 			out.Waiting = st.Waiting
 		}
@@ -203,6 +209,7 @@ func summaryOf(run *runstore.Run) api.WorkflowRunSummary {
 		StartedAt:       run.StartedAt,
 		EndedAt:         run.EndedAt,
 		WakeAt:          run.WakeAt,
+		Held:            run.Held,
 		CancelRequested: run.CancelRequested,
 		Error:           run.Error,
 		Truncated:       run.Truncated,

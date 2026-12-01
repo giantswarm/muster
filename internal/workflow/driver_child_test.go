@@ -17,7 +17,7 @@ import (
 
 // withWorkflows makes d's workflow steps find the given workflows.
 func withWorkflows(d *driver, workflows ...*api.Workflow) {
-	d.cfg.lookup = func(_ context.Context, name string) (*api.Workflow, error) {
+	d.cfg.lookup = func(_ context.Context, _, name string) (*api.Workflow, error) {
 		for _, wf := range workflows {
 			if wf.Name == name {
 				return wf, nil

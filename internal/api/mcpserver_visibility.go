@@ -67,6 +67,12 @@ func (v ServerVisibility) Sees(serverKey string) bool {
 	return v.namespaces[namespace]
 }
 
+// SeesNamespace reports whether the caller may see the servers of a
+// namespace, and with them its Workflows.
+func (v ServerVisibility) SeesNamespace(namespace string) bool {
+	return !v.restricted || v.namespaces[namespace]
+}
+
 // SeesEvent reports whether the caller may see an event: an event about an
 // MCPServer only when the caller sees the servers of its namespace.
 func (v ServerVisibility) SeesEvent(event EventResult) bool {

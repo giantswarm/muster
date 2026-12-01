@@ -1,0 +1,138 @@
+name: "workflow-on-events-start-runs"
+protocol_version: "2026-07-28"
+description: "A Workflow in an organization's namespace starts a run, as the organization's principal, for each new occurrence of the MCP event its on: subscribes to: when filters the occurrences, args and subject render from .event, an occurrence whose subject has an open run is delivered to that run and starts none, a repeated eventId is delivered once, and a new occurrence after the run ended starts another."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "on", "subscription", "mcp-events", "sep-3415", "organizations", "principal", "kubernetes"]
+timeout: "5m"
+
+# Given: organization "board" with a server "items" whose event
+#        "item_changed" occurs per board, polled every second; in its
+#        namespace a Workflow "sdlc" that, on x_org-board_items_item_changed
+#        of board b1 unless the item is done, claims the item as the
+#        principal, one open run per item.
+# When:  the subscription observes; item A changes twice, B is done, C
+#        changes on another board, and A's first occurrence repeats, all
+#        in one poll.
+# Then:  one run for A, in the organization's namespace, started by the
+#        principal, which claimed A once: A's second occurrence found the
+#        run open, B's when did not hold, C is another board's, and the
+#        repeated eventId was delivered before.
+# When:  A changes again after its run ended.
+# Then:  a second run for A claims it again.
+
+pre_configuration:
+  mode: kubernetes
+  organizations:
+    - name: "board"
+      toolset: ["preset:full", "server:items"]
+  mcp_servers:
+    - name: "items"
+      namespace: "board"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "claim"
+            description: "Claims an item"
+            input_schema: { type: "object", properties: { item: { type: "string" } } }
+            responses: [ { response: { claimed: true } } ]
+        events:
+          - name: "item_changed"
+            description: "An item of a board changed"
+            next_poll_ms: 1000
+            occurrences: []
+  resources:
+    - namespace: "org-board"
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Workflow"
+        metadata: { name: "sdlc" }
+        spec:
+          args:
+            item: { type: "string", required: true }
+          on:
+            - event: "x_org-board_items_item_changed"
+              arguments: { board: "b1" }
+              when: "{{ ne .event.data.status \"Done\" }}"
+              subject: "{{ .event.data.key }}"
+              args: { item: "{{ .event.data.key }}" }
+          steps:
+            - id: "claim"
+              tool: "x_org-board_items_claim"
+              args: { item: "{{ .input.item }}" }
+
+steps:
+  - id: "observing"
+    as_principal: "board"
+    tool: "core_workflow_get"
+    args: { name: "sdlc", namespace: "org-board" }
+    expected:
+      success: true
+      wait_for_state: "90s"
+      json_path:
+        workflow.namespace: "org-board"
+        subscriptions.0.event: "x_org-board_items_item_changed"
+        subscriptions.0.condition: "observing"
+
+  - id: "items-change"
+    tool: "test_emit_mock_events"
+    args:
+      server: "items"
+      event: "item_changed"
+      occurrences:
+        - { id: "e1", data: { board: "b1", key: "A", status: "Up Next" } }
+        - { id: "e2", data: { board: "b1", key: "A", status: "In Progress" } }
+        - { id: "e3", data: { board: "b1", key: "B", status: "Done" } }
+        - { id: "e4", data: { board: "b2", key: "C", status: "Up Next" } }
+        - { id: "e1", data: { board: "b1", key: "A", status: "Up Next" } }
+    expected: { success: true }
+
+  - id: "one-run-for-a"
+    as_principal: "board"
+    tool: "core_workflow_run_list"
+    args: { workflow_name: "sdlc" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        runs.0.subject: "A"
+        runs.0.namespace: "org-board"
+        runs.0.started_by: "client:board-principal"
+        runs.0.status: "completed"
+      not_contains: ["\"subject\":\"B\"", "\"subject\":\"C\""]
+
+  - id: "claimed-once-as-the-principal"
+    tool: "test_get_mock_calls"
+    args: { server: "items", tool: "claim" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+        calls.0.arguments.item: "A"
+
+  - id: "a-changes-again"
+    tool: "test_emit_mock_events"
+    args:
+      server: "items"
+      event: "item_changed"
+      occurrences:
+        - { id: "e5", data: { board: "b1", key: "A", status: "Up Next" } }
+    expected: { success: true }
+
+  - id: "second-run-for-a"
+    as_principal: "board"
+    tool: "core_workflow_run_list"
+    args: { workflow_name: "sdlc", subject: "A" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        runs.0.status: "completed"
+        runs.1.status: "completed"
+
+  - id: "claimed-again"
+    tool: "test_get_mock_calls"
+    args: { server: "items", tool: "claim" }
+    expected:
+      success: true
+      json_path: { count: 2 }

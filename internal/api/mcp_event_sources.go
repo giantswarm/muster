@@ -60,3 +60,31 @@ func MCPEventSources() []MCPEventSource {
 	}
 	return sources
 }
+
+// MCPEventPoller polls the MCP event types muster serves its clients, as
+// the caller of ctx: its own sources' and the servers', named as
+// events/list names them for that caller and with the same visibility. The
+// Workflows' subscriptions poll through it as their principal.
+type MCPEventPoller interface {
+	PollMCPEvents(ctx context.Context, req MCPEventPollRequest) (*MCPEventPollResult, error)
+}
+
+var (
+	mcpEventPollerMu sync.RWMutex
+	mcpEventPoller   MCPEventPoller
+)
+
+// RegisterMCPEventPoller registers the poller of muster's MCP events; nil
+// removes it.
+func RegisterMCPEventPoller(p MCPEventPoller) {
+	mcpEventPollerMu.Lock()
+	defer mcpEventPollerMu.Unlock()
+	mcpEventPoller = p
+}
+
+// GetMCPEventPoller returns the registered poller, or nil.
+func GetMCPEventPoller() MCPEventPoller {
+	mcpEventPollerMu.RLock()
+	defer mcpEventPollerMu.RUnlock()
+	return mcpEventPoller
+}

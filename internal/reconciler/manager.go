@@ -225,6 +225,7 @@ func (m *Manager) setupChangeDetector() error {
 			return fmt.Errorf("failed to create Kubernetes detector: %w", err)
 		}
 		detector.WatchMCPServerScope(m.config.MCPServerNamespaceSelector, m.config.MCPServerSelector)
+		detector.WatchWorkflowNamespaces(m.config.WorkflowNamespaces)
 		m.changeDetector = detector
 
 	default:

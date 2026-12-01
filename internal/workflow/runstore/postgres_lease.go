@@ -14,14 +14,21 @@ import (
 // Checkpoint implements Store.
 func (p *Postgres) Checkpoint(ctx context.Context, owner string, run *Run, steps []Step, events []Event) (bool, error) {
 	var cancelRequested bool
+	// The lease holder's run is admitted: one that ends makes room.
+	ending := run.Status.Ended() && len(run.Limits) > 0
 	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if ending {
+			if err := lockWorkflows(ctx, tx, run); err != nil {
+				return err
+			}
+		}
 		err := tx.QueryRow(ctx, `UPDATE `+runsTable+` SET status = $3, result = $4, error = $5,
 			started_at = $6, ended_at = $7, wake_at = $8, lease_owner = $9, lease_until = $10,
-			state = $11, truncated = $12
+			state = $11, truncated = $12, subscriptions = $13::text[]::uuid[]
 			WHERE id = $1 AND lease_owner = $2 RETURNING cancel_requested`,
 			run.ID, owner, string(run.Status), nullJSON(run.Result), null(run.Error),
 			run.StartedAt, run.EndedAt, run.WakeAt, null(run.LeaseOwner), run.LeaseUntil,
-			nullJSON(run.State), run.Truncated).Scan(&cancelRequested)
+			nullJSON(run.State), run.Truncated, nullSlice(run.Subscriptions)).Scan(&cancelRequested)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrLeaseLost
 		}
@@ -31,7 +38,13 @@ func (p *Postgres) Checkpoint(ctx context.Context, owner string, run *Run, steps
 		if err := insertSteps(ctx, tx, run.CreatedAt, steps); err != nil {
 			return err
 		}
-		return insertEvents(ctx, tx, run.CreatedAt, events)
+		if err := insertEvents(ctx, tx, run.CreatedAt, events); err != nil {
+			return err
+		}
+		if ending {
+			return admitHeld(ctx, tx, run)
+		}
+		return nil
 	})
 	if errors.Is(err, ErrLeaseLost) {
 		return false, err
@@ -94,6 +107,9 @@ func (p *Postgres) Update(ctx context.Context, id string, change func(*Run) ([]E
 	}
 	var updated *Run
 	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if err := lockWorkflowOf(ctx, tx, id); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT `+runColumns+` FROM `+runsTable+` WHERE id = $1 FOR UPDATE`, id)
 		if err != nil {
 			return err
@@ -105,9 +121,22 @@ func (p *Postgres) Update(ctx context.Context, id string, change func(*Run) ([]E
 		if err != nil {
 			return err
 		}
+		before := run.Clone()
 		events, err := change(run)
 		if err != nil {
 			return changeError{err: err}
+		}
+		if run.Status.Ended() {
+			run.Held = ""
+		}
+		if before.Status.Ended() && !run.Status.Ended() {
+			held, err := admitIn(ctx, tx, run)
+			if err != nil {
+				return err
+			}
+			if held {
+				events = append(events, heldEvent(run, eventTime(events, run)))
+			}
 		}
 		starter, err := json.Marshal(run.Starter)
 		if err != nil {
@@ -115,14 +144,21 @@ func (p *Postgres) Update(ctx context.Context, id string, change func(*Run) ([]E
 		}
 		if _, err := tx.Exec(ctx, `UPDATE `+runsTable+` SET status = $2, result = $3, error = $4,
 			started_at = $5, ended_at = $6, wake_at = $7, lease_owner = $8, lease_until = $9,
-			cancel_requested = $10, state = $11, truncated = $12, starter = $13 WHERE id = $1`,
+			cancel_requested = $10, state = $11, truncated = $12, starter = $13, held = $14,
+			subscriptions = $15::text[]::uuid[] WHERE id = $1`,
 			run.ID, string(run.Status), nullJSON(run.Result), null(run.Error), run.StartedAt, run.EndedAt,
 			run.WakeAt, null(run.LeaseOwner), run.LeaseUntil, run.CancelRequested, nullJSON(run.State),
-			run.Truncated, string(starter)); err != nil {
+			run.Truncated, string(starter), null(run.Held), nullSlice(run.Subscriptions)); err != nil {
 			return err
 		}
 		updated = run
-		return insertEvents(ctx, tx, run.CreatedAt, events)
+		if err := insertEvents(ctx, tx, run.CreatedAt, events); err != nil {
+			return err
+		}
+		if releases(before, run) {
+			return admitHeld(ctx, tx, before)
+		}
+		return nil
 	})
 	var changeErr changeError
 	switch {
@@ -134,6 +170,22 @@ func (p *Postgres) Update(ctx context.Context, id string, change func(*Run) ([]E
 		return nil, fmt.Errorf("failed to update workflow run %s: %w", id, err)
 	}
 	return updated, nil
+}
+
+// lockWorkflowOf takes the lock of the workflow of run id when it has
+// limits, before Update locks its row: the change may end or open it.
+func lockWorkflowOf(ctx context.Context, tx pgx.Tx, id string) error {
+	var run Run
+	var limited bool
+	err := tx.QueryRow(ctx, `SELECT namespace, workflow, limits IS NOT NULL FROM `+runsTable+` WHERE id = $1`, id).
+		Scan(&run.Namespace, &run.Workflow, &limited)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil || !limited {
+		return err
+	}
+	return lockWorkflows(ctx, tx, &run)
 }
 
 // qualified prefixes every column of a column list with table alias.

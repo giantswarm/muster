@@ -50,7 +50,7 @@ func TestValidateLongSteps(t *testing.T) {
 		"read wait":        {wf: wait(WorkflowWait{Steps: []WorkflowSubStep{{ID: "r", Tool: "x"}}, Until: "{{ true }}", Every: "30s", Timeout: "720h"})},
 		"no timeout":       {wf: wait(WorkflowWait{Signal: "go"}), wantErr: "timeout is required"},
 		"bad timeout":      {wf: wait(WorkflowWait{Signal: "go", Timeout: "30d"}), wantErr: "not a positive Go duration"},
-		"nothing to await": {wf: wait(WorkflowWait{Timeout: "1h"}), wantErr: "until or signal is required"},
+		"nothing to await": {wf: wait(WorkflowWait{Timeout: "1h"}), wantErr: "until, signal or event is required"},
 		"steps no until":   {wf: wait(WorkflowWait{Signal: "go", Steps: []WorkflowSubStep{{ID: "r", Tool: "x"}}, Timeout: "1h"}), wantErr: "until is required with steps"},
 		"fast checks":      {wf: wait(WorkflowWait{Until: "x", Every: "1s", Timeout: "1h"}), wantErr: "at least 10s"},
 		"bad signal":       {wf: wait(WorkflowWait{Signal: "go-now", Timeout: "1h"}), wantErr: "letters, digits or underscores"},

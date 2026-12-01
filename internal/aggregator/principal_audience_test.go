@@ -64,6 +64,10 @@ func (*tokenPrincipals) PrincipalOf(string) (api.OrganizationPrincipal, bool) {
 	return bumblebeePrincipal, true
 }
 
+func (*tokenPrincipals) Namespaces() []string {
+	return []string{bumblebeePrincipal.Namespace}
+}
+
 func (*tokenPrincipals) ActAs(ctx context.Context, _ string) (context.Context, error) {
 	return ctx, errors.New("not in this test")
 }

@@ -43,6 +43,7 @@ const (
 	FieldURI          = "uri"
 	FieldLabel        = "label"
 	FieldID           = "id"
+	FieldNamespace    = "namespace"
 )
 
 // MetaKeyLabels is the mcp.Tool._meta.AdditionalFields key under which muster

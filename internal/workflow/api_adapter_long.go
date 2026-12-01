@@ -29,6 +29,7 @@ func (a *Adapter) longStepFromCRD(wait *musterv1alpha1.WorkflowWait, repeat *mus
 			Signal:  wait.Signal,
 			Until:   wait.Until,
 			Timeout: wait.Timeout,
+			Event:   a.eventFromCRD(wait.Event),
 		}
 	}
 	if repeat != nil {
@@ -60,6 +61,7 @@ func (a *Adapter) waitToCRD(wait *api.WorkflowWait) *musterv1alpha1.WorkflowWait
 		Signal:  wait.Signal,
 		Until:   wait.Until,
 		Timeout: wait.Timeout,
+		Event:   a.eventToCRD(wait.Event),
 	}
 }
 
@@ -86,17 +88,19 @@ func (a *Adapter) repeatToCRD(repeat *api.WorkflowRepeat) *musterv1alpha1.Workfl
 // cancellingFromCRD copies a CRD spec's cancelWhen and onCancel to wf.
 func (a *Adapter) cancellingFromCRD(spec *musterv1alpha1.WorkflowSpec, wf *api.Workflow) {
 	if c := spec.CancelWhen; c != nil {
-		wf.CancelWhen = &api.WorkflowCancelWhen{Steps: a.readStepsFromCRD(c.Steps), Every: c.Every, Until: c.Until}
+		wf.CancelWhen = &api.WorkflowCancelWhen{Steps: a.readStepsFromCRD(c.Steps), Every: c.Every, Until: c.Until, Event: a.eventFromCRD(c.Event)}
 	}
 	wf.OnCancel = a.readStepsFromCRD(spec.OnCancel)
+	a.eventsFromCRD(spec, wf)
 }
 
 // cancellingToCRD copies a workflow's cancelWhen and onCancel to spec.
 func (a *Adapter) cancellingToCRD(wf *api.Workflow, spec *musterv1alpha1.WorkflowSpec) {
 	if c := wf.CancelWhen; c != nil {
-		spec.CancelWhen = &musterv1alpha1.WorkflowCancelWhen{Steps: a.readStepsToCRD(c.Steps), Every: c.Every, Until: c.Until}
+		spec.CancelWhen = &musterv1alpha1.WorkflowCancelWhen{Steps: a.readStepsToCRD(c.Steps), Every: c.Every, Until: c.Until, Event: a.eventToCRD(c.Event)}
 	}
 	spec.OnCancel = a.readStepsToCRD(wf.OnCancel)
+	a.eventsToCRD(wf, spec)
 }
 
 // readStepsFromCRD converts tool-call steps, nil for none.
@@ -134,6 +138,9 @@ func convertLongStep(m map[string]interface{}, step *api.WorkflowStep) error {
 			return fmt.Errorf("wait: %w", err)
 		}
 		wait.Steps = steps
+		if wait.Event, err = convertEvent(obj); err != nil {
+			return fmt.Errorf("wait: %w", err)
+		}
 		step.Wait = wait
 	}
 	if raw, ok := m["repeat"]; ok {
@@ -192,6 +199,9 @@ func convertCancelling(args map[string]interface{}, wf *api.Workflow) error {
 			return fmt.Errorf("cancelWhen: %w", err)
 		}
 		c.Steps = steps
+		if c.Event, err = convertEvent(obj); err != nil {
+			return fmt.Errorf("cancelWhen: %w", err)
+		}
 		wf.CancelWhen = c
 	}
 	if raw, ok := args["onCancel"]; ok {

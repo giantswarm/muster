@@ -165,6 +165,10 @@ type OrganizationPrincipalHandler interface {
 	// for it.
 	PrincipalOf(namespace string) (OrganizationPrincipal, bool)
 
+	// Namespaces returns the namespaces that have an organization
+	// principal, sorted.
+	Namespaces() []string
+
 	// ActAs returns ctx as the principal of the organization whose namespace
 	// is namespace, for muster's own work in that organization (a trigger's
 	// poll, a run's step). A tool call made with it (CallToolInternal) runs as

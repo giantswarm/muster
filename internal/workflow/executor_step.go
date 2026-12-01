@@ -94,6 +94,12 @@ func (we *WorkflowExecutor) templateContext(execCtx *executionContext) map[strin
 			break
 		}
 	}
+	for c := execCtx; c != nil; c = c.outer {
+		if c.event != nil {
+			tctx["event"] = c.event
+			break
+		}
+	}
 	return tctx
 }
 

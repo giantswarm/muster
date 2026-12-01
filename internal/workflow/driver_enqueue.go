@@ -2,10 +2,8 @@ package workflow
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 
 	"github.com/google/uuid"
 
@@ -42,57 +40,33 @@ func (d *driver) enqueue(ctx context.Context, req enqueueRequest) (*runstore.Run
 		if !errors.Is(err, runstore.ErrNotFound) {
 			return nil, err
 		}
-	} else {
-		req.ID = uuid.NewString()
 	}
-	if req.Namespace == "" {
-		req.Namespace = d.cfg.namespace
-	}
-	spec, err := json.Marshal(req.Workflow)
+	start, err := d.queuedRun(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("failed to keep the workflow's definition: %w", err)
+		return nil, err
 	}
-	now := d.now()
-	run := &runstore.Run{
-		ID:        req.ID,
-		Namespace: req.Namespace,
-		Workflow:  req.Workflow.Name,
-		Spec:      spec,
-		Subject:   req.Subject,
-		ParentID:  req.ParentID,
-		Status:    runstore.StatusQueued,
-		Starter:   req.Starter,
-		CreatedAt: now,
-	}
-	args := maps.Clone(req.Input)
-	if args == nil {
-		args = map[string]interface{}{}
-	}
-	st, beginErr := d.cfg.executor.begin(req.Workflow, args)
-	recorded, redacted := recordedInput(req.Workflow, args)
-	run.Input, run.Truncated = runstore.Cap(recorded)
-	var events []runstore.Event
-	if beginErr != nil {
-		run.Status, run.StartedAt, run.EndedAt, run.Error = runstore.StatusFailed, &now, &now, beginErr.Error()
-		events = []runstore.Event{d.event(run, runstore.EventStarted, nil), d.event(run, runstore.EventFailed, failureData(beginErr.Error()))}
-	} else {
-		st.Redacted, st.Depth = redacted, req.Depth
-		if run.State, err = d.encodeState(st, recorded); err != nil {
-			return nil, err
-		}
-	}
-	if err := d.cfg.store.Create(context.WithoutCancel(ctx), run, events...); err != nil {
+	run := start.Run
+	if err := d.cfg.store.Create(context.WithoutCancel(ctx), run, start.Events...); err != nil {
 		return nil, d.storeFailure(ctx, run.Workflow, err)
 	}
 	if req.ParentID != "" {
 		d.cfg.metrics.recordChild(ctx, run.Workflow)
 	}
-	if beginErr != nil {
-		d.cfg.metrics.recordRun(ctx, run.Workflow, runstore.StatusFailed, 0)
-		return run, nil
-	}
-	d.wakeWorker()
+	d.created(ctx, run)
 	return run, nil
+}
+
+// created counts a run created queued: one held, or one that failed at
+// once; a queued one wakes this replica's worker.
+func (d *driver) created(ctx context.Context, run *runstore.Run) {
+	switch {
+	case run.Status == runstore.StatusFailed:
+		d.cfg.metrics.recordRun(ctx, run.Workflow, runstore.StatusFailed, 0)
+	case run.Held != "":
+		d.cfg.metrics.recordHeld(ctx, run.Workflow)
+	default:
+		d.wakeWorker()
+	}
 }
 
 // childRunIDs is the namespace of the IDs of child runs: a child's ID is
@@ -109,7 +83,7 @@ func (c *checkpointer) startChild(ctx context.Context, st *runState, req childRe
 	if c.d.cfg.lookup == nil {
 		return nil, api.NewWorkflowNotFoundError(req.workflow)
 	}
-	workflow, err := c.d.cfg.lookup(ctx, req.workflow)
+	workflow, err := c.d.cfg.lookup(ctx, c.run.Namespace, req.workflow)
 	if err != nil {
 		return nil, err
 	}

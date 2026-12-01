@@ -44,6 +44,9 @@ type driverConfig struct {
 	// namespace is muster's namespace, where its Workflows and their runs
 	// are.
 	namespace string
+	// namespaces returns the namespaces whose runs the caller of ctx sees;
+	// muster's when nil.
+	namespaces func(ctx context.Context) []string
 	// owner names this replica as the holder of leases.
 	owner     string
 	clock     clock.Clock
@@ -60,8 +63,11 @@ type driverConfig struct {
 	// ready reports whether tools can be called yet: the aggregator serves
 	// (when nil).
 	ready func() bool
-	// lookup returns the workflow a workflow step starts a child run of.
-	lookup func(ctx context.Context, name string) (*api.Workflow, error)
+	// lookup returns the workflow of a namespace a workflow step starts a
+	// child run of.
+	lookup func(ctx context.Context, namespace, name string) (*api.Workflow, error)
+	// workflows lists the Workflows whose on: subscribe; nil, none.
+	workflows func(ctx context.Context) []api.Workflow
 }
 
 // driver runs every Workflow run on the run store, the same way whoever
@@ -79,6 +85,8 @@ type driver struct {
 	slots   chan struct{}
 	// ends tells who awaits a run that a run ended on this replica.
 	ends endSignal
+	// subs are the Workflows' subscriptions this replica polls.
+	subs *subscriptions
 }
 
 // newDriver returns a driver for cfg, with the defaults for what it leaves
@@ -108,7 +116,9 @@ func newDriver(cfg driverConfig) *driver {
 	if cfg.ready == nil {
 		cfg.ready = func() bool { return api.GetAggregator() != nil }
 	}
-	return &driver{cfg: cfg, wake: make(chan struct{}, 1), slots: make(chan struct{}, defaultMaxResumes)}
+	d := &driver{cfg: cfg, wake: make(chan struct{}, 1), slots: make(chan struct{}, defaultMaxResumes)}
+	d.subs = newSubscriptions(d)
+	return d
 }
 
 // now is the driver's current time, as the stores keep it.
@@ -136,58 +146,6 @@ func (d *driver) start(ctx context.Context, workflow *api.Workflow, args map[str
 		return run, end
 	}
 	return run, d.execute(ctx, run, workflow, st, recorded, false)
-}
-
-// create creates a run of workflow with args as the caller of ctx, holding
-// its lease, and returns it with its state and recorded input to drive. A
-// run whose arguments do not validate is created as failed: it is returned
-// with its end and no state, as is a nil run the store could not create.
-func (d *driver) create(ctx context.Context, workflow *api.Workflow, args map[string]interface{}) (*runstore.Run, *runState, map[string]interface{}, runEnd) {
-	now := d.now()
-	spec, err := json.Marshal(workflow)
-	if err != nil {
-		return nil, nil, nil, runEnd{err: fmt.Errorf("failed to keep the workflow's definition: %w", err), failed: true}
-	}
-	run := &runstore.Run{
-		ID:        uuid.NewString(),
-		Namespace: d.cfg.namespace,
-		Workflow:  workflow.Name,
-		Spec:      spec,
-		ParentID:  runOf(ctx),
-		Starter:   starterOf(ctx),
-		CreatedAt: now,
-		StartedAt: &now,
-	}
-	started := d.event(run, runstore.EventStarted, nil)
-
-	if args == nil {
-		args = map[string]interface{}{}
-	}
-	st, err := d.cfg.executor.begin(workflow, args)
-	recorded, redacted := recordedInput(workflow, args)
-	run.Input, run.Truncated = runstore.Cap(recorded)
-	if err != nil {
-		// Arguments that do not validate end the run before its first step.
-		run.Status, run.EndedAt, run.Error = runstore.StatusFailed, &now, err.Error()
-		end := runEnd{err: err, failed: true, failure: err.Error()}
-		if createErr := d.cfg.store.Create(context.WithoutCancel(ctx), run, started, d.event(run, runstore.EventFailed, failureData(err.Error()))); createErr != nil {
-			return nil, nil, nil, runEnd{err: d.storeFailure(ctx, workflow.Name, createErr), failed: true}
-		}
-		d.cfg.metrics.recordRun(ctx, workflow.Name, runstore.StatusFailed, 0)
-		return run, nil, nil, end
-	}
-	st.RunID = run.ID
-	st.Redacted = redacted
-	st.InFlight = len(workflow.Steps) > 0
-	if run.State, err = d.encodeState(st, recorded); err != nil {
-		return nil, nil, nil, runEnd{err: err, failed: true}
-	}
-	leaseUntil := now.Add(d.cfg.lease)
-	run.Status, run.LeaseOwner, run.LeaseUntil = runstore.StatusRunning, d.cfg.owner, &leaseUntil
-	if err := d.cfg.store.Create(context.WithoutCancel(ctx), run, started); err != nil {
-		return nil, nil, nil, runEnd{err: d.storeFailure(ctx, workflow.Name, err), failed: true}
-	}
-	return run, st, recorded, runEnd{}
 }
 
 // execute drives run from st to its end or until a step makes it wait,

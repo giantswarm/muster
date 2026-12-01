@@ -21,8 +21,9 @@
 //
 // Steps are the run's history, one row per tool step that ran, appended and
 // never changed. Run events (started, waiting, resumed, completed, failed,
-// cancelled) are appended with a store-wide sequence number, so a reader can
-// follow every run's changes from a cursor (Events).
+// cancelled, and signalled, delivered and held) are appended with a
+// store-wide sequence number, so a reader can follow every run's changes
+// from a cursor (Events).
 //
 // # Following the run events
 //
@@ -47,6 +48,29 @@
 // the run's state in one transaction, and only while the caller still holds
 // the lease: a replica that lost it learns so (ErrLeaseLost) instead of
 // overwriting the new holder's work.
+//
+// # Concurrency limits
+//
+// A run may count against concurrency limits of its workflow (Limit). A
+// queued run with limits is admitted when it is created if each limit has
+// room, else it is held (Run.Held says why) and no replica claims it. When
+// an admitted run ends, the held runs of its workflow that share one of its
+// keys are admitted oldest first while there is room. Postgres serializes
+// admission per workflow with a transaction lock, counts admitted runs with
+// a GIN index over their keys and finds held runs by an index of their own.
+//
+// # Event subscriptions
+//
+// A Subscription is an MCP event type muster polls for the Workflows that
+// start runs on it and for the runs that wait on it, shared by everyone who
+// names it with the same arguments in the same namespace as the same
+// principal. Replicas lease due subscriptions as they lease runs. Deliver
+// records each occurrence once per subscription (deliveries, kept for the
+// retention), starts the runs it starts -- one open run per workflow and
+// subject -- and appends it as a delivered event to the open runs subscribed
+// to it, waking those that wait, in the same transaction as the cursor that
+// moves past it. A subscription no one uses, and that no open run waits on,
+// is dropped after a grace period.
 //
 // # Scale and retention
 //

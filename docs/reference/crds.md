@@ -954,6 +954,8 @@ status:
 | `output` | `map[string]any` | No | Templated output template rendered after all steps complete, returned in place of the default response. Each leaf is evaluated against `.input`/`.results`/`.vars` with JSON structure preserved | - |
 | `cancelWhen` | `WorkflowCancelWhen` | No | Cancels a run when its `until` holds, checked when the run starts or wakes and between steps | - |
 | `onCancel` | `[]WorkflowNestedStep` | No | Cleanup tool steps run, as the run's starter, when a run is cancelled, before it ends as cancelled | At most 20 |
+| `on` | `[]WorkflowSubscription` | No | MCP event types whose occurrences each start a run, as the namespace's organization principal. See [Workflows started by events](../explanation/components/workflow-events.md) | At most 20; only in a namespace with an organization principal |
+| `concurrency` | `[]WorkflowConcurrency` | No | Limits of how many runs that share a key run at once; a run a limit holds is queued until a run of its key ends | At most 10 |
 
 #### WorkflowStep Fields
 
@@ -1026,8 +1028,9 @@ result is kept per iteration as `{{.results.<id>_<outer>_<inner>}}`.
 | `steps` | `[]WorkflowNestedStep` | No | Read steps (tool calls) run on every check, at most 20; their results are `.results.<id>` |
 | `every` | `string` | No | How often to check, a Go duration of at least `10s` (default `1m` with `steps`) |
 | `signal` | `string` | No | A signal name: a check happens at once when it arrives; without `until` the wait is over once one arrives that no earlier wait took |
-| `until` | `string` | No | Go template that renders `true` when the wait is over; required with `steps`, and one of `until` and `signal` is |
+| `until` | `string` | No | Go template that renders `true` when the wait is over; required with `steps`, and one of `until`, `signal` and `event` is |
 | `timeout` | `string` | Yes | The wait's deadline, a Go duration (`30m`, `720h`): it checks once more then, and then fails as timed out |
+| `event` | `WorkflowEvent` | No | Wait for an MCP event, subscribed as the run's starter: over when an occurrence delivered since the wait began holds `until` (seen as `.event`), any occurrence without `until`. Excludes `steps`, `every` and `signal`; the result adds `event` |
 
 #### WorkflowRepeat Fields
 
@@ -1044,6 +1047,36 @@ result is kept per iteration as `{{.results.<id>_<outer>_<inner>}}`.
 | `steps` | `[]WorkflowNestedStep` | No | Read steps run on every check, at most 20 |
 | `every` | `string` | No | How often a waiting run checks, a Go duration of at least `10s` (default `1m` with `steps`); between steps, a check happens once it passed |
 | `until` | `string` | Yes | Go template that renders `true` when the run is to be cancelled |
+| `event` | `WorkflowEvent` | No | Check `until` for each occurrence of an MCP event, seen as `.event`, subscribed as the run's starter when the run is created. Excludes `steps` and `every` |
+
+#### WorkflowSubscription Fields
+
+An entry of `on`. Its templates see the occurrence as `.event` (`eventId`,
+`name`, `timestamp`, `data`).
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `event` | `string` | Yes | The event type, as `events/list` names it for the namespace's organization principal (`x_<prefix>_<event>`, `core_schedule`, `core_tool_changed`, ...) |
+| `arguments` | `map[string]any` | No | The subscription's arguments; everyone naming the same event type with the same arguments shares one subscription |
+| `when` | `string` | No | Template that renders `true` for an occurrence that starts a run; every occurrence does without it |
+| `subject` | `string` | No | Template naming what the run is about: an occurrence whose subject an open run of the Workflow has goes to that run and starts none |
+| `args` | `map[string]any` | No | The run's input (templated) |
+
+#### WorkflowConcurrency Fields
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `key` | `string` | Yes | Template over `.input`, rendered when a run is created; an empty key does not limit |
+| `max` | `integer` | Yes | How many runs that share the key are admitted at once, 1–10000 |
+
+#### WorkflowEvent Fields
+
+The `event` of a wait or `cancelWhen`.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `name` | `string` | Yes | The event type, as `events/list` names it for the run's starter |
+| `arguments` | `map[string]any` | No | The subscription's arguments, templates rendered from the run's state when the wait begins (when the run is created, for `cancelWhen`) |
 
 #### WorkflowPaginate Fields
 
