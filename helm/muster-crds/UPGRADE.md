@@ -60,13 +60,13 @@ kubectl delete crd mcpservers.muster.giantswarm.io workflows.muster.giantswarm.i
   workflowexecutions.muster.giantswarm.io
 ```
 
-## CRDs of the 5.67.0 release candidates
+## CRDs removed in 6.0.0
 
-The 5.67.0 release candidates shipped five more CRDs for a separate run engine
-that was removed before a stable release (ADR 013): `procedures`,
+muster 5.67.0 (and its release candidates) shipped five more CRDs for a
+separate run engine that 6.0.0 removes (ADR 013): `procedures`,
 `procedureruns`, `triggers`, `queues` and `observations`. Neither chart ships
 them any more, and their `helm.sh/resource-policy: keep` leaves them on a
-cluster that ran such a release candidate. muster no longer reads them. Delete
+cluster that ran such a release. muster no longer reads them. Delete
 them, and every object of theirs with them, once nothing depends on those
 objects:
 

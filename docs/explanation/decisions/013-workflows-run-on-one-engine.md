@@ -12,11 +12,11 @@ outside muster, wait minutes or weeks without holding a call open, are admitted 
 start child runs, can run dry before they act, and keep a history. An installation may see
 millions of them.
 
-The 5.67.0 release candidates built this as a separate kind and engine beside `Workflow`
+muster 5.67.0 built this as a separate kind and engine beside `Workflow`
 (ADR 012): `Procedure`, `ProcedureRun`, `Trigger`, `Queue` and `Observation`, with CEL
 expressions, a history in Postgres and one replica elected on a Lease to drive the runs. It
 doubled the concepts that people write and muster keeps: two definition languages, two kinds of
-run, two sets of tools for one job. No stable release shipped it, and it is removed.
+run, two sets of tools for one job. It is removed in 6.0.0.
 
 `Workflow` runs its steps inside the `workflow_<name>` call, as the caller. Each run leaves a
 `WorkflowExecution` object in etcd: written twice, pruned by listing every record, and capped at
@@ -67,7 +67,7 @@ changed and pace its clients; polling stays only as the bridge for a tool that o
 - Breaking for users of `WorkflowExecution` and the `core_workflow_execution_*` tools, which are
   replaced by run tools on the store.
 - MCP servers are expected to offer events; muster bridges a tool without events by polling it.
-- The five CRDs of the 5.67.0 release candidates stay on a cluster that ran one, kept by their
+- The five CRDs of 5.67.0 stay on a cluster that ran it, kept by their
   `helm.sh/resource-policy: keep`. The
   [muster-crds upgrade notes](https://github.com/giantswarm/muster/blob/main/helm/muster-crds/UPGRADE.md)
   say how to delete them.

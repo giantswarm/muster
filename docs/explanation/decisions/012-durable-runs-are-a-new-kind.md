@@ -2,8 +2,8 @@
 
 ## Status
 
-Superseded by [ADR 013](013-workflows-run-on-one-engine.md). The kinds and their engine were
-removed before a stable release; the record below is kept as it was decided.
+Superseded by [ADR 013](013-workflows-run-on-one-engine.md). The kinds and their engine shipped
+in 5.67.0 and were removed in 6.0.0; the record below is kept as it was decided.
 
 ## Context
 
