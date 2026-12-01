@@ -1,9 +1,6 @@
 package api
 
 import (
-	"context"
-	"fmt"
-	"strings"
 	"time"
 )
 
@@ -84,71 +81,6 @@ func OutputEnabled(output *bool, store bool) bool {
 		return *output
 	}
 	return store
-}
-
-// AuthoringWarnings returns non-fatal authoring lint messages for a workflow.
-// Each string is a complete, log-ready sentence describing the workflow itself
-// (the caller prefixes it with the workflow name). It is the single source of
-// truth shared by the structured create/validate path and the CRD reconciler so
-// the same nudge is emitted regardless of how a workflow is authored. Returns an
-// empty slice when there is nothing to warn about.
-func AuthoringWarnings(wf *Workflow) []string {
-	if wf == nil {
-		return nil
-	}
-	var warnings []string
-	if ids := deprecatedStoreIDs(wf); len(ids) > 0 {
-		warnings = append(warnings, fmt.Sprintf("uses the deprecated 'store' flag on: %s. 'store' is a backwards-compatible alias for 'output' and now only controls result visibility; referencing a step result no longer requires it. Prefer 'output'.", strings.Join(ids, ", ")))
-	}
-	if len(wf.Output) > 0 {
-		if ids := outputFlaggedIDs(wf); len(ids) > 0 {
-			warnings = append(warnings, fmt.Sprintf("declares a workflow-level 'output' template, which replaces the default response, so the per-step 'output'/'store' flags on these steps have no effect on the returned document: %s. Remove them or drop the output template.", strings.Join(ids, ", ")))
-		}
-	}
-	return warnings
-}
-
-// deprecatedStoreIDs returns the IDs of every step and sub-step that still uses
-// the deprecated `store` flag, i.e. store is set while the superseding `output`
-// flag is not. Sub-steps are qualified by their parent step and group.
-func deprecatedStoreIDs(wf *Workflow) []string {
-	usesStore := func(output *bool, store bool) bool { return store && output == nil }
-	return collectStepIDs(wf, func(output *bool, store bool) bool { return usesStore(output, store) })
-}
-
-// outputFlaggedIDs returns the IDs of every step and sub-step that sets an
-// effective output/store flag. It is used to flag flags rendered inert by a
-// workflow-level output template.
-func outputFlaggedIDs(wf *Workflow) []string {
-	return collectStepIDs(wf, OutputEnabled)
-}
-
-// collectStepIDs walks every step, forEach/parallel sub-step, and onFailure
-// handler, returning the (qualified) IDs for which match reports true.
-func collectStepIDs(wf *Workflow, match func(output *bool, store bool) bool) []string {
-	var ids []string
-	var collect func(label string, subs []WorkflowSubStep)
-	collect = func(label string, subs []WorkflowSubStep) {
-		for _, sub := range subs {
-			if match(sub.Output, sub.Store) {
-				ids = append(ids, label+sub.ID)
-			}
-			if sub.ForEach != nil {
-				collect(label+sub.ID+".forEach.", sub.ForEach.Steps)
-			}
-		}
-	}
-	for _, step := range wf.Steps {
-		if match(step.Output, step.Store) {
-			ids = append(ids, step.ID)
-		}
-		if step.ForEach != nil {
-			collect(step.ID+".forEach.", step.ForEach.Steps)
-		}
-		collect(step.ID+".parallel.", step.Parallel)
-	}
-	collect("onFailure.", wf.OnFailure)
-	return ids
 }
 
 // Arg defines an argument for operations and workflows.
@@ -428,100 +360,6 @@ type WorkflowInputSchema struct {
 
 	// Required lists the argument names that must be provided for workflow execution
 	Required []string `yaml:"required,omitempty" json:"required,omitempty"`
-}
-
-// WorkflowHandler defines the interface for workflow operations within the Service Locator Pattern.
-// This handler provides the primary interface for workflow management, execution, and discovery.
-//
-// The handler abstracts workflow complexity behind a simple interface, allowing components
-// to execute multi-step processes without knowing the underlying orchestration details.
-// It integrates with the ToolProvider interface to expose workflows as discoverable MCP tools.
-type WorkflowHandler interface {
-	// Workflow execution
-
-	// ExecuteWorkflow executes a workflow with the provided arguments.
-	// This is the primary method for invoking workflow functionality.
-	//
-	// Args:
-	//   - ctx: Context for the operation, including cancellation and timeout
-	//   - workflowName: The name of the workflow to execute
-	//   - args: Arguments for the workflow execution, validated against input schema
-	//
-	// Returns:
-	//   - *CallToolResult: The result of the workflow execution
-	//   - error: Error if the workflow doesn't exist or execution fails
-	//
-	// Example:
-	//
-	//	result, err := handler.ExecuteWorkflow(ctx, "deploy-service", map[string]interface{}{
-	//	    "service_name": "my-api",
-	//	    "environment": "production",
-	//	    "replicas": 3,
-	//	})
-	ExecuteWorkflow(ctx context.Context, workflowName string, args map[string]interface{}) (*CallToolResult, error)
-
-	// Workflow runs: every run of a workflow is kept in the run store,
-	// whoever started it. The caller of ctx sees the runs it started and the
-	// runs in the namespaces whose Workflows it sees.
-
-	// ListWorkflowRuns returns a page of the runs the caller sees, newest
-	// first.
-	ListWorkflowRuns(ctx context.Context, req *ListWorkflowRunsRequest) (*ListWorkflowRunsResponse, error)
-
-	// GetWorkflowRun returns a run the caller sees, with its steps.
-	GetWorkflowRun(ctx context.Context, req *GetWorkflowRunRequest) (*WorkflowRun, error)
-
-	// CancelWorkflowRun cancels a run the caller sees: a queued or waiting
-	// run at once, a running one before its next step.
-	CancelWorkflowRun(ctx context.Context, runID string) (*WorkflowRun, error)
-
-	// RetryWorkflowRun queues a failed run the caller sees again, from the
-	// step that failed, as a new attempt of that step.
-	RetryWorkflowRun(ctx context.Context, runID string) (*WorkflowRun, error)
-
-	// Workflow information and discovery
-
-	// GetWorkflows returns information about all available workflows in the system.
-	// This includes both static workflow definitions and runtime availability status.
-	//
-	// Returns:
-	//   - []Workflow: List of all workflow definitions with runtime information
-	GetWorkflows() []Workflow
-
-	// GetWorkflow returns detailed information about a specific workflow.
-	// This provides comprehensive information including steps, input schema, and metadata.
-	//
-	// Args:
-	//   - name: The name of the workflow to retrieve
-	//
-	// Returns:
-	//   - *Workflow: Detailed workflow information including definition and runtime state
-	//   - error: Error if the workflow doesn't exist
-	GetWorkflow(name string) (*Workflow, error)
-
-	// Workflow lifecycle management
-	//
-	// Workflow spec mutations (create/update/delete) are deliberately NOT part
-	// of this interface: they must carry the calling session's identity so the
-	// write happens with the caller's own credentials in Kubernetes mode
-	// (issue #1069). They are reachable only through the ToolProvider's
-	// ExecuteTool (workflow_create / workflow_update / workflow_delete), which
-	// threads the request context into the caller-identity write gate.
-
-	// ValidateWorkflowFromStructured validates a workflow definition without creating it.
-	// This is useful for validation during workflow development and testing.
-	//
-	// Args:
-	//   - args: Workflow definition args to validate
-	//
-	// Returns:
-	//   - error: Error if the workflow definition is invalid
-	ValidateWorkflowFromStructured(args map[string]interface{}) error
-
-	// ToolProvider integration for exposing workflows as discoverable MCP tools.
-	// This allows workflows to be discovered and executed through the standard
-	// tool discovery and execution mechanisms.
-	ToolProvider
 }
 
 // CreateWorkflowRequest represents a request to create a new workflow.

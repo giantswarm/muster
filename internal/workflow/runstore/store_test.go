@@ -88,7 +88,7 @@ func testList(t *testing.T, s Store) {
 		ids = append([]string{run.ID}, ids...) // newest first
 	}
 	other := newRun("org-a", "deploy", StatusFailed, t0)
-	other.Subject = "issue-7"
+	other.Subject, other.ParentID = "issue-7", uuid.NewString()
 	other.Starter = Starter{Kind: StarterPrincipal, Subject: "client:org-a", Namespace: "org-a"}
 	require.NoError(t, s.Create(ctx, other))
 
@@ -118,6 +118,7 @@ func testList(t *testing.T, s Store) {
 		"status":   {Namespaces: []string{"muster", "org-a"}, Status: StatusFailed},
 		"subject":  {Namespaces: []string{"muster", "org-a"}, Subject: "issue-7"},
 		"workflow": {Namespaces: []string{"org-a"}, Workflow: "deploy"},
+		"parent":   {Namespaces: []string{"muster", "org-a"}, ParentID: other.ParentID},
 	} {
 		page, err := s.List(ctx, opts)
 		require.NoError(t, err, name)

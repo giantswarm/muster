@@ -106,7 +106,8 @@ func listed(run *Run, opts ListOptions) bool {
 	return visible &&
 		(opts.Workflow == "" || run.Workflow == opts.Workflow) &&
 		(opts.Status == "" || run.Status == opts.Status) &&
-		(opts.Subject == "" || run.Subject == opts.Subject)
+		(opts.Subject == "" || run.Subject == opts.Subject) &&
+		(opts.ParentID == "" || run.ParentID == opts.ParentID)
 }
 
 // Steps implements Store.

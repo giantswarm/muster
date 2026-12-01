@@ -151,20 +151,17 @@ func (d *driver) resume(ctx context.Context, c runstore.Claimed) {
 		return
 	}
 	st.RunID = run.ID
+	asStarter, actErr := actAs(ctx, run.Starter)
 	if run.CancelRequested {
-		// Cancelled while no replica ran it: it ends before its next step.
-		c := &checkpointer{d: d, run: run, workflow: &workflow, recorded: st.Input}
-		failure := fmt.Sprintf("workflow run %s was cancelled", run.ID)
-		d.finish(ctx, c, st, runEnd{cancelled: true, failure: failure})
+		d.endCancelled(ctx, asStarter, actErr, run, &workflow, st)
 		return
 	}
 	if st.Redacted {
 		d.fail(ctx, run, &workflow, st, "the run's input held a value for a sensitive argument, which muster does not keep, so the run cannot go on: start a new run")
 		return
 	}
-	asStarter, err := actAs(ctx, run.Starter)
-	if err != nil {
-		d.fail(ctx, run, &workflow, st, err.Error())
+	if actErr != nil {
+		d.fail(ctx, run, &workflow, st, actErr.Error())
 		return
 	}
 	if d.cfg.missingTools != nil {
@@ -194,7 +191,25 @@ func (d *driver) resume(ctx context.Context, c runstore.Claimed) {
 		logging.Warn("WorkflowRuns", "Failed to resume run %s: %v", run.ID, err)
 		return // its lease expires, and it is claimed again
 	}
-	d.execute(asStarter, run, &workflow, st, recorded)
+	d.execute(asStarter, run, &workflow, st, recorded, true)
+}
+
+// endCancelled ends a run cancelled while no replica ran it, before its next
+// step: its open children are cancelled and its onCancel steps run as its
+// starter (asStarter), unless muster cannot act as them any more (actErr).
+func (d *driver) endCancelled(ctx, asStarter context.Context, actErr error, run *runstore.Run, workflow *api.Workflow, st *runState) {
+	c := &checkpointer{d: d, run: run, workflow: workflow, recorded: st.Input}
+	end := runEnd{cancelled: true, failure: fmt.Sprintf("workflow run %s was cancelled", run.ID)}
+	if actErr != nil {
+		logging.Warn("WorkflowRuns", "Run %s of workflow %s is cancelled without its onCancel steps: %v", run.ID, run.Workflow, actErr)
+		d.cancelChildren(ctx, run)
+		d.finish(ctx, c, st, end)
+		return
+	}
+	stopRenewing := d.renew(asStarter, c)
+	end = d.cancelled(asStarter, c, st, end)
+	stopRenewing()
+	d.finish(asStarter, c, st, end)
 }
 
 // interrupted says why the step a crash interrupted cannot be repeated, ""

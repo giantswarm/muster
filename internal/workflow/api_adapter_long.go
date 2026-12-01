@@ -13,6 +13,12 @@ import (
 // between the CRD, the API and the structured arguments of
 // core_workflow_create.
 
+// Field names of those steps.
+const (
+	fieldUntil    = "until"
+	fieldWorkflow = "workflow"
+)
+
 // longStepFromCRD copies a CRD step's wait, repeat, workflow, subject and
 // end to step.
 func (a *Adapter) longStepFromCRD(wait *musterv1alpha1.WorkflowWait, repeat *musterv1alpha1.WorkflowRepeat, step *api.WorkflowStep) {
@@ -118,7 +124,7 @@ func convertLongStep(m map[string]interface{}, step *api.WorkflowStep) error {
 			return fmt.Errorf("wait must be an object")
 		}
 		wait := &api.WorkflowWait{}
-		for key, dst := range map[string]*string{"every": &wait.Every, "signal": &wait.Signal, "until": &wait.Until, "timeout": &wait.Timeout} {
+		for key, dst := range map[string]*string{"every": &wait.Every, "signal": &wait.Signal, fieldUntil: &wait.Until, "timeout": &wait.Timeout} {
 			if err := optionalStringField(obj, key, dst); err != nil {
 				return fmt.Errorf("wait: %w", err)
 			}
@@ -136,7 +142,7 @@ func convertLongStep(m map[string]interface{}, step *api.WorkflowStep) error {
 			return fmt.Errorf("repeat must be an object")
 		}
 		repeat := &api.WorkflowRepeat{}
-		if err := optionalStringField(obj, "until", &repeat.Until); err != nil {
+		if err := optionalStringField(obj, fieldUntil, &repeat.Until); err != nil {
 			return fmt.Errorf("repeat: %w", err)
 		}
 		maxRounds, err := boundedInt(obj, "max", api.MaxRepeatRounds)
@@ -153,7 +159,7 @@ func convertLongStep(m map[string]interface{}, step *api.WorkflowStep) error {
 		}
 		step.Repeat = repeat
 	}
-	for key, dst := range map[string]*string{"workflow": &step.Workflow, "subject": &step.Subject} {
+	for key, dst := range map[string]*string{fieldWorkflow: &step.Workflow, "subject": &step.Subject} {
 		if err := optionalStringField(m, key, dst); err != nil {
 			return err
 		}
@@ -176,7 +182,7 @@ func convertCancelling(args map[string]interface{}, wf *api.Workflow) error {
 			return fmt.Errorf("cancelWhen must be an object")
 		}
 		c := &api.WorkflowCancelWhen{}
-		for key, dst := range map[string]*string{"every": &c.Every, "until": &c.Until} {
+		for key, dst := range map[string]*string{"every": &c.Every, fieldUntil: &c.Until} {
 			if err := optionalStringField(obj, key, dst); err != nil {
 				return fmt.Errorf("cancelWhen: %w", err)
 			}

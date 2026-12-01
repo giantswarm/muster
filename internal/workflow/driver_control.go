@@ -71,6 +71,11 @@ func (d *driver) get(ctx context.Context, req *api.GetWorkflowRunRequest) (*api.
 		return nil, err
 	}
 	out := &api.WorkflowRun{WorkflowRunSummary: summaryOf(run), Input: decoded(run.Input), Result: decoded(run.Result)}
+	if run.Status == runstore.StatusWaiting {
+		if st, err := decodeRunState(run.State); err == nil {
+			out.Waiting = st.Waiting
+		}
+	}
 	if !req.IncludeSteps && req.StepID == "" {
 		out.Result = withoutStepRecords(out.Result)
 		return out, nil
@@ -103,32 +108,15 @@ func (d *driver) get(ctx context.Context, req *api.GetWorkflowRunRequest) (*api.
 	return out, nil
 }
 
-// cancel cancels a run the caller of ctx sees: a queued or waiting run ends
-// at once, a running run before its next step. A cancelled run runs no
-// onFailure steps.
+// cancel cancels a run the caller of ctx sees, and its open children
+// (cancelRun). A cancelled run runs its onCancel steps, no onFailure steps.
 func (d *driver) cancel(ctx context.Context, id string) (*api.WorkflowRun, error) {
-	if err := d.checkVisible(ctx, id); err != nil {
+	if _, err := d.visibleRun(ctx, id); err != nil {
 		return nil, err
 	}
-	now := d.now()
-	run, err := d.cfg.store.Update(ctx, id, func(r *runstore.Run) ([]runstore.Event, error) {
-		switch {
-		case r.Status.Ended():
-			return nil, fmt.Errorf("workflow run %s already ended: it is %s", r.ID, r.Status)
-		case r.Status == runstore.StatusRunning:
-			r.CancelRequested = true
-			return nil, nil
-		default:
-			r.Status, r.CancelRequested, r.EndedAt, r.Error = runstore.StatusCancelled, true, &now, "cancelled while "+string(r.Status)
-			r.WakeAt, r.LeaseOwner, r.LeaseUntil, r.State = nil, "", nil, nil
-			return []runstore.Event{d.event(r, runstore.EventCancelled, nil)}, nil
-		}
-	})
+	run, err := d.cancelRun(ctx, id)
 	if err != nil {
 		return nil, err
-	}
-	if run.Status == runstore.StatusCancelled {
-		d.cfg.metrics.recordRun(ctx, run.Workflow, runstore.StatusCancelled, 0)
 	}
 	return &api.WorkflowRun{WorkflowRunSummary: summaryOf(run)}, nil
 }
@@ -138,7 +126,7 @@ func (d *driver) cancel(ctx context.Context, id string) (*api.WorkflowRun, error
 // as its starter still; a person retrying a run they started lends it their
 // current session.
 func (d *driver) retry(ctx context.Context, id string) (*api.WorkflowRun, error) {
-	if err := d.checkVisible(ctx, id); err != nil {
+	if _, err := d.visibleRun(ctx, id); err != nil {
 		return nil, err
 	}
 	caller := starterOf(ctx)
@@ -172,13 +160,14 @@ func (d *driver) retry(ctx context.Context, id string) (*api.WorkflowRun, error)
 	return &api.WorkflowRun{WorkflowRunSummary: summaryOf(run)}, nil
 }
 
-// checkVisible answers a run the caller of ctx does not see as not found.
-func (d *driver) checkVisible(ctx context.Context, id string) error {
+// visibleRun returns a run the caller of ctx sees, and answers one it does
+// not see as not found.
+func (d *driver) visibleRun(ctx context.Context, id string) (*runstore.Run, error) {
 	run, err := d.cfg.store.Get(ctx, id)
 	if errors.Is(err, runstore.ErrNotFound) || (err == nil && !d.visible(ctx, run)) {
-		return errRunNotFound(id)
+		return nil, errRunNotFound(id)
 	}
-	return err
+	return run, err
 }
 
 // withoutStepRecords is a run's result without the step records of a

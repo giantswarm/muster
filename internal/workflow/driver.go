@@ -60,6 +60,8 @@ type driverConfig struct {
 	// ready reports whether tools can be called yet: the aggregator serves
 	// (when nil).
 	ready func() bool
+	// lookup returns the workflow a workflow step starts a child run of.
+	lookup func(ctx context.Context, name string) (*api.Workflow, error)
 }
 
 // driver runs every Workflow run on the run store, the same way whoever
@@ -170,18 +172,38 @@ func (d *driver) start(ctx context.Context, workflow *api.Workflow, args map[str
 	if err := d.cfg.store.Create(context.WithoutCancel(ctx), run, started); err != nil {
 		return nil, runEnd{err: d.storeFailure(ctx, workflow.Name, err), failed: true}
 	}
-	return run, d.execute(ctx, run, workflow, st, recorded)
+	return run, d.execute(ctx, run, workflow, st, recorded, false)
 }
 
-// execute drives run from st to its end or until it stops, holding its
-// lease, and keeps how it ended.
-func (d *driver) execute(ctx context.Context, run *runstore.Run, workflow *api.Workflow, st *runState, recorded map[string]interface{}) runEnd {
-	c := &checkpointer{d: d, run: run, workflow: workflow, recorded: recorded, cancelRequested: run.CancelRequested}
+// execute drives run from st to its end or until a step makes it wait,
+// holding its lease, and keeps how it ended or what it waits for. A run
+// that woke (not one just started) first reads the signals sent to it.
+func (d *driver) execute(ctx context.Context, run *runstore.Run, workflow *api.Workflow, st *runState, recorded map[string]interface{}, woke bool) runEnd {
+	c := &checkpointer{d: d, run: run, workflow: workflow, recorded: recorded, cancelRequested: run.CancelRequested, woke: true}
 	c.good, _ = d.encodeState(st.settled(), recorded)
 	stopRenewing := d.renew(ctx, c)
-	end := d.cfg.executor.run(ctx, workflow, st, c)
+	var end runEnd
+	if err := d.readSignalsOnWake(ctx, run.ID, st, woke); err != nil {
+		end = runEnd{err: err, failed: true, failure: err.Error()}
+	} else {
+		end = d.cfg.executor.run(ctx, workflow, st, c)
+	}
+	if end.cancelled && !c.lost() {
+		end = d.cancelled(ctx, c, st, end)
+	}
 	stopRenewing()
+	if end.suspended != nil {
+		return d.suspend(ctx, c, st, end)
+	}
 	return d.finish(ctx, c, st, end)
+}
+
+// readSignalsOnWake reads the signals of a run that woke.
+func (d *driver) readSignalsOnWake(ctx context.Context, id string, st *runState, woke bool) error {
+	if !woke {
+		return nil
+	}
+	return d.readSignals(ctx, id, st)
 }
 
 // finish keeps how the run ended: its status, result or error, the rows of
@@ -226,6 +248,10 @@ func (d *driver) finish(ctx context.Context, c *checkpointer, st *runState, end 
 		took = now.Sub(*run.StartedAt)
 	}
 	d.cfg.metrics.recordRun(ctx, run.Workflow, status, took)
+	if run.ParentID != "" {
+		// A parent waiting for this child goes on.
+		d.wakeRun(ctx, run.ParentID)
+	}
 	return end
 }
 
@@ -248,10 +274,11 @@ func (d *driver) encodeState(st *runState, recorded map[string]interface{}) (jso
 	return kept.encode()
 }
 
-// settled is a copy of st as it is between steps: nothing in flight.
+// settled is a copy of st as it is between steps: nothing in flight, and a
+// wait, repeat or workflow step not begun.
 func (st *runState) settled() *runState {
 	c := *st
-	c.InFlight = false
+	c.InFlight, c.Progress, c.Waiting = false, nil, nil
 	return &c
 }
 

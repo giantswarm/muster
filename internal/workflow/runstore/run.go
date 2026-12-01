@@ -155,6 +155,11 @@ const (
 	EventCompleted EventType = "completed"
 	EventFailed    EventType = "failed"
 	EventCancelled EventType = "cancelled"
+	// EventSignalled is a signal sent to the run; its data is
+	// {"name": ..., "data": ...}. The run reads its signals from these
+	// events, so a signal sent while a replica drives the run is never lost
+	// to that replica's next checkpoint.
+	EventSignalled EventType = "signalled"
 )
 
 // Event is a change of a run. Seq is assigned by the store, increasing
@@ -186,6 +191,8 @@ type ListOptions struct {
 	Workflow   string
 	Status     Status
 	Subject    string
+	// ParentID selects the child runs of a run.
+	ParentID string
 	// After is the cursor a previous page returned in Page.Next.
 	After string
 	// Limit bounds the page; DefaultListLimit when zero, at most

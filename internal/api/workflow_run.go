@@ -52,9 +52,38 @@ type WorkflowRunSummary struct {
 // WorkflowRun is a workflow run with its input, result and steps.
 type WorkflowRun struct {
 	WorkflowRunSummary
-	Input  interface{}       `json:"input,omitempty"`
-	Result interface{}       `json:"result,omitempty"`
-	Steps  []WorkflowRunStep `json:"steps,omitempty"`
+	// Waiting is what a waiting run waits for.
+	Waiting *WorkflowRunWait  `json:"waiting,omitempty"`
+	Input   interface{}       `json:"input,omitempty"`
+	Result  interface{}       `json:"result,omitempty"`
+	Steps   []WorkflowRunStep `json:"steps,omitempty"`
+}
+
+// WorkflowRunWait is what a waiting run waits for, and until when.
+type WorkflowRunWait struct {
+	// Step is the step that waits: its ID, in a repeat body qualified by
+	// the repeat's ("loop.ci").
+	Step string `json:"step"`
+	// For says what the step waits for, in words.
+	For string `json:"for"`
+	// Signal is the signal that ends a wait on one.
+	Signal string `json:"signal,omitempty"`
+	// ChildRunID is the child run a workflow step waits for.
+	ChildRunID string `json:"child_run_id,omitempty"`
+	// NextCheck is when a wait checks again; Deadline is when it times
+	// out.
+	NextCheck *time.Time `json:"next_check,omitempty"`
+	Deadline  *time.Time `json:"deadline,omitempty"`
+}
+
+// SignalWorkflowRunRequest names a signal sent to a workflow run.
+type SignalWorkflowRunRequest struct {
+	RunID string `json:"run_id"`
+	// Name is the signal's name (ValidateSignalName).
+	Name string `json:"name"`
+	// Data is what the signal carries; the run sees it as
+	// .signals.<name>.data.
+	Data interface{} `json:"data,omitempty"`
 }
 
 // WorkflowRunStep is one step a run ran, as its history keeps it.

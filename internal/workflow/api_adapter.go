@@ -125,6 +125,7 @@ func (a *Adapter) newDriver(store runstore.Store, retention time.Duration) *driv
 		namespace:    a.namespace,
 		retention:    retention,
 		missingTools: a.findMissingTools,
+		lookup:       a.lookupWorkflow,
 	})
 }
 
@@ -246,6 +247,15 @@ func (a *Adapter) getWorkflow(ctx context.Context, name string) (*api.Workflow, 
 	workflow := a.convertCRDToWorkflow(workflowCRD)
 	workflow.Available = a.isWorkflowAvailable(ctx, workflow)
 	return workflow, nil
+}
+
+// lookupWorkflow returns a workflow's definition, as a run keeps it.
+func (a *Adapter) lookupWorkflow(ctx context.Context, name string) (*api.Workflow, error) {
+	workflowCRD, err := a.client.GetWorkflow(ctx, name, a.namespace)
+	if err != nil {
+		return nil, api.NewWorkflowNotFoundError(name)
+	}
+	return a.convertCRDToWorkflow(workflowCRD), nil
 }
 
 // createWorkflow validates the structured arguments, converts them to a
@@ -1313,6 +1323,8 @@ func (a *Adapter) ExecuteTool(ctx context.Context, toolName string, args map[str
 		return a.handleRunCancel(ctx, args)
 	case toolName == "workflow_run_retry":
 		return a.handleRunRetry(ctx, args)
+	case toolName == "workflow_run_signal":
+		return a.handleRunSignal(ctx, args)
 
 	case strings.HasPrefix(toolName, "action_"):
 		// Execute workflow
@@ -1405,8 +1417,8 @@ func (a *Adapter) handleGet(ctx context.Context, args map[string]interface{}) (*
 	}
 
 	result := map[string]interface{}{
-		"workflow": workflow,
-		"yaml":     string(yamlData),
+		fieldWorkflow: workflow,
+		"yaml":        string(yamlData),
 	}
 
 	return &api.CallToolResult{

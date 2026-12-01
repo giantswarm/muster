@@ -16,12 +16,16 @@ import (
 
 // workflowMetrics holds the OTel instruments of workflow runs. Exported via
 // the Prometheus OTEL exporter these become muster_workflow_runs_total,
-// muster_workflow_run_duration_seconds, muster_workflow_run_store_errors_total
-// and muster_workflow_runs_open.
+// muster_workflow_run_duration_seconds, muster_workflow_run_store_errors_total,
+// muster_workflow_runs_open, muster_workflow_run_wait_timeouts_total,
+// muster_workflow_run_signals_total and muster_workflow_run_children_total.
 type workflowMetrics struct {
-	runs        metric.Int64Counter
-	duration    metric.Float64Histogram
-	storeErrors metric.Int64Counter
+	runs         metric.Int64Counter
+	duration     metric.Float64Histogram
+	storeErrors  metric.Int64Counter
+	waitTimeouts metric.Int64Counter
+	signals      metric.Int64Counter
+	children     metric.Int64Counter
 
 	mu   sync.Mutex
 	open []runstore.OpenCount
@@ -59,6 +63,10 @@ func newWorkflowMetrics() *workflowMetrics {
 		logging.Warn("WorkflowRuns", "create muster.workflow_run.store_errors counter: %v", err)
 	}
 
+	wm.waitTimeouts = counter(m, "muster.workflow_run.wait_timeouts", "Number of waits that reached their timeout, by workflow.", "{wait}")
+	wm.signals = counter(m, "muster.workflow_run.signals", "Number of signals sent to workflow runs, by workflow.", "{signal}")
+	wm.children = counter(m, "muster.workflow_run.children", "Number of child runs workflow steps started, by the child's workflow.", "{run}")
+
 	_, err = m.Int64ObservableGauge("muster.workflow_runs.open",
 		metric.WithDescription("Number of open workflow runs (queued, running, waiting), by workflow and status, as last counted."),
 		metric.WithUnit("{run}"),
@@ -73,7 +81,7 @@ func newWorkflowMetrics() *workflowMetrics {
 // recordRun records a run that ended, keyed by its workflow and status.
 func (m *workflowMetrics) recordRun(ctx context.Context, workflow string, status runstore.Status, d time.Duration) {
 	attrs := metric.WithAttributes(
-		attribute.String("workflow", workflow),
+		attribute.String(fieldWorkflow, workflow),
 		attribute.String("status", string(status)),
 	)
 	if m.runs != nil {
@@ -88,8 +96,39 @@ func (m *workflowMetrics) recordRun(ctx context.Context, workflow string, status
 // persistence failures become an observable signal.
 func (m *workflowMetrics) recordStoreError(ctx context.Context, workflow string) {
 	if m.storeErrors != nil {
-		m.storeErrors.Add(ctx, 1, metric.WithAttributes(attribute.String("workflow", workflow)))
+		m.storeErrors.Add(ctx, 1, metric.WithAttributes(attribute.String(fieldWorkflow, workflow)))
 	}
+}
+
+// counter creates a counter, nil (a no-op) when that fails.
+func counter(m metric.Meter, name, description, unit string) metric.Int64Counter {
+	c, err := m.Int64Counter(name, metric.WithDescription(description), metric.WithUnit(unit))
+	if err != nil {
+		logging.Warn("WorkflowRuns", "create %s counter: %v", name, err)
+	}
+	return c
+}
+
+// add counts one for workflow on c.
+func add(ctx context.Context, c metric.Int64Counter, workflow string) {
+	if c != nil {
+		c.Add(ctx, 1, metric.WithAttributes(attribute.String(fieldWorkflow, workflow)))
+	}
+}
+
+// recordWaitTimeout counts a wait of workflow that reached its timeout.
+func (m *workflowMetrics) recordWaitTimeout(ctx context.Context, workflow string) {
+	add(ctx, m.waitTimeouts, workflow)
+}
+
+// recordSignal counts a signal sent to a run of workflow.
+func (m *workflowMetrics) recordSignal(ctx context.Context, workflow string) {
+	add(ctx, m.signals, workflow)
+}
+
+// recordChild counts a child run of workflow a workflow step started.
+func (m *workflowMetrics) recordChild(ctx context.Context, workflow string) {
+	add(ctx, m.children, workflow)
 }
 
 // setOpenRuns replaces the open run counts the gauge reports.
@@ -115,7 +154,7 @@ func (m *workflowMetrics) observeOpen(_ context.Context, o metric.Int64Observer)
 	m.mu.Unlock()
 	for k, n := range sums {
 		o.Observe(n, metric.WithAttributes(
-			attribute.String("workflow", k.workflow),
+			attribute.String(fieldWorkflow, k.workflow),
 			attribute.String("status", string(k.status)),
 		))
 	}

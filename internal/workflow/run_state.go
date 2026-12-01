@@ -49,6 +49,28 @@ type runState struct {
 	// WaitingForTools is when a resumed run first found tools of its
 	// workflow missing.
 	WaitingForTools *time.Time `json:"waitingForTools,omitempty"`
+
+	// Progress is how far step Next got when it is a wait, repeat or
+	// workflow step that made the run wait; nil otherwise.
+	Progress *stepProgress `json:"progress,omitempty"`
+	// Waiting is what a waiting run waits for.
+	Waiting *api.WorkflowRunWait `json:"waiting,omitempty"`
+	// Depth is how deep the run is in a chain of child runs: 0 for a run
+	// no workflow step started.
+	Depth int `json:"depth,omitempty"`
+	// Signals are the latest signal of each name the run has read, up to
+	// the run event SignalSeq; Taken is, per name, the sequence number of
+	// the signal a wait took.
+	Signals   map[string]runSignal `json:"signals,omitempty"`
+	SignalSeq int64                `json:"signalSeq,omitempty"`
+	Taken     map[string]int64     `json:"taken,omitempty"`
+	// CancelChecked is when cancelWhen was last checked, CancelChecks how
+	// often it was.
+	CancelChecked *time.Time `json:"cancelChecked,omitempty"`
+	CancelChecks  int        `json:"cancelChecks,omitempty"`
+
+	// signalView is Signals as templates see them (signalValues).
+	signalView map[string]interface{}
 }
 
 // newRunState is the state of a run about to start with input.
@@ -109,6 +131,7 @@ func (st *runState) context() *executionContext {
 		results:      st.Results,
 		templateVars: st.TemplateVars,
 		stepMetadata: st.Records,
+		signals:      st.signalValues(),
 	}
 }
 

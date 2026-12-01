@@ -37,6 +37,11 @@ func (a *Adapter) ExecuteWorkflow(ctx context.Context, workflowName string, args
 	}
 
 	run, end := a.runs.start(ctx, workflow, args)
+	if run != nil && end.suspended != nil {
+		// The run waits and goes on without the caller.
+		a.generateCRDEvent(workflowName, events.ReasonWorkflowRunStarted, events.EventData{Operation: opExecute, StepCount: len(workflow.Steps), RunID: run.ID})
+		return &api.CallToolResult{Content: []interface{}{waitingAnswer(run.ID, end.suspended)}}, nil
+	}
 	eventData := events.EventData{Operation: opExecute, StepCount: len(workflow.Steps)}
 	result := end.result
 	if run != nil {
@@ -68,6 +73,21 @@ func (a *Adapter) ExecuteWorkflow(ctx context.Context, workflowName string, args
 		return &api.CallToolResult{Content: []interface{}{end.err.Error()}, IsError: true}, nil
 	}
 	return &api.CallToolResult{Content: apiContent(result), IsError: result.IsError || end.err != nil}, nil
+}
+
+// waitingAnswer is what a workflow_<name> call whose run waits returns:
+// the run, its status and what it waits for, until when.
+func waitingAnswer(runID string, s *suspension) string {
+	wait := s.wait
+	if wait.NextCheck == nil && s.wakeAt != nil && (wait.Deadline == nil || s.wakeAt.Before(*wait.Deadline)) {
+		wait.NextCheck = s.wakeAt
+	}
+	body, _ := json.Marshal(map[string]interface{}{
+		api.FieldRunID:  runID,
+		api.FieldStatus: api.WorkflowRunWaiting,
+		"waiting":       wait,
+	})
+	return string(body)
 }
 
 // apiContent converts MCP content to the API's: text as strings.
@@ -125,6 +145,11 @@ func (a *Adapter) CancelWorkflowRun(ctx context.Context, runID string) (*api.Wor
 // RetryWorkflowRun implements api.WorkflowHandler.
 func (a *Adapter) RetryWorkflowRun(ctx context.Context, runID string) (*api.WorkflowRun, error) {
 	return a.runs.retry(ctx, runID)
+}
+
+// SignalWorkflowRun implements api.WorkflowHandler.
+func (a *Adapter) SignalWorkflowRun(ctx context.Context, req *api.SignalWorkflowRunRequest) (*api.WorkflowRun, error) {
+	return a.runs.signal(ctx, req)
 }
 
 // runStatusesText lists the run statuses for argument errors.
@@ -223,6 +248,23 @@ func (a *Adapter) handleRunRetry(ctx context.Context, args map[string]interface{
 	return &api.CallToolResult{Content: []interface{}{run}}, nil
 }
 
+// handleRunSignal handles workflow_run_signal (core_workflow_run_signal).
+func (a *Adapter) handleRunSignal(ctx context.Context, args map[string]interface{}) (*api.CallToolResult, error) {
+	runID, problem := requiredRunID(args)
+	name, _ := args["name"].(string)
+	if problem == "" && name == "" {
+		problem = "name is required"
+	}
+	if problem != "" {
+		return toolError(problem), nil
+	}
+	run, err := a.SignalWorkflowRun(ctx, &api.SignalWorkflowRunRequest{RunID: runID, Name: name, Data: args["data"]})
+	if err != nil {
+		return toolError(fmt.Sprintf("Failed to signal workflow run: %v", err)), nil
+	}
+	return &api.CallToolResult{Content: []interface{}{run}}, nil
+}
+
 // requiredRunID reads the run_id argument, or says what is wrong with it.
 func requiredRunID(args map[string]interface{}) (string, string) {
 	runID, ok := args[api.FieldRunID].(string)
@@ -294,8 +336,18 @@ func runToolsMetadata() []api.ToolMetadata {
 		{
 			Name:        "workflow_run_cancel",
 			Annotations: api.WriteAnnotations(true, true),
-			Description: "Cancel a workflow run: a queued or waiting run at once, a running run before its next step; no onFailure steps run",
+			Description: "Cancel a workflow run and its open child runs: a queued or waiting run at once, a running run before its next step; its onCancel steps run first, no onFailure steps",
 			Args:        []api.ArgMetadata{runID},
+		},
+		{
+			Name:        "workflow_run_signal",
+			Annotations: api.WriteAnnotations(false, false),
+			Description: "Send a signal to an open workflow run: the run sees the latest signal of each name as .signals.<name> ({data, at}), and a waiting run wakes at once to check again",
+			Args: []api.ArgMetadata{
+				runID,
+				{Name: "name", Type: api.ArgTypeString, Required: true, Description: "The signal's name: letters, digits and underscores"},
+				{Name: "data", Type: api.ArgTypeObject, Description: "What the signal carries, as .signals.<name>.data"},
+			},
 		},
 		{
 			Name:        "workflow_run_retry",

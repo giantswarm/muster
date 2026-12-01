@@ -152,12 +152,12 @@ func TestRunToolsMetadata(t *testing.T) {
 	for _, tool := range runToolsMetadata() {
 		byName[tool.Name] = tool
 	}
-	require.Len(t, byName, 4)
+	require.Len(t, byName, 5)
 	for _, name := range []string{"workflow_run_list", "workflow_run_get"} {
 		require.NotNil(t, byName[name].Annotations)
 		assert.True(t, *byName[name].Annotations.ReadOnlyHint, name)
 	}
-	for _, name := range []string{"workflow_run_cancel", "workflow_run_retry"} {
+	for _, name := range []string{"workflow_run_cancel", "workflow_run_retry", "workflow_run_signal"} {
 		assert.False(t, *byName[name].Annotations.ReadOnlyHint, name)
 		_, nested := nestedWorkflowName(name)
 		assert.False(t, nested, "%s is a management tool, not a workflow", name)
