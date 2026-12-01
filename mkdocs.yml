@@ -156,6 +156,7 @@ nav:
       - The problem muster solves: explanation/problem-statement.md
       - Architecture: explanation/architecture.md
       - MCP aggregation: explanation/mcp-aggregation.md
+      - MCP events: explanation/mcp-events.md
       - Service orchestration and workflows: explanation/orchestration.md
       - Observability: explanation/observability.md
       - Design principles: explanation/design-principles.md

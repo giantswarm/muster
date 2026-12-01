@@ -258,6 +258,12 @@ list changes it declares on a `subscriptions/listen` stream muster holds open
 to it, reopened when it drops; a 2025-11-25 server on the standalone GET
 stream, as before. The periodic re-listing covers a server that sends none.
 
+A 2026-07-28 server that declares the MCP events extension has its event
+types listed with its tools. muster serves them to its clients by poll and
+push under `{musterPrefix}_{serverPrefix}_{event}`, to the callers who see
+the server, and relays each subscription to the server as the caller (see
+[MCP events](mcp-events.md)).
+
 ### Tool Calls Across a Replica Stop
 
 A replica that stops (a rolling update, an evicted pod) drains its tool calls

@@ -11,7 +11,7 @@ the chart).
 
 | Path | Method | Purpose |
 |---|---|---|
-| `/mcp` | `POST`, `GET`, `DELETE` | MCP over streamable HTTP: JSON-RPC requests, the notification stream and session termination |
+| `/mcp` | `POST`, `GET`, `DELETE` | MCP over streamable HTTP: JSON-RPC requests, the notification stream and session termination; from 2026-07-28 also the [MCP events](../explanation/mcp-events.md) extension (`events/list`, `events/poll`, `events/stream`) |
 | `/sse` | `GET` | The older SSE transport: the event stream |
 | `/message` | `POST` | The older SSE transport: JSON-RPC requests |
 | `/health` | `GET` | `{"status":"ok"}` with status 200, without authentication, for the liveness probe; while OIDC discovery is pending also 200, with `{"status":"degraded"}` |

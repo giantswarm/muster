@@ -35,6 +35,9 @@ Kubernetes service that gives a whole organisation one authenticated, observable
   health-checked and reconnected; their tools appear as `x_<server>_<tool>`. Servers that offer
   the same tools for different targets can form a *family* and appear as one tool surface with an
   instance argument.
+- **MCP events.** muster relays the MCP events extension (SEP-3415): a client lists, polls and
+  streams the event types of every server it sees through one endpoint, as the person, without
+  connecting to each server ([MCP events](docs/explanation/mcp-events.md)).
 - **Discovery that fits a context window.** Clients see thirteen meta-tools: `list_tools`,
   `filter_tools`, `describe_tool`, `call_tool` and their resource and prompt counterparts.
   Listings are paged and summarised; `filter_tools` ranks by relevance, so finding the right tool
