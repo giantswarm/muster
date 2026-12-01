@@ -320,6 +320,7 @@ workflow whose steps call only read-only tools stays read-only when one of them 
 | `core_workflow_list`, `core_workflow_get`, `core_workflow_validate`, `core_workflow_available`, `core_workflow_run_list`, `core_workflow_run_get` | true | false | true | false | Read or validate; nothing changes. |
 | `core_workflow_run_cancel` | false | true | true | false | Ends a run; cancelling it again changes nothing more. |
 | `core_workflow_run_retry` | false | false | false | false | Queues a failed run again as a new attempt of its failed step. |
+| `core_workflow_run_signal` | false | false | false | false | Sends a signal an open run reads; each signal is a new event. |
 | `core_workflow_create` | false | false | false | false | Adds a definition. |
 | `core_workflow_update` | false | true | true | false | Replaces a definition. |
 | `core_workflow_delete` | false | true | false | false | Removes a definition. |
@@ -1382,9 +1383,11 @@ redacted), its `result` (completed runs) and its `steps`: `seq`, `step_id`, `too
 ```
 
 ### `core_workflow_run_cancel`
-Cancel a workflow run: a queued or waiting run ends at once, a running run before
-its next step. A cancelled run runs no `onFailure` steps. A run that ended is not
-cancelled again.
+Cancel a workflow run and its open child runs: a queued or waiting run ends at
+once, a running run before its next step. A run whose workflow has `onCancel`
+steps ends once a worker ran them, as whoever started the run (the answer shows
+it still `queued` or `waiting` with `cancel_requested`). A cancelled run runs no
+`onFailure` steps. A run that ended is not cancelled again.
 
 **Arguments:**
 - `run_id` (string, required) - The run's ID
@@ -1398,6 +1401,32 @@ for a sensitive argument cannot be retried: start a new run.
 
 **Arguments:**
 - `run_id` (string, required) - The run's ID
+
+### `core_workflow_run_signal`
+Send a signal to an open workflow run. The run keeps it as a run event and sees
+the latest signal of each name as `.signals.<name>` (`{data, at}`); a waiting
+run wakes at once and checks again. A `wait` on a signal takes the signal that
+ended it, so a later wait on the same name needs a newer one. A signal to a run
+that ended is refused. Who sees a run may signal it, as who may cancel it.
+
+**Arguments:**
+- `run_id` (string, required) - The run's ID
+- `name` (string, required) - The signal's name: 1 to 63 letters, digits or underscores
+- `data` (object, optional) - What the signal carries, as `.signals.<name>.data` (at most 256 KiB)
+
+**Returns:** The run's summary; a waiting run's `wake_at` is now.
+
+**Example Request:**
+```json
+{
+  "name": "core_workflow_run_signal",
+  "arguments": {
+    "run_id": "0b5c3c4e-8d0a-4f43-9a52-3f1d3e5b7c21",
+    "name": "decision",
+    "data": { "verdict": "merge" }
+  }
+}
+```
 
 ---
 
@@ -1450,6 +1479,28 @@ This generates a `workflow_deploy-webapp` tool that you execute via:
   }
 }
 ```
+
+### Runs that wait, and MCP tasks
+
+A call drives its run until the run ends, or until a step makes it wait (a
+`wait`, a child `workflow`, a `repeat` that reaches one): the call then returns
+a normal result and the run goes on without the caller, its progress read with
+`core_workflow_run_get`:
+
+```json
+{
+  "run_id": "0b5c3c4e-8d0a-4f43-9a52-3f1d3e5b7c21",
+  "status": "waiting",
+  "waiting": { "step": "ci", "for": "its until condition", "next_check": "2026-12-01T09:05:00Z", "deadline": "2026-12-31T09:00:00Z" }
+}
+```
+
+`call_tool` and the workflow tools declare `execution.taskSupport: optional`
+([MCP tasks](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks)):
+a task-augmented `call_tool` of a workflow tool is answered at once with a task
+whose `taskId` is the run's ID, and `tasks/get`, `tasks/result`, `tasks/cancel`
+and `tasks/list` are served from the run store. See
+[Workflow runs as MCP tasks](../explanation/components/workflows.md#mcp-tasks).
 
 ### Workflow Tool Naming Convention
 

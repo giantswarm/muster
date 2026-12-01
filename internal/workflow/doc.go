@@ -73,6 +73,20 @@
 // failed run is retried from the step that failed as its next attempt
 // (core_workflow_run_retry).
 //
+// # Steps that wait
+//
+// A wait, a repeat whose body waits and a workflow step that starts a child
+// run make a run wait (executor_long.go, executor_repeat.go): the driver keeps
+// it as waiting, with a wake time (its next check or deadline) or none while
+// only a signal, its child's end or a cancel can wake it, and gives up its
+// lease (driver_long.go); a worker claims it when it is due again. Child runs
+// are created queued through enqueue (driver_enqueue.go). Signals are run
+// events, read by the run as .signals.<name>. Cancelling a run, by the cancel
+// tool or cancelWhen, cancels its open children and runs its onCancel steps
+// first (driver_cancel.go). A task-augmented call's run goes on in the
+// background (driver_task.go), and the aggregator serves its MCP task from
+// the run store.
+//
 // ## Arg Templating
 //
 // Workflows support Go template syntax for dynamic arg substitution:

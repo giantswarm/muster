@@ -848,7 +848,8 @@ spec:
       description: "<description>"
 
   # Required: Workflow steps. Each step is exactly one of: a tool call (tool),
-  # a loop (forEach), or a concurrent group (parallel).
+  # a loop (forEach), a concurrent group (parallel), or one of the steps for
+  # long work (wait, repeat, workflow, end; see WorkflowWait and below).
   steps:
     # 1) A plain tool call
     - id: "<step_id>"
@@ -948,13 +949,15 @@ status:
 |-------|------|----------|-------------|-------------|
 | `description` | `string` | No | Human-readable description | Max 1000 characters |
 | `args` | `map[string]ArgDefinition` | No | Argument schema for execution validation | - |
-| `steps` | `[]WorkflowStep` | Yes | Sequence of workflow steps | Min 1 item |
+| `steps` | `[]WorkflowStep` | Yes | Sequence of workflow steps | 1 to 1000 items |
 | `onFailure` | `[]WorkflowSubStep` | No | Cleanup/rollback steps run when the workflow fails on a non-`allowFailure` step | - |
 | `output` | `map[string]any` | No | Templated output template rendered after all steps complete, returned in place of the default response. Each leaf is evaluated against `.input`/`.results`/`.vars` with JSON structure preserved | - |
+| `cancelWhen` | `WorkflowCancelWhen` | No | Cancels a run when its `until` holds, checked when the run starts or wakes and between steps | - |
+| `onCancel` | `[]WorkflowNestedStep` | No | Cleanup tool steps run, as the run's starter, when a run is cancelled, before it ends as cancelled | At most 20 |
 
 #### WorkflowStep Fields
 
-A step is exactly one of: a tool call (`tool`), a loop (`forEach`), or a concurrent group (`parallel`).
+A step is exactly one of: a tool call (`tool`), a loop (`forEach`), a concurrent group (`parallel`), a wait (`wait`), a loop until a condition holds (`repeat`), a child run (`workflow`) or the run's end (`end`). See [Steps that wait](../explanation/components/workflows.md#steps-that-wait).
 
 | Field | Type | Required | Description | Constraints |
 |-------|------|----------|-------------|-------------|
@@ -964,6 +967,11 @@ A step is exactly one of: a tool call (`tool`), a loop (`forEach`), or a concurr
 | `condition` | `WorkflowCondition` | No | Optional execution condition | - |
 | `forEach` | `WorkflowForEach` | No* | Run a body of sub-steps once per list item | Mutually exclusive with `tool`/`parallel` |
 | `parallel` | `[]WorkflowSubStep` | No* | Sub-steps executed concurrently | Mutually exclusive with `tool`/`forEach` |
+| `wait` | `WorkflowWait` | No* | Wait, holding nothing, until `until` holds or `signal` arrives; result `{satisfied, timedOut, checks, since}` | Exclusive with the other kinds |
+| `repeat` | `WorkflowRepeat` | No* | Run a body until `until` holds, at most `max` rounds; result `{rounds, satisfied}` | Exclusive with the other kinds |
+| `workflow` | `string` | No* | Start a child run of this workflow with `args` as its input and wait until it ends; result `{runId, status, output, error}` | Exclusive with the other kinds |
+| `subject` | `string` | No | What the child run of a `workflow` step is about (templated) | `workflow` steps only |
+| `end` | `boolean` | No* | End the run here as completed when the step's condition holds | Exclusive with the other kinds |
 | `paginate` | `WorkflowPaginate` | No | Follow the tool's next-page token and store every page's items as one list | Tool steps only |
 | `jq` | `string` | No | jq program reshaping the step's result before it is stored: the tool's result, or a `forEach`'s per-iteration records. `$input` and `$vars` are in scope; it must yield one value | Must compile |
 | `output` | `boolean` | No | Include this step's result in the returned document. Every step result is referenceable by later steps (`{{.results.<id>}}`) regardless of this flag | Default: `false` |
@@ -971,7 +979,7 @@ A step is exactly one of: a tool call (`tool`), a loop (`forEach`), or a concurr
 | `allowFailure` | `boolean` | No | Continue on step failure | Default: `false` |
 | `description` | `string` | No | Human-readable step documentation | Max 500 characters |
 
-*Exactly one of `tool`, `forEach`, or `parallel` must be set. This is enforced by the CRD at apply time (a CEL validation rule), so `kubectl apply` rejects a step that sets none or more than one.
+*Exactly one of `tool`, `forEach`, `parallel`, `wait`, `repeat`, `workflow` or `end` must be set. This is enforced by the CRD at apply time (a CEL validation rule), so `kubectl apply` rejects a step that sets none or more than one.
 
 > **Referencing vs. returning**: Every step's result is referenceable by later
 > steps as `{{.results.<step_id>}}` without any flag. The `output` flag (and its
@@ -1010,6 +1018,32 @@ result is kept per iteration as `{{.results.<id>_<outer>_<inner>}}`.
 | `as` | `string` | No | Loop variable name (default `item`); must differ from the outer loop's |
 | `parallelism` | `integer` | No | Iterations run at once within one outer iteration, 1–50 |
 | `steps` | `[]WorkflowNestedStep` | Yes | Tool calls executed once per item; ids must differ from the outer body's |
+
+#### WorkflowWait Fields
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `steps` | `[]WorkflowNestedStep` | No | Read steps (tool calls) run on every check, at most 20; their results are `.results.<id>` |
+| `every` | `string` | No | How often to check, a Go duration of at least `10s` (default `1m` with `steps`) |
+| `signal` | `string` | No | A signal name: a check happens at once when it arrives; without `until` the wait is over once one arrives that no earlier wait took |
+| `until` | `string` | No | Go template that renders `true` when the wait is over; required with `steps`, and one of `until` and `signal` is |
+| `timeout` | `string` | Yes | The wait's deadline, a Go duration (`30m`, `720h`): it checks once more then, and then fails as timed out |
+
+#### WorkflowRepeat Fields
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `steps` | `[]WorkflowRepeatStep` | Yes | The body, 1 to 50 steps: each a `tool`, `wait`, `workflow` or `end` step with the `WorkflowStep` fields those take |
+| `until` | `string` | Yes | Go template that renders `true` when the repeat is over; `.repeat.round` is the round, from 1 |
+| `max` | `integer` | Yes | The most rounds, 1–1000; the step fails when `until` does not hold after the last |
+
+#### WorkflowCancelWhen Fields
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `steps` | `[]WorkflowNestedStep` | No | Read steps run on every check, at most 20 |
+| `every` | `string` | No | How often a waiting run checks, a Go duration of at least `10s` (default `1m` with `steps`); between steps, a check happens once it passed |
+| `until` | `string` | Yes | Go template that renders `true` when the run is to be cancelled |
 
 #### WorkflowPaginate Fields
 
