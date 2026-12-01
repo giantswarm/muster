@@ -131,7 +131,7 @@ func TestValidatePrincipalAudiences(t *testing.T) {
 			if tt.principals != nil {
 				ps = tt.principals
 			}
-			err := ValidatePrincipalAudiences(tt.audiences, ps, "muster")
+			err := ValidatePrincipalAudiences(tt.audiences, ps, "muster", nil)
 			if tt.want == "" {
 				if err != nil {
 					t.Fatalf("ValidatePrincipalAudiences: %v", err)
@@ -156,7 +156,7 @@ func TestValidatePrincipalAudienceURLClusterService(t *testing.T) {
 		"http://p1.org-a.svc.cluster.local/mcp",
 	}
 	for _, raw := range accepted {
-		if err := validatePrincipalAudienceURL(raw); err != nil {
+		if err := validatePrincipalAudienceURL(raw, nil); err != nil {
 			t.Errorf("validatePrincipalAudienceURL(%q) = %v, want nil", raw, err)
 		}
 	}
@@ -178,9 +178,23 @@ func TestValidatePrincipalAudienceURLClusterService(t *testing.T) {
 		"http://svc/mcp",
 	}
 	for _, raw := range refused {
-		err := validatePrincipalAudienceURL(raw)
+		err := validatePrincipalAudienceURL(raw, nil)
 		if err == nil || !strings.Contains(err.Error(), "is not an https URL") {
 			t.Errorf("validatePrincipalAudienceURL(%q) = %v, want the https refusal", raw, err)
 		}
+	}
+}
+
+// Plain http is accepted for a host of outbound.privateHosts, the
+// installation's private destinations of organizations, and for no other.
+func TestValidatePrincipalAudienceURLPrivateHost(t *testing.T) {
+	privateHosts := []string{"tools.internal.example.com"}
+	for _, raw := range []string{"http://Tools.Internal.Example.com:8080/mcp", "http://tools.internal.example.com./mcp"} {
+		if err := validatePrincipalAudienceURL(raw, privateHosts); err != nil {
+			t.Errorf("listed private host %q: %v, want nil", raw, err)
+		}
+	}
+	if err := validatePrincipalAudienceURL("http://other.internal.example.com/mcp", privateHosts); err == nil {
+		t.Error("unlisted host over plain http accepted")
 	}
 }

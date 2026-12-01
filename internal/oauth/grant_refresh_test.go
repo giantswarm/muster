@@ -365,3 +365,35 @@ func TestRefreshMargin(t *testing.T) {
 		t.Error("sixteen minutes left of eight hours is not due")
 	}
 }
+
+// A grant forgotten while its refresh is in flight (its organization
+// connector got a new host or authorization server, or its server was
+// deleted) stays forgotten: the refreshed token is discarded.
+func TestSubjectGrant_RefreshInFlightDoesNotRestoreAForgottenGrant(t *testing.T) {
+	inFlight := make(chan struct{})
+	release := make(chan struct{})
+	as := newRotatingAS("ghr_initial")
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(inFlight)
+		<-release
+		as.handler(t)(w, r)
+	}))
+	defer srv.Close()
+	client, issuer := newGrantClient(t, srv)
+	storeDueGrant(client, issuer, "ghr_initial", subjectSessionID("alice"))
+
+	done := make(chan *pkgoauth.Token)
+	go func() { done <- client.SubjectGrant(t.Context(), "alice", issuer) }()
+	<-inFlight
+	if err := client.tokenStore.DeleteIssuers(t.Context(), func(key string) bool { return key == issuer }); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+
+	if got := <-done; got != nil {
+		t.Errorf("SubjectGrant = %+v, want none: the grant was forgotten", got)
+	}
+	if left := client.tokenStore.GetByIssuerIncludingExpired(subjectSessionID("alice"), issuer); left != nil {
+		t.Errorf("grant restored after it was forgotten: %+v", left)
+	}
+}

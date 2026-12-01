@@ -428,7 +428,7 @@ func (am *AggregatorManager) RegisterServerPendingAuth(registration PendingAuthR
 		// again in the background, in case the backend moved.
 		registration, issuerFromMemory = aggregatorServer.withRememberedIssuer(registration)
 		adoptCtx, cancelAdopt := context.WithTimeout(context.Background(), tenantForgetTimeout)
-		err := aggregatorServer.adoptTenantServer(adoptCtx, registration.ServerRegistration, pendingIssuerKeys(registration))
+		err := aggregatorServer.adoptTenantServer(adoptCtx, registration.ServerRegistration, pendingIssuerKeys(registration), tenantDestination(registration.URL, registration.AuthConfig))
 		cancelAdopt()
 		if err != nil {
 			return err

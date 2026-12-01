@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/egress/egresstest"
 	oauthstore "github.com/giantswarm/muster/v5/internal/oauth/store"
 )
 
@@ -137,6 +138,7 @@ func TestGoneDiscoveredServerPinsNothing(t *testing.T) {
 func TestDiscoveredIssuerIsRecordedWithTheTenantOwner(t *testing.T) {
 	newLookupPins(t)
 	backend, _ := newPRMBackend(t, discoveredIssuer)
+	egresstest.Serve(t, backend)
 	owners := oauthstore.NewInMemoryTenantOwnerStore()
 	a := bareAggregator()
 	a.tenantOwners = owners

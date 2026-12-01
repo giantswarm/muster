@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/giantswarm/muster/v5/internal/egress"
+
 	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 )
 
@@ -170,7 +172,7 @@ func TestRecordingHTTPClient_doesNotModifyTheCallersClient(t *testing.T) {
 	fromNil := recordingHTTPClient(nil, rec)
 	rt, ok = fromNil.Transport.(*challengeRecordingTransport)
 	require.True(t, ok)
-	assert.Same(t, http.DefaultTransport, rt.next)
+	assert.Equal(t, egress.Platform, rt.next)
 	assert.Zero(t, fromNil.Timeout, "no timeout: it would cut the continuous-listening GET")
 }
 

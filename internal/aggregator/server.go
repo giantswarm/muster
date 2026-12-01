@@ -20,6 +20,7 @@ import (
 	"github.com/giantswarm/muster/v5/internal/approval"
 	"github.com/giantswarm/muster/v5/internal/config"
 	"github.com/giantswarm/muster/v5/internal/credprovider"
+	"github.com/giantswarm/muster/v5/internal/egress"
 	"github.com/giantswarm/muster/v5/internal/listenfds"
 	internalmcp "github.com/giantswarm/muster/v5/internal/mcpserver"
 	oauthstore "github.com/giantswarm/muster/v5/internal/oauth/store"
@@ -1450,7 +1451,7 @@ func (a *AggregatorServer) RegisterServer(ctx context.Context, registration Serv
 		slog.String("server", registration.Name))
 
 	adoptCtx, cancelAdopt := context.WithTimeout(ctx, tenantForgetTimeout)
-	err := a.adoptTenantServer(adoptCtx, registration, nil)
+	err := a.adoptTenantServer(adoptCtx, registration, nil, "")
 	cancelAdopt()
 	if err != nil {
 		return err
@@ -2878,18 +2879,34 @@ type ProtectedResourceMetadata struct {
 	Resource string
 }
 
-// overrideMetadataClient serves the RFC 8414 §3.3 verification fetch for the
-// spec.auth.authorizationServer override. One client for the process means one
+// overrideMetadataClients serve the RFC 8414 §3.3 verification fetch for the
+// spec.auth.authorizationServer override: one for muster's namespace and one,
+// on the guarded transport, for organizations. One client each means one
 // metadata cache, shared across backends and across logins.
-var overrideMetadataClient = pkgoauth.NewClient()
+var overrideMetadataClients = map[bool]*pkgoauth.Client{
+	false: pkgoauth.NewClient(pkgoauth.WithHTTPClient(metadataHTTPClient(egress.Platform))),
+	true:  pkgoauth.NewClient(pkgoauth.WithHTTPClient(metadataHTTPClient(egress.Organization))),
+}
+
+// metadataHTTPClient is the client of metadata fetches on rt.
+func metadataHTTPClient(rt http.RoundTripper) *http.Client {
+	client := egress.NewClient(rt)
+	client.Timeout = pkgoauth.DefaultHTTPTimeout
+	return client
+}
 
 // discoverProtectedResourceMetadata resolves the authorization server for an
 // MCP server. When override is non-nil it skips PRM probing and uses the
 // operator-pinned values, performing an RFC 8414 §3.3 self-verification fetch
 // against the override issuer to fail closed on a wrong pin. Otherwise it
 // follows the MCP OAuth specification for resource metadata discovery (RFC 9728).
-func discoverProtectedResourceMetadata(ctx context.Context, serverURL string, override *api.MCPServerAuthAuthorizationServer) (*ProtectedResourceMetadata, error) {
-	httpClient := &http.Client{Timeout: 10 * time.Second}
+//
+// serverKey (api.MCPServerKey) chooses the transport (api.ServerTransport).
+func discoverProtectedResourceMetadata(ctx context.Context, serverKey, serverURL string, override *api.MCPServerAuthAuthorizationServer) (*ProtectedResourceMetadata, error) {
+	httpClient := egress.NewClient(api.ServerTransport(serverKey))
+	httpClient.Timeout = 10 * time.Second
+	namespace, _ := api.SplitMCPServerKey(serverKey)
+	overrideMetadataClient := overrideMetadataClients[namespace != ""]
 
 	if override != nil {
 		issuer := strings.TrimSuffix(override.Issuer, "/")
@@ -3389,7 +3406,7 @@ func (a *AggregatorServer) exchangeTokenAndCreateClient(
 	if err != nil {
 		return nil, time.Time{}, "", err
 	}
-	client := internalmcp.NewStreamableHTTPClientWithHeaderFunc(serverInfo.URL, headerFunc).WithHeaders(headers).WithMeta(serverInfo.RequestMeta).WithTimeout(serverInfo.Timeout).WithMaxCallDuration(serverInfo.MaxCallDuration)
+	client := internalmcp.NewStreamableHTTPClientWithHeaderFunc(serverInfo.URL, headerFunc).WithHeaders(headers).WithMeta(serverInfo.RequestMeta).WithTimeout(serverInfo.Timeout).WithMaxCallDuration(serverInfo.MaxCallDuration).WithTransport(api.ServerTransport(serverInfo.Name))
 	return client, tokenExpiry, exchangedToken, nil
 }
 

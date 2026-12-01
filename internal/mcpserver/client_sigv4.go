@@ -10,6 +10,7 @@ import (
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/egress"
 )
 
 // newSigV4Client returns a StreamableHTTP client that signs every request with
@@ -53,7 +54,7 @@ func newSigV4Client(serverName, serverURL string, headers map[string]string, sig
 			// listener WithContinuousListening opens, which a timeout would cut.
 			return &http.Client{
 				Transport: newMetaTransport(&sigV4Transport{
-					base:    http.DefaultTransport,
+					base:    egress.Platform,
 					signer:  v4.NewSigner(),
 					creds:   creds,
 					region:  signing.Region,

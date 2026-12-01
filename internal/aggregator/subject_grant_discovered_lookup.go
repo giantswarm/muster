@@ -254,7 +254,7 @@ func (a *AggregatorServer) lookupDiscoveredIssuer(name string, revalidate bool) 
 
 // runDiscoveredIssuerLookup is the body of lookupDiscoveredIssuer.
 func (a *AggregatorServer) runDiscoveredIssuerLookup(ctx context.Context, name, url string, lookup uint64) {
-	metadata, err := discoverProtectedResourceMetadata(ctx, url, nil)
+	metadata, err := discoverProtectedResourceMetadata(ctx, name, url, nil)
 	if err != nil || metadata.Issuer == "" {
 		a.discovered.endLookup(name, url, lookup, nil, clock.Now())
 		reason := "the metadata names no authorization server"

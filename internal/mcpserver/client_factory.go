@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/giantswarm/muster/v5/internal/api"
@@ -35,6 +36,10 @@ type MCPClientConfig struct {
 	// tool call above all, and the handshake a session recovery performs on
 	// the way. Zero means DefaultTimeout.
 	Timeout time.Duration
+	// Transport is the base HTTP transport of a remote server
+	// (api.ServerTransport); nil is egress.Platform. A SigV4 server, which
+	// only muster's namespace may hold, always uses egress.Platform.
+	Transport http.RoundTripper
 	// MaxCallDuration is the server's spec.progress.maxDuration: how long
 	// progress may keep a tool call going. Zero means DefaultMaxCallDuration;
 	// at or below Timeout, progress extends nothing.
@@ -102,13 +107,13 @@ func newClientOfType(serverType api.MCPServerType, config MCPClientConfig) (budg
 			}
 			return c, nil
 		}
-		return NewStreamableHTTPClientWithHeaders(config.URL, config.Headers).WithMeta(config.RequestMeta), nil
+		return NewStreamableHTTPClientWithHeaders(config.URL, config.Headers).WithMeta(config.RequestMeta).WithTransport(config.Transport), nil
 
 	case api.MCPServerTypeSSE:
 		if config.URL == "" {
 			return nil, fmt.Errorf("url is required for sse type")
 		}
-		return NewSSEClientWithHeaders(config.URL, config.Headers).WithMeta(config.RequestMeta), nil
+		return NewSSEClientWithHeaders(config.URL, config.Headers).WithMeta(config.RequestMeta).WithTransport(config.Transport), nil
 
 	default:
 		return nil, fmt.Errorf("unsupported MCP server type: %s (supported: %s, %s, %s)",

@@ -9,6 +9,7 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 
+	"github.com/giantswarm/muster/v5/internal/egress"
 	"github.com/giantswarm/muster/v5/pkg/logging"
 )
 
@@ -46,7 +47,7 @@ func newStore(f *fetcher) *Store {
 	}
 }
 
-var defaultStore = newStore(newFetcher(publicAddr, nil))
+var defaultStore = newStore(newFetcher(egress.Organization))
 
 // Record takes the server info of a completed handshake; the icon is
 // resolved in the background. Never blocks on the network.

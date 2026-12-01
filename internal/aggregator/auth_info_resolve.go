@@ -75,7 +75,7 @@ func (a *AggregatorServer) resolveServerAuthInfo(ctx context.Context, serverInfo
 	}
 	// The override is the issuer the operator pinned; a block without an
 	// issuer pins none, so the metadata is discovered as without a block.
-	metadata, err := discoverProtectedResourceMetadata(ctx, serverInfo.URL, authorizationServerOf(serverInfo.AuthConfig))
+	metadata, err := discoverProtectedResourceMetadata(ctx, serverInfo.Name, serverInfo.URL, authorizationServerOf(serverInfo.AuthConfig))
 	if err != nil {
 		logging.Warn("AuthTools", "Failed to discover protected resource metadata for %s: %v", serverInfo.Name, err)
 		return authInfo, nil

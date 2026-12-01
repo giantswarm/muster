@@ -11,20 +11,24 @@ import (
 // NewPrincipalHTTPClient obtains a bearer token for the destination of each
 // request. This also covers listener and session-close requests from mcp-go.
 // Redirects end the exchange so the configured MCP endpoint owns every request.
-func NewPrincipalHTTPClient(serverURL string, headers, meta map[string]string, tokenFor func(context.Context, string) (string, error)) *StreamableHTTPClient {
-	return &StreamableHTTPClient{
+// The bearer goes on the base transport of base (api.ServerTransport).
+func NewPrincipalHTTPClient(serverURL string, headers, meta map[string]string, base http.RoundTripper, tokenFor func(context.Context, string) (string, error)) *StreamableHTTPClient {
+	c := &StreamableHTTPClient{
 		url:     serverURL,
 		headers: headers,
-		httpClientFunc: func(context.Context) (*http.Client, error) {
-			return &http.Client{
-				Transport:     newMetaTransport(&principalTransport{tokenFor: tokenFor}, meta),
-				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-			}, nil
-		},
 	}
+	c.setTransport(base)
+	c.httpClientFunc = func(context.Context) (*http.Client, error) {
+		return &http.Client{
+			Transport:     newMetaTransport(&principalTransport{base: c.baseTransport(), tokenFor: tokenFor}, meta),
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}, nil
+	}
+	return c
 }
 
 type principalTransport struct {
+	base     http.RoundTripper
 	tokenFor func(context.Context, string) (string, error)
 }
 
@@ -41,5 +45,5 @@ func (t *principalTransport) RoundTrip(req *http.Request) (*http.Response, error
 	}
 	out := req.Clone(req.Context())
 	out.Header.Set(pkgoauth.HeaderAuthorization, pkgoauth.SchemeBearer+" "+token)
-	return http.DefaultTransport.RoundTrip(out)
+	return t.base.RoundTrip(out)
 }

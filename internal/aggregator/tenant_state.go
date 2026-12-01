@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -61,7 +62,12 @@ func pendingIssuerKeys(reg PendingAuthRegistration) []string {
 // sweeping the namespace when its UID is not recorded yet. An error leaves
 // the server unregistered (the caller's registration fails and is retried),
 // so a server never serves on state that might be another namespace's.
-func (a *AggregatorServer) adoptTenantServer(ctx context.Context, reg ServerRegistration, issuerKeys []string) error {
+//
+// destination is where the server's sign-ins are made for
+// (tenantDestination), "" when the caller does not know it. A recorded
+// server whose destination changed loses the people's grants first
+// (dropGrantsOnNewDestination).
+func (a *AggregatorServer) adoptTenantServer(ctx context.Context, reg ServerRegistration, issuerKeys []string, destination string) error {
 	namespace, _ := api.SplitMCPServerKey(reg.Name)
 	if namespace == "" || a.tenantOwners == nil {
 		return nil
@@ -74,6 +80,9 @@ func (a *AggregatorServer) adoptTenantServer(ctx context.Context, reg ServerRegi
 		return fmt.Errorf("read the owners of namespace %s: %w", namespace, err)
 	}
 	if owner, ok := owners[reg.UID]; ok {
+		if err := a.dropGrantsOnNewDestination(ctx, namespace, reg, owners, issuerKeys, destination); err != nil {
+			return err
+		}
 		// Written again even with no new key: the write indexes the
 		// namespace for the sweep at start, also when an earlier write
 		// recorded it and failed before indexing it, or a muster without
@@ -92,7 +101,123 @@ func (a *AggregatorServer) adoptTenantServer(ctx context.Context, reg ServerRegi
 	if err := a.sweepTenantNamespace(ctx, namespace, owners, live, reg.Name); err != nil {
 		return err
 	}
-	return a.recordIssuerKeys(ctx, namespace, reg.UID, oauthstore.TenantOwner{Server: reg.Name}, issuerKeys, true)
+	if err := a.recordIssuerKeys(ctx, namespace, reg.UID, oauthstore.TenantOwner{Server: reg.Name}, issuerKeys, true); err != nil {
+		return err
+	}
+	if destination == "" {
+		return nil
+	}
+	return a.tenantOwners.SetDestination(ctx, namespace, reg.UID, destination)
+}
+
+// tenantDestination is where a server's sign-ins are made for: the origin of
+// its endpoint, and its pinned authorization server (spec.auth.
+// authorizationServer) as its issuer and the digest of the endpoints its
+// tokens are sent to (api.AuthorizationServerDigest: issuer, authorization,
+// token and revocation endpoint; not the client Secret, so a rotated secret
+// keeps the grants). Both are "" for a server that discovers its
+// authorization server; "" without an endpoint. The people's tokens of the
+// server go to that origin and to those endpoints.
+func tenantDestination(serverURL string, auth *api.MCPServerAuth) string {
+	u, err := url.Parse(serverURL)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	origin := strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
+	issuer, digest := "", ""
+	if as := authorizationServerOf(auth); as != nil {
+		issuer = strings.TrimSuffix(as.Issuer, "/")
+		digest = api.AuthorizationServerDigest(as)
+	}
+	return strings.Join([]string{origin, issuer, digest}, destinationSeparator)
+}
+
+// destinationSeparator separates the origin, the issuer and the digest of a
+// destination; none holds a space.
+const destinationSeparator = " "
+
+// destinationParts splits a destination of tenantDestination.
+func destinationParts(destination string) (origin, issuer, digest string) {
+	parts := strings.SplitN(destination, destinationSeparator, 3)
+	for len(parts) < 3 {
+		parts = append(parts, "")
+	}
+	return parts[0], parts[1], parts[2]
+}
+
+// dropGrantsOnNewDestination forgets the people's grants of a recorded
+// server whose destination changed since it was recorded, then records the
+// new one. The record is durable and shared by the replicas, so a change made
+// while muster was down, or seen first by another replica, is found at the
+// next registration.
+//
+//   - A new origin, or new endpoints of the same pinned issuer: every issuer
+//     key the server's sign-ins are filed under is forgotten, also one
+//     another server of the namespace shares: the people's tokens under it
+//     would now be sent to the new origin or the new endpoints.
+//   - A new authorization server (another issuer) at the same origin: the
+//     keys of the old one that no other server of the namespace uses are
+//     forgotten; the new one's key holds no grant of the old.
+//   - No destination recorded for a server that is recorded already (it was
+//     recorded by a muster before destinations, owner's decision of
+//     2026-12-01): its destination cannot be verified, so every issuer key
+//     of the server is forgotten once, as for a new origin.
+//
+// The sessions' connections, marks and capabilities of the server go too, so
+// the people sign in again. An unknown new destination ("") forgets nothing.
+func (a *AggregatorServer) dropGrantsOnNewDestination(ctx context.Context, namespace string, reg ServerRegistration, owners map[string]oauthstore.TenantOwner, issuerKeys []string, destination string) error {
+	if destination == "" {
+		return nil
+	}
+	recorded, err := a.tenantOwners.Destination(ctx, namespace, reg.UID)
+	if err != nil {
+		return fmt.Errorf("read the destination of %s: %w", reg.Name, err)
+	}
+	if recorded == destination {
+		return nil
+	}
+	oldOrigin, oldIssuer, _ := destinationParts(recorded)
+	newOrigin, newIssuer, _ := destinationParts(destination)
+	owned := owners[reg.UID].IssuerKeys
+	var forget []string
+	if recorded == "" || oldOrigin != newOrigin || oldIssuer == newIssuer {
+		for _, key := range slices.Concat(owned, issuerKeys) {
+			if !slices.Contains(forget, key) {
+				forget = append(forget, key)
+			}
+		}
+	} else {
+		usedElsewhere := make(map[string]bool)
+		for uid, owner := range owners {
+			if uid != reg.UID {
+				for _, key := range owner.IssuerKeys {
+					usedElsewhere[key] = true
+				}
+			}
+		}
+		for _, key := range owned {
+			if !slices.Contains(issuerKeys, key) && !usedElsewhere[key] {
+				forget = append(forget, key)
+			}
+		}
+	}
+	// An empty list forgets the whole namespace: never ask for that here.
+	if len(forget) > 0 {
+		if err := forgetTenantIssuers(ctx, namespace, forget); err != nil {
+			return err
+		}
+	}
+	if err := a.forgetServerSessions(ctx, reg.Name); err != nil {
+		return err
+	}
+	logging.InfoWithAttrs("Aggregator", "tenant_signins_forgotten",
+		slog.String("namespace", namespace),
+		slog.String("server", reg.Name),
+		slog.String("issuerKeys", strings.Join(forget, ",")),
+		slog.Bool("originChanged", oldOrigin != newOrigin),
+		slog.Bool("unverified", recorded == ""),
+		slog.String("reason", "destination changed"))
+	return a.tenantOwners.SetDestination(ctx, namespace, reg.UID, destination)
 }
 
 // recordTenantIssuer records that a tenant server's sign-ins are filed under
@@ -111,7 +236,7 @@ func (a *AggregatorServer) recordTenantIssuer(ctx context.Context, info *ServerI
 	if !ok {
 		// Another replica's sweep removed the record (it listed the objects
 		// before this one existed): adopt the server again.
-		return a.adoptTenantServer(ctx, ServerRegistration{Name: info.Name, UID: info.UID}, []string{issuerKey})
+		return a.adoptTenantServer(ctx, ServerRegistration{Name: info.Name, UID: info.UID}, []string{issuerKey}, tenantDestination(info.URL, info.AuthConfig))
 	}
 	return a.recordIssuerKeys(ctx, namespace, info.UID, owner, []string{issuerKey}, false)
 }

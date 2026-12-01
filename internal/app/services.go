@@ -540,6 +540,10 @@ func mergeOAuthServerConfig(cfg *Config) config.OAuthServerConfig {
 	// CA (mcp-oauth v1+ no longer reads http.DefaultTransport's RootCAs).
 	serverCfg.ExtraCAFile = cfg.ExtraCAFile
 
+	// The installation's private destinations of organizations, which a
+	// principal audience may name over plain http.
+	serverCfg.OutboundPrivateHosts = cfg.MusterConfig.Outbound.PrivateHosts
+
 	return serverCfg
 }
 

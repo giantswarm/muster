@@ -26,7 +26,7 @@ func dcrClient(creds *pkgoauth.ClientCredentials) *resolvedClient {
 // back to the CIMD URL rather than aborting — never worse than the pre-DCR
 // behavior — and the challenge carries the rejection.
 func (c *Client) register(ctx context.Context, issuer, registrationEndpoint string) *resolvedClient {
-	registration, err := c.oauthClient.RegisterClient(ctx, registrationEndpoint, c.registrationMetadataFor(issuer))
+	registration, err := c.oauthClientFor(issuer).RegisterClient(ctx, registrationEndpoint, c.registrationMetadataFor(issuer))
 	if err != nil {
 		if api.IsTenantIssuerKey(issuer) {
 			logging.Warn("OAuth", "Dynamic client registration with %s failed: %v", issuer, err)
@@ -74,7 +74,7 @@ func (c *Client) registrationGone(ctx context.Context, issuer string, metadata *
 	defer cancel()
 
 	if creds.RegistrationClientURI != "" && creds.RegistrationAccessToken != "" {
-		status, err := c.oauthClient.ReadClientRegistration(ctx, creds.RegistrationClientURI, creds.RegistrationAccessToken)
+		status, err := c.oauthClientFor(issuer).ReadClientRegistration(ctx, creds.RegistrationClientURI, creds.RegistrationAccessToken)
 		switch status {
 		case pkgoauth.RegistrationGone:
 			return true, "RFC 7592 registration read answered 401"
@@ -85,7 +85,7 @@ func (c *Client) registrationGone(ctx context.Context, issuer string, metadata *
 			issuer, creds.ClientID, err)
 	}
 
-	status, err := c.oauthClient.ProbeClientRegistration(ctx, metadata.AuthorizationEndpoint, creds.ClientID, c.redirectURIFor(issuer))
+	status, err := c.oauthClientFor(issuer).ProbeClientRegistration(ctx, metadata.AuthorizationEndpoint, creds.ClientID, c.redirectURIFor(issuer))
 	switch status {
 	case pkgoauth.RegistrationGone:
 		return true, "authorization endpoint answered invalid_client"

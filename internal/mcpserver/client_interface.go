@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/egress"
 )
 
 // MCPClient defines the interface for MCP client implementations.
@@ -81,6 +83,10 @@ type baseMCPClient struct {
 	client    client.MCPClient
 	mu        sync.RWMutex
 	connected bool
+
+	// transport is the base HTTP transport of an HTTP-based client, the one
+	// egress chose for the server (see setTransport); nil is egress.Platform.
+	transport http.RoundTripper
 
 	// mcp-go derives parameter headers from definitions listed by that client.
 	toolsMu               sync.Mutex
@@ -533,4 +539,20 @@ func (b *baseMCPClient) dispatchNotification(notification mcp.JSONRPCNotificatio
 	if handler != nil {
 		handler(notification)
 	}
+}
+
+// setTransport sets the base HTTP transport of the client: the transport
+// egress chose for the server's destination (api.ServerTransport). nil keeps
+// egress.Platform.
+func (c *baseMCPClient) setTransport(rt http.RoundTripper) {
+	c.transport = rt
+}
+
+// baseTransport is the transport every request of the client ends on, below
+// its meta, signing, bearer and recording wrappers.
+func (c *baseMCPClient) baseTransport() http.RoundTripper {
+	if c.transport == nil {
+		return egress.Platform
+	}
+	return c.transport
 }

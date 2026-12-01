@@ -292,6 +292,7 @@ func (m *musterInstanceManager) startMockHTTPServersWithOAuth(
 			if err != nil {
 				return nil, fmt.Errorf("failed to start protected MCP server %s: %w", mcpServer.Name, err)
 			}
+			info.Endpoint = organizationEndpoint(mcpServer, info.Endpoint)
 			result[mcpServer.Name] = info
 		} else {
 			// Start as a regular mock HTTP server
@@ -299,6 +300,7 @@ func (m *musterInstanceManager) startMockHTTPServersWithOAuth(
 			if err != nil {
 				return nil, fmt.Errorf("failed to start mock HTTP server %s: %w", mcpServer.Name, err)
 			}
+			info.Endpoint = organizationEndpoint(mcpServer, info.Endpoint)
 			result[mcpServer.Name] = info
 		}
 	}

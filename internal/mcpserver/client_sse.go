@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"net/http"
 	"time"
 
 	"context"
@@ -49,6 +50,14 @@ func (c *SSEClient) WithMaxCallDuration(maxCallDuration time.Duration) *SSEClien
 	return c
 }
 
+// WithTransport sets the base HTTP transport every request of the client ends
+// on (api.ServerTransport), and returns the client so a construction site reads
+// as one expression. nil keeps egress.Platform.
+func (c *SSEClient) WithTransport(rt http.RoundTripper) *SSEClient {
+	c.setTransport(rt)
+	return c
+}
+
 // NewSSEClientWithHeaders creates a new SSE-based MCP client with custom headers
 func NewSSEClientWithHeaders(url string, headers map[string]string) *SSEClient {
 	if headers == nil {
@@ -84,10 +93,7 @@ func (c *SSEClient) connectLocked(ctx context.Context) error {
 
 	opts = append(opts, transport.WithHeaderFunc(withCallHeaders(nil)))
 
-	if httpClient := metaHTTPClient(c.meta); httpClient != nil {
-		opts = append(opts, transport.WithHTTPClient(httpClient))
-		logging.Debug("SSEClient", "Configured %d meta entries", len(c.meta))
-	}
+	opts = append(opts, transport.WithHTTPClient(httpClientFor(c.baseTransport(), c.meta)))
 
 	mcpClient, err := client.NewSSEMCPClient(c.url, opts...)
 	if err != nil {

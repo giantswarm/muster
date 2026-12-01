@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"os"
 	"regexp"
 	"strings"
@@ -16,6 +15,8 @@ import (
 	"testing"
 
 	"github.com/mark3labs/mcp-go/mcp"
+
+	"github.com/giantswarm/muster/v5/internal/egress"
 )
 
 var (
@@ -177,40 +178,8 @@ func TestOutputMatchesCRD(t *testing.T) {
 	}
 }
 
-func TestPublicAddr(t *testing.T) {
-	for addr, want := range map[string]bool{
-		"8.8.8.8":            true,
-		"2606:4700::1111":    true,
-		"127.0.0.1":          false,
-		"::1":                false,
-		"10.1.2.3":           false,
-		"172.16.0.1":         false,
-		"192.168.1.1":        false,
-		"169.254.169.254":    false,
-		"fe80::1":            false,
-		"fd00::1":            false,
-		"0.0.0.0":            false,
-		"::":                 false,
-		"100.64.0.1":         false,
-		"224.0.0.1":          false,
-		"::ffff:127.0.0.1":   false,
-		"::ffff:10.0.0.1":    false,
-		"64:ff9b::8.8.8.8":   true,
-		"64:ff9b::10.0.0.1":  false,
-		"64:ff9b::127.0.0.1": false,
-		"64:ff9b::a9fe:a9fe": false,
-	} {
-		if got := publicAddr(netip.MustParseAddr(addr)); got != want {
-			t.Errorf("publicAddr(%s) = %v, want %v", addr, got, want)
-		}
-	}
-}
-
-func allowAll(netip.Addr) bool { return true }
-
-func testFetcher(srv *httptest.Server, allow func(netip.Addr) bool) *fetcher {
-	tlsConfig := srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
-	return newFetcher(allow, tlsConfig)
+func testFetcher(srv *httptest.Server) *fetcher {
+	return newFetcher(srv.Client().Transport)
 }
 
 func iconServer(t *testing.T) *httptest.Server {
@@ -240,7 +209,7 @@ func iconServer(t *testing.T) *httptest.Server {
 
 func TestFetch(t *testing.T) {
 	srv := iconServer(t)
-	f := testFetcher(srv, allowAll)
+	f := testFetcher(srv)
 	ctx := context.Background()
 
 	if got, err := f.fetch(ctx, srv.URL+"/icon.png"); err != nil || got != dataURI("image/png", pngBytes) {
@@ -264,9 +233,17 @@ func TestFetch(t *testing.T) {
 	}
 }
 
+// TestFetchRefusesLoopback pins that production icons go through the guarded
+// transport: a backend cannot make muster fetch from an internal address.
 func TestFetchRefusesLoopback(t *testing.T) {
+	transports, err := egress.New(egress.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	egress.Register(transports)
+	t.Cleanup(func() { egress.Register(nil) })
 	srv := iconServer(t)
-	f := testFetcher(srv, publicAddr)
+	f := defaultStore.fetcher
 	if _, err := f.fetch(context.Background(), srv.URL+"/icon.png"); !errors.Is(err, errInvalid) {
 		t.Fatalf("loopback fetch: err %v, want errInvalid", err)
 	}
@@ -298,7 +275,7 @@ func TestStoreFetchesOnceAndReportsChanges(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	s := newStore(testFetcher(srv, allowAll))
+	s := newStore(testFetcher(srv))
 	c := &changes{ch: make(chan string, 8)}
 	s.SetOnChange(c.record)
 
@@ -346,7 +323,7 @@ func TestStoreFetchesOnceAndReportsChanges(t *testing.T) {
 }
 
 func TestStoreDataURIAndInvalid(t *testing.T) {
-	s := newStore(newFetcher(publicAddr, nil))
+	s := newStore(newFetcher(egress.Organization))
 	var changed []string
 	s.SetOnChange(func(key string) { changed = append(changed, key) })
 

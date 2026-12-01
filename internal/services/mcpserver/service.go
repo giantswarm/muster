@@ -1162,6 +1162,7 @@ func (s *Service) createAndInitializeClient(ctx context.Context) error {
 		Auth:            s.definition.Auth,
 		Timeout:         s.operationTimeout(),
 		MaxCallDuration: s.definition.ProgressMaxDuration(),
+		Transport:       api.ServerTransport(s.definition.Name),
 	}
 
 	// Use factory to create the appropriate client type

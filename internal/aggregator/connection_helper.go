@@ -171,7 +171,8 @@ func establishConnection(
 			WithMeta(meta).
 			WithTimeout(timeout).
 			WithMaxCallDuration(maxCallDuration).
-			WithAuthLossHandler(a.makeSessionAuthLossHandler(sessionID, serverName))
+			WithAuthLossHandler(a.makeSessionAuthLossHandler(sessionID, serverName)).
+			WithTransport(api.ServerTransport(serverName))
 		logging.Debug("Connection", "Using DynamicAuthClient for session %s, server %s (issuer=%s)",
 			logging.TruncateIdentifier(sessionID), serverName, issuer)
 	} else {
@@ -180,7 +181,7 @@ func establishConnection(
 			static[k] = v
 		}
 		static[pkgoauth.HeaderAuthorization] = pkgoauth.SchemeBearer + " " + accessToken
-		client = internalmcp.NewStreamableHTTPClientWithHeaders(serverURL, static).WithMeta(meta).WithTimeout(timeout).WithMaxCallDuration(maxCallDuration)
+		client = internalmcp.NewStreamableHTTPClientWithHeaders(serverURL, static).WithMeta(meta).WithTimeout(timeout).WithMaxCallDuration(maxCallDuration).WithTransport(api.ServerTransport(serverName))
 		logging.Debug("Connection", "Using static auth headers for session %s, server %s",
 			logging.TruncateIdentifier(sessionID), serverName)
 	}
@@ -741,7 +742,7 @@ func EstablishConnectionWithTokenExchange(
 	if err != nil {
 		return nil, err
 	}
-	client := internalmcp.NewStreamableHTTPClientWithHeaderFunc(serverInfo.URL, headerFunc).WithHeaders(headers).WithMeta(serverInfo.RequestMeta).WithTimeout(serverInfo.Timeout).WithMaxCallDuration(serverInfo.MaxCallDuration)
+	client := internalmcp.NewStreamableHTTPClientWithHeaderFunc(serverInfo.URL, headerFunc).WithHeaders(headers).WithMeta(serverInfo.RequestMeta).WithTimeout(serverInfo.Timeout).WithMaxCallDuration(serverInfo.MaxCallDuration).WithTransport(api.ServerTransport(serverInfo.Name))
 
 	// Try to initialize the client with the exchanged token
 	a.recordHandshakes(serverInfo.Name, client)
@@ -1030,7 +1031,7 @@ func (a *AggregatorServer) newTokenForwardingClient(
 	}
 	presented := &atomic.Pointer[string]{}
 	headerFunc := presentingHeaderFunc(a.sessionHeaderFunc(sessionID, sub, serverInfo, makeTokenForwardingHeaderFunc(sessionID, musterIssuer, serverInfo.Name, token, refresher, onStaleToken)), presented)
-	client := internalmcp.NewStreamableHTTPClientWithHeaderFunc(serverInfo.URL, headerFunc).WithHeaders(headers).WithMeta(serverInfo.RequestMeta).WithTimeout(serverInfo.Timeout).WithMaxCallDuration(serverInfo.MaxCallDuration)
+	client := internalmcp.NewStreamableHTTPClientWithHeaderFunc(serverInfo.URL, headerFunc).WithHeaders(headers).WithMeta(serverInfo.RequestMeta).WithTimeout(serverInfo.Timeout).WithMaxCallDuration(serverInfo.MaxCallDuration).WithTransport(api.ServerTransport(serverInfo.Name))
 	return &tokenForwardingClient{StreamableHTTPClient: client, presented: presented}, token, nil
 }
 

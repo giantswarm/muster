@@ -142,6 +142,13 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | muster.extraCaFile.path | string | `"/etc/muster/ca/extra-ca.pem"` |  |
 | muster.extraCaFile.secret.name | string | `""` |  |
 | muster.extraCaFile.secret.key | string | `"ca.pem"` |  |
+| muster.outbound.privateHosts | list | `[]` |  |
+| muster.outbound.proxy.httpsProxy | string | `""` |  |
+| muster.outbound.proxy.httpProxy | string | `""` |  |
+| muster.outbound.proxy.noProxy | string | `""` |  |
+| muster.outbound.interceptingProxyCA.path | string | `"/etc/muster/intercepting-proxy-ca/ca.pem"` |  |
+| muster.outbound.interceptingProxyCA.secret.name | string | `""` |  |
+| muster.outbound.interceptingProxyCA.secret.key | string | `"ca.pem"` |  |
 | muster.oauth.mcpClient.enabled | bool | `false` |  |
 | muster.oauth.mcpClient.publicUrl | string | `""` |  |
 | muster.oauth.mcpClient.clientId | string | `""` |  |
