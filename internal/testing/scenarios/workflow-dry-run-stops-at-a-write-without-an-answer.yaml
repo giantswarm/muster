@@ -1,0 +1,95 @@
+name: "workflow-dry-run-stops-at-a-write-without-an-answer"
+description: "A dry run that holds a write without a dryRun answer ends right there as completed: its result names the step it stopped at, the steps after it and onFailure do not run, and the held step keeps what the call would have sent."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "dry-run"]
+timeout: "3m"
+
+# Given: a dry Workflow that reads a branch, deletes it (a write without an
+#        answer), then reads the branches again; onFailure notifies.
+# When:  it runs.
+# Then:  the read runs, the delete is held, the run completed with
+#        dry_run_stopped_at "delete"; nothing after it, no onFailure.
+
+pre_configuration:
+  mcp_servers:
+    - name: "git"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "get_branch"
+            description: "Reads a branch"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: { name: { type: "string" } } }
+            responses: [ { response: { name: "stale", merged: true } } ]
+          - name: "delete_branch"
+            description: "Deletes a branch"
+            annotations: { destructive_hint: true }
+            input_schema: { type: "object", properties: { name: { type: "string" } } }
+            responses: [ { response: { deleted: true } } ]
+          - name: "notify"
+            description: "Notifies the owner"
+            responses: [ { response: { sent: true } } ]
+
+steps:
+  - id: "create"
+    tool: "core_workflow_create"
+    args:
+      name: "prune-branch"
+      dryRun: true
+      args: { branch: { type: "string", required: true } }
+      steps:
+        - { id: "branch", tool: "x_git_get_branch", args: { name: "{{ .input.branch }}" } }
+        - { id: "delete", tool: "x_git_delete_branch", args: { name: "{{ .results.branch.name }}" } }
+        - { id: "again", tool: "x_git_get_branch", args: { name: "{{ .input.branch }}" } }
+      onFailure:
+        - { id: "tell", tool: "x_git_notify" }
+    expected: { success: true }
+
+  - id: "run"
+    tool: "workflow_prune-branch"
+    args: { branch: "stale" }
+    expected:
+      success: true
+      json_path:
+        status: "completed"
+        dry_run: true
+        dry_run_stopped_at: "delete"
+        message: "dry run stopped at delete: a write without a dry-run answer"
+
+  - id: "stopped-run"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run.run_id }}" }
+    expected:
+      success: true
+      json_path:
+        status: "completed"
+        held_writes: 1
+        result.dry_run_stopped_at: "delete"
+        steps.0.step_id: "branch"
+        steps.1.step_id: "delete"
+        steps.1.status: "held"
+        steps.1.input.name: "stale"
+        steps.1.held.idempotency_key: "{{ run.run_id }}/delete/1"
+        steps.1.held.answered: false
+      not_contains: ["\"again\"", "onFailure"]
+
+  - id: "read-once"
+    tool: "test_get_mock_calls"
+    args: { server: "git", tool: "get_branch" }
+    expected:
+      success: true
+      json_path: { count: 1 }
+
+  - id: "nothing-else"
+    tool: "test_get_mock_calls"
+    args: { server: "git" }
+    expected:
+      success: true
+      json_path: { count: 1 }
+
+cleanup:
+  - id: "delete"
+    tool: "core_workflow_delete"
+    args: { name: "prune-branch" }
+    expected: { success: true }

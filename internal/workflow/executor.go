@@ -49,25 +49,6 @@ const (
 // not passed to step tools. See #877.
 const debugArgKey = "_debug"
 
-// extractDebugFlag reads and removes the reserved debug argument from args,
-// reporting whether the verbose debug response was requested. It accepts a
-// boolean true or the string "true".
-func extractDebugFlag(args map[string]interface{}) bool {
-	v, ok := args[debugArgKey]
-	if !ok {
-		return false
-	}
-	delete(args, debugArgKey)
-	switch t := v.(type) {
-	case bool:
-		return t
-	case string:
-		return t == "true"
-	default:
-		return false
-	}
-}
-
 // stepMetadata holds metadata about an executed step for tracking purposes.
 // The fields without a JSON name are what a run's state keeps to build its
 // response after a restart; the others go into the run's step rows only.
@@ -96,6 +77,8 @@ type stepMetadata struct {
 	// Error is why the step failed: its error, or the text of the error
 	// result its tool returned.
 	Error string `json:"-"`
+	// Held is what a dry run kept of the write it held (status held).
+	Held *api.WorkflowRunHeldWrite `json:"-"`
 	// result is the step's result when it was recorded, for a step whose
 	// result key a later round of a repeat reuses; nil reads the result
 	// key.
@@ -152,6 +135,9 @@ type WorkflowExecutor struct {
 	jq            jq.Cache
 	// now is the time steps are recorded at.
 	now func() time.Time
+	// listTools lists the tools the caller of ctx sees, with their
+	// annotations: a dry run holds the calls of those not read-only.
+	listTools func(ctx context.Context) []mcp.Tool
 }
 
 // NewWorkflowExecutor creates a new workflow executor
@@ -164,6 +150,7 @@ func NewWorkflowExecutor(toolCaller ToolCaller, eventCallback EventCallback) *Wo
 		template:      template.New(),
 		eventCallback: eventCallback,
 		now:           func() time.Time { return clock.Now().UTC().Truncate(time.Microsecond) },
+		listTools:     listTools,
 	}
 }
 
@@ -180,8 +167,9 @@ func (we *WorkflowExecutor) ExecuteWorkflow(ctx context.Context, workflow *api.W
 }
 
 // begin validates the arguments of a new run of workflow, applying their
-// defaults, and returns the run's initial state. The reserved _debug
-// argument is taken out of args first.
+// defaults, and returns the run's initial state. The reserved _debug and
+// _dryRun arguments are taken out of args first; the driver reads _dryRun
+// before.
 func (we *WorkflowExecutor) begin(workflow *api.Workflow, args map[string]interface{}) (*runState, error) {
 	if args == nil {
 		args = make(map[string]interface{})
@@ -199,9 +187,10 @@ func (we *WorkflowExecutor) begin(workflow *api.Workflow, args map[string]interf
 	logging.Debug("WorkflowExecutor", "ExecuteWorkflow called with workflow=%s, args=%s, required=%v", workflow.Name, logging.KeyNames(args), requiredArgs)
 	logging.Debug("WorkflowExecutor", "Executing workflow %s with %d steps", workflow.Name, len(workflow.Steps))
 
-	// Pull the reserved debug toggle out of args before validation/execution so
-	// it neither collides with workflow args nor reaches step tools (#877).
-	debug := extractDebugFlag(args)
+	// Pull the reserved toggles out of args before validation/execution so
+	// they neither collide with workflow args nor reach step tools (#877).
+	debug := takeReservedFlag(args, debugArgKey)
+	takeReservedFlag(args, api.DryRunArgKey)
 
 	// Validate inputs against args definition (this applies default values to args)
 	if err := we.validateInputs(workflow.Args, args); err != nil {
@@ -262,7 +251,7 @@ func (we *WorkflowExecutor) run(ctx context.Context, workflow *api.Workflow, st 
 			}
 		}
 		logging.Debug("WorkflowExecutor", "Executing step %d/%d: %s, tool: %s", i+1, len(workflow.Steps), step.ID, step.Tool)
-		stepCtx := withRunCalls(ctx, st.RunID, st.attempt())
+		stepCtx := withRunCalls(ctx, st)
 		first := len(execCtx.stepMetadata)
 
 		// Dispatch by step kind: forEach loop, parallel group, a step that
@@ -287,15 +276,18 @@ func (we *WorkflowExecutor) run(ctx context.Context, workflow *api.Workflow, st 
 			st.sync(execCtx)
 			return runEnd{suspended: outcome.suspend, records: execCtx.stepMetadata[first:]}
 		}
+		if outcome.dry != nil {
+			return we.stopped(workflow, execCtx, st, outcome.dry, execCtx.stepMetadata[first:])
+		}
 
 		// A Go error (e.g. argument or condition resolution failure) is fatal;
 		// run best-effort cleanup before surfacing it, mirroring step failures.
 		if err != nil {
-			we.runOnFailure(withRunCalls(ctx, st.RunID, st.attempt()), workflow, execCtx)
+			we.runOnFailure(withRunCalls(ctx, st), workflow, execCtx)
 			return runEnd{err: err, failed: true, failure: err.Error(), records: execCtx.stepMetadata[first:]}
 		}
 		if outcome.stop {
-			result, err := we.failWorkflow(withRunCalls(ctx, st.RunID, st.attempt()), workflow, execCtx, outcome)
+			result, err := we.failWorkflow(withRunCalls(ctx, st), workflow, execCtx, outcome)
 			return runEnd{result: result, err: err, failed: true, failure: stopReason(step.ID, outcome, err),
 				records: execCtx.stepMetadata[first:]}
 		}

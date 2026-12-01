@@ -49,6 +49,7 @@ func (d *driver) list(ctx context.Context, req *api.ListWorkflowRunsRequest) (*a
 		Workflow:   req.WorkflowName,
 		Status:     runstore.Status(req.Status),
 		Subject:    req.Subject,
+		DryRun:     req.DryRun,
 		After:      req.Cursor,
 		Limit:      req.Limit,
 	}
@@ -71,7 +72,7 @@ func (d *driver) list(ctx context.Context, req *api.ListWorkflowRunsRequest) (*a
 
 // get returns a run the caller of ctx sees, with its steps. Asked for the
 // steps of one ID, it returns those steps and the run without its own input,
-// result and error.
+// result and error. A dry run says how many writes it held.
 func (d *driver) get(ctx context.Context, req *api.GetWorkflowRunRequest) (*api.WorkflowRun, error) {
 	run, err := d.cfg.store.Get(ctx, req.RunID)
 	if errors.Is(err, runstore.ErrNotFound) || (err == nil && !d.visible(ctx, run)) {
@@ -89,7 +90,8 @@ func (d *driver) get(ctx context.Context, req *api.GetWorkflowRunRequest) (*api.
 			out.Waiting = st.Waiting
 		}
 	}
-	if !req.IncludeSteps && req.StepID == "" {
+	summaryOnly := !req.IncludeSteps && req.StepID == ""
+	if summaryOnly && !run.DryRun {
 		out.Result = withoutStepRecords(out.Result)
 		return out, nil
 	}
@@ -98,13 +100,22 @@ func (d *driver) get(ctx context.Context, req *api.GetWorkflowRunRequest) (*api.
 		return nil, err
 	}
 	for _, s := range steps {
+		if s.Held != nil {
+			out.HeldWrites++
+		}
+	}
+	if summaryOnly {
+		out.Result = withoutStepRecords(out.Result)
+		return out, nil
+	}
+	for _, s := range steps {
 		if req.StepID != "" && s.StepID != req.StepID {
 			continue
 		}
 		step := api.WorkflowRunStep{
 			Seq: s.Seq, StepID: s.StepID, Tool: s.Tool, Status: s.Status, Attempt: s.Attempt,
 			StartedAt: s.StartedAt, EndedAt: s.EndedAt, Input: decoded(s.Input), Result: decoded(s.Result),
-			Error: s.Error, StoredAs: s.StoredAs, Truncated: s.Truncated,
+			Error: s.Error, StoredAs: s.StoredAs, Truncated: s.Truncated, Held: heldOf(s.Held),
 		}
 		if s.StartedAt != nil && s.EndedAt != nil {
 			step.DurationMs = s.EndedAt.Sub(*s.StartedAt).Milliseconds()
@@ -213,11 +224,24 @@ func summaryOf(run *runstore.Run) api.WorkflowRunSummary {
 		CancelRequested: run.CancelRequested,
 		Error:           run.Error,
 		Truncated:       run.Truncated,
+		DryRun:          run.DryRun,
 	}
 	if run.StartedAt != nil && run.EndedAt != nil {
 		s.DurationMs = run.EndedAt.Sub(*run.StartedAt).Milliseconds()
 	}
 	return s
+}
+
+// heldOf is the held write a step row keeps, nil for none.
+func heldOf(raw json.RawMessage) *api.WorkflowRunHeldWrite {
+	if len(raw) == 0 {
+		return nil
+	}
+	var held api.WorkflowRunHeldWrite
+	if json.Unmarshal(raw, &held) != nil {
+		return nil
+	}
+	return &held
 }
 
 // decoded is a payload as JSON values, nil without one.

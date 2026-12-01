@@ -138,13 +138,16 @@ func TestAdapterReportsAWorkflowItCannotFind(t *testing.T) {
 }
 
 func TestWithRunIDNamesTheRunBesideAResponseThatIsNoObject(t *testing.T) {
-	res := withRunID(mcp.NewToolResultText("plain text"), "run-1")
+	res := withRunID(mcp.NewToolResultText("plain text"), "run-1", false)
 	require.Len(t, res.Content, 2)
 	assert.Equal(t, `{"run_id":"run-1"}`, res.Content[1].(mcp.TextContent).Text)
 
-	res = withRunID(mcp.NewToolResultText(`{"a":1}`), "run-2")
+	res = withRunID(mcp.NewToolResultText(`{"a":1}`), "run-2", false)
 	require.Len(t, res.Content, 1)
 	assert.JSONEq(t, `{"a":1,"run_id":"run-2"}`, res.Content[0].(mcp.TextContent).Text)
+
+	res = withRunID(mcp.NewToolResultText(`{"a":1}`), "run-3", true)
+	assert.JSONEq(t, `{"a":1,"run_id":"run-3","dry_run":true}`, res.Content[0].(mcp.TextContent).Text, "a dry run's response says so")
 }
 
 func TestRunToolsMetadata(t *testing.T) {

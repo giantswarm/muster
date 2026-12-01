@@ -38,7 +38,7 @@ func (a *Adapter) longStepFromCRD(wait *musterv1alpha1.WorkflowWait, repeat *mus
 			b := api.WorkflowStep{
 				ID: s.ID, Tool: s.Tool, Args: a.convertRawExtensionMap(s.Args), Paginate: convertPaginateFromCRD(s.Paginate),
 				JQ: s.JQ, Workflow: s.Workflow, Subject: s.Subject, End: s.End, Output: s.Output, Store: s.Store,
-				AllowFailure: s.AllowFailure, Description: s.Description,
+				AllowFailure: s.AllowFailure, Description: s.Description, DryRun: a.convertRawExtension(s.DryRun),
 			}
 			if s.Condition != nil {
 				b.Condition = a.convertWorkflowCondition(s.Condition)
@@ -76,6 +76,7 @@ func (a *Adapter) repeatToCRD(repeat *api.WorkflowRepeat) *musterv1alpha1.Workfl
 			ID: s.ID, Tool: s.Tool, Args: a.convertToRawExtensionMap(s.Args), Paginate: convertPaginateToCRD(s.Paginate),
 			JQ: s.JQ, Wait: a.waitToCRD(s.Wait), Workflow: s.Workflow, Subject: s.Subject, End: s.End,
 			Output: s.Output, Store: s.Store, AllowFailure: s.AllowFailure, Description: s.Description,
+			DryRun: a.optionalRawExtension(s.DryRun),
 		}
 		if s.Condition != nil {
 			b.Condition = a.convertWorkflowConditionToCRD(s.Condition)

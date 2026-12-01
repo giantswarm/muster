@@ -32,7 +32,7 @@ func TestWorkflowMetricsRecordRun(t *testing.T) {
 	reader := setupWorkflowMeter(t)
 	m := newWorkflowMetrics()
 
-	m.recordRun(context.Background(), "alpha", runstore.StatusCompleted, 1500*time.Millisecond)
+	m.recordRun(context.Background(), &runstore.Run{Workflow: "alpha", DryRun: true}, runstore.StatusCompleted, 1500*time.Millisecond)
 
 	var rm metricdata.ResourceMetrics
 	require.NoError(t, reader.Collect(context.Background(), &rm))
@@ -50,8 +50,10 @@ func TestWorkflowMetricsRecordRun(t *testing.T) {
 				require.Equal(t, int64(1), dp.Value)
 				wf, _ := dp.Attributes.Value("workflow")
 				status, _ := dp.Attributes.Value("status")
+				dry, _ := dp.Attributes.Value("dry_run")
 				require.Equal(t, "alpha", wf.AsString())
 				require.Equal(t, string(runstore.StatusCompleted), status.AsString())
+				require.True(t, dry.AsBool(), "the run was dry")
 			case "muster.workflow_run.duration":
 				sawHistogram = true
 				hist, ok := mm.Data.(metricdata.Histogram[float64])
@@ -102,7 +104,7 @@ func TestWorkflowDurationHistogramUsesSecondsBuckets(t *testing.T) {
 	otel.SetMeterProvider(mp)
 	t.Cleanup(func() { otel.SetMeterProvider(prev) })
 
-	newWorkflowMetrics().recordRun(t.Context(), "alpha", runstore.StatusCompleted, 90*time.Second)
+	newWorkflowMetrics().recordRun(t.Context(), &runstore.Run{Workflow: "alpha"}, runstore.StatusCompleted, 90*time.Second)
 
 	var rm metricdata.ResourceMetrics
 	require.NoError(t, r.Collect(t.Context(), &rm))
@@ -126,7 +128,10 @@ func TestWorkflowDurationHistogramUsesSecondsBuckets(t *testing.T) {
 func TestWorkflowMetricsOpenRunsGauge(t *testing.T) {
 	reader := setupWorkflowMeter(t)
 	m := newWorkflowMetrics()
-	m.setOpenRuns([]runstore.OpenCount{{Namespace: "muster", Workflow: "alpha", Status: runstore.StatusWaiting, Count: 3}})
+	m.setOpenRuns([]runstore.OpenCount{
+		{Namespace: "muster", Workflow: "alpha", Status: runstore.StatusWaiting, Count: 3},
+		{Namespace: "org-a", Workflow: "alpha", Status: runstore.StatusWaiting, DryRun: true, Count: 2},
+	})
 
 	var rm metricdata.ResourceMetrics
 	require.NoError(t, reader.Collect(context.Background(), &rm))
@@ -139,11 +144,40 @@ func TestWorkflowMetricsOpenRunsGauge(t *testing.T) {
 			saw = true
 			gauge, ok := mm.Data.(metricdata.Gauge[int64])
 			require.True(t, ok, "workflow_runs.open should be a Gauge[int64]")
-			require.Len(t, gauge.DataPoints, 1)
-			require.Equal(t, int64(3), gauge.DataPoints[0].Value)
-			status, _ := gauge.DataPoints[0].Attributes.Value("status")
-			require.Equal(t, "waiting", status.AsString())
+			require.Len(t, gauge.DataPoints, 2, "dry and live runs apart")
+			byDry := map[bool]int64{}
+			for _, dp := range gauge.DataPoints {
+				status, _ := dp.Attributes.Value("status")
+				require.Equal(t, "waiting", status.AsString())
+				dry, _ := dp.Attributes.Value("dry_run")
+				byDry[dry.AsBool()] = dp.Value
+			}
+			require.Equal(t, map[bool]int64{false: 3, true: 2}, byDry)
 		}
 	}
 	require.True(t, saw, "expected muster.workflow_runs.open gauge")
+}
+
+func TestWorkflowMetricsHeldWrites(t *testing.T) {
+	reader := setupWorkflowMeter(t)
+	m := newWorkflowMetrics()
+	m.recordHeldWrites(context.Background(), "alpha", 2)
+	m.recordHeldWrites(context.Background(), "alpha", 0)
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &rm))
+	var saw bool
+	for _, sm := range rm.ScopeMetrics {
+		for _, mm := range sm.Metrics {
+			if mm.Name != "muster.workflow_run.held_writes" {
+				continue
+			}
+			saw = true
+			sum, ok := mm.Data.(metricdata.Sum[int64])
+			require.True(t, ok)
+			require.Len(t, sum.DataPoints, 1)
+			require.Equal(t, int64(2), sum.DataPoints[0].Value)
+		}
+	}
+	require.True(t, saw, "expected muster.workflow_run.held_writes counter")
 }

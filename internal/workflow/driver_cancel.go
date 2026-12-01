@@ -50,7 +50,7 @@ func (d *driver) cancelRun(ctx context.Context, id string) (*runstore.Run, error
 		d.wakeWorker()
 		return run, nil
 	}
-	d.cfg.metrics.recordRun(ctx, run.Workflow, runstore.StatusCancelled, 0)
+	d.cfg.metrics.recordRun(ctx, run, runstore.StatusCancelled, 0)
 	d.ends.broadcast()
 	if run.ParentID != "" {
 		d.wakeRun(ctx, run.ParentID)
@@ -99,7 +99,7 @@ func (d *driver) cancelled(ctx context.Context, c *checkpointer, st *runState, e
 	}
 	execCtx := st.context()
 	first := len(execCtx.stepMetadata)
-	d.cfg.executor.runCleanup(withRunCalls(ctx, c.run.ID, st.attempt()), c.workflow.Name, "onCancel", c.workflow.OnCancel, execCtx)
+	d.cfg.executor.runCleanup(withRunCalls(ctx, st), c.workflow.Name, "onCancel", c.workflow.OnCancel, execCtx)
 	end.records = append(end.records, execCtx.stepMetadata[first:]...)
 	return end
 }
@@ -138,11 +138,16 @@ func (c *checkpointer) checkCancelWhen(ctx context.Context, st *runState) *runEn
 	if err := c.d.readSignals(ctx, c.run.ID, st); err != nil {
 		return &runEnd{err: err, failed: true, failure: err.Error()}
 	}
-	callCtx := withCallSuffix(withCallPrefix(withRunCalls(ctx, st.RunID, st.attempt()), "cancelWhen."), "_"+strconv.Itoa(st.CancelChecks))
-	holds, records, _, err := c.d.cfg.executor.check(callCtx, c.workflow.Name, cw.Steps, cw.Until, st.context())
+	callCtx := withCallSuffix(withCallPrefix(withRunCalls(ctx, st), "cancelWhen."), "_"+strconv.Itoa(st.CancelChecks))
+	execCtx := st.context()
+	holds, records, stop, err := c.d.cfg.executor.check(callCtx, c.workflow.Name, cw.Steps, cw.Until, execCtx)
 	if err != nil {
 		err = fmt.Errorf("cancelWhen: %w", err)
 		return &runEnd{err: err, failed: true, failure: err.Error(), records: records}
+	}
+	if stop != nil && stop.dry != nil {
+		end := c.d.cfg.executor.stopped(c.workflow, execCtx, st, stop.dry, records)
+		return &end
 	}
 	if !holds {
 		return nil

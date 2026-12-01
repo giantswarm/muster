@@ -26,6 +26,13 @@ func (a *Adapter) handleRunList(ctx context.Context, args map[string]interface{}
 		problem = "status must be one of the enum values: " + runStatusesText
 	}
 	req.Status = api.WorkflowRunStatus(status)
+	if v, given := args[api.FieldDryRun]; given && v != nil && problem == "" {
+		dry, ok := v.(bool)
+		if !ok {
+			problem = api.FieldDryRun + " must be a boolean value"
+		}
+		req.DryRun = &dry
+	}
 	if v, given := args["limit"]; given && problem == "" {
 		limit, ok := intArg(v)
 		switch {
@@ -177,6 +184,7 @@ func runToolsMetadata() []api.ToolMetadata {
 				{Name: "workflow_name", Type: api.ArgTypeString, Description: "Only the runs of this workflow"},
 				{Name: api.FieldStatus, Type: api.ArgTypeString, Description: "Only the runs in this status: " + runStatusesText},
 				{Name: "subject", Type: api.ArgTypeString, Description: "Only the runs about this subject"},
+				{Name: api.FieldDryRun, Type: api.ArgTypeBoolean, Description: "Only the dry runs (true) or only the live ones (false)"},
 				{Name: "limit", Type: api.ArgTypeNumber, Description: "Maximum number of runs to return (1-1000)", Default: runstore.DefaultListLimit},
 				{Name: "cursor", Type: api.ArgTypeString, Description: "next_cursor of the previous page"},
 			},
@@ -184,7 +192,7 @@ func runToolsMetadata() []api.ToolMetadata {
 		{
 			Name:        "workflow_run_get",
 			Annotations: api.ReadOnlyAnnotations(),
-			Description: "Get a workflow run with its steps",
+			Description: "Get a workflow run with its steps; a dry run counts its held writes (held_writes) and shows each one (held)",
 			Args: []api.ArgMetadata{
 				runID,
 				{Name: "include_steps", Type: api.ArgTypeBoolean, Description: "Include the run's steps", Default: true},

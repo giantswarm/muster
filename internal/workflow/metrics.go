@@ -18,7 +18,8 @@ import (
 // the Prometheus OTEL exporter these become muster_workflow_runs_total,
 // muster_workflow_run_duration_seconds, muster_workflow_run_store_errors_total,
 // muster_workflow_runs_open, muster_workflow_run_wait_timeouts_total,
-// muster_workflow_run_signals_total and muster_workflow_run_children_total.
+// muster_workflow_run_signals_total, muster_workflow_run_children_total and
+// muster_workflow_run_held_writes_total. The run metrics carry dry_run.
 type workflowMetrics struct {
 	runs         metric.Int64Counter
 	duration     metric.Float64Histogram
@@ -26,6 +27,7 @@ type workflowMetrics struct {
 	waitTimeouts metric.Int64Counter
 	signals      metric.Int64Counter
 	children     metric.Int64Counter
+	heldWrites   metric.Int64Counter
 	events       *eventMetrics
 
 	mu   sync.Mutex
@@ -67,9 +69,10 @@ func newWorkflowMetrics() *workflowMetrics {
 	wm.waitTimeouts = counter(m, "muster.workflow_run.wait_timeouts", "Number of waits that reached their timeout, by workflow.", "{wait}")
 	wm.signals = counter(m, "muster.workflow_run.signals", "Number of signals sent to workflow runs, by workflow.", "{signal}")
 	wm.children = counter(m, "muster.workflow_run.children", "Number of child runs workflow steps started, by the child's workflow.", "{run}")
+	wm.heldWrites = counter(m, "muster.workflow_run.held_writes", "Number of writes dry runs held instead of making, by workflow.", "{write}")
 
 	_, err = m.Int64ObservableGauge("muster.workflow_runs.open",
-		metric.WithDescription("Number of open workflow runs (queued, running, waiting), by workflow and status, as last counted."),
+		metric.WithDescription("Number of open workflow runs (queued, running, waiting), by workflow, status and dry_run, as last counted."),
 		metric.WithUnit("{run}"),
 		metric.WithInt64Callback(wm.observeOpen),
 	)
@@ -79,11 +82,13 @@ func newWorkflowMetrics() *workflowMetrics {
 	return wm
 }
 
-// recordRun records a run that ended, keyed by its workflow and status.
-func (m *workflowMetrics) recordRun(ctx context.Context, workflow string, status runstore.Status, d time.Duration) {
+// recordRun records a run that ended, keyed by its workflow, status and
+// whether it was dry.
+func (m *workflowMetrics) recordRun(ctx context.Context, run *runstore.Run, status runstore.Status, d time.Duration) {
 	attrs := metric.WithAttributes(
-		attribute.String(fieldWorkflow, workflow),
+		attribute.String(fieldWorkflow, run.Workflow),
 		attribute.String("status", string(status)),
+		attribute.Bool(attrDryRun, run.DryRun),
 	)
 	if m.runs != nil {
 		m.runs.Add(ctx, 1, attrs)
@@ -132,6 +137,11 @@ func (m *workflowMetrics) recordChild(ctx context.Context, workflow string) {
 	add(ctx, m.children, workflow)
 }
 
+// recordHeldWrites counts n writes a dry run of workflow held.
+func (m *workflowMetrics) recordHeldWrites(ctx context.Context, workflow string, n int) {
+	addBy(ctx, m.heldWrites, fieldWorkflow, workflow, n)
+}
+
 // setOpenRuns replaces the open run counts the gauge reports.
 func (m *workflowMetrics) setOpenRuns(counts []runstore.OpenCount) {
 	m.mu.Lock()
@@ -139,25 +149,30 @@ func (m *workflowMetrics) setOpenRuns(counts []runstore.OpenCount) {
 	m.mu.Unlock()
 }
 
-// observeOpen reports the open run counts last set, by workflow and status.
-// The runs' namespace is no label: it would clash with the namespace label
-// the scrape adds.
+// observeOpen reports the open run counts last set, by workflow, status and
+// dry_run. The runs' namespace is no label: it would clash with the
+// namespace label the scrape adds.
 func (m *workflowMetrics) observeOpen(_ context.Context, o metric.Int64Observer) error {
 	type key struct {
 		workflow string
 		status   runstore.Status
+		dry      bool
 	}
 	m.mu.Lock()
 	sums := map[key]int64{}
 	for _, c := range m.open {
-		sums[key{c.Workflow, c.Status}] += c.Count
+		sums[key{c.Workflow, c.Status, c.DryRun}] += c.Count
 	}
 	m.mu.Unlock()
 	for k, n := range sums {
 		o.Observe(n, metric.WithAttributes(
 			attribute.String(fieldWorkflow, k.workflow),
 			attribute.String("status", string(k.status)),
+			attribute.Bool(attrDryRun, k.dry),
 		))
 	}
 	return nil
 }
+
+// attrDryRun is the label of the run metrics that says whether a run is dry.
+const attrDryRun = "dry_run"

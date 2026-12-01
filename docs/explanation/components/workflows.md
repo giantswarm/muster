@@ -18,6 +18,7 @@ Executes multi-step workflows with advanced templating, state tracking, and dyna
 - `executor_long.go`, `executor_repeat.go`: The steps that make a run wait, loop, start a child or end
 - `driver.go`, `driver_worker.go`: Start runs inline, commit each step, resume due runs on any replica
 - `driver_long.go`, `driver_cancel.go`, `driver_enqueue.go`, `driver_task.go`: Waiting runs, signals, cancelling, child runs and runs of MCP tasks
+- `dry_run.go`: Which calls of a dry run are writes, and what it keeps of those it holds
 - `runstore/`: The run store: Postgres for several replicas, memory for one
 - `api_adapter.go`, `api_adapter_runs.go`, `api_adapter_run_tools.go`: API integration and the run tools
 
@@ -63,6 +64,8 @@ Each workflow definition automatically generates a corresponding execution tool:
 - **Long work**: `wait`, `repeat`, child `workflow` and `end` steps,
   `cancelWhen`, `onCancel` and signals let a run wait for days while it holds
   nothing; see [Steps that wait](#steps-that-wait)
+- **Dry runs**: a dry run reads for real and holds every write, recording
+  what it would have sent; see [Dry runs](#dry-runs)
 
 ### **Tool Integration Patterns**
 Workflows seamlessly orchestrate across tool types:
@@ -176,7 +179,8 @@ Statuses: `queued`, `running`, `waiting` (open) and `completed`, `failed`,
 
 A step a crash interrupted (the run's state marks it in flight) is repeated
 only when every tool it calls -- its own, its condition's and its sub-steps' --
-declares `readOnlyHint` or `idempotentHint`. Otherwise the run fails as
+declares `readOnlyHint` or `idempotentHint`, or when the run is
+[dry](#dry-runs) and so made no write. Otherwise the run fails as
 interrupted, naming the step and the tools, after its `onFailure` steps ran.
 A forEach or parallel step counts as one step.
 
@@ -198,8 +202,8 @@ value, so it cannot resume after a crash or be retried.
 
 | Tool | Does |
 | --- | --- |
-| `core_workflow_run_list` | Runs, newest first, filtered by `workflow_name`, `status` and `subject`; pages of `limit` (default 50, at most 1000) follow each other by `cursor` (the previous page's `next_cursor`) |
-| `core_workflow_run_get` | A run with its steps (`include_steps`, default true), or the steps of one `step_id` |
+| `core_workflow_run_list` | Runs, newest first, filtered by `workflow_name`, `status`, `subject` and `dry_run`; pages of `limit` (default 50, at most 1000) follow each other by `cursor` (the previous page's `next_cursor`) |
+| `core_workflow_run_get` | A run with its steps (`include_steps`, default true), or the steps of one `step_id`; a dry run counts the writes it held (`held_writes`) |
 | `core_workflow_run_cancel` | Cancels a run and its open children: a queued or waiting run at once (once its `onCancel` steps ran), a running run before its next step; no `onFailure` steps run |
 | `core_workflow_run_retry` | Queues a failed run again from the step that failed, as that step's next attempt; it acts as its starter, and a person retrying their own run lends it their current session |
 | `core_workflow_run_signal` | Sends a signal to an open run (`run_id`, `name`, `data`): the run sees it as `.signals.<name>`, and a waiting run wakes at once |
@@ -221,12 +225,14 @@ runs are all gone. The memory store also keeps at most 10,000 ended runs.
 ### Metrics and events
 
 `muster_workflow_runs_total` and `muster_workflow_run_duration_seconds` (by
-`workflow` and `status`), `muster_workflow_run_store_errors_total` and the
-gauge `muster_workflow_runs_open` (open runs by `workflow` and `status`). The
-counters `muster_workflow_run_wait_timeouts_total` (waits that reached their
-timeout), `muster_workflow_run_signals_total` (signals sent) and
-`muster_workflow_run_children_total` (child runs workflow steps started, by
-the child's workflow) count the work of long runs; the metrics of
+`workflow`, `status` and `dry_run`), `muster_workflow_run_store_errors_total`
+and the gauge `muster_workflow_runs_open` (open runs by `workflow`, `status`
+and `dry_run`). The counters `muster_workflow_run_wait_timeouts_total` (waits
+that reached their timeout), `muster_workflow_run_signals_total` (signals
+sent) and `muster_workflow_run_children_total` (child runs workflow steps
+started, by the child's workflow) count the work of long runs, and
+`muster_workflow_run_held_writes_total` (by `workflow`) the writes dry runs
+held; the metrics of
 subscriptions and concurrency are in
 [Workflows started by events](workflow-events.md#metrics). The
 Kubernetes events are `WorkflowRunStarted`, `WorkflowRunCompleted`,
@@ -422,3 +428,106 @@ replica and after a restart.
 A task for any other tool is answered as a plain call. The stdio and SSE
 transports do not serve the tasks of runs: there mcp-go keeps a task in its
 own process.
+
+## Dry runs
+
+A process such as an SDLC first runs against the real world without
+changing it: a dry run makes its reads for real and holds every write,
+recording what it would have sent. It is the same run as a live one, on the
+same engine and run store; only its writes are held. Going live is a
+reviewed change to the Workflow.
+
+### Marking a run dry
+
+```yaml
+spec:
+  dryRun: true                     # every run of this Workflow is dry
+  steps:
+    - id: issue
+      tool: x_github_issue_get     # read-only: called
+      args: { url: "{{ .input.issue }}" }
+    - id: pr
+      tool: x_github_pr_open       # a write: held
+      args: { repo: "{{ .results.issue.repo }}", title: "{{ .results.issue.title }}" }
+      dryRun: { number: 42, url: "https://github.com/{{ .results.issue.repo }}/pull/42" }
+    - id: checks
+      tool: x_github_pr_checks     # read-only: called with number 42
+      args: { pr: "{{ .results.pr.number }}" }
+```
+
+- `spec.dryRun: true` makes every run of the Workflow dry, whoever or
+  whatever starts it: a `workflow_<name>` call, an `on:` event, a parent.
+- A `workflow_<name>` call may pass the reserved argument `_dryRun: true` for
+  one dry run of a live Workflow (like `_debug`, it is no input of the run).
+  No argument makes a run of a dry Workflow live.
+- A child of a dry run is dry: the run a `workflow:` step starts, and the
+  run of a `workflow_<name>` tool a step calls.
+- A run keeps whether it is dry: `core_workflow_run_list` shows `dry_run`
+  and filters on it, a `workflow_<name>` call's answer carries
+  `"dry_run": true`, and a retried dry run stays dry.
+
+### What is a write
+
+A write is a call of a tool whose `readOnlyHint` is not `true` as the run's
+starter sees the tool: the person who called, or the organization's
+principal, in the tool listing muster serves them. A missing hint is a
+write (the MCP default), and so is a tool the starter does not see. A
+server's tools carry the hints it declares; muster's own tools carry theirs
+(`core_workflow_run_list` is read-only, `core_workflow_run_signal` is not);
+a `workflow_<name>` tool is read-only only when every tool its steps call
+is. A Workflow cannot declare a write to be a read.
+
+The decision covers every call a run makes: tool steps, wherever they are
+(`forEach` and `parallel` sub-steps, repeat bodies), a condition's tool, the
+read steps of `wait` and `cancelWhen`, and the `onFailure` and `onCancel`
+steps.
+
+What runs for real:
+
+- reads: read-only tool calls, a `wait`'s re-reads, event subscriptions
+  (`on:`, waits on events) and `cancelWhen` checks;
+- muster's own writes for the run: the run itself, its children, admission
+  (dry runs count against `concurrency` limits), the signals it receives and
+  its history. A step that calls one of muster's tools that writes --
+  `core_workflow_run_signal` to another run, say -- is held like any write.
+
+### Held writes
+
+A write is not called. Its step is kept with status `held`, and
+`core_workflow_run_get` shows it with:
+
+- `input`: the evaluated arguments the call would have carried;
+- `held`: the `idempotency_key` the call would have sent, the tool's
+  `destructive_hint` and `idempotent_hint` (the MCP defaults, destructive and
+  not idempotent, when it declares none), the `position` of the run's
+  top-level step and whether an answer stood in for the result (`answered`);
+- `result`: the step's `dryRun` answer.
+
+A tool step's `dryRun` is any JSON, its strings templated like `args`. It
+is the step's result: later steps see it as `.results.<id>`, as they would
+see the tool's (`paginate` and `jq` do not apply to it). In a `forEach` or
+`parallel` step each held call is kept the same way, the answer rendered per
+iteration (`.vars.<as>`).
+
+Without an answer, the run ends right there as `completed` -- no
+`allowFailure` lets it go on, and no `onFailure` steps run -- its result the
+default response with `dry_run_stopped_at` (the step) and `message` ("dry run
+stopped at <step>: a write without a dry-run answer"). A parent whose child
+ended so ends the same way, naming its `workflow:` step and the child. A
+condition whose tool is a write has no answer: the run stops there too. In
+`onFailure` and `onCancel` an unanswered write is held and the cleanup goes
+on: the run ends as failed or cancelled anyway.
+
+A crash never makes a dry run fail as interrupted: it made no write a repeat
+could make twice. `core_workflow_run_get` counts a dry run's held writes in
+`held_writes`, and `muster_workflow_run_held_writes_total` counts them by
+workflow.
+
+### Going live
+
+Going live is removing `spec.dryRun`. Runs that are open stay dry. The
+Workflow's `on:` subscribes afresh with cursors of its own: a source such as
+`core_tool_changed` with `includeExisting` fires again for every item there
+is and starts live runs for them, though dry runs of the same subjects may
+still be open (see
+[Workflows started by events](workflow-events.md#how-muster-subscribes)).

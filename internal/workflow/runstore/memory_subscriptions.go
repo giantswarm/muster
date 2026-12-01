@@ -110,14 +110,16 @@ func (m *Memory) Deliver(_ context.Context, owner, id string, s Settlement) (Del
 	return out, nil
 }
 
-// openRunOf returns the open run of start's workflow with its subject, nil
-// for none or a start without a subject; m.mu is held.
+// openRunOf returns the open run of start's workflow with its subject, dry
+// as start is or live as start is, nil for none or a start without a
+// subject; m.mu is held.
 func (m *Memory) openRunOf(start *Run) *Run {
 	if start.Subject == "" {
 		return nil
 	}
 	for _, run := range m.runs {
-		if !run.Status.Ended() && run.Namespace == start.Namespace && run.Workflow == start.Workflow && run.Subject == start.Subject {
+		if !run.Status.Ended() && run.Namespace == start.Namespace && run.Workflow == start.Workflow &&
+			run.Subject == start.Subject && run.DryRun == start.DryRun {
 			return run
 		}
 	}

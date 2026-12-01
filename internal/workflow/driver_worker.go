@@ -137,8 +137,8 @@ func (d *driver) claim(ctx context.Context) {
 
 // resume drives a run this replica claimed, as whoever started it, from the
 // step its state names. A step a crash interrupted is repeated only when
-// every tool it calls is read-only or idempotent; otherwise the run fails
-// as interrupted.
+// every tool it calls is read-only or idempotent, or the run is dry;
+// otherwise the run fails as interrupted.
 func (d *driver) resume(ctx context.Context, c runstore.Claimed) {
 	run := c.Run
 	logging.Info("WorkflowRuns", "Resuming run %s of workflow %s (was %s)", run.ID, run.Workflow, c.Was)
@@ -152,7 +152,7 @@ func (d *driver) resume(ctx context.Context, c runstore.Claimed) {
 		d.fail(ctx, run, &workflow, nil, err.Error())
 		return
 	}
-	st.RunID = run.ID
+	st.RunID, st.DryRun = run.ID, run.DryRun
 	asStarter, actErr := actAs(ctx, run.Starter)
 	if run.CancelRequested {
 		d.endCancelled(ctx, asStarter, actErr, run, &workflow, st)
@@ -172,7 +172,8 @@ func (d *driver) resume(ctx context.Context, c runstore.Claimed) {
 			return
 		}
 	}
-	if st.InFlight && st.Next < len(workflow.Steps) {
+	// A dry run made no write a repeat could make twice.
+	if st.InFlight && st.Next < len(workflow.Steps) && !st.DryRun {
 		if reason := interrupted(d.cfg.toolHints(asStarter), workflow.Steps[st.Next]); reason != "" {
 			d.failInterrupted(asStarter, run, &workflow, st, reason)
 			return
@@ -240,12 +241,11 @@ func interrupted(hints map[string]bool, step api.WorkflowStep) string {
 // toolHints maps the tools the caller of ctx sees to whether repeating a
 // call is safe: the tool declares readOnlyHint or idempotentHint.
 func toolHints(ctx context.Context) map[string]bool {
-	provider := api.GetMetaToolsDataProvider()
-	if provider == nil {
+	if api.GetMetaToolsDataProvider() == nil {
 		return nil
 	}
 	hints := map[string]bool{}
-	for _, tool := range provider.ListToolsForContext(ctx) {
+	for _, tool := range listTools(ctx) {
 		a := tool.Annotations
 		hints[tool.Name] = (a.ReadOnlyHint != nil && *a.ReadOnlyHint) || (a.IdempotentHint != nil && *a.IdempotentHint)
 	}
@@ -318,7 +318,7 @@ func (d *driver) failInterrupted(ctx context.Context, run *runstore.Run, workflo
 	c.good, _ = d.encodeState(st.settled(), st.Input)
 	execCtx := st.context()
 	first := len(execCtx.stepMetadata)
-	d.cfg.executor.runOnFailure(withRunCalls(ctx, run.ID, st.attempt()), workflow, execCtx)
+	d.cfg.executor.runOnFailure(withRunCalls(ctx, st), workflow, execCtx)
 	d.finish(ctx, c, st, runEnd{failed: true, failure: reason, records: execCtx.stepMetadata[first:]})
 }
 

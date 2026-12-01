@@ -109,7 +109,7 @@ func (s *subscriptions) sync(ctx context.Context) {
 			continue
 		}
 		for _, on := range wf.On {
-			key, args, err := runstore.SubscriptionKey(wf.Namespace, starter, on.Event, on.Arguments)
+			key, args, err := runstore.SubscriptionKey(wf.Namespace, starter, on.Event, on.Arguments, wf.DryRun)
 			if err != nil {
 				logging.Warn("WorkflowRuns", "Workflow %s/%s does not subscribe to %s: %v", wf.Namespace, wf.Name, on.Event, err)
 				continue

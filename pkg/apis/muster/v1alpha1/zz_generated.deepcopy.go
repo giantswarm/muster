@@ -659,6 +659,11 @@ func (in *WorkflowNestedStep) DeepCopyInto(out *WorkflowNestedStep) {
 		*out = new(WorkflowPaginate)
 		**out = **in
 	}
+	if in.DryRun != nil {
+		in, out := &in.DryRun, &out.DryRun
+		*out = new(apiextensionsv1.JSON)
+		(*in).DeepCopyInto(*out)
+	}
 	if in.Output != nil {
 		in, out := &in.Output, &out.Output
 		*out = new(bool)
@@ -732,6 +737,11 @@ func (in *WorkflowRepeatStep) DeepCopyInto(out *WorkflowRepeatStep) {
 		in, out := &in.Paginate, &out.Paginate
 		*out = new(WorkflowPaginate)
 		**out = **in
+	}
+	if in.DryRun != nil {
+		in, out := &in.DryRun, &out.DryRun
+		*out = new(apiextensionsv1.JSON)
+		(*in).DeepCopyInto(*out)
 	}
 	if in.Wait != nil {
 		in, out := &in.Wait, &out.Wait
@@ -896,6 +906,11 @@ func (in *WorkflowStep) DeepCopyInto(out *WorkflowStep) {
 		*out = new(WorkflowRepeat)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.DryRun != nil {
+		in, out := &in.DryRun, &out.DryRun
+		*out = new(apiextensionsv1.JSON)
+		(*in).DeepCopyInto(*out)
+	}
 	if in.Output != nil {
 		in, out := &in.Output, &out.Output
 		*out = new(bool)
@@ -937,6 +952,11 @@ func (in *WorkflowSubStep) DeepCopyInto(out *WorkflowSubStep) {
 		in, out := &in.Paginate, &out.Paginate
 		*out = new(WorkflowPaginate)
 		**out = **in
+	}
+	if in.DryRun != nil {
+		in, out := &in.DryRun, &out.DryRun
+		*out = new(apiextensionsv1.JSON)
+		(*in).DeepCopyInto(*out)
 	}
 	if in.Output != nil {
 		in, out := &in.Output, &out.Output

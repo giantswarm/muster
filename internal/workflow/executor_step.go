@@ -21,6 +21,8 @@ type subStepView struct {
 	AllowFailure bool
 	Paginate     *api.WorkflowPaginate
 	JQ           string
+	// DryRun is the answer a dry run takes for the step's held write.
+	DryRun interface{}
 }
 
 func plainStepView(step api.WorkflowStep) subStepView {
@@ -33,6 +35,7 @@ func plainStepView(step api.WorkflowStep) subStepView {
 		AllowFailure: step.AllowFailure,
 		Paginate:     step.Paginate,
 		JQ:           step.JQ,
+		DryRun:       step.DryRun,
 	}
 }
 
@@ -46,6 +49,7 @@ func subStepViewFrom(ss api.WorkflowSubStep) subStepView {
 		AllowFailure: ss.AllowFailure,
 		Paginate:     ss.Paginate,
 		JQ:           ss.JQ,
+		DryRun:       ss.DryRun,
 	}
 }
 
@@ -70,6 +74,10 @@ type stepOutcome struct {
 	suspend *suspension
 	// end is set when an end step ended the run.
 	end bool
+	// dry is set, with stop, when a dry run stopped at a write it held
+	// without an answer: the run completes there; no allowFailure lets it
+	// go on.
+	dry *dryStop
 }
 
 // templateContext builds the variable context exposed to templates: workflow
@@ -126,6 +134,9 @@ func (we *WorkflowExecutor) runStep(ctx context.Context, workflowName string, s 
 	if s.Condition != nil {
 		passed, eval, condResult, condTool, err := we.evaluateStepCondition(ctx, workflowName, s, execCtx)
 		if err != nil {
+			if stop, held := we.stopAtHeldCondition(err, s, execCtx); held {
+				return stop, nil
+			}
 			return stepOutcome{}, err
 		}
 		conditionEvaluation, conditionResult, conditionTool = eval, condResult, condTool
@@ -160,6 +171,11 @@ func (we *WorkflowExecutor) runStep(ctx context.Context, workflowName string, s 
 		return stepOutcome{}, fmt.Errorf("failed to resolve arguments for step %s: %w", s.ID, err)
 	}
 	logging.Debug("WorkflowExecutor", "Step %s resolved args: %s", s.ID, logging.KeyNames(resolvedArgs))
+
+	if held := we.heldWrite(ctx, s.ID, s.Tool); held != nil {
+		return we.holdStep(s, resolvedArgs, held, stepMetadata{ID: s.ID, Tool: s.Tool, Output: s.Output, AllowFailure: s.AllowFailure,
+			ConditionEvaluation: conditionEvaluation, ConditionResult: conditionResult, ConditionTool: conditionTool}, execCtx)
+	}
 
 	we.eventCallback.GenerateStepEvent(workflowName, s.ID, "step_started", map[string]interface{}{"tool": s.Tool})
 

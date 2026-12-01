@@ -124,7 +124,8 @@ func listed(run *Run, opts ListOptions) bool {
 		(opts.Workflow == "" || run.Workflow == opts.Workflow) &&
 		(opts.Status == "" || run.Status == opts.Status) &&
 		(opts.Subject == "" || run.Subject == opts.Subject) &&
-		(opts.ParentID == "" || run.ParentID == opts.ParentID)
+		(opts.ParentID == "" || run.ParentID == opts.ParentID) &&
+		(opts.DryRun == nil || run.DryRun == *opts.DryRun)
 }
 
 // Steps implements Store.
@@ -262,7 +263,7 @@ func (m *Memory) OpenCounts(_ context.Context) ([]OpenCount, error) {
 	counts := map[OpenCount]int64{}
 	for _, run := range m.runs {
 		if !run.Status.Ended() {
-			counts[OpenCount{Namespace: run.Namespace, Workflow: run.Workflow, Status: run.Status}]++
+			counts[OpenCount{Namespace: run.Namespace, Workflow: run.Workflow, Status: run.Status, DryRun: run.DryRun}]++
 		}
 	}
 	out := make([]OpenCount, 0, len(counts))

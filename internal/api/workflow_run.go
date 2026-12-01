@@ -49,6 +49,8 @@ type WorkflowRunSummary struct {
 	// Truncated is set when a payload of the run or of one of its steps was
 	// cut to the run store's size limit.
 	Truncated bool `json:"truncated,omitempty"`
+	// DryRun marks a run that holds every write it would make.
+	DryRun bool `json:"dry_run,omitempty"`
 }
 
 // WorkflowRun is a workflow run with its input, result and steps.
@@ -60,6 +62,8 @@ type WorkflowRun struct {
 	Input   interface{}       `json:"input,omitempty"`
 	Result  interface{}       `json:"result,omitempty"`
 	Steps   []WorkflowRunStep `json:"steps,omitempty"`
+	// HeldWrites counts the writes a dry run held so far.
+	HeldWrites int `json:"held_writes,omitempty"`
 }
 
 // WorkflowRunWait is what a waiting run waits for, and until when.
@@ -108,6 +112,9 @@ type WorkflowRunStep struct {
 	// StoredAs is the key later steps read the result under.
 	StoredAs  string `json:"stored_as,omitempty"`
 	Truncated bool   `json:"truncated,omitempty"`
+	// Held is what a dry run kept of the write it held instead of making
+	// (status held).
+	Held *WorkflowRunHeldWrite `json:"held,omitempty"`
 }
 
 // ListWorkflowRunsRequest selects and pages workflow runs.
@@ -115,6 +122,8 @@ type ListWorkflowRunsRequest struct {
 	WorkflowName string            `json:"workflow_name,omitempty"`
 	Status       WorkflowRunStatus `json:"status,omitempty"`
 	Subject      string            `json:"subject,omitempty"`
+	// DryRun lists only the dry runs (true) or only the live ones (false).
+	DryRun *bool `json:"dry_run,omitempty"`
 	// Cursor is the next_cursor of the previous page.
 	Cursor string `json:"cursor,omitempty"`
 	// Limit bounds the page (default 50, at most 1000).

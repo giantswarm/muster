@@ -104,7 +104,7 @@ func (d *driver) suspend(ctx context.Context, c *checkpointer, st *runState, end
 		events = []runstore.Event{d.event(run, runstore.EventWaiting, data)}
 	}
 	st.Waiting, st.InFlight = &wait, false
-	rows := c.rows(st, end.records, st.attempt())
+	rows := c.rows(ctx, st, end.records, st.attempt())
 	state, err := d.encodeState(st, c.recorded)
 	if err != nil {
 		return d.finish(ctx, c, st, runEnd{err: err, failed: true, failure: err.Error()})

@@ -1107,6 +1107,8 @@ Create a new workflow definition with advanced step configuration.
     - `expectNot` (object, optional) - Results that make the condition false
   - `allowFailure` (boolean, optional) - Whether step failure should not fail entire workflow
   - `store` (boolean, optional) - Whether to store step result in workflow results
+  - `dryRun` (any JSON, optional) - What a dry run takes as this tool step's result when it holds the step's write (templated like `args`); without it a dry run stops at the step. See [Dry runs](../explanation/components/workflows.md#dry-runs)
+- `dryRun` (boolean, optional) - Make every run of the workflow dry: reads run for real, every write is held and recorded instead of made
 - `args` (object, optional) - Workflow argument schema with validation:
   - Each argument has: `type`, `required`, `default`, `description`
   - Supported types: `string`, `integer`, `boolean`, `number`, `object`, `array`
@@ -1338,11 +1340,13 @@ run of a workflow is kept, however it was started; see
 - `workflow_name` (string, optional) - Only the runs of this workflow
 - `status` (string, optional) - Only the runs in this status: `queued`, `running`, `waiting`, `completed`, `failed`, `cancelled`
 - `subject` (string, optional) - Only the runs about this subject
+- `dry_run` (boolean, optional) - Only the dry runs (`true`) or only the live ones (`false`)
 - `limit` (number, optional, default: 50, at most 1000) - Maximum number of runs to return
 - `cursor` (string, optional) - The `next_cursor` of the previous page
 
 **Returns:** `runs` (run summaries: `run_id`, `namespace`, `workflow_name`, `status`,
-`started_by`, `created_at`, `started_at`, `ended_at`, `duration_ms`, `error`, ...) and
+`started_by`, `created_at`, `started_at`, `ended_at`, `duration_ms`, `error`,
+`dry_run` for a dry run, ...) and
 `next_cursor` while more runs follow. Pages follow each other by cursor (keyset), never
 by offset.
 
@@ -1370,7 +1374,11 @@ Get a workflow run with its steps.
 redacted), its `result` (completed runs) and its `steps`: `seq`, `step_id`, `tool`,
 `status`, `attempt`, `started_at`, `ended_at`, `duration_ms`, `input`, `result`,
 `error`, `stored_as`. A payload over 256 KiB is replaced by a marker and flagged
-`truncated`.
+`truncated`. A dry run counts the writes it held (`held_writes`, with or without
+its steps), and each step it held has status `held` and `held`:
+`idempotency_key`, `destructive_hint`, `idempotent_hint`, `position` (the index
+of the top-level step) and `answered` (its `dryRun` answer stood in for the
+result). See [Dry runs](../explanation/components/workflows.md#dry-runs).
 
 **Example Request:**
 ```json

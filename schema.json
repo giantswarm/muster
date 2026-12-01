@@ -1519,6 +1519,9 @@
                         "description": "Human-readable documentation for this sub-step",
                         "type": "string"
                       },
+                      "dryRun": {
+                        "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                      },
                       "id": {
                         "description": "Unique identifier for this sub-step",
                         "type": "string"
@@ -1612,6 +1615,10 @@
               "description": "Description of the workflow",
               "type": "string"
             },
+            "dryRun": {
+              "description": "Make every run of the workflow dry: reads run for real, every write (a tool whose readOnlyHint is not true) is held and recorded instead of made",
+              "type": "boolean"
+            },
             "name": {
               "description": "Name of the workflow",
               "type": "string"
@@ -1677,6 +1684,9 @@
                   "description": {
                     "description": "Human-readable documentation for this sub-step",
                     "type": "string"
+                  },
+                  "dryRun": {
+                    "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                   },
                   "id": {
                     "description": "Unique identifier for this sub-step",
@@ -1792,6 +1802,9 @@
                   "description": {
                     "description": "Human-readable documentation for this sub-step",
                     "type": "string"
+                  },
+                  "dryRun": {
+                    "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                   },
                   "id": {
                     "description": "Unique identifier for this sub-step",
@@ -1913,6 +1926,9 @@
                     "description": "Human-readable documentation for this step's purpose",
                     "type": "string"
                   },
+                  "dryRun": {
+                    "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                  },
                   "end": {
                     "description": "End the run here as completed when the step's condition holds; the workflow's output renders",
                     "type": "boolean"
@@ -1997,6 +2013,9 @@
                               "description": "Human-readable documentation for this sub-step",
                               "type": "string"
                             },
+                            "dryRun": {
+                              "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                            },
                             "forEach": {
                               "additionalProperties": false,
                               "description": "A nested loop, one level deep, only in a forEach body; its sub-steps are tool calls, its `as` differs from the outer loop's. Exclusive with tool.",
@@ -2076,6 +2095,9 @@
                                       "description": {
                                         "description": "Human-readable documentation for this sub-step",
                                         "type": "string"
+                                      },
+                                      "dryRun": {
+                                        "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                                       },
                                       "id": {
                                         "description": "Unique identifier for this sub-step",
@@ -2298,6 +2320,9 @@
                           "description": "Human-readable documentation for this sub-step",
                           "type": "string"
                         },
+                        "dryRun": {
+                          "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                        },
                         "id": {
                           "description": "Unique identifier for this sub-step",
                           "type": "string"
@@ -2423,6 +2448,9 @@
                             "description": {
                               "description": "Human-readable documentation for this step's purpose",
                               "type": "string"
+                            },
+                            "dryRun": {
+                              "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                             },
                             "end": {
                               "description": "End the run here as completed when the step's condition holds; the workflow's output renders",
@@ -2568,6 +2596,9 @@
                                       "description": {
                                         "description": "Human-readable documentation for this sub-step",
                                         "type": "string"
+                                      },
+                                      "dryRun": {
+                                        "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                                       },
                                       "id": {
                                         "description": "Unique identifier for this sub-step",
@@ -2765,6 +2796,9 @@
                               "description": "Human-readable documentation for this sub-step",
                               "type": "string"
                             },
+                            "dryRun": {
+                              "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                            },
                             "id": {
                               "description": "Unique identifier for this sub-step",
                               "type": "string"
@@ -2945,6 +2979,10 @@
             "cursor": {
               "description": "next_cursor of the previous page",
               "type": "string"
+            },
+            "dry_run": {
+              "description": "Only the dry runs (true) or only the live ones (false)",
+              "type": "boolean"
             },
             "limit": {
               "default": 50,
@@ -3129,6 +3167,9 @@
                         "description": "Human-readable documentation for this sub-step",
                         "type": "string"
                       },
+                      "dryRun": {
+                        "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                      },
                       "id": {
                         "description": "Unique identifier for this sub-step",
                         "type": "string"
@@ -3222,6 +3263,10 @@
               "description": "Description of the workflow",
               "type": "string"
             },
+            "dryRun": {
+              "description": "Make every run of the workflow dry: reads run for real, every write (a tool whose readOnlyHint is not true) is held and recorded instead of made",
+              "type": "boolean"
+            },
             "name": {
               "description": "Name of the workflow to update",
               "type": "string"
@@ -3287,6 +3332,9 @@
                   "description": {
                     "description": "Human-readable documentation for this sub-step",
                     "type": "string"
+                  },
+                  "dryRun": {
+                    "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                   },
                   "id": {
                     "description": "Unique identifier for this sub-step",
@@ -3402,6 +3450,9 @@
                   "description": {
                     "description": "Human-readable documentation for this sub-step",
                     "type": "string"
+                  },
+                  "dryRun": {
+                    "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                   },
                   "id": {
                     "description": "Unique identifier for this sub-step",
@@ -3523,6 +3574,9 @@
                     "description": "Human-readable documentation for this step's purpose",
                     "type": "string"
                   },
+                  "dryRun": {
+                    "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                  },
                   "end": {
                     "description": "End the run here as completed when the step's condition holds; the workflow's output renders",
                     "type": "boolean"
@@ -3607,6 +3661,9 @@
                               "description": "Human-readable documentation for this sub-step",
                               "type": "string"
                             },
+                            "dryRun": {
+                              "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                            },
                             "forEach": {
                               "additionalProperties": false,
                               "description": "A nested loop, one level deep, only in a forEach body; its sub-steps are tool calls, its `as` differs from the outer loop's. Exclusive with tool.",
@@ -3686,6 +3743,9 @@
                                       "description": {
                                         "description": "Human-readable documentation for this sub-step",
                                         "type": "string"
+                                      },
+                                      "dryRun": {
+                                        "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                                       },
                                       "id": {
                                         "description": "Unique identifier for this sub-step",
@@ -3908,6 +3968,9 @@
                           "description": "Human-readable documentation for this sub-step",
                           "type": "string"
                         },
+                        "dryRun": {
+                          "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                        },
                         "id": {
                           "description": "Unique identifier for this sub-step",
                           "type": "string"
@@ -4033,6 +4096,9 @@
                             "description": {
                               "description": "Human-readable documentation for this step's purpose",
                               "type": "string"
+                            },
+                            "dryRun": {
+                              "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                             },
                             "end": {
                               "description": "End the run here as completed when the step's condition holds; the workflow's output renders",
@@ -4178,6 +4244,9 @@
                                       "description": {
                                         "description": "Human-readable documentation for this sub-step",
                                         "type": "string"
+                                      },
+                                      "dryRun": {
+                                        "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                                       },
                                       "id": {
                                         "description": "Unique identifier for this sub-step",
@@ -4374,6 +4443,9 @@
                             "description": {
                               "description": "Human-readable documentation for this sub-step",
                               "type": "string"
+                            },
+                            "dryRun": {
+                              "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                             },
                             "id": {
                               "description": "Unique identifier for this sub-step",
@@ -4600,6 +4672,9 @@
                         "description": "Human-readable documentation for this sub-step",
                         "type": "string"
                       },
+                      "dryRun": {
+                        "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                      },
                       "id": {
                         "description": "Unique identifier for this sub-step",
                         "type": "string"
@@ -4693,6 +4768,10 @@
               "description": "Description of the workflow",
               "type": "string"
             },
+            "dryRun": {
+              "description": "Make every run of the workflow dry: reads run for real, every write (a tool whose readOnlyHint is not true) is held and recorded instead of made",
+              "type": "boolean"
+            },
             "name": {
               "description": "Name of the workflow",
               "type": "string"
@@ -4758,6 +4837,9 @@
                   "description": {
                     "description": "Human-readable documentation for this sub-step",
                     "type": "string"
+                  },
+                  "dryRun": {
+                    "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                   },
                   "id": {
                     "description": "Unique identifier for this sub-step",
@@ -4873,6 +4955,9 @@
                   "description": {
                     "description": "Human-readable documentation for this sub-step",
                     "type": "string"
+                  },
+                  "dryRun": {
+                    "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                   },
                   "id": {
                     "description": "Unique identifier for this sub-step",
@@ -4994,6 +5079,9 @@
                     "description": "Human-readable documentation for this step's purpose",
                     "type": "string"
                   },
+                  "dryRun": {
+                    "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                  },
                   "end": {
                     "description": "End the run here as completed when the step's condition holds; the workflow's output renders",
                     "type": "boolean"
@@ -5078,6 +5166,9 @@
                               "description": "Human-readable documentation for this sub-step",
                               "type": "string"
                             },
+                            "dryRun": {
+                              "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                            },
                             "forEach": {
                               "additionalProperties": false,
                               "description": "A nested loop, one level deep, only in a forEach body; its sub-steps are tool calls, its `as` differs from the outer loop's. Exclusive with tool.",
@@ -5157,6 +5248,9 @@
                                       "description": {
                                         "description": "Human-readable documentation for this sub-step",
                                         "type": "string"
+                                      },
+                                      "dryRun": {
+                                        "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                                       },
                                       "id": {
                                         "description": "Unique identifier for this sub-step",
@@ -5379,6 +5473,9 @@
                           "description": "Human-readable documentation for this sub-step",
                           "type": "string"
                         },
+                        "dryRun": {
+                          "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                        },
                         "id": {
                           "description": "Unique identifier for this sub-step",
                           "type": "string"
@@ -5504,6 +5601,9 @@
                             "description": {
                               "description": "Human-readable documentation for this step's purpose",
                               "type": "string"
+                            },
+                            "dryRun": {
+                              "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                             },
                             "end": {
                               "description": "End the run here as completed when the step's condition holds; the workflow's output renders",
@@ -5649,6 +5749,9 @@
                                       "description": {
                                         "description": "Human-readable documentation for this sub-step",
                                         "type": "string"
+                                      },
+                                      "dryRun": {
+                                        "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                                       },
                                       "id": {
                                         "description": "Unique identifier for this sub-step",
@@ -5845,6 +5948,9 @@
                             "description": {
                               "description": "Human-readable documentation for this sub-step",
                               "type": "string"
+                            },
+                            "dryRun": {
+                              "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                             },
                             "id": {
                               "description": "Unique identifier for this sub-step",

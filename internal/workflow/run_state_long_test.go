@@ -60,7 +60,7 @@ func TestSignalsAreTakenOnce(t *testing.T) {
 
 func TestWaitingCallAnswersWithTheRunAndWhatItWaitsFor(t *testing.T) {
 	next, deadline := driverT0.Add(time.Minute), driverT0.Add(time.Hour)
-	answer := waitingAnswer("run-1", &suspension{wakeAt: &next, wait: api.WorkflowRunWait{Step: "ci", For: "its until condition", Deadline: &deadline}})
+	answer := waitingAnswer(&runstore.Run{ID: "run-1"}, &suspension{wakeAt: &next, wait: api.WorkflowRunWait{Step: "ci", For: "its until condition", Deadline: &deadline}})
 	assert.JSONEq(t, `{"run_id":"run-1","status":"waiting","waiting":{"step":"ci","for":"its until condition",
 		"next_check":"2026-12-01T10:01:00Z","deadline":"2026-12-01T11:00:00Z"}}`, answer)
 }

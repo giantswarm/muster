@@ -16,8 +16,10 @@ import (
 // its replica stopped: the position of that step and what the steps before
 // it produced. The run store keeps it as the run's state (JSON).
 type runState struct {
-	// RunID is the run's ID; not kept, the run row has it.
-	RunID string `json:"-"`
+	// RunID is the run's ID and DryRun whether it is dry; not kept, the
+	// run row has them.
+	RunID  string `json:"-"`
+	DryRun bool   `json:"-"`
 	// Next is the index of the next top-level step to run.
 	Next int `json:"next"`
 	// Attempt is the attempt of step Next, from 1; 0 counts as 1.
@@ -78,6 +80,9 @@ type runState struct {
 
 	// signalView is Signals as templates see them (signalValues).
 	signalView map[string]interface{}
+	// tools are the tools the starter sees, which a dry run holds the
+	// writes of; listed once per drive of the run.
+	tools *toolCatalogue
 }
 
 // newRunState is the state of a run about to start with input.
@@ -157,10 +162,15 @@ func (st *runState) noteLast(stepID string, result *mcp.CallToolResult) {
 }
 
 // callScope names the tool calls of a run in their idempotency keys:
-// "<run>/<prefix><step><suffix>/<attempt>".
+// "<run>/<prefix><step><suffix>/<attempt>". In a dry run (dry) it holds the
+// calls of the tools that write, as the starter sees them (tools); next is
+// the index of the top-level step the calls are made in.
 type callScope struct {
 	runID   string
 	attempt int
+	dry     bool
+	next    int
+	tools   *toolCatalogue
 	// prefix is "onFailure." for the cleanup steps.
 	prefix string
 	// suffix is "_<index>" in a forEach iteration, "_<outer>_<index>" in a
@@ -170,13 +180,17 @@ type callScope struct {
 
 type callScopeKey struct{}
 
-// withRunCalls returns ctx whose tool calls are those of attempt of the
-// current top-level step of run runID; ctx unchanged without a run.
-func withRunCalls(ctx context.Context, runID string, attempt int) context.Context {
-	if runID == "" {
+// withRunCalls returns ctx whose tool calls are those of the current
+// attempt of the current top-level step of st's run; ctx unchanged without
+// a run.
+func withRunCalls(ctx context.Context, st *runState) context.Context {
+	if st.RunID == "" {
 		return ctx
 	}
-	return context.WithValue(ctx, callScopeKey{}, callScope{runID: runID, attempt: attempt})
+	if st.tools == nil {
+		st.tools = &toolCatalogue{}
+	}
+	return context.WithValue(ctx, callScopeKey{}, callScope{runID: st.RunID, attempt: st.attempt(), dry: st.DryRun, next: st.Next, tools: st.tools})
 }
 
 // withCallPrefix prefixes the step names of ctx's calls.
@@ -203,6 +217,13 @@ func withCallSuffix(ctx context.Context, suffix string) context.Context {
 func runOf(ctx context.Context) string {
 	scope, _ := ctx.Value(callScopeKey{}).(callScope)
 	return scope.runID
+}
+
+// dryOf reports whether the run whose step makes the calls of ctx is dry: a
+// run a call of it starts is its child, and dry too.
+func dryOf(ctx context.Context) bool {
+	scope, _ := ctx.Value(callScopeKey{}).(callScope)
+	return scope.dry
 }
 
 // idempotencyKey is the key of the call of step in ctx's run, and false

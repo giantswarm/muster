@@ -14,7 +14,7 @@ import (
 func boardSubscription(t *testing.T, board string) *Subscription {
 	t.Helper()
 	starter := Starter{Kind: StarterPrincipal, Subject: "client:org-a", Namespace: "org-a"}
-	key, args, err := SubscriptionKey("org-a", starter, "x_pro_board_item_changed", map[string]any{"board": board})
+	key, args, err := SubscriptionKey("org-a", starter, "x_pro_board_item_changed", map[string]any{"board": board}, false)
 	require.NoError(t, err)
 	return &Subscription{Key: key, Namespace: "org-a", Event: "x_pro_board_item_changed", Arguments: args, Starter: starter}
 }
@@ -146,13 +146,17 @@ func testDropSubscriptions(t *testing.T, s Store) {
 
 func TestSubscriptionKey(t *testing.T) {
 	p := Starter{Kind: StarterPrincipal, Subject: "client:a", Namespace: "org-a"}
-	k1, args, err := SubscriptionKey("org-a", p, "e", map[string]any{"b": 1, "a": "x"})
+	k1, args, err := SubscriptionKey("org-a", p, "e", map[string]any{"b": 1, "a": "x"}, false)
 	require.NoError(t, err)
 	assert.Equal(t, `{"a":"x","b":1}`, string(args), "canonical arguments")
-	k2, _, err := SubscriptionKey("org-a", p, "e", map[string]any{"a": "x", "b": 1})
+	k2, _, err := SubscriptionKey("org-a", p, "e", map[string]any{"a": "x", "b": 1}, false)
 	require.NoError(t, err)
 	assert.Equal(t, k1, k2)
-	k3, _, err := SubscriptionKey("org-a", Starter{Kind: StarterPerson, Subject: "alice"}, "e", map[string]any{"a": "x", "b": 1})
+	k3, _, err := SubscriptionKey("org-a", Starter{Kind: StarterPerson, Subject: "alice"}, "e", map[string]any{"a": "x", "b": 1}, false)
 	require.NoError(t, err)
 	assert.NotEqual(t, k1, k3, "who polls is part of the key")
+	dry, dryArgs, err := SubscriptionKey("org-a", p, "e", map[string]any{"a": "x", "b": 1}, true)
+	require.NoError(t, err)
+	assert.NotEqual(t, k1, dry, "a dry on: subscribes apart from a live one")
+	assert.Equal(t, args, dryArgs, "with the same arguments")
 }

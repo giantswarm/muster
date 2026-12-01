@@ -90,7 +90,7 @@ func TestConcurrencyKeyThatDoesNotRenderFailsTheRun(t *testing.T) {
 
 func TestHeldCallAnswersQueued(t *testing.T) {
 	var answer map[string]interface{}
-	require.NoError(t, json.Unmarshal([]byte(queuedAnswer("r1", "concurrency alice 2/2")), &answer))
+	require.NoError(t, json.Unmarshal([]byte(queuedAnswer(&runstore.Run{ID: "r1"}, "concurrency alice 2/2")), &answer))
 	assert.Equal(t, map[string]interface{}{"run_id": "r1", "status": "queued", "waiting": map[string]interface{}{"for": "concurrency alice 2/2"}}, answer)
 }
 

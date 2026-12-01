@@ -228,14 +228,15 @@ The verdict of the start-up test of the outbound proxy: 1 for `blocks`,
 
 ### Workflow run metrics
 
-The workflow run driver emits four instruments:
+The workflow run driver emits these instruments:
 
-| OTel name                         | Type                  | Attributes           | Prometheus export name                   |
-|-----------------------------------|-----------------------|----------------------|------------------------------------------|
-| `muster.workflow_runs`            | `Int64Counter`        | `workflow`, `status` | `muster_workflow_runs_total`             |
-| `muster.workflow_run.duration`    | `Float64Histogram`/s  | `workflow`, `status` | `muster_workflow_run_duration_seconds`   |
-| `muster.workflow_run.store_errors`| `Int64Counter`        | `workflow`           | `muster_workflow_run_store_errors_total` |
-| `muster.workflow_runs.open`       | `Int64ObservableGauge`| `workflow`, `status` | `muster_workflow_runs_open`              |
+| OTel name                          | Type                  | Attributes                      | Prometheus export name                   |
+|------------------------------------|-----------------------|---------------------------------|------------------------------------------|
+| `muster.workflow_runs`             | `Int64Counter`        | `workflow`, `status`, `dry_run` | `muster_workflow_runs_total`             |
+| `muster.workflow_run.duration`     | `Float64Histogram`/s  | `workflow`, `status`, `dry_run` | `muster_workflow_run_duration_seconds`   |
+| `muster.workflow_run.store_errors` | `Int64Counter`        | `workflow`                      | `muster_workflow_run_store_errors_total` |
+| `muster.workflow_runs.open`        | `Int64ObservableGauge`| `workflow`, `status`, `dry_run` | `muster_workflow_runs_open`              |
+| `muster.workflow_run.held_writes`  | `Int64Counter`        | `workflow`                      | `muster_workflow_run_held_writes_total`  |
 
 The counter and the histogram are recorded once per run that ended; `status`
 is its terminal status (`completed`, `failed` or `cancelled`), and the
@@ -244,7 +245,10 @@ duration runs from its start to its end, a retry's included.
 to keep a run: the call of such a run fails. `muster_workflow_runs_open` is the
 number of open runs (`queued`, `running`, `waiting`) as each replica last
 counted them from the store, once a minute: every replica reports the same
-counts, so aggregate with `max`, not `sum`. Per-step metrics are not wired.
+counts, so aggregate with `max`, not `sum`. `dry_run` tells
+[dry runs](components/workflows.md#dry-runs) apart, and
+`muster_workflow_run_held_writes_total` counts the writes they held instead of
+making. Per-step metrics are not wired.
 
 The event subscriptions of Workflows and concurrency limits add:
 

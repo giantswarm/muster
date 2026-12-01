@@ -145,7 +145,7 @@ func (a *Adapter) subscriptionsOf(ctx context.Context, wf *api.Workflow) []map[s
 			out = append(out, view)
 			continue
 		}
-		key, _, err := runstore.SubscriptionKey(namespace, starter, on.Event, on.Arguments)
+		key, _, err := runstore.SubscriptionKey(namespace, starter, on.Event, on.Arguments, wf.DryRun)
 		if s := kept[key]; err == nil && s != nil {
 			view["condition"], view["since"], view["reason"] = s.Condition, s.Since, s.Reason
 			view["last_success"], view["next_poll"] = s.LastSuccess, s.NextPoll

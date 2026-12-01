@@ -23,6 +23,9 @@ spec:
     - jsonPath: .status.stepCount
       name: Steps
       type: integer
+    - jsonPath: .spec.dryRun
+      name: Dry Run
+      type: boolean
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -207,6 +210,11 @@ spec:
                             for this sub-step's purpose.
                           maxLength: 500
                           type: string
+                        dryRun:
+                          description: |-
+                            DryRun is the result a dry run takes for this step when it holds its
+                            write (see WorkflowStep.dryRun).
+                          x-kubernetes-preserve-unknown-fields: true
                         id:
                           description: ID is the unique identifier for this sub-step.
                           maxLength: 63
@@ -309,6 +317,14 @@ spec:
                   the workflow's purpose.
                 maxLength: 1000
                 type: string
+              dryRun:
+                description: |-
+                  DryRun makes every run of the Workflow dry, whoever or whatever
+                  starts it: reads run for real, and every write -- a call of a tool
+                  whose readOnlyHint is not true -- is held and recorded instead of
+                  made. A dry run's children are dry too. Going live is removing it:
+                  the Workflow's on: then subscribes afresh.
+                type: boolean
               "on":
                 description: |-
                   On starts a run for each new occurrence of an MCP event type (see
@@ -449,6 +465,11 @@ spec:
                         for this sub-step's purpose.
                       maxLength: 500
                       type: string
+                    dryRun:
+                      description: |-
+                        DryRun is the result a dry run takes for this step when it holds its
+                        write (see WorkflowStep.dryRun).
+                      x-kubernetes-preserve-unknown-fields: true
                     id:
                       description: ID is the unique identifier for this sub-step.
                       maxLength: 63
@@ -602,6 +623,11 @@ spec:
                         for this sub-step's purpose.
                       maxLength: 500
                       type: string
+                    dryRun:
+                      description: |-
+                        DryRun is the result a dry run takes for this tool sub-step when it
+                        holds its write (see WorkflowStep.dryRun). Only valid with tool.
+                      x-kubernetes-preserve-unknown-fields: true
                     forEach:
                       description: |-
                         ForEach makes this sub-step a nested loop, one level deep. Only valid in
@@ -721,6 +747,11 @@ spec:
                                   for this sub-step's purpose.
                                 maxLength: 500
                                 type: string
+                              dryRun:
+                                description: |-
+                                  DryRun is the result a dry run takes for this step when it holds its
+                                  write (see WorkflowStep.dryRun).
+                                x-kubernetes-preserve-unknown-fields: true
                               id:
                                 description: ID is the unique identifier for this
                                   sub-step.
@@ -969,6 +1000,12 @@ spec:
                         for this step's purpose.
                       maxLength: 500
                       type: string
+                    dryRun:
+                      description: |-
+                        DryRun is the result a dry run takes for this tool step when it holds
+                        the step's write (any JSON, templated like args). Without it a dry
+                        run stops at the step, as completed. Only valid with tool.
+                      x-kubernetes-preserve-unknown-fields: true
                     end:
                       description: |-
                         End ends the run here as completed, when its condition holds; the
@@ -1094,6 +1131,11 @@ spec:
                                   for this sub-step's purpose.
                                 maxLength: 500
                                 type: string
+                              dryRun:
+                                description: |-
+                                  DryRun is the result a dry run takes for this tool sub-step when it
+                                  holds its write (see WorkflowStep.dryRun). Only valid with tool.
+                                x-kubernetes-preserve-unknown-fields: true
                               forEach:
                                 description: |-
                                   ForEach makes this sub-step a nested loop, one level deep. Only valid in
@@ -1217,6 +1259,11 @@ spec:
                                             documentation for this sub-step's purpose.
                                           maxLength: 500
                                           type: string
+                                        dryRun:
+                                          description: |-
+                                            DryRun is the result a dry run takes for this step when it holds its
+                                            write (see WorkflowStep.dryRun).
+                                          x-kubernetes-preserve-unknown-fields: true
                                         id:
                                           description: ID is the unique identifier
                                             for this sub-step.
@@ -1503,6 +1550,11 @@ spec:
                               for this sub-step's purpose.
                             maxLength: 500
                             type: string
+                          dryRun:
+                            description: |-
+                              DryRun is the result a dry run takes for this tool sub-step when it
+                              holds its write (see WorkflowStep.dryRun). Only valid with tool.
+                            x-kubernetes-preserve-unknown-fields: true
                           forEach:
                             description: |-
                               ForEach makes this sub-step a nested loop, one level deep. Only valid in
@@ -1624,6 +1676,11 @@ spec:
                                         documentation for this sub-step's purpose.
                                       maxLength: 500
                                       type: string
+                                    dryRun:
+                                      description: |-
+                                        DryRun is the result a dry run takes for this step when it holds its
+                                        write (see WorkflowStep.dryRun).
+                                      x-kubernetes-preserve-unknown-fields: true
                                     id:
                                       description: ID is the unique identifier for
                                         this sub-step.
@@ -1864,6 +1921,11 @@ spec:
                                   purpose.
                                 maxLength: 500
                                 type: string
+                              dryRun:
+                                description: |-
+                                  DryRun is the result a dry run takes for a tool step when it holds its
+                                  write (see WorkflowStep.dryRun). Only valid with tool.
+                                x-kubernetes-preserve-unknown-fields: true
                               end:
                                 description: End ends the run here as completed (see
                                   WorkflowStep.end).
@@ -2063,6 +2125,11 @@ spec:
                                             documentation for this sub-step's purpose.
                                           maxLength: 500
                                           type: string
+                                        dryRun:
+                                          description: |-
+                                            DryRun is the result a dry run takes for this step when it holds its
+                                            write (see WorkflowStep.dryRun).
+                                          x-kubernetes-preserve-unknown-fields: true
                                         id:
                                           description: ID is the unique identifier
                                             for this sub-step.
@@ -2322,6 +2389,11 @@ spec:
                                   for this sub-step's purpose.
                                 maxLength: 500
                                 type: string
+                              dryRun:
+                                description: |-
+                                  DryRun is the result a dry run takes for this step when it holds its
+                                  write (see WorkflowStep.dryRun).
+                                x-kubernetes-preserve-unknown-fields: true
                               id:
                                 description: ID is the unique identifier for this
                                   sub-step.

@@ -101,6 +101,11 @@ type WorkflowRepeatStep struct {
 	// WorkflowStep.jq).
 	JQ string `json:"jq,omitempty" yaml:"jq,omitempty"`
 
+	// DryRun is the result a dry run takes for a tool step when it holds its
+	// write (see WorkflowStep.dryRun). Only valid with tool.
+	// +kubebuilder:validation:XPreserveUnknownFields
+	DryRun *apiextensionsv1.JSON `json:"dryRun,omitempty" yaml:"dryRun,omitempty"`
+
 	// Wait makes the run wait (see WorkflowStep.wait).
 	Wait *WorkflowWait `json:"wait,omitempty" yaml:"wait,omitempty"`
 

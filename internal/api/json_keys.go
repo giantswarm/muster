@@ -36,6 +36,7 @@ const (
 	FieldServer       = "server"
 	FieldMimeType     = "mimeType"
 	FieldRunID        = "run_id"
+	FieldDryRun       = "dry_run"
 	FieldInput        = "input"
 	FieldInputSchema  = "inputSchema"
 	FieldOutputSchema = "outputSchema"

@@ -138,9 +138,11 @@ func TestCreateToolSchemaDescribesLongSteps(t *testing.T) {
 		assert.NotContains(t, bodyProperties, kind, "a repeat body holds no %s", kind)
 	}
 	assert.Contains(t, bodyProperties, "wait")
+	assert.Contains(t, properties, fieldDryRun, "a tool step's dryRun answer")
+	assert.Contains(t, bodyProperties, fieldDryRun)
 	names := map[string]bool{}
 	for _, arg := range longWorkflowArgs() {
 		names[arg.Name] = true
 	}
-	assert.Equal(t, map[string]bool{"cancelWhen": true, "onCancel": true, "concurrency": true}, names)
+	assert.Equal(t, map[string]bool{"cancelWhen": true, "onCancel": true, "concurrency": true, "dryRun": true}, names)
 }

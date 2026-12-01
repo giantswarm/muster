@@ -202,7 +202,7 @@ func (d *driver) finish(ctx context.Context, c *checkpointer, st *runState, end 
 		run.Result, truncated = runstore.Cap(resultValue(end.result))
 		run.Truncated = run.Truncated || truncated
 	}
-	rows := c.rows(st, end.records, st.attempt())
+	rows := c.rows(ctx, st, end.records, st.attempt())
 	if status == runstore.StatusFailed {
 		// A retry goes on from the step that failed, with what the steps
 		// before it produced, numbering its step rows on.
@@ -220,7 +220,7 @@ func (d *driver) finish(ctx context.Context, c *checkpointer, st *runState, end 
 	if run.StartedAt != nil {
 		took = now.Sub(*run.StartedAt)
 	}
-	d.cfg.metrics.recordRun(ctx, run.Workflow, status, took)
+	d.cfg.metrics.recordRun(ctx, run, status, took)
 	d.ends.broadcast()
 	if run.ParentID != "" {
 		// A parent waiting for this child goes on.

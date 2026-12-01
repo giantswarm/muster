@@ -70,6 +70,11 @@ type Workflow struct {
 	// Concurrency limits how many runs run at once, per key.
 	Concurrency []WorkflowConcurrency `yaml:"concurrency,omitempty" json:"concurrency,omitempty"`
 
+	// DryRun makes every run of the workflow dry, whoever starts it: its
+	// reads run for real, and each write is held and recorded instead of
+	// made. Going live is removing it.
+	DryRun bool `yaml:"dryRun,omitempty" json:"dryRun,omitempty"`
+
 	// Runtime state fields (for API responses only) - Dynamic runtime information
 
 	// Available indicates whether this workflow is currently available for execution
@@ -92,40 +97,6 @@ func OutputEnabled(output *bool, store bool) bool {
 		return *output
 	}
 	return store
-}
-
-// Arg defines an argument for operations and workflows.
-// This provides a standardized way to define input validation and documentation
-// for both workflow inputs and operation arguments.
-type Arg struct {
-	// Type specifies the expected data type (string, number, boolean, object, array)
-	Type string `yaml:"type" json:"type"`
-
-	// Required indicates whether this argument must be provided
-	Required bool `yaml:"required" json:"required"`
-
-	// Description provides human-readable documentation for the argument
-	Description string `yaml:"description" json:"description"`
-
-	// Default specifies the default value used when the argument is not provided.
-	// Only applicable when Required is false.
-	Default interface{} `yaml:"default,omitempty" json:"default,omitempty"`
-}
-
-// OperationDefinition defines an operation that can be performed within a workflow.
-// Operations represent discrete actions that can be invoked, with their own
-// argument requirements and execution logic (either direct workflow calls or references).
-type OperationDefinition struct {
-	// Description provides human-readable documentation for the operation's purpose
-	Description string `yaml:"description" json:"description"`
-
-	// Args defines the input arguments accepted by this operation.
-	// Used for validation and documentation generation.
-	Args map[string]Arg `yaml:"args" json:"args"`
-
-	// Requires lists the tools or capabilities that must be available for this operation.
-	// This is used for availability checking and dependency validation.
-	Requires []string `yaml:"requires" json:"requires"`
 }
 
 // WorkflowCondition defines a condition that determines whether a workflow step should execute.
@@ -242,6 +213,11 @@ type WorkflowStep struct {
 	// kinds.
 	End bool `yaml:"end,omitempty" json:"end,omitempty"`
 
+	// DryRun is what a dry run takes as the result of this tool step when
+	// it holds the step's write (any JSON, templated). Without it a dry run
+	// that holds the step stops there.
+	DryRun interface{} `yaml:"dryRun,omitempty" json:"dryRun,omitempty"`
+
 	// AllowFailure indicates whether this step is allowed to fail without failing the workflow.
 	// When true, step failures are recorded but the workflow continues execution.
 	// The step result will be available for subsequent step conditions to reference.
@@ -339,6 +315,10 @@ type WorkflowSubStep struct {
 	// WorkflowStep.JQ).
 	JQ string `yaml:"jq,omitempty" json:"jq,omitempty"`
 
+	// DryRun is what a dry run takes as the result of this tool sub-step
+	// when it holds its write (see WorkflowStep.DryRun).
+	DryRun interface{} `yaml:"dryRun,omitempty" json:"dryRun,omitempty"`
+
 	// AllowFailure indicates whether this sub-step is allowed to fail without failing execution.
 	AllowFailure bool `yaml:"allowFailure,omitempty" json:"allowFailure,omitempty"`
 
@@ -354,37 +334,4 @@ type WorkflowSubStep struct {
 
 	// Description provides human-readable documentation for this sub-step's purpose.
 	Description string `yaml:"description,omitempty" json:"description,omitempty"`
-}
-
-// WorkflowInputSchema defines the input argument schema for a workflow.
-// This provides structured validation and documentation for workflow inputs,
-// following JSON Schema conventions for argument definition.
-//
-// DEPRECATED: Use Args map[string]ArgDefinition instead
-type WorkflowInputSchema struct {
-	// Type specifies the overall schema type (typically "object" for workflow inputs)
-	Type string `yaml:"type" json:"type"`
-
-	// Args defines the individual input arguments and their schemas.
-	// Each property corresponds to a workflow input argument.
-	Args map[string]SchemaProperty `yaml:"args" json:"args"`
-
-	// Required lists the argument names that must be provided for workflow execution
-	Required []string `yaml:"required,omitempty" json:"required,omitempty"`
-}
-
-// CreateWorkflowRequest represents a request to create a new workflow.
-// This is used for API-based workflow creation with validation and structured input.
-type CreateWorkflowRequest struct {
-	// Name is the unique identifier for the new workflow
-	Name string `yaml:"name" json:"name"`
-
-	// Description provides human-readable documentation for the workflow
-	Description string `yaml:"description,omitempty" json:"description,omitempty"`
-
-	// Args defines the expected input arguments for workflow execution
-	Args map[string]ArgDefinition `yaml:"args,omitempty" json:"args,omitempty"`
-
-	// Steps defines the sequence of operations to be performed during workflow execution
-	Steps []WorkflowStep `yaml:"steps" json:"steps"`
 }

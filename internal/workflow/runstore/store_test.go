@@ -64,6 +64,7 @@ func testStore(t *testing.T, open func(t *testing.T) Store) {
 	t.Run("Subscribe", func(t *testing.T) { testSubscribe(t, open(t)) })
 	t.Run("Deliver", func(t *testing.T) { testDeliver(t, open(t)) })
 	t.Run("DropSubscriptions", func(t *testing.T) { testDropSubscriptions(t, open(t)) })
+	t.Run("DryRuns", func(t *testing.T) { testDryRuns(t, open(t)) })
 }
 
 func testCreateAndGet(t *testing.T, s Store) {
