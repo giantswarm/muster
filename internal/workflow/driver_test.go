@@ -538,3 +538,22 @@ func TestDriverFailsTheCallWhenTheStoreCannotKeepItsRun(t *testing.T) {
 	assert.Contains(t, end.err.Error(), "connection refused")
 	assert.Empty(t, caller.keys(), "no step runs without its run")
 }
+
+func TestDriverKeepsTheEndOfARunWhoseCallerWentAway(t *testing.T) {
+	store, clk := runstore.NewMemory(), testingclock.NewFakeClock(driverT0)
+	ctx, cancel := context.WithCancel(context.Background())
+	caller := &recordingCaller{respond: func(callCtx context.Context, tool string, _ map[string]interface{}) (*mcp.CallToolResult, error) {
+		if tool == "x_write" {
+			cancel()
+			return nil, callCtx.Err()
+		}
+		return nil, nil
+	}}
+	d := testReplica(t, store, clk, caller, nil)
+	run, end := d.start(ctx, twoSteps(), nil)
+	require.True(t, end.failed)
+	kept, err := store.Get(context.Background(), run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, runstore.StatusFailed, kept.Status, "kept although the call's context ended")
+	assert.Empty(t, kept.LeaseOwner, "no replica resumes it")
+}

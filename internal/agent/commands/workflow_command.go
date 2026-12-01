@@ -104,8 +104,8 @@ func (w *WorkflowCommand) formatWorkflowResult(data interface{}) {
 	}
 
 	// Display execution summary
-	if executionID, exists := dataMap["execution_id"]; exists {
-		w.output.OutputLine("Execution ID: %s", executionID)
+	if runID, exists := dataMap["execution_id"]; exists {
+		w.output.OutputLine("Run ID: %s", runID)
 	}
 
 	if workflow, exists := dataMap["workflow"]; exists {

@@ -66,7 +66,7 @@ func (c *checkpointer) afterStep(ctx context.Context, st *runState, records []st
 	}
 	until := c.d.now().Add(c.d.cfg.lease)
 	c.run.LeaseUntil = &until
-	cancel, err := c.d.cfg.store.Checkpoint(ctx, c.d.cfg.owner, c.run, rows, nil)
+	cancel, err := c.d.cfg.store.Checkpoint(context.WithoutCancel(ctx), c.d.cfg.owner, c.run, rows, nil)
 	switch {
 	case errors.Is(err, runstore.ErrLeaseLost):
 		c.markLost()

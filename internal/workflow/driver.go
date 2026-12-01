@@ -150,7 +150,7 @@ func (d *driver) start(ctx context.Context, workflow *api.Workflow, args map[str
 		// Arguments that do not validate end the run before its first step.
 		run.Status, run.EndedAt, run.Error = runstore.StatusFailed, &now, err.Error()
 		end := runEnd{err: err, failed: true, failure: err.Error()}
-		if createErr := d.cfg.store.Create(ctx, run, started, d.event(run, runstore.EventFailed, failureData(err.Error()))); createErr != nil {
+		if createErr := d.cfg.store.Create(context.WithoutCancel(ctx), run, started, d.event(run, runstore.EventFailed, failureData(err.Error()))); createErr != nil {
 			return nil, runEnd{err: d.storeFailure(ctx, workflow.Name, createErr), failed: true}
 		}
 		d.cfg.metrics.recordRun(ctx, workflow.Name, runstore.StatusFailed, 0)
@@ -164,7 +164,7 @@ func (d *driver) start(ctx context.Context, workflow *api.Workflow, args map[str
 	}
 	leaseUntil := now.Add(d.cfg.lease)
 	run.Status, run.LeaseOwner, run.LeaseUntil = runstore.StatusRunning, d.cfg.owner, &leaseUntil
-	if err := d.cfg.store.Create(ctx, run, started); err != nil {
+	if err := d.cfg.store.Create(context.WithoutCancel(ctx), run, started); err != nil {
 		return nil, runEnd{err: d.storeFailure(ctx, workflow.Name, err), failed: true}
 	}
 	return run, d.execute(ctx, run, workflow, st, recorded)
@@ -211,7 +211,8 @@ func (d *driver) finish(ctx context.Context, c *checkpointer, st *runState, end 
 		run.State = c.goodState(st.StepSeq)
 	}
 	run.Status, run.EndedAt, run.LeaseOwner, run.LeaseUntil = status, &now, "", nil
-	if _, err := d.cfg.store.Checkpoint(ctx, d.cfg.owner, run, rows, []runstore.Event{d.event(run, eventType, data)}); err != nil {
+	// A caller that went away does not keep the run from being kept.
+	if _, err := d.cfg.store.Checkpoint(context.WithoutCancel(ctx), d.cfg.owner, run, rows, []runstore.Event{d.event(run, eventType, data)}); err != nil {
 		if !errors.Is(err, runstore.ErrLeaseLost) {
 			err = d.storeFailure(ctx, run.Workflow, err)
 		}
