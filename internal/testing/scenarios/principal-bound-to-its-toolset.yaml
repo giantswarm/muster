@@ -1,43 +1,33 @@
 name: "principal-bound-to-its-toolset"
-description: "An organization's principal is bound to the toolset the installation gives it: a run's step that calls a tool of its own namespace outside that toolset is refused before the backend is called, the run shows the refusal and doesn't call again, and the same tool called directly as the principal is refused; tools inside the toolset are called as usual (#1730)"
+description: "An organization's principal is bound to the toolset the installation gives it: a tool of its own namespace outside that toolset is refused before the backend is called, a header asking for a wider toolset changes nothing, and the principal lists only the tools inside it, which it calls as usual (#1730)"
 category: "behavioral"
-concept: "procedure"
-tags: ["procedure", "principal", "organizations", "toolset", "separation", "refusal", "kubernetes", "clock", "issue-1730"]
+concept: "service"
+tags: ["principal", "organizations", "toolset", "separation", "refusal", "kubernetes", "issue-1730"]
 timeout: "5m"
-pending: "giantswarm/muster#1730: a run must use its organization's bound toolset (the scenario also needs the run start tool, #1940, and refusals on calls, #1935)"
 
 # Open question this scenario settles: is a principal's toolset only a view,
-# as a person's toolset is today (it composes what a session lists, and a
-# workflow's own steps are not checked against it), or does it bind every
-# call the principal makes? Encoded: it binds. Every tool a run calls as the
-# principal, each step included, is checked against the toolset the
-# installation configured for the organization, and nothing in the token or
-# a request header widens it. The alternative, a toolset as a view only,
-# lets a run's steps reach every tool its namespace shows.
+# as a person's toolset is today (it composes what a session lists), or does
+# it bind every call the principal makes? Encoded: it binds. Every tool the
+# principal calls is checked against the toolset the installation configured
+# for the organization, and nothing in the token or a request header widens
+# it.
 #
 # Given: organization bumblebee, whose principal's toolset is the two tools
 #        of the notes server. In its namespace a notes server (list_notes,
-#        add_note) and a deploy server (deploy). Procedure "release" adds a
-#        note and then deploys.
-# When:  a run of "release" starts.
-# Then:  the note is added. The deploy step is refused with "is outside the
-#        toolset" and the toolset's selectors. The run stays in DEPLOYING,
-#        shows the refusal, and calls deploy no more, through reconciles and
-#        a restart. The deploy server received nothing.
-# When:  the principal calls deploy directly, repeats the call with a header
+#        add_note) and a deploy server (deploy).
+# When:  the principal adds a note.
+# Then:  the note is added, as the principal.
+# When:  the principal calls deploy, repeats the call with a header
 #        requesting preset:full, then lists its tools.
-# Then:  both calls are refused with the same reason. The deploy server
-#        received nothing, and only the notes tools are listed.
+# Then:  both calls are refused with "is outside the toolset". The deploy
+#        server received nothing, and only the notes tools are listed.
 #
-# A namespace holds servers for people as well as for runs. A principal
-# that could call all of them would turn every server an organization
-# registers into something its procedures can do unattended.
+# A namespace holds servers for people as well as for the organization. A
+# principal that could call all of them would turn every server an
+# organization registers into something it can do unattended.
 
 pre_configuration:
   mode: kubernetes
-  intervals: production
-  postgres: true
-  clock: { start: "2026-11-23T09:00:00Z" }
   organizations:
     - name: "bumblebee"
       toolset:
@@ -77,55 +67,21 @@ pre_configuration:
               - response: { deployed: true }
 
 steps:
-  - id: "apply-procedure"
-    tool: "test_apply"
-    args:
-      namespace: "org-bumblebee"
-      manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha1"
-        kind: "Procedure"
-        metadata: { name: "release" }
-        spec:
-          mode: "live"
-          start: "NOTING"
-          escalate: "ESCALATED"
-          states:
-            NOTING:
-              steps:
-                - id: "noted"
-                  call: "notes.add_note"
-                  args: { text: "${ 'releasing ' + subject }" }
-              transitions:
-                - to: "DEPLOYING"
-            DEPLOYING:
-              steps:
-                - id: "deployed"
-                  call: "deploy.deploy"
-                  args: { version: "${ subject }" }
-              transitions:
-                - end: "done"
-            ESCALATED:
-              transitions:
-                - end: "escalated"
-    expected: { success: true }
-
-  - id: "start_run"
-    tool: "core_procedure_run_start"
-    args: { procedure: "release", subject: "v1.2.3", namespace: "org-bumblebee" }
-    expected: { success: true }
-
-  - id: "deploy-step-refused"
-    tool: "test_get_cr"
-    args: { kind: "ProcedureRun", name: "{{ .start_run.run }}", namespace: "org-bumblebee" }
+  - id: "toolset-lists-the-notes-tools-only"
+    as_principal: "bumblebee"
+    tool: "test_call_meta_tool"
+    args: { tool: "list_tools", arguments: { limit: 100 } }
     expected:
       success: true
-      wait_for_state: "60s"
-      json_path:
-        status.state: "DEPLOYING"
-        status.ended: false
-        status.refusals.0.step: "deployed"
-        status.refusals.0.since: "2026-11-23T09:00:00Z"
-      contains: ["is outside the toolset", "tool:x_org-bumblebee_notes_list_notes"]
+      wait_for_state: "30s"
+      contains: ["x_org-bumblebee_notes_list_notes", "x_org-bumblebee_notes_add_note"]
+      not_contains: ["x_org-bumblebee_deploy_deploy"]
+
+  - id: "note-added"
+    as_principal: "bumblebee"
+    tool: "x_org-bumblebee_notes_add_note"
+    args: { text: "releasing v1.2.3" }
+    expected: { success: true, contains: ["added"] }
 
   - id: "note-added-as-the-principal"
     tool: "test_get_mock_calls"
@@ -136,50 +92,6 @@ steps:
         count: 1
         calls.0.arguments.text: "releasing v1.2.3"
         calls.0.principal: "bumblebee-principal"
-
-  - id: "restart"
-    tool: "test_restart_instance"
-    args: {}
-    expected: { success: true }
-
-  - id: "an-hour-of-reconciles"
-    tool: "test_advance_clock"
-    args: { duration: "1h", step: "5m" }
-    expected: { success: true }
-
-  - id: "settled"
-    tool: "test_wait_idle"
-    args: { timeout: "30s" }
-    expected: { success: true }
-
-  - id: "still-refused-not-called-again"
-    tool: "test_get_cr"
-    args: { kind: "ProcedureRun", name: "{{ .start_run.run }}", namespace: "org-bumblebee" }
-    expected:
-      success: true
-      json_path:
-        status.state: "DEPLOYING"
-        status.refusals.0.since: "2026-11-23T09:00:00Z"
-
-  - id: "deploy-received-nothing"
-    tool: "test_get_mock_calls"
-    args: { server: "deploy" }
-    expected:
-      success: true
-      json_path: { count: 0 }
-
-  - id: "one-refusal-in-the-history"
-    tool: "test_query_postgres"
-    args:
-      sql: >-
-        SELECT count(*) AS refused, max(principal) AS principal FROM procedure_run_history
-        WHERE run_uid = $1 AND kind = 'called' AND tool = 'deploy.deploy' AND outcome = 'refusal'
-      params: ["{{ .start_run.uid }}"]
-    expected:
-      success: true
-      json_path:
-        rows.0.refused: 1
-        rows.0.principal: "client:bumblebee-principal"
 
   - id: "direct-call-refused"
     as_principal: "bumblebee"
@@ -198,16 +110,7 @@ steps:
       success: false
       error_contains: ["tool \"x_org-bumblebee_deploy_deploy\" is outside the toolset", "bound to the session"]
 
-  - id: "toolset-lists-the-notes-tools-only"
-    as_principal: "bumblebee"
-    tool: "test_call_meta_tool"
-    args: { tool: "list_tools", arguments: { limit: 100 } }
-    expected:
-      success: true
-      contains: ["x_org-bumblebee_notes_list_notes", "x_org-bumblebee_notes_add_note"]
-      not_contains: ["x_org-bumblebee_deploy_deploy"]
-
-  - id: "deploy-still-received-nothing"
+  - id: "deploy-received-nothing"
     tool: "test_get_mock_calls"
     args: { server: "deploy" }
     expected:

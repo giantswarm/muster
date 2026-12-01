@@ -64,7 +64,7 @@ func (h *TestToolsHandler) dropPrincipalClients() {
 }
 
 // dropSideClients closes the replicas' and the principals' connections,
-// whose processes a restart, an upgrade or a leader loss replaced; the steps
+// whose processes a restart or an upgrade replaced; the steps
 // after connect again.
 func (h *TestToolsHandler) dropSideClients() {
 	h.dropReplicaClients()

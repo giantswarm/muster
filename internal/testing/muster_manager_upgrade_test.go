@@ -32,9 +32,9 @@ func TestLowerVersionIsBelowTheBinaryUnderTest(t *testing.T) {
 
 func TestUpgradeFromNeedsItsBinary(t *testing.T) {
 	m := &musterInstanceManager{logger: NewSilentLogger(false, false)}
-	previous := &MusterPreConfiguration{DurableEnvironment: DurableEnvironment{UpgradeFrom: UpgradeFromPrevious}}
+	previous := &MusterPreConfiguration{InstanceEnvironment: InstanceEnvironment{UpgradeFrom: UpgradeFromPrevious}}
 	require.Empty(t, m.upgradeUnavailableReason(nil))
-	require.Empty(t, m.upgradeUnavailableReason(&MusterPreConfiguration{DurableEnvironment: DurableEnvironment{UpgradeFrom: UpgradeFromSelf}}))
+	require.Empty(t, m.upgradeUnavailableReason(&MusterPreConfiguration{InstanceEnvironment: InstanceEnvironment{UpgradeFrom: UpgradeFromSelf}}))
 	require.Contains(t, m.upgradeUnavailableReason(previous), "muster test --upgrade-from <binary>")
 	_, err := m.upgradeFromBinary(previous)
 	require.ErrorContains(t, err, "--upgrade-from")

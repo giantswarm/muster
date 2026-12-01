@@ -1,0 +1,129 @@
+suite: Egress for organization principals
+templates:
+  - templates/ciliumnetworkpolicy.yaml
+  - templates/networkpolicy.yaml
+release:
+  name: muster
+  namespace: workflows
+tests:
+  - it: confines Cilium egress to each configured backend and its own port
+    set:
+      networkPolicy.enabled: true
+    template: templates/ciliumnetworkpolicy.yaml
+    values: [values/principal-egress.yaml]
+    asserts:
+      - lengthEqual: {path: spec.egress, count: 9}
+      - contains:
+          path: spec.egress
+          content:
+            toEndpoints:
+              - matchLabels: {"k8s:io.kubernetes.pod.namespace": auth, "k8s:app.kubernetes.io/name": identity}
+            toPorts: [{ports: [{port: "5443", protocol: TCP}]}]
+      - contains:
+          path: spec.egress
+          content:
+            toEndpoints:
+              - matchLabels:
+                  k8s:io.kubernetes.pod.namespace: catalog
+                  k8s:app.kubernetes.io/name: inventory
+                  k8s:component: mcp
+            toPorts: [{ports: [{port: "8443", protocol: TCP}]}]
+      - contains:
+          path: spec.egress
+          content:
+            toEndpoints:
+              - matchLabels: {"k8s:io.kubernetes.pod.namespace": reports, "k8s:app.kubernetes.io/name": summary}
+            toPorts: [{ports: [{port: "9443", protocol: TCP}]}]
+
+  - it: confines Kubernetes egress to each configured backend and its own port
+    template: templates/networkpolicy.yaml
+    values: [values/principal-egress.yaml]
+    set:
+      networkPolicy.enabled: true
+      networkPolicy.flavor: kubernetes
+    asserts:
+      - lengthEqual: {path: spec.egress, count: 9}
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: auth}}
+                podSelector: {matchLabels: {app.kubernetes.io/name: identity}}
+            ports: [{port: 5443, protocol: TCP}]
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: catalog}}
+                podSelector: {matchLabels: {app.kubernetes.io/name: inventory, component: mcp}}
+            ports: [{port: 8443, protocol: TCP}]
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: reports}}
+                podSelector: {matchLabels: {app.kubernetes.io/name: summary}}
+            ports: [{port: 9443, protocol: TCP}]
+
+  # The default policies have six egress rules each. Count all rules so a
+  # stray wildcard or unscoped port also fails the negative cases.
+  - it: adds no Cilium rules for an empty server list and OAuth off
+    set:
+      networkPolicy.enabled: true
+    template: templates/ciliumnetworkpolicy.yaml
+    asserts: &ciliumBaseline
+      - lengthEqual: {path: spec.egress, count: 6}
+
+  - it: adds no Kubernetes rules for an empty server list and OAuth off
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.enabled: true
+      networkPolicy.flavor: kubernetes
+    asserts: &kubernetesBaseline
+      - lengthEqual: {path: spec.egress, count: 6}
+
+  # networkPolicy.postgres waits for a muster feature that uses Postgres:
+  # until then it opens nothing.
+  - it: adds no Cilium database rule for networkPolicy.postgres
+    template: templates/ciliumnetworkpolicy.yaml
+    set: &database
+      networkPolicy.enabled: true
+      networkPolicy.postgres.cidr: 192.0.2.15/32
+    asserts: *ciliumBaseline
+
+  - it: adds no Kubernetes database rule for networkPolicy.postgres
+    template: templates/networkpolicy.yaml
+    set:
+      <<: *database
+      networkPolicy.flavor: kubernetes
+    asserts: *kubernetesBaseline
+
+  - it: omits direct Dex egress on Cilium when the issuer uses a gateway
+    template: templates/ciliumnetworkpolicy.yaml
+    set: &gatewayIssuer
+      networkPolicy.enabled: true
+      muster.oauth.server.enabled: true
+      networkPolicy.principalDex.enabled: false
+    asserts: *ciliumBaseline
+
+  - it: omits direct Dex egress on Kubernetes when the issuer uses a gateway
+    template: templates/networkpolicy.yaml
+    set:
+      <<: *gatewayIssuer
+      networkPolicy.flavor: kubernetes
+    asserts: *kubernetesBaseline
+
+  - it: omits direct Dex egress on Cilium with a different OAuth provider
+    template: templates/ciliumnetworkpolicy.yaml
+    set: &googleIssuer
+      networkPolicy.enabled: true
+      muster.oauth.server.enabled: true
+      muster.oauth.server.provider: google
+    asserts: *ciliumBaseline
+
+  - it: omits direct Dex egress on Kubernetes with a different OAuth provider
+    template: templates/networkpolicy.yaml
+    set:
+      <<: *googleIssuer
+      networkPolicy.flavor: kubernetes
+    asserts: *kubernetesBaseline

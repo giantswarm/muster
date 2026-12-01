@@ -2,7 +2,7 @@ name: "harness-rollout-from-self-replaces-each-replica"
 description: "With pre_configuration.upgrade_from: self both replicas start on the checkout built with a lower version, and test_upgrade_instance rolls them onto the binary under test one at a time, each new process ready before the old one stops: calls keep reaching the fake through either replica, now from the upgraded processes (#1933)"
 category: "behavioral"
 concept: "service"
-tags: ["upgrade", "replicas", "harness", "kubernetes", "durable-runs", "issue-1933"]
+tags: ["upgrade", "replicas", "harness", "kubernetes", "issue-1933"]
 timeout: "4m"
 
 # Given: two replicas started on the checkout stamped with a version below
@@ -15,8 +15,8 @@ timeout: "4m"
 #        report the binary under test, the fake recorded the later calls
 #        from the upgraded processes, and the clock still moves both.
 #
-# The first release with durable runs must survive its own rollout: runs
-# started by the build before it carry on under it. upgrade_from: self is
+# The first release with a new feature must survive its own rollout: work
+# started by the build before it carries on under it. upgrade_from: self is
 # that rollout before a previous release with the feature exists.
 
 pre_configuration:

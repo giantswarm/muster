@@ -40,9 +40,8 @@ serviceAccount:
 #   - Events (for core_events tool)
 #   - Secrets (for reading credentials: token exchange, OAuth)
 rbac:
-  # Create RBAC resources (ClusterRole, ClusterRoleBinding, per-namespace Roles
-  # for secrets, and the Role for durable-run leader election in muster's
-  # namespace; durable-run writes are the ClusterRole's).
+  # Create RBAC resources (ClusterRole, ClusterRoleBinding and per-namespace
+  # Roles for secrets).
   create: true
   # additionalSecretNamespaces lists namespaces beyond the release namespace where
   # broker target credential secrets may reside.
@@ -160,23 +159,6 @@ mcpServerSecretReferences:
 # controller) creates what they create today.
 mcpServerClientSecrets:
   enabled: true
-
-# Who writes durable definitions and their runs (muster.procedures).
-procedures:
-  # A ValidatingAdmissionPolicy that fails closed: a Procedure acts as the
-  # organization, so only Flux writes Procedures; only muster writes
-  # ProcedureRuns and their status, so nobody can start a run, set its state
-  # or pin it to another revision by hand. The garbage collector and the
-  # namespace controller may always delete either.
-  admissionPolicy:
-    enabled: true
-    # The users who may create, update and delete Procedures: the Flux
-    # controller that applies the organization's repository.
-    definitionWriters:  # @schema item: string
-      - system:serviceaccount:flux-system:kustomize-controller
-    # Users besides muster's ServiceAccount who may create, update and delete
-    # ProcedureRuns, such as a test harness. Only muster may write status.
-    runWriters: []  # @schema item: string
 
 podAnnotations: {}  # @schema additionalProperties: true
 podLabels: {}  # @schema additionalProperties: true
@@ -444,52 +426,6 @@ muster:
   # only; default none). Asking also needs oauth.server with storage.type
   # valkey and oauth.mcpClient.publicUrl.
   approval: {}  # @schema additionalProperties: true
-
-  # Shared observations: muster polls one source once for all its readers.
-  # The interval a source asks for (_meta.nextPollMs) is held between min and
-  # max; a waiting run's deadline can still bring a poll forward. Rendered
-  # only with muster.procedures.enabled.
-  observations:
-    interval:
-      min: 1s
-      max: 10m
-
-  # Durable runs: Procedures, Triggers, Queues and ProcedureRuns in muster's
-  # namespace and each configured organization principal's namespace, driven by
-  # the one replica that holds the Lease "muster" in muster's namespace. Who
-  # may write them is procedures.admissionPolicy.
-  procedures:
-    # Drive durable runs and render what they need: their RBAC, the Lease
-    # Role and procedures.admissionPolicy. Off by default; muster renders
-    # procedures.enabled false into its config, so the engine stays off.
-    enabled: false
-    # Dry-run behaviour for durable Procedures.
-    dryRun:
-      # MCPServer names whose readOnlyHint annotation a dry run trusts.
-      # Tools on any other server count as writes during a dry run.
-      trustedServers: []  # @schema item: string
-    # The Postgres database that keeps the runs' history and every accepted
-    # revision of a Procedure. Without existingSecret, muster keeps both in
-    # memory and loses them when it restarts: a trial, not production. A
-    # configured database is never replaced by memory: muster waits for it.
-    # Set networkPolicy.postgres to the database that the DSNs address.
-    postgres:
-      # A Secret of the release namespace holding the DSNs, for example
-      # postgres://muster:<password>@postgres.db.svc:5432/muster?sslmode=verify-full
-      existingSecret: ""
-      # Key of the DSN of muster's runtime role, which inserts and selects
-      # history rows.
-      secretKey: "dsn"
-      # Key of the DSN of the role that owns the schema and applies its
-      # migrations when muster starts. Optional: without the key in the
-      # Secret, the runtime role applies them and owns the table. Recommended:
-      # a runtime role that owns nothing cannot grant itself the UPDATE and
-      # DELETE the schema revokes.
-      migrateSecretKey: "migrate-dsn"
-      # A mark of that Secret's revision, rendered verbatim as the pod
-      # template's checksum/postgres-secret annotation, so muster restarts
-      # when the DSNs rotate; change it in the same change as the Secret.
-      existingSecretChecksum: ""
 
   # Toolset presets: named selections of the tool catalogue that an agent's
   # X-Muster-Toolset header (or the filter_tools toolset argument) can reference
@@ -1422,7 +1358,8 @@ networkPolicy:
   flavor: cilium  # @schema enum: [cilium, kubernetes]
   labels: {}
   annotations: {}
-  # -- Destination for run history, used only with durable runs and a Postgres Secret.
+  # -- Destination of muster's Postgres database. Not rendered yet: no muster
+  # feature uses Postgres in this release.
   postgres:
     # -- External database CIDR. When set, this replaces namespace and podLabels.
     cidr: ""

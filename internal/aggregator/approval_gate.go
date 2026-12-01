@@ -318,8 +318,9 @@ func (a *AggregatorServer) ask(ctx context.Context, target api.ApprovalTarget, e
 		return nil, nil, principalCannotBeAsked(p, name, effective)
 	}
 	if api.IsMusterCaller(ctx) {
-		// muster calling as itself (a durable run in its own namespace) is
-		// no person either. A tool error is a refusal the run does not retry.
+		// muster calling as itself (its own work in its own namespace) is
+		// no person either. A tool error is a refusal the caller does not
+		// retry.
 		a.auditApproval(ctx, "approval_refused", target, "", "", "the caller is muster itself", effective)
 		return nil, mcp.NewToolResultError(fmt.Sprintf("%s asks before it runs (%s from %s), which needs a person to approve it: muster calling as itself is no person. It did not run.", name, effective.Setting, effective.Source)), nil
 	}

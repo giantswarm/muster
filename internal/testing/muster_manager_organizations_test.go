@@ -20,7 +20,7 @@ import (
 func orgConfig() *MusterPreConfiguration {
 	return &MusterPreConfiguration{
 		Mode: ModeKubernetes,
-		DurableEnvironment: DurableEnvironment{Organizations: []OrganizationConfig{
+		InstanceEnvironment: InstanceEnvironment{Organizations: []OrganizationConfig{
 			{Name: "team-a"},
 			{Name: "other", ClientID: "other-client", Toolset: []string{"tool:x_org-other_notes_add_note"}},
 		}},

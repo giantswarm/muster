@@ -101,7 +101,7 @@ func TestVisibility_CachesOnlyCompleteAnswers(t *testing.T) {
 	}
 }
 
-// muster calling as itself (the durable-run controller) carries no ID token:
+// muster calling as itself carries no ID token:
 // it sees the servers of its own namespace and no other, without asking the
 // API server, and a person's tokenless session still sees nothing.
 func TestVisibility_MusterItselfSeesItsOwnNamespace(t *testing.T) {

@@ -8,37 +8,9 @@ import (
 	"time"
 )
 
-// Environment a replica's muster serve process gets in Kubernetes mode: its
-// identity, the holderIdentity of the Leases it takes, and leader election
-// on wall time shortened from its production defaults, so a lost leader is
-// replaced within seconds.
-const (
-	envReplicaID           = "MUSTER_REPLICA_ID"
-	envLeaderLeaseDuration = "MUSTER_LEADER_LEASE_DURATION"
-	envLeaderRenewDeadline = "MUSTER_LEADER_RENEW_DEADLINE"
-	envLeaderRetryPeriod   = "MUSTER_LEADER_RETRY_PERIOD"
-
-	harnessLeaseDuration = "5s"
-	harnessRenewDeadline = "3s"
-	harnessRetryPeriod   = "1s"
-)
-
-// DefaultLeaderLease is the Lease in muster's namespace whose holder runs
-// the durable runs: the one replica 0 holds before the other replicas start,
-// and test_lose_leader's default.
-const DefaultLeaderLease = "muster"
-
-const (
-	// leaseAppearGrace is how long a starting instance waits for replica 0
-	// to create the leader Lease before it starts the other replicas
-	// anyway: a muster without leader election creates none.
-	leaseAppearGrace = 5 * time.Second
-	// leaseHoldTimeout bounds the wait for replica 0 to hold a Lease that
-	// exists: a crashed holder's Lease expires after its lease duration.
-	leaseHoldTimeout = 15 * time.Second
-	// leasePollInterval is how often the harness reads a Lease it waits on.
-	leasePollInterval = 100 * time.Millisecond
-)
+// envReplicaID names a replica's muster serve process in Kubernetes mode:
+// the recording fakes tell the replicas' calls apart by it.
+const envReplicaID = "MUSTER_REPLICA_ID"
 
 // ReplicaInstance is one of an instance's further muster serve processes
 // (replica 1 onwards): on the instance's namespace, Postgres database,
@@ -47,7 +19,7 @@ const (
 type ReplicaInstance struct {
 	// Index is the replica's number, the step field replica selects it by.
 	Index int
-	// ID is its MUSTER_REPLICA_ID, replica-<index> (the Lease holder name).
+	// ID is its MUSTER_REPLICA_ID, replica-<index>.
 	ID string
 	// Port and MetricsPort are its MCP and Prometheus ports; Endpoint is its
 	// MCP endpoint URL.
@@ -90,18 +62,13 @@ func processKey(instanceID string, index int) string {
 	return instanceID + "/" + replicaName(index)
 }
 
-// leaderEnv returns the identity and leader-election environment of the
-// replica with replicaID, none without one.
-func leaderEnv(replicaID string) []string {
+// replicaEnv returns the identity environment of the replica with
+// replicaID, none without one.
+func replicaEnv(replicaID string) []string {
 	if replicaID == "" {
 		return nil
 	}
-	return []string{
-		envReplicaID + "=" + replicaID,
-		envLeaderLeaseDuration + "=" + harnessLeaseDuration,
-		envLeaderRenewDeadline + "=" + harnessRenewDeadline,
-		envLeaderRetryPeriod + "=" + harnessRetryPeriod,
-	}
+	return []string{envReplicaID + "=" + replicaID}
 }
 
 // serveSpec is everything startMusterProcess needs to start one muster serve
@@ -188,22 +155,10 @@ func replicaViews(instance *MusterInstance) []*MusterInstance {
 	return views
 }
 
-// replicaIndexOf returns the index of the replica of instance whose
-// MUSTER_REPLICA_ID is id.
-func replicaIndexOf(instance *MusterInstance, id string) (int, bool) {
-	for i, view := range replicaViews(instance) {
-		if view.ReplicaID == id {
-			return i, true
-		}
-	}
-	return 0, false
-}
-
 // startFurtherReplicas starts replica 1 onwards of an instance whose
-// pre-configuration asks for replicas: once replica 0 is ready and, when it
-// creates the leader Lease, holds it, each further replica gets its
-// ports, clock socket and API server relay and starts, ready before the
-// next. A no-op for a single process.
+// pre-configuration asks for replicas: once replica 0 is ready, each further
+// replica gets its ports, clock socket and API server relay and starts,
+// ready before the next. A no-op for a single process.
 func (m *musterInstanceManager) startFurtherReplicas(ctx context.Context, instance *MusterInstance, config *MusterPreConfiguration, logger TestLogger) error {
 	count := instanceReplicaCount(config)
 	if count <= 1 {
@@ -211,9 +166,6 @@ func (m *musterInstanceManager) startFurtherReplicas(ctx context.Context, instan
 	}
 	if err := m.WaitForReady(ctx, instance, logger); err != nil {
 		return fmt.Errorf("replica 0 not ready: %w", err)
-	}
-	if err := m.awaitLeaseHolder(ctx, instance.Namespace, DefaultLeaderLease, instance.ReplicaID, logger); err != nil {
-		return err
 	}
 	var delay time.Duration
 	if config.APIServer != nil {

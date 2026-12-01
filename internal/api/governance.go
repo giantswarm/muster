@@ -68,7 +68,6 @@ var coreSafeTools = []string{
 	"core_service_list", "core_service_status",
 	"core_workflow_list", "core_workflow_get", "core_workflow_validate", "core_workflow_available",
 	"core_workflow_execution_list", "core_workflow_execution_get",
-	"core_" + ProcedureRunList, "core_" + ProcedureRunGet,
 	"core_events", "core_auth_login", "core_auth_logout", "core_auth_status",
 }
 

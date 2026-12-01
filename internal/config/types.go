@@ -46,11 +46,6 @@ type MusterConfig struct {
 	// aggregator section, so core_config_update_aggregator cannot change it.
 	Governance *GovernanceConfig `yaml:"governance,omitempty"`
 
-	// Observations configures the shared source poll intervals.
-	Observations ObservationsConfig `yaml:"observations,omitempty"`
-	// Procedures configures durable runs and the database of their history.
-	Procedures ProceduresConfig `yaml:"procedures,omitempty"`
-
 	// Outbound configures the calls muster makes for MCPServers outside
 	// its namespace (organizations' connectors). It lives outside the
 	// aggregator section, so core_config_update_aggregator cannot change it.

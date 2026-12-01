@@ -22,9 +22,6 @@ type ServerTool struct {
 	// organization principal lists its tools to the principal instead
 	// (PrincipalServerToolResolver).
 	SessionAuth bool
-	// Builtin is true for a tool muster serves itself (muster.list_runs),
-	// whose annotations muster declares and so trusts in a dry run.
-	Builtin bool
 	// DestructiveHint is the tool's destructiveHint annotation; nil defaults
 	// to true per the MCP specification.
 	DestructiveHint *bool
@@ -47,7 +44,7 @@ func (t ServerTool) IsIdempotent() bool {
 
 // ServerToolResolver finds a tool by its namespace, server name and tool name,
 // as a definition names it (<MCPServer>.<tool>), for callers that act outside
-// a user session: the durable-run controller.
+// a user session.
 type ServerToolResolver interface {
 	// ResolveServerTool returns the server's tool in namespace, and whether
 	// muster currently serves it. An empty namespace names muster's own

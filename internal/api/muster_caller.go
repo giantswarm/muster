@@ -9,11 +9,10 @@ import (
 // its own work rather than for a person or an organization.
 type musterCallerKey struct{}
 
-// WithMusterCaller marks ctx as muster calling as itself: the durable-run
-// controller's calls in muster's own namespace. Such a call carries no ID
-// token. CallerVisibility resolves it to the servers of muster's own
-// namespace and no other, so muster's own work never reaches another
-// namespace's servers.
+// WithMusterCaller marks ctx as muster calling as itself, for its own work in
+// its own namespace. Such a call carries no ID token. CallerVisibility
+// resolves it to the servers of muster's own namespace and no other, so
+// muster's own work never reaches another namespace's servers.
 func WithMusterCaller(ctx context.Context) context.Context {
 	return context.WithValue(ctx, musterCallerKey{}, true)
 }

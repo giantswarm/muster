@@ -700,7 +700,7 @@ func TestGate_PrincipalCannotBeAsked(t *testing.T) {
 	assert.Empty(t, read.Unavailable)
 }
 
-// muster calling as itself (a durable run in its own namespace) is no person
+// muster calling as itself (its own work in its own namespace) is no person
 // either: a call of its that asks answers a refusal, with no link.
 func TestGate_MusterCannotBeAsked(t *testing.T) {
 	rig := newGateRig(t)

@@ -63,7 +63,7 @@ func TestInstanceClockStart(t *testing.T) {
 	require.True(t, instanceClockStart(nil).IsZero())
 	require.True(t, instanceClockStart(&MusterPreConfiguration{}).IsZero())
 	start := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
-	pre := &MusterPreConfiguration{DurableEnvironment: DurableEnvironment{Clock: &ClockConfig{Start: start}}}
+	pre := &MusterPreConfiguration{InstanceEnvironment: InstanceEnvironment{Clock: &ClockConfig{Start: start}}}
 	require.Equal(t, start, instanceClockStart(pre))
 }
 

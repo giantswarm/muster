@@ -6,11 +6,8 @@ import (
 
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-
-	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
 
 const (
@@ -37,26 +34,16 @@ func usesScenarioCaller(config *MusterPreConfiguration) bool {
 	return true
 }
 
-func callerObjects(namespace string) (*corev1.ServiceAccount, *rbacv1.Role, *rbacv1.RoleBinding) {
-	meta := metav1.ObjectMeta{Name: scenarioCallerName, Namespace: namespace}
-	account := &corev1.ServiceAccount{ObjectMeta: meta}
-	role := &rbacv1.Role{ObjectMeta: meta, Rules: []rbacv1.PolicyRule{{
-		APIGroups: []string{musterv1alpha1.GroupVersion.Group}, Resources: []string{"procedureruns"},
-		Verbs: []string{"create", "get", "list", "patch"},
-	}}}
-	binding := &rbacv1.RoleBinding{ObjectMeta: meta,
-		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: role.Name},
-		Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Name: account.Name, Namespace: namespace}},
-	}
-	return account, role, binding
+// callerAccount is the ServiceAccount the scenario caller's tokens are
+// issued for.
+func callerAccount(namespace string) *corev1.ServiceAccount {
+	return &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: scenarioCallerName, Namespace: namespace}}
 }
 
 func mintScenarioCaller(ctx context.Context, kube client.Client, namespace, audience string) (string, error) {
-	account, role, binding := callerObjects(namespace)
-	for _, obj := range []client.Object{account, role, binding} {
-		if err := kube.Create(ctx, obj); err != nil {
-			return "", fmt.Errorf("create scenario caller %T in %s: %w", obj, namespace, err)
-		}
+	account := callerAccount(namespace)
+	if err := kube.Create(ctx, account); err != nil {
+		return "", fmt.Errorf("create scenario caller %T in %s: %w", account, namespace, err)
 	}
 	req := &authenticationv1.TokenRequest{Spec: authenticationv1.TokenRequestSpec{
 		Audiences: []string{kubernetesAPIAudience, audience},
