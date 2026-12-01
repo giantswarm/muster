@@ -1,0 +1,124 @@
+name: "mcp-events-own-workflow-runs-postgres"
+protocol_version: "2026-07-28"
+description: "With Postgres, core_workflow_run follows the run store's events by the transactions that appended them: a poll from now finds nothing, then a parent run's events and its child's in order, the child's naming its parent; the cursor (transaction.seq) resumes after them, and a stream delivers the events of a run started while it is open"
+category: "behavioral"
+concept: "workflow"
+tags: ["mcp-events", "sep-3415", "workflow", "run", "postgres", "poll", "push"]
+timeout: "3m"
+
+# Given: Postgres keeps the runs; a server "fixture" whose tool read answers,
+#        a workflow child calling it and a workflow parent calling child.
+# When:  the client polls core_workflow_run from now, calls parent, polls
+#        from the cursor, resumes from the cursor of that answer, and streams
+#        child's events while it calls child.
+# Then:  the poll from now has no events; the next has parent started, child
+#        started, child completed (naming parent's run as its parent) and
+#        parent completed; resuming finds nothing; the stream delivers the
+#        new child run's started and completed events.
+
+pre_configuration:
+  postgres: true
+  mcp_servers:
+    - name: "fixture"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "read"
+            description: "Reads something"
+            input_schema: { type: "object", properties: {} }
+            responses: [ { response: { read: true } } ]
+
+steps:
+  - id: "backend-connected"
+    tool: "x_fixture_read"
+    args: {}
+    expected:
+      success: true
+      wait_for_state: "30s"
+
+  - id: "create-child"
+    tool: "core_workflow_create"
+    args:
+      name: "events-child"
+      steps: [ { id: "read", tool: "x_fixture_read" } ]
+    expected: { success: true }
+    cleanup:
+      - id: "delete-child"
+        tool: "core_workflow_delete"
+        args: { name: "events-child" }
+
+  - id: "create-parent"
+    tool: "core_workflow_create"
+    args:
+      name: "events-parent"
+      steps: [ { id: "child", tool: "workflow_events-child" } ]
+    expected: { success: true }
+    cleanup:
+      - id: "delete-parent"
+        tool: "core_workflow_delete"
+        args: { name: "events-parent" }
+
+  - id: "poll-from-now"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_workflow_run", arguments: {}, cursor: null }
+    expected:
+      success: true
+      json_path:
+        events: []
+
+  - id: "run-parent"
+    tool: "workflow_events-parent"
+    args: {}
+    expected:
+      success: true
+      wait_for_state: "30s"
+
+  - id: "poll-parent-and-child"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_workflow_run", arguments: {}, cursor: "{{ poll-from-now.cursor }}" }
+    expected:
+      success: true
+      json_path:
+        events.0.data.workflow: "events-parent"
+        events.0.data.type: "started"
+        events.0.data.runId: "{{ run-parent.run_id }}"
+        events.1.data.workflow: "events-child"
+        events.1.data.type: "started"
+        events.1.data.parentId: "{{ run-parent.run_id }}"
+        events.2.data.workflow: "events-child"
+        events.2.data.type: "completed"
+        events.3.data.workflow: "events-parent"
+        events.3.data.type: "completed"
+        hasMore: false
+
+  - id: "resume-finds-nothing-new"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_workflow_run", arguments: {}, cursor: "{{ poll-parent-and-child.cursor }}" }
+    expected:
+      success: true
+      json_path:
+        events: []
+
+  - id: "stream-delivers-a-new-run"
+    tool: "test_events"
+    args:
+      method: "events/stream"
+      params: { name: "core_workflow_run", arguments: { workflow: "events-child" }, cursor: null }
+      events: 2
+      wait: "30s"
+      then:
+        - { tool: "workflow_events-child", args: {} }
+    expected:
+      success: true
+      json_path:
+        events.0.data.workflow: "events-child"
+        events.0.data.type: "started"
+        events.1.data.type: "completed"
+      not_contains: ["events-parent"]
+    timeout: "45s"
