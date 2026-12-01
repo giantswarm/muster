@@ -549,6 +549,7 @@ func (a *Adapter) ReloadWorkflows() error {
 func (a *Adapter) convertCRDToWorkflow(workflowCRD *musterv1alpha1.Workflow) *api.Workflow {
 	workflow := &api.Workflow{
 		Name:         workflowCRD.Name,
+		Namespace:    workflowCRD.Namespace,
 		Description:  workflowCRD.Spec.Description,
 		Labels:       workflowCRD.Labels,
 		Tags:         api.ParseTags(workflowCRD.Annotations[api.TagsAnnotation]),
@@ -1698,6 +1699,9 @@ func convertToWorkflow(args map[string]interface{}) (api.Workflow, error) {
 
 	// Convert cancelWhen and onCancel (optional)
 	if err := convertCancelling(args, &wf); err != nil {
+		return wf, fmt.Errorf("validation failed: %v", err)
+	}
+	if err := convertEvents(args, &wf); err != nil {
 		return wf, fmt.Errorf("validation failed: %v", err)
 	}
 

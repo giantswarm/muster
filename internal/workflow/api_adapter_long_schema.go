@@ -47,8 +47,9 @@ func longStepProperties() map[string]interface{} {
 				api.FieldSteps: readStepsSchema("Read steps run on every check; their results are .results.<id>"),
 				"every":        stringSchema("How often to check, a Go duration of at least 10s (default 1m with steps)"),
 				"signal":       stringSchema("A signal name (core_workflow_run_signal): a check happens at once when it arrives; without until the wait is over once it arrives"),
-				fieldUntil:     stringSchema("Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat"),
+				fieldUntil:     stringSchema("Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat, and .event on an event"),
 				"timeout":      stringSchema("Deadline of the wait, a Go duration such as 30m or 720h"),
+				"event":        eventSchema("Wait for an MCP event, subscribed as the run's starter: over when an occurrence holds until (any without until). Excludes steps, every, signal"),
 			}, "timeout"),
 		fieldWorkflow: stringSchema("Start a child run of this workflow as the same starter, args as its input, and wait until it ends. Result: {runId, status, output, error}"),
 		"subject":     stringSchema("What the child run of a workflow step is about (templated)"),
@@ -66,7 +67,32 @@ func getWorkflowCancelWhenSchema() map[string]interface{} {
 			api.FieldSteps: readStepsSchema("Read steps run on every check"),
 			"every":        stringSchema("How often to check, a Go duration of at least 10s (default 1m with steps); also bounds how long a waiting run sleeps"),
 			fieldUntil:     stringSchema("Go template that renders true when the run is to be cancelled"),
+			"event":        eventSchema("Check until for each occurrence of an MCP event, subscribed as the run's starter, seen as .event. Excludes steps and every"),
 		}, fieldUntil)
+}
+
+// eventSchema is the schema of the event of a wait or cancelWhen.
+func eventSchema(description string) map[string]interface{} {
+	return objectSchema(description, map[string]interface{}{
+		"name": stringSchema("The event type, as events/list names it"),
+		"arguments": map[string]interface{}{
+			api.SchemaKeyType:        string(api.ArgTypeObject),
+			api.SchemaKeyDescription: "The subscription's arguments (templated, rendered when the wait starts)",
+		},
+	}, "name")
+}
+
+// getWorkflowConcurrencySchema returns the schema of concurrency.
+func getWorkflowConcurrencySchema() map[string]interface{} {
+	return map[string]interface{}{
+		api.SchemaKeyType:        string(api.ArgTypeArray),
+		api.SchemaKeyDescription: "Concurrency limits: at most max runs whose key renders alike run at once; a run a limit holds waits as queued and is admitted oldest first",
+		"maxItems":               api.MaxConcurrencyLimits,
+		api.SchemaKeyItems: objectSchema("A concurrency limit", map[string]interface{}{
+			"key": stringSchema("Go template over .input, rendered when a run is created; an empty key does not limit"),
+			"max": map[string]interface{}{api.SchemaKeyType: "integer", api.SchemaKeyDescription: "Runs admitted at once per key", "minimum": 1, "maximum": api.MaxConcurrency},
+		}, "key", "max"),
+	}
 }
 
 // getWorkflowOnCancelSchema returns the schema of onCancel.
@@ -75,11 +101,12 @@ func getWorkflowOnCancelSchema() map[string]interface{} {
 }
 
 // longWorkflowArgs are the arguments of core_workflow_create, _update and
-// _validate for cancelWhen and onCancel.
+// _validate for cancelWhen, onCancel and concurrency.
 func longWorkflowArgs() []api.ArgMetadata {
 	return []api.ArgMetadata{
 		{Name: "cancelWhen", Type: api.ArgTypeObject, Description: "Optional condition that cancels a run", Schema: getWorkflowCancelWhenSchema()},
 		{Name: "onCancel", Type: api.ArgTypeArray, Description: "Optional cleanup steps run when a run is cancelled", Schema: getWorkflowOnCancelSchema()},
+		{Name: "concurrency", Type: api.ArgTypeArray, Description: "Optional concurrency limits of the workflow's runs", Schema: getWorkflowConcurrencySchema()},
 	}
 }
 

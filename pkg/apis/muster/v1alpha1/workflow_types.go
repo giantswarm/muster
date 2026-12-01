@@ -73,6 +73,17 @@ type WorkflowSpec struct {
 	// their own failures are tolerated.
 	// +kubebuilder:validation:MaxItems=20
 	OnCancel []WorkflowNestedStep `json:"onCancel,omitempty" yaml:"onCancel,omitempty"`
+
+	// On starts a run for each new occurrence of an MCP event type (see
+	// WorkflowSubscription). Valid only in a namespace with an organization
+	// principal.
+	// +kubebuilder:validation:MaxItems=20
+	On []WorkflowSubscription `json:"on,omitempty" yaml:"on,omitempty"`
+
+	// Concurrency limits how many runs of the Workflow run at once, per
+	// key (see WorkflowConcurrency).
+	// +kubebuilder:validation:MaxItems=10
+	Concurrency []WorkflowConcurrency `json:"concurrency,omitempty" yaml:"concurrency,omitempty"`
 }
 
 // WorkflowStep defines a single step in the workflow execution.

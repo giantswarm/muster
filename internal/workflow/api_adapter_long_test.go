@@ -106,7 +106,7 @@ func TestStructuredLongStepsAreValidated(t *testing.T) {
 	}{
 		"wait not an object":  {step: map[string]interface{}{"id": "w", "wait": "soon"}, wantErr: "wait must be an object"},
 		"wait timeout type":   {step: map[string]interface{}{"id": "w", "wait": map[string]interface{}{"timeout": 5}}, wantErr: "timeout must be a string"},
-		"wait without until":  {step: map[string]interface{}{"id": "w", "wait": map[string]interface{}{"timeout": "1h"}}, wantErr: "until or signal is required"},
+		"wait without until":  {step: map[string]interface{}{"id": "w", "wait": map[string]interface{}{"timeout": "1h"}}, wantErr: "until, signal or event is required"},
 		"repeat without body": {step: map[string]interface{}{"id": "r", "repeat": map[string]interface{}{"until": "x", "max": float64(1)}}, wantErr: "steps is required"},
 		"repeat max zero":     {step: map[string]interface{}{"id": "r", "repeat": map[string]interface{}{"until": "x", "max": float64(0), "steps": []interface{}{map[string]interface{}{"id": "b", "tool": "x"}}}}, wantErr: "max must be an integer between 1 and 1000"},
 		"end not a bool":      {step: map[string]interface{}{"id": "e", "end": "yes"}, wantErr: "end must be a boolean"},
@@ -142,5 +142,5 @@ func TestCreateToolSchemaDescribesLongSteps(t *testing.T) {
 	for _, arg := range longWorkflowArgs() {
 		names[arg.Name] = true
 	}
-	assert.Equal(t, map[string]bool{"cancelWhen": true, "onCancel": true}, names)
+	assert.Equal(t, map[string]bool{"cancelWhen": true, "onCancel": true, "concurrency": true}, names)
 }

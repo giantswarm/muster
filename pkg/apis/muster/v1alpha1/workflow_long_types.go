@@ -35,6 +35,12 @@ type WorkflowWait struct {
 	// .repeat.
 	Until string `json:"until,omitempty" yaml:"until,omitempty"`
 
+	// Event makes the wait subscribe to an MCP event type: it is over
+	// when an occurrence arrives for which until holds (any occurrence
+	// without until), its templates seeing it as .event. A wait on an
+	// event has no steps, every or signal.
+	Event *WorkflowEvent `json:"event,omitempty" yaml:"event,omitempty"`
+
 	// Timeout bounds the wait, a Go duration (such as 30m or 720h).
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ns|us|ms|s|m|h))+$`
@@ -148,4 +154,9 @@ type WorkflowCancelWhen struct {
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
 	Until string `json:"until" yaml:"until"`
+
+	// Event makes cancelWhen subscribe to an MCP event type: until is
+	// checked for each occurrence, which it sees as .event. cancelWhen on
+	// an event has no steps or every.
+	Event *WorkflowEvent `json:"event,omitempty" yaml:"event,omitempty"`
 }
