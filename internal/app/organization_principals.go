@@ -17,7 +17,7 @@ import (
 // to (principalAudiences). Without any, nothing is registered and muster
 // accepts no organization principal.
 func registerOrganizationPrincipals(serverCfg config.OAuthServerConfig, musterNamespace string) error {
-	if err := config.ValidatePrincipalAudiences(serverCfg.PrincipalAudiences, serverCfg.OrganizationPrincipals, serverCfg.Dex.ClientID); err != nil {
+	if err := config.ValidatePrincipalAudiences(serverCfg.PrincipalAudiences, serverCfg.OrganizationPrincipals, serverCfg.Dex.ClientID, serverCfg.OutboundPrivateHosts); err != nil {
 		return err
 	}
 	if len(serverCfg.OrganizationPrincipals) == 0 {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/config"
+	"github.com/giantswarm/muster/v5/internal/egress"
 	"github.com/giantswarm/muster/v5/pkg/logging"
 	"github.com/giantswarm/muster/v5/pkg/tlsutil"
 )
@@ -551,17 +552,14 @@ func (m *Manager) Stop() {
 // private-address guard, and a startup warning says to list the hosts.
 func tokenExchangerOptions(cfg config.OAuthMCPClientConfig) TokenExchangerOptions {
 	hosts := cfg.TokenExchange.AllowPrivateIPTokenEndpointHosts
-	processTransport := &http.Client{Transport: http.DefaultTransport, Timeout: 30 * time.Second}
+	processTransport := processClient()
 	switch {
 	case cfg.TokenExchange.AllowPrivateIP: //nolint:staticcheck // SA1019: accepted until no installation sets it
 		logging.Warn("OAuth", "DEPRECATED: oauth.mcpClient.tokenExchange.allowPrivateIP lifts the private-IP check for every token endpoint; list the hosts in oauth.mcpClient.tokenExchange.allowPrivateIPTokenEndpointHosts instead")
 		if len(hosts) > 0 {
 			logging.Warn("OAuth", "oauth.mcpClient.tokenExchange.allowPrivateIP overrides allowPrivateIPTokenEndpointHosts %v: every token endpoint may resolve to a private address", hosts)
 		}
-		if cfg.ExtraCAFile != "" {
-			return TokenExchangerOptions{AllowPrivateIP: true, HTTPClient: processTransport}
-		}
-		return TokenExchangerOptions{AllowPrivateIP: true}
+		return TokenExchangerOptions{AllowPrivateIP: true, HTTPClient: processTransport}
 	case len(hosts) > 0:
 		return TokenExchangerOptions{
 			HTTPClient: oidc.NewHostScopedPrivateIPHTTPClient(hosts, oidc.DefaultHTTPTimeout, extraCAPool(cfg.ExtraCAFile)),
@@ -572,6 +570,21 @@ func tokenExchangerOptions(cfg config.OAuthMCPClientConfig) TokenExchangerOption
 	default:
 		return TokenExchangerOptions{}
 	}
+}
+
+// processTokenTimeout bounds a token request of an operator endpoint.
+const processTokenTimeout = 30 * time.Second
+
+// processClient is the client of the token requests to the operator's own
+// endpoints (token exchange with --extra-ca-file or the deprecated
+// allowPrivateIP, broker targets): the
+// process transport, which carries --extra-ca-file, with the cross-origin
+// redirect rule. net/http would otherwise resend the form, subject token and
+// client credentials included, on a 307 or 308 to another origin.
+func processClient() *http.Client {
+	client := egress.NewClient(egress.Platform)
+	client.Timeout = processTokenTimeout
+	return client
 }
 
 // extraCAPool returns the system roots plus the PEM file at path, or nil

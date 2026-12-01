@@ -159,7 +159,8 @@ func (a *AggregatorServer) newSessionClient(ctx context.Context, serverInfo *Ser
 			WithMeta(serverInfo.RequestMeta).
 			WithTimeout(serverInfo.Timeout).
 			WithMaxCallDuration(serverInfo.MaxCallDuration).
-			WithAuthLossHandler(a.makeSessionAuthLossHandler(sessionID, serverName))
+			WithAuthLossHandler(a.makeSessionAuthLossHandler(sessionID, serverName)).
+			WithTransport(api.ServerTransport(serverName))
 
 	} else {
 		return nil, fmt.Errorf("unable to determine auth method for server %s", serverName)

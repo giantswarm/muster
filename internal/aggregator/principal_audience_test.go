@@ -20,6 +20,7 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/config"
+	"github.com/giantswarm/muster/v5/internal/egress/egresstest"
 	oauthstore "github.com/giantswarm/muster/v5/internal/oauth/store"
 	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 )
@@ -118,7 +119,9 @@ func newBeekeeperBackendServing(t *testing.T, legacy bool, tools ...mcp.Tool) *b
 			return mcp.NewToolResultText("offered"), nil
 		})
 	}
-	streamable := mcpgoserver.NewStreamableHTTPServer(backend, mcpgoserver.WithStateful(true))
+	// Reached as an organization's destination, under a listed private
+	// address (egresstest.Serve), not under its loopback Host.
+	streamable := mcpgoserver.NewStreamableHTTPServer(backend, mcpgoserver.WithStateful(true), mcpgoserver.WithDisableLocalhostProtection(true))
 	b := &beekeeperBackend{authorizations: map[string][]string{}}
 	b.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -151,6 +154,7 @@ func newBeekeeperBackendServing(t *testing.T, legacy bool, tools ...mcp.Tool) *b
 		b.CloseClientConnections()
 		b.Close()
 	})
+	egresstest.Serve(t, b.Server)
 	return b
 }
 

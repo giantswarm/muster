@@ -50,6 +50,32 @@ type MusterConfig struct {
 	Observations ObservationsConfig `yaml:"observations,omitempty"`
 	// Procedures configures durable runs and the database of their history.
 	Procedures ProceduresConfig `yaml:"procedures,omitempty"`
+
+	// Outbound configures the calls muster makes for MCPServers outside
+	// its namespace (organizations' connectors). It lives outside the
+	// aggregator section, so core_config_update_aggregator cannot change it.
+	Outbound OutboundConfig `yaml:"outbound,omitempty"`
+}
+
+// OutboundConfig configures the guarded transport of the destinations
+// organizations choose: their MCPServers' endpoints and everything that
+// follows from them (protected resource and authorization server metadata,
+// registration, token and revocation endpoints). Those calls refuse internal
+// addresses after name resolution, use the proxy of HTTPS_PROXY, HTTP_PROXY
+// and NO_PROXY, and send only https. Read once at start.
+type OutboundConfig struct {
+	// PrivateHosts are the installation's exceptions: hostnames of
+	// organization destinations that may resolve to RFC 1918 and RFC 4193
+	// addresses and may be reached over plain http. Loopback, link-local and
+	// unspecified addresses stay refused. Exact hostnames, no port, no
+	// wildcard. An MCPServer's writer cannot add to it.
+	PrivateHosts []string `yaml:"privateHosts,omitempty"`
+
+	// InterceptingProxyCAFile is the path of the PEM-encoded CA of a
+	// TLS-intercepting proxy. It is an explicit opt-in: such a proxy
+	// decrypts the traffic and sees every credential muster sends through
+	// it. Without it, an intercepting proxy fails certificate verification.
+	InterceptingProxyCAFile string `yaml:"interceptingProxyCAFile,omitempty"`
 }
 
 // ApprovalConfig configures the approval round trip.
@@ -821,6 +847,11 @@ type OAuthServerConfig struct {
 	// whose audience or URL is not listed is refused, and muster obtains no
 	// token for it. See PrincipalAudienceConfig.
 	PrincipalAudiences []PrincipalAudienceConfig `yaml:"principalAudiences,omitempty"`
+
+	// OutboundPrivateHosts mirrors outbound.privateHosts: a principal
+	// audience's URL may be plain http for one of them. Populated at wiring
+	// time, never from YAML.
+	OutboundPrivateHosts []string `yaml:"-"`
 
 	// ExtraCAFile mirrors the process-level --extra-ca-file flag. mcp-oauth's
 	// permissive JWKS / token-exchange clients (used for private-IP trusted

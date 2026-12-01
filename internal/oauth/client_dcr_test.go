@@ -40,10 +40,13 @@ func newDCRTestServer(t *testing.T) *dcrTestServer {
 	s.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case pkgoauth.WellKnownAuthorizationServer:
+			// Named by the URL it was reached at, so a test can reach it as
+			// an organization's destination (egresstest.Route).
+			self := "http://" + r.Host
 			metadata := map[string]any{
-				"issuer":                                s.server.URL,
-				"authorization_endpoint":                s.server.URL + "/authorize",
-				"token_endpoint":                        s.server.URL + "/token",
+				"issuer":                                self,
+				"authorization_endpoint":                self + "/authorize",
+				"token_endpoint":                        self + "/token",
 				"code_challenge_methods_supported":      []string{"S256"},
 				"token_endpoint_auth_methods_supported": []string{"none"},
 			}
@@ -51,7 +54,7 @@ func newDCRTestServer(t *testing.T) *dcrTestServer {
 				metadata["client_id_metadata_document_supported"] = true
 			}
 			if s.advertiseDCR {
-				metadata["registration_endpoint"] = s.server.URL + "/register"
+				metadata["registration_endpoint"] = self + "/register"
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(metadata)

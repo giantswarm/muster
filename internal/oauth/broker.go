@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	oauthserver "github.com/giantswarm/mcp-oauth/server"
 
@@ -49,7 +47,8 @@ func NewBrokerExchanger(cfg config.TokenExchangeBrokerConfig, defaultSubjectIssu
 	// Targets are operator configuration, and a hub reaches a private
 	// installation's Dex through a ClusterIP Service, so the client dials on
 	// the process-wide transport (which carries --extra-ca-file) with no
-	// private-address guard. mcp-oauth still refuses a token endpoint written
+	// private-address guard, and drops credentials on a redirect to another
+	// origin (processClient). mcp-oauth still refuses a token endpoint written
 	// as a private IP literal unless AllowPrivateIP is set. The timeout keeps
 	// a downstream call from blocking indefinitely.
 	return &BrokerExchanger{
@@ -57,7 +56,7 @@ func NewBrokerExchanger(cfg config.TokenExchangeBrokerConfig, defaultSubjectIssu
 		defaultSubjectIssuer: defaultSubjectIssuer,
 		exchanger: NewTokenExchangerWithOptions(TokenExchangerOptions{
 			AllowPrivateIP: cfg.AllowPrivateIP, //nolint:staticcheck // SA1019: accepted until no installation sets it
-			HTTPClient:     &http.Client{Transport: http.DefaultTransport, Timeout: 30 * time.Second},
+			HTTPClient:     processClient(),
 		}),
 	}
 }

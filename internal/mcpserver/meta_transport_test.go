@@ -56,16 +56,6 @@ func TestNewMetaTransportSkipsTheWrapperWhenThereIsNothingToInject(t *testing.T)
 	assert.NotSame(t, base, newMetaTransport(base, testMeta))
 }
 
-func TestMetaHTTPClient(t *testing.T) {
-	assert.Nil(t, metaHTTPClient(nil), "no entries means the transport keeps its own client")
-	assert.Nil(t, metaHTTPClient(map[string]string{}))
-
-	client := metaHTTPClient(testMeta)
-	require.NotNil(t, client)
-	assert.IsType(t, &metaTransport{}, client.Transport)
-	assert.Zero(t, client.Timeout, "the continuous-listening GET must not be cut by a client timeout")
-}
-
 func TestMetaTransportForwardsBodylessRequests(t *testing.T) {
 	transport, base := newTestMetaTransport(testMeta)
 

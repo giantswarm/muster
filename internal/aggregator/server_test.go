@@ -951,7 +951,7 @@ func TestDiscoverProtectedResourceMetadata_Override(t *testing.T) {
 			Issuer: asServer.URL,
 			Scopes: "openid offline_access",
 		}
-		md, err := discoverProtectedResourceMetadata(context.Background(), "https://mcp.example.com/v1/mcp", override)
+		md, err := discoverProtectedResourceMetadata(context.Background(), "backend", "https://mcp.example.com/v1/mcp", override)
 		require.NoError(t, err)
 		assert.Equal(t, asServer.URL, md.Issuer)
 		assert.Equal(t, "openid offline_access", md.Scope)
@@ -965,7 +965,7 @@ func TestDiscoverProtectedResourceMetadata_Override(t *testing.T) {
 		override := &api.MCPServerAuthAuthorizationServer{
 			Issuer: asServer.URL,
 		}
-		_, err := discoverProtectedResourceMetadata(context.Background(), "https://mcp.example.com/v1/mcp", override)
+		_, err := discoverProtectedResourceMetadata(context.Background(), "backend", "https://mcp.example.com/v1/mcp", override)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "issuer mismatch")
 	})
@@ -974,7 +974,7 @@ func TestDiscoverProtectedResourceMetadata_Override(t *testing.T) {
 		override := &api.MCPServerAuthAuthorizationServer{
 			Issuer: "https://black-hole.invalid",
 		}
-		_, err := discoverProtectedResourceMetadata(context.Background(), "https://mcp.example.com/v1/mcp", override)
+		_, err := discoverProtectedResourceMetadata(context.Background(), "backend", "https://mcp.example.com/v1/mcp", override)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "authorizationServer override")
 	})
@@ -1015,7 +1015,7 @@ func TestDiscoverProtectedResourceMetadata(t *testing.T) {
 		*pointer = mcp.URL + "/.well-known/oauth-protected-resource/v1/mcp"
 		*resource = mcp.URL + "/v1/mcp"
 
-		md, err := discoverProtectedResourceMetadata(context.Background(), mcp.URL+"/v1/mcp", nil)
+		md, err := discoverProtectedResourceMetadata(context.Background(), "backend", mcp.URL+"/v1/mcp", nil)
 		require.NoError(t, err)
 		assert.Equal(t, "https://issuer.example", md.Issuer)
 		assert.Equal(t, "openid offline_access", md.Scope)
@@ -1040,7 +1040,7 @@ func TestDiscoverProtectedResourceMetadata(t *testing.T) {
 		*pointer = foreign.URL + "/.well-known/oauth-protected-resource"
 		*resource = mcp.URL + "/v1/mcp"
 
-		md, err := discoverProtectedResourceMetadata(context.Background(), mcp.URL+"/v1/mcp", nil)
+		md, err := discoverProtectedResourceMetadata(context.Background(), "backend", mcp.URL+"/v1/mcp", nil)
 		require.NoError(t, err)
 		assert.Zero(t, foreignHits.Load(), "the foreign metadata document must never be fetched")
 		assert.Equal(t, "https://issuer.example", md.Issuer, "discovery falls through to the well-known path")
@@ -1054,7 +1054,7 @@ func TestDiscoverProtectedResourceMetadata(t *testing.T) {
 		*pointer = mcp.URL + "/.well-known/oauth-protected-resource/v1/mcp"
 		*resource = mcp.URL
 
-		md, err := discoverProtectedResourceMetadata(context.Background(), mcp.URL+"/v1/mcp", nil)
+		md, err := discoverProtectedResourceMetadata(context.Background(), "backend", mcp.URL+"/v1/mcp", nil)
 		require.NoError(t, err)
 		assert.Equal(t, mcp.URL, md.Resource)
 	})
@@ -1064,7 +1064,7 @@ func TestDiscoverProtectedResourceMetadata(t *testing.T) {
 		*pointer = mcp.URL + "/.well-known/oauth-protected-resource/v1/mcp"
 		*resource = "https://payments.example/api"
 
-		metadata, err := discoverProtectedResourceMetadata(t.Context(), mcp.URL+"/v1/mcp", nil)
+		metadata, err := discoverProtectedResourceMetadata(t.Context(), "backend", mcp.URL+"/v1/mcp", nil)
 		require.NoError(t, err)
 		require.Equal(t, "https://issuer.example", metadata.Issuer)
 		require.Equal(t, "https://payments.example/api", metadata.Resource)
@@ -1084,7 +1084,7 @@ func TestDiscoverProtectedResourceMetadata(t *testing.T) {
 		}))
 		defer mcp.Close()
 
-		md, err := discoverProtectedResourceMetadata(context.Background(), mcp.URL+"/v1/mcp", nil)
+		md, err := discoverProtectedResourceMetadata(context.Background(), "backend", mcp.URL+"/v1/mcp", nil)
 		require.NoError(t, err)
 		assert.Equal(t, "https://issuer.example", md.Issuer)
 		assert.Contains(t, seenPaths, "/.well-known/oauth-protected-resource/v1/mcp",
@@ -1105,7 +1105,7 @@ func TestDiscoverProtectedResourceMetadata(t *testing.T) {
 		}))
 		defer mcp.Close()
 
-		_, err := discoverProtectedResourceMetadata(context.Background(), mcp.URL+"/v1/mcp/", nil)
+		_, err := discoverProtectedResourceMetadata(context.Background(), "backend", mcp.URL+"/v1/mcp/", nil)
 		require.NoError(t, err)
 		for _, p := range seenPaths {
 			assert.NotEqual(t, "/.well-known/oauth-protected-resource/v1/mcp/", p,
@@ -1125,7 +1125,7 @@ func TestDiscoverProtectedResourceMetadata(t *testing.T) {
 		}))
 		defer mcp.Close()
 
-		md, err := discoverProtectedResourceMetadata(context.Background(), mcp.URL+"/v1/mcp", nil)
+		md, err := discoverProtectedResourceMetadata(context.Background(), "backend", mcp.URL+"/v1/mcp", nil)
 		require.NoError(t, err)
 		assert.Equal(t, "https://issuer.example", md.Issuer)
 	})
@@ -1141,7 +1141,7 @@ func TestDiscoverProtectedResourceMetadata(t *testing.T) {
 		}))
 		defer mcp.Close()
 
-		md, err := discoverProtectedResourceMetadata(context.Background(), mcp.URL+"/v1/mcp", nil)
+		md, err := discoverProtectedResourceMetadata(context.Background(), "backend", mcp.URL+"/v1/mcp", nil)
 		require.NoError(t, err)
 		assert.Equal(t, "", md.Resource, "missing resource field accepted")
 	})
@@ -1152,7 +1152,7 @@ func TestDiscoverProtectedResourceMetadata(t *testing.T) {
 		}))
 		defer mcp.Close()
 
-		_, err := discoverProtectedResourceMetadata(context.Background(), mcp.URL+"/v1/mcp", nil)
+		_, err := discoverProtectedResourceMetadata(context.Background(), "backend", mcp.URL+"/v1/mcp", nil)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "authorizationServer.issuer")
 	})

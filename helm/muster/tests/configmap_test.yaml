@@ -594,3 +594,18 @@ tests:
       - matchRegex:
           path: data["config.yaml"]
           pattern: "ttl: 1m30s"
+
+  - it: renders the outbound private hosts and the intercepting proxy's CA file into config.yaml
+    set:
+      muster.outbound.privateHosts: ["mcp.internal.example.com"]
+      muster.outbound.interceptingProxyCA.secret.name: proxy-ca
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'outbound:\n\s+privateHosts:\n\s+- mcp.internal.example.com\n\s+interceptingProxyCAFile: "/etc/muster/intercepting-proxy-ca/ca.pem"'
+
+  - it: renders no outbound section by default
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'outbound:'

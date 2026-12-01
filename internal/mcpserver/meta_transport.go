@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/giantswarm/muster/v5/internal/egress"
 	"github.com/giantswarm/muster/v5/pkg/logging"
 )
 
@@ -34,22 +35,19 @@ func newMetaTransport(base http.RoundTripper, meta map[string]string) http.Round
 		return base
 	}
 	if base == nil {
-		base = http.DefaultTransport
+		base = egress.Platform
 	}
 	return &metaTransport{base: base, meta: meta}
 }
 
-// metaHTTPClient returns an HTTP client that injects meta into every outbound
-// request, or nil when there is nothing to inject so the caller can leave the
-// transport's own client in place.
+// httpClientFor returns the HTTP client of a connection: base, wrapped in
+// the metadata-injecting transport when there is meta, with the cross-origin
+// redirect rule of egress.NewClient.
 //
 // The client carries no timeout, which matches mcp-go's default. A timeout
 // would also cut the long-lived GET that WithContinuousListening opens.
-func metaHTTPClient(meta map[string]string) *http.Client {
-	if len(meta) == 0 {
-		return nil
-	}
-	return &http.Client{Transport: newMetaTransport(http.DefaultTransport, meta)}
+func httpClientFor(base http.RoundTripper, meta map[string]string) *http.Client {
+	return egress.NewClient(newMetaTransport(base, meta))
 }
 
 // RoundTrip forwards a clone of req with the merged body to the base transport.

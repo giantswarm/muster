@@ -61,7 +61,7 @@ func (c *Client) revokeSubjectGrant(userID, issuer string) {
 		if t.value == "" {
 			continue
 		}
-		if err := c.oauthClient.RevokeToken(ctx, endpoint, t.value, t.hint, resolved.ClientID, resolved.ClientSecret); err != nil {
+		if err := c.oauthClientFor(issuer).RevokeToken(ctx, endpoint, t.value, t.hint, resolved.ClientID, resolved.ClientSecret); err != nil {
 			log(logging.WarnWithAttrs, "subject_grant_revocation_failed",
 				slog.String("tokenType", t.hint), slog.String("error", err.Error()))
 			continue

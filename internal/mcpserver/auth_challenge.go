@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/giantswarm/muster/v5/internal/egress"
 	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 
 	"github.com/mark3labs/mcp-go/client/transport"
@@ -187,10 +188,9 @@ func (t *challengeRecordingTransport) RoundTrip(req *http.Request) (*http.Respon
 }
 
 // recordingHTTPClient returns a copy of client whose transport records 401
-// challenges and POST statuses into rec. A nil client yields one equivalent to mcp-go's default
-// (no timeout, the default transport): a timeout would also cut the
-// long-lived GET that WithContinuousListening opens. The caller's client is
-// not modified.
+// challenges and POST statuses into rec. A nil client yields one with no
+// timeout on egress.Platform: a timeout would also cut the long-lived GET
+// that WithContinuousListening opens. The caller's client is not modified.
 func recordingHTTPClient(client *http.Client, rec *challengeRecorder) *http.Client {
 	var out http.Client
 	if client != nil {
@@ -198,7 +198,7 @@ func recordingHTTPClient(client *http.Client, rec *challengeRecorder) *http.Clie
 	}
 	base := out.Transport
 	if base == nil {
-		base = http.DefaultTransport
+		base = egress.Platform
 	}
 	out.Transport = &challengeRecordingTransport{next: base, rec: rec}
 	return &out

@@ -104,7 +104,7 @@ func newPrincipalClient(ctx context.Context, info *ServerInfo) (*internalmcp.Str
 	if _, err := tokenFor(ctx, info.URL); err != nil {
 		return nil, err
 	}
-	return internalmcp.NewPrincipalHTTPClient(info.URL, headers, info.RequestMeta, tokenFor).
+	return internalmcp.NewPrincipalHTTPClient(info.URL, headers, info.RequestMeta, api.ServerTransport(info.Name), tokenFor).
 		WithTimeout(info.Timeout).
 		WithMaxCallDuration(info.MaxCallDuration), nil
 }

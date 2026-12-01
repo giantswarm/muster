@@ -149,7 +149,7 @@ func (c *Client) metadataFor(ctx context.Context, issuerKey string, pin *IssuerP
 	if pin != nil && pin.metadata != nil {
 		return pin.metadata, nil
 	}
-	return c.oauthClient.DiscoverMetadata(ctx, api.IssuerURL(issuerKey))
+	return c.oauthClientFor(issuerKey).DiscoverMetadata(ctx, api.IssuerURL(issuerKey))
 }
 
 // subjectScoped reports whether grants from the issuer belong to the person.

@@ -615,6 +615,39 @@ muster:
       name: ""
       key: ca.pem
 
+  # Outbound calls for MCPServers outside muster's namespace (organizations'
+  # connectors): their endpoints, protected resource and authorization server
+  # metadata, registration, token and revocation endpoints, and every
+  # server's icon. They refuse internal addresses after name resolution and
+  # send only https, through the proxy below when one is set. Servers in
+  # muster's namespace and the operator's own endpoints (Dex, broker targets)
+  # are not guarded. See docs/operations/outbound.md.
+  outbound:
+    # Platform-managed exceptions: hostnames of organization destinations
+    # that may resolve to RFC 1918 or RFC 4193 addresses and may be reached
+    # over plain http. Loopback and link-local stay refused. Exact hostnames,
+    # no port, no wildcard. Example: [mcp.internal.example.com]
+    privateHosts: []  # @schema item: string
+    # The proxy of muster's outbound calls: HTTPS_PROXY, HTTP_PROXY and
+    # NO_PROXY of the muster container. Empty sets none. Organizations'
+    # calls tunnel to the IP address muster checked, so a proxy that admits
+    # destinations by name refuses them unless the host is in noProxy. The
+    # proxy should refuse internal destinations itself too. List in-cluster
+    # services (.svc, .cluster.local, the Service CIDR) in noProxy.
+    proxy:
+      httpsProxy: ""
+      httpProxy: ""
+      noProxy: ""
+    # Opt-in for a TLS-intercepting proxy: the Secret holding its
+    # PEM-encoded CA, mounted read-only at .path. Such a proxy decrypts
+    # organizations' outbound calls and sees every credential muster sends
+    # through it. Leave secret.name empty to disable.
+    interceptingProxyCA:
+      path: /etc/muster/intercepting-proxy-ca/ca.pem
+      secret:
+        name: ""
+        key: ca.pem
+
   # OAuth configuration - consolidated with explicit mcpClient/server sub-sections
   # This structure clearly separates the two distinct OAuth roles:
   #   - oauth.mcpClient: muster authenticating TO remote MCP servers (proxy role)
