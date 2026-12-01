@@ -199,6 +199,25 @@ func TestSecretReferenceAuthorizationEnvtest(t *testing.T) {
 			})
 		}
 	})
+	t.Run("the generated-client exemption does not cover other Secret fields", func(t *testing.T) {
+		for _, field := range []string{"headersFrom", "tokenExchange"} {
+			t.Run(field, func(t *testing.T) {
+				const serverName = "generated-other-fields"
+				const secretName = serverName + "-muster-client-abcde12345"
+				reference := map[string]any{"name": secretName}
+				specification := clientSpec("authorizationServer", reference)
+				if field == "headersFrom" {
+					specification[field] = headerSpec(secretName)[field]
+				} else {
+					specification = clientSpec(field, reference)
+				}
+				object := server(musterNamespace, specification)
+				object.SetGenerateName("")
+				object.SetName(serverName)
+				requireForbidden(t, writer.Create(t.Context(), object))
+			})
+		}
+	})
 	t.Run("an unreadable credential cannot be redirected", func(t *testing.T) {
 		for _, namespace := range []string{musterNamespace, tenantNamespace} {
 			for _, field := range []string{"headersFrom", "authorizationServer", "tokenExchange"} {
