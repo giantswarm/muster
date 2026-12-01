@@ -1,0 +1,127 @@
+name: "workflow-dry-run-reads-and-holds-writes"
+description: "A dry Workflow reads for real and holds every write: its read step calls the mock, its write step is not called and is kept as held with the arguments and idempotency key it would have sent and the tool's hints, and its dryRun answer is the step's result a later read sees. core_workflow_run_get counts the held writes; core_workflow_run_list filters on dry runs."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "dry-run"]
+timeout: "3m"
+
+# Given: a forge whose read_issue is read-only, open_pr declares no hints
+#        and get_pr is read-only; a dry Workflow that reads the issue, opens
+#        a pull request (answered with number 42) and reads that pull
+#        request.
+# When:  the Workflow runs.
+# Then:  read_issue and get_pr are called, get_pr with 42; open_pr is never
+#        called; the run is dry, completed, and keeps open_pr as held with
+#        its arguments, key, hints and answer.
+
+pre_configuration:
+  mcp_servers:
+    - name: "forge"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "read_issue"
+            description: "Reads an issue"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: { issue: { type: "string" } } }
+            responses: [ { response: { title: "Fix the flake", repo: "org/muster" } } ]
+          - name: "open_pr"
+            description: "Opens a pull request"
+            input_schema: { type: "object", properties: { repo: { type: "string" }, title: { type: "string" } } }
+            responses: [ { response: { number: 7 } } ]
+          - name: "get_pr"
+            description: "Reads a pull request"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: { number: { type: "number" } } }
+            responses: [ { response: { state: "open" } } ]
+
+steps:
+  - id: "create"
+    tool: "core_workflow_create"
+    args:
+      name: "fix-issue"
+      dryRun: true
+      args: { issue: { type: "string", required: true } }
+      steps:
+        - id: "issue"
+          tool: "x_forge_read_issue"
+          args: { issue: "{{ .input.issue }}" }
+        - id: "open"
+          tool: "x_forge_open_pr"
+          args: { repo: "{{ .results.issue.repo }}", title: "{{ .results.issue.title }}" }
+          dryRun: { number: 42, url: "https://example.com/{{ .results.issue.repo }}/pull/42" }
+        - id: "check"
+          tool: "x_forge_get_pr"
+          args: { number: "{{ .results.open.number }}" }
+    expected: { success: true }
+
+  - id: "run"
+    tool: "workflow_fix-issue"
+    args: { issue: "1" }
+    expected:
+      success: true
+      json_path:
+        status: "completed"
+        dry_run: true
+
+  - id: "write-not-made"
+    tool: "test_get_mock_calls"
+    args: { server: "forge", tool: "open_pr" }
+    expected:
+      success: true
+      json_path: { count: 0 }
+
+  - id: "reads-made"
+    tool: "test_get_mock_calls"
+    args: { server: "forge", tool: "get_pr" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+        calls.0.arguments.number: 42
+
+  - id: "held-write-kept"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run.run_id }}" }
+    expected:
+      success: true
+      json_path:
+        dry_run: true
+        held_writes: 1
+        status: "completed"
+        steps.0.status: "completed"
+        steps.1.step_id: "open"
+        steps.1.status: "held"
+        steps.1.tool: "x_forge_open_pr"
+        steps.1.input.repo: "org/muster"
+        steps.1.input.title: "Fix the flake"
+        steps.1.result.number: 42
+        steps.1.result.url: "https://example.com/org/muster/pull/42"
+        steps.1.held.idempotency_key: "{{ run.run_id }}/open/1"
+        steps.1.held.destructive_hint: true
+        steps.1.held.idempotent_hint: false
+        steps.1.held.position: 1
+        steps.1.held.answered: true
+        steps.2.status: "completed"
+
+  - id: "listed-as-dry"
+    tool: "core_workflow_run_list"
+    args: { workflow_name: "fix-issue", dry_run: true }
+    expected:
+      success: true
+      json_path:
+        runs.0.run_id: "{{ run.run_id }}"
+        runs.0.dry_run: true
+
+  - id: "no-live-runs"
+    tool: "core_workflow_run_list"
+    args: { workflow_name: "fix-issue", dry_run: false }
+    expected:
+      success: true
+      json_path: { runs: [] }
+
+cleanup:
+  - id: "delete"
+    tool: "core_workflow_delete"
+    args: { name: "fix-issue" }
+    expected: { success: true }
