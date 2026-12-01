@@ -2,6 +2,7 @@ package runstore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -108,12 +109,16 @@ func (p *Postgres) Update(ctx context.Context, id string, change func(*Run) ([]E
 		if err != nil {
 			return changeError{err: err}
 		}
+		starter, err := json.Marshal(run.Starter)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE `+runsTable+` SET status = $2, result = $3, error = $4,
 			started_at = $5, ended_at = $6, wake_at = $7, lease_owner = $8, lease_until = $9,
-			cancel_requested = $10, state = $11, truncated = $12 WHERE id = $1`,
+			cancel_requested = $10, state = $11, truncated = $12, starter = $13 WHERE id = $1`,
 			run.ID, string(run.Status), nullJSON(run.Result), null(run.Error), run.StartedAt, run.EndedAt,
 			run.WakeAt, null(run.LeaseOwner), run.LeaseUntil, run.CancelRequested, nullJSON(run.State),
-			run.Truncated); err != nil {
+			run.Truncated, string(starter)); err != nil {
 			return err
 		}
 		updated = run

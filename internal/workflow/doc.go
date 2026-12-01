@@ -50,6 +50,29 @@
 //   - Has access to the workflow's execution context
 //   - Supports arg templating for dynamic argument construction
 //
+// # Runs
+//
+// Every run of a workflow is a run in the run store (package runstore),
+// driven the same way whoever starts it. A workflow_<name> call creates the
+// run with this replica's lease and drives it inline, so a workflow without
+// waits ends inside the call and returns what it always returned. After each
+// top-level step the driver commits the step's rows and the run's state
+// (what the steps produced and the position of the next step, marked in
+// flight) before the next step starts.
+//
+// A worker on every replica claims the runs that are due: queued runs, runs
+// whose wake time passed, and running runs whose replica stopped (their lease
+// expired). It resumes them as whoever started them: an organization
+// principal from its own credentials, a person from their muster session
+// (api.WorkflowRunIdentity). A step a crash interrupted is repeated only when
+// every tool it calls declares readOnlyHint or idempotentHint; otherwise the
+// run fails as interrupted. Every call a run makes carries the idempotency
+// key "<run>/<step>/<attempt>" in _meta (api.IdempotencyKeyRequestMetaKey).
+//
+// A run is cancelled before its next step (core_workflow_run_cancel) and a
+// failed run is retried from the step that failed as its next attempt
+// (core_workflow_run_retry).
+//
 // ## Arg Templating
 //
 // Workflows support Go template syntax for dynamic arg substitution:
@@ -66,7 +89,7 @@
 //   - **Definition Management**: Load workflows from CRDs or YAML files
 //   - **Validation**: Comprehensive validation of workflow definitions
 //   - **CRUD Operations**: Create, read, update, and delete workflows
-//   - **Execution**: Execute workflows with arg validation and tracking
+//   - **Execution**: Run workflows with arg validation, every run kept in the run store
 //   - **Tool Integration**: Automatic registration as MCP tools via API layer
 //   - **Availability Checking**: Dynamic tool availability validation
 //

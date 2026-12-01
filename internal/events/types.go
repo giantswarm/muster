@@ -121,18 +121,18 @@ const (
 	// ReasonWorkflowValidationSucceeded indicates workflow definition validation passed.
 	ReasonWorkflowValidationSucceeded EventReason = "WorkflowValidationSucceeded"
 
-	// Execution Lifecycle Events
-	// ReasonWorkflowExecutionStarted indicates workflow execution has begun.
-	ReasonWorkflowExecutionStarted EventReason = "WorkflowExecutionStarted"
+	// Run Lifecycle Events
+	// ReasonWorkflowRunStarted indicates a workflow run has begun.
+	ReasonWorkflowRunStarted EventReason = "WorkflowRunStarted"
 
-	// ReasonWorkflowExecutionCompleted indicates workflow execution completed successfully.
-	ReasonWorkflowExecutionCompleted EventReason = "WorkflowExecutionCompleted"
+	// ReasonWorkflowRunCompleted indicates a workflow run completed successfully.
+	ReasonWorkflowRunCompleted EventReason = "WorkflowRunCompleted"
 
-	// ReasonWorkflowExecutionFailed indicates workflow execution failed.
-	ReasonWorkflowExecutionFailed EventReason = "WorkflowExecutionFailed"
+	// ReasonWorkflowRunFailed indicates a workflow run failed.
+	ReasonWorkflowRunFailed EventReason = "WorkflowRunFailed"
 
-	// ReasonWorkflowExecutionTracked indicates execution state was persisted.
-	ReasonWorkflowExecutionTracked EventReason = "WorkflowExecutionTracked"
+	// ReasonWorkflowRunCancelled indicates a workflow run was cancelled.
+	ReasonWorkflowRunCancelled EventReason = "WorkflowRunCancelled"
 
 	// Step-Level Execution Events
 	// ReasonWorkflowStepStarted indicates individual step began execution.
@@ -195,8 +195,8 @@ type EventData struct {
 	// ConditionResult is the result of step condition evaluation.
 	ConditionResult string
 
-	// ExecutionID is the unique identifier for a workflow execution.
-	ExecutionID string
+	// RunID is the unique identifier of a workflow run.
+	RunID string
 
 	// ToolNames contains the list of tools (for availability events).
 	ToolNames []string
@@ -218,7 +218,7 @@ func (d EventData) ToAPI() api.EventData {
 		StepID:          d.StepID,
 		StepTool:        d.StepTool,
 		ConditionResult: d.ConditionResult,
-		ExecutionID:     d.ExecutionID,
+		RunID:           d.RunID,
 		ToolNames:       d.ToolNames,
 		AllowFailure:    d.AllowFailure,
 	}
@@ -249,7 +249,7 @@ func getEventType(reason EventReason) EventType {
 		ReasonMCPServerToolsUnavailable,
 		ReasonMCPServerHealthCheckFailed,
 		ReasonMCPServerRecoveryFailed,
-		ReasonWorkflowExecutionFailed,
+		ReasonWorkflowRunFailed,
 		ReasonWorkflowValidationFailed,
 		ReasonWorkflowUnavailable,
 		ReasonWorkflowStepFailed:

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -76,6 +77,10 @@ type Services struct {
 	// the reconciliation system. This enables status sync when services change
 	// state at runtime (e.g., crash, health check failure, restart).
 	StateChangeBridge *reconciler.StateChangeBridge
+
+	// Workflows drives every Workflow run; its worker resumes the runs due
+	// on this replica.
+	Workflows *workflow.Adapter
 }
 
 // InitializeServices creates and registers all required services for the application.
@@ -210,6 +215,16 @@ func InitializeServices(cfg *Config) (*Services, error) {
 	if musterClient.IsKubernetesMode() {
 		workflowAdapter.EnableWritesAsCaller(callerFactory, cfg.MusterConfig.WritesAsCaller.KubernetesAudience)
 	}
+	runStore, err := openWorkflowRunStore(context.Background(), cfg.MusterConfig.Postgres)
+	if err != nil {
+		return nil, err
+	}
+	retention, err := cfg.MusterConfig.WorkflowRuns.RetentionDuration()
+	if err != nil {
+		runStore.Close()
+		return nil, err
+	}
+	workflowAdapter.UseRunStore(runStore, retention)
 	workflowAdapter.Register()
 
 	// Initialize and register MCPServer adapter using the muster client
@@ -456,6 +471,7 @@ func InitializeServices(cfg *Config) (*Services, error) {
 		AggregatorPort:    cfg.MusterConfig.Aggregator.Port,
 		ReconcileManager:  reconcileManager,
 		StateChangeBridge: stateChangeBridge,
+		Workflows:         workflowAdapter,
 	}, nil
 }
 

@@ -2,84 +2,114 @@ package workflow
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
-	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/workflow/runstore"
 	"github.com/giantswarm/muster/v5/pkg/logging"
 	"github.com/giantswarm/muster/v5/pkg/observability"
 )
 
-// workflowMetrics holds the OTel instruments for workflow execution tracking.
-// Exported via the Prometheus OTEL exporter these become
-// muster_workflow_executions_total, muster_workflow_execution_duration_seconds
-// and muster_workflow_execution_store_errors_total.
+// workflowMetrics holds the OTel instruments of workflow runs. Exported via
+// the Prometheus OTEL exporter these become muster_workflow_runs_total,
+// muster_workflow_run_duration_seconds, muster_workflow_run_store_errors_total
+// and muster_workflow_runs_open.
 type workflowMetrics struct {
-	executions  metric.Int64Counter
+	runs        metric.Int64Counter
 	duration    metric.Float64Histogram
 	storeErrors metric.Int64Counter
+
+	mu   sync.Mutex
+	open []runstore.OpenCount
 }
 
-// newWorkflowMetrics creates the workflow execution metrics instruments.
-// Instrument creation failures are logged and leave the affected instrument
-// nil; recording on a nil instrument is a no-op, so tracking never fails.
+// newWorkflowMetrics creates the instruments of workflow runs. Instrument
+// creation failures are logged and leave the affected instrument nil;
+// recording on a nil instrument is a no-op, so tracking never fails.
 func newWorkflowMetrics() *workflowMetrics {
 	m := otel.Meter(observability.TracerName)
+	wm := &workflowMetrics{}
 
-	executions, err := m.Int64Counter("muster.workflow_executions",
-		metric.WithDescription("Number of workflow executions tracked by muster."),
-		metric.WithUnit("{execution}"),
+	var err error
+	wm.runs, err = m.Int64Counter("muster.workflow_runs",
+		metric.WithDescription("Number of workflow runs that ended, by workflow and status."),
+		metric.WithUnit("{run}"),
 	)
 	if err != nil {
-		logging.Warn("ExecutionTracker", "create muster.workflow_executions counter: %v", err)
+		logging.Warn("WorkflowRuns", "create muster.workflow_runs counter: %v", err)
 	}
 
-	duration, err := m.Float64Histogram("muster.workflow_execution.duration",
-		metric.WithDescription("Duration of workflow executions tracked by muster."),
+	wm.duration, err = m.Float64Histogram("muster.workflow_run.duration",
+		metric.WithDescription("Duration of workflow runs from their start to their end."),
 		metric.WithUnit("s"),
 	)
 	if err != nil {
-		logging.Warn("ExecutionTracker", "create muster.workflow_execution.duration histogram: %v", err)
+		logging.Warn("WorkflowRuns", "create muster.workflow_run.duration histogram: %v", err)
 	}
 
-	storeErrors, err := m.Int64Counter("muster.workflow_execution.store_errors",
-		metric.WithDescription("Number of workflow execution records that failed to persist."),
+	wm.storeErrors, err = m.Int64Counter("muster.workflow_run.store_errors",
+		metric.WithDescription("Number of times the workflow run store failed to keep a run."),
 		metric.WithUnit("{error}"),
 	)
 	if err != nil {
-		logging.Warn("ExecutionTracker", "create muster.workflow_execution.store_errors counter: %v", err)
+		logging.Warn("WorkflowRuns", "create muster.workflow_run.store_errors counter: %v", err)
 	}
 
-	return &workflowMetrics{
-		executions:  executions,
-		duration:    duration,
-		storeErrors: storeErrors,
+	_, err = m.Int64ObservableGauge("muster.workflow_runs.open",
+		metric.WithDescription("Number of open workflow runs (queued, running, waiting), by workflow and status, as last counted."),
+		metric.WithUnit("{run}"),
+		metric.WithInt64Callback(wm.observeOpen),
+	)
+	if err != nil {
+		logging.Warn("WorkflowRuns", "create muster.workflow_runs.open gauge: %v", err)
 	}
+	return wm
 }
 
-// recordExecution records a single finished workflow execution, keyed by the
-// workflow name and its terminal status.
-func (m *workflowMetrics) recordExecution(ctx context.Context, workflow string, status api.WorkflowExecutionStatus, d time.Duration) {
+// recordRun records a run that ended, keyed by its workflow and status.
+func (m *workflowMetrics) recordRun(ctx context.Context, workflow string, status runstore.Status, d time.Duration) {
 	attrs := metric.WithAttributes(
 		attribute.String("workflow", workflow),
 		attribute.String("status", string(status)),
 	)
-	if m.executions != nil {
-		m.executions.Add(ctx, 1, attrs)
+	if m.runs != nil {
+		m.runs.Add(ctx, 1, attrs)
 	}
 	if m.duration != nil {
 		m.duration.Record(ctx, d.Seconds(), attrs)
 	}
 }
 
-// recordStoreError increments the store-error counter for the given workflow so
-// that persistence failures (which otherwise yield empty dashboards) become an
-// observable signal.
+// recordStoreError counts a failure of the run store for workflow, so
+// persistence failures become an observable signal.
 func (m *workflowMetrics) recordStoreError(ctx context.Context, workflow string) {
 	if m.storeErrors != nil {
 		m.storeErrors.Add(ctx, 1, metric.WithAttributes(attribute.String("workflow", workflow)))
 	}
+}
+
+// setOpenRuns replaces the open run counts the gauge reports.
+func (m *workflowMetrics) setOpenRuns(counts []runstore.OpenCount) {
+	m.mu.Lock()
+	m.open = counts
+	m.mu.Unlock()
+}
+
+// observeOpen reports the open run counts last set.
+func (m *workflowMetrics) observeOpen(_ context.Context, o metric.Int64Observer) error {
+	m.mu.Lock()
+	counts := m.open
+	m.mu.Unlock()
+	for _, c := range counts {
+		o.Observe(c.Count, metric.WithAttributes(
+			attribute.String("namespace", c.Namespace),
+			attribute.String("workflow", c.Workflow),
+			attribute.String("status", string(c.Status)),
+		))
+	}
+	return nil
 }

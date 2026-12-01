@@ -35,7 +35,7 @@ const maxWorkflowDepth = 4
 // rather than run one.
 var workflowManagementTools = []string{"workflow_list", "workflow_get", "workflow_create",
 	"workflow_update", "workflow_delete", "workflow_validate", "workflow_available",
-	"workflow_execution_list", "workflow_execution_get"}
+	"workflow_run_list", "workflow_run_get", "workflow_run_cancel", "workflow_run_retry"}
 
 // isWorkflowRun reports whether a core tool name runs a workflow.
 func isWorkflowRun(toolName string) bool {

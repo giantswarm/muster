@@ -46,6 +46,13 @@ type MusterConfig struct {
 	// aggregator section, so core_config_update_aggregator cannot change it.
 	Governance *GovernanceConfig `yaml:"governance,omitempty"`
 
+	// Postgres is muster's database: it keeps every Workflow run, so runs
+	// outlive a restart and move between replicas. Without it, runs are
+	// kept in memory by the one replica that runs them.
+	Postgres DatabaseConfig `yaml:"postgres,omitempty"`
+	// WorkflowRuns configures how muster keeps Workflow runs.
+	WorkflowRuns WorkflowRunsConfig `yaml:"workflowRuns,omitempty"`
+
 	// Outbound configures the calls muster makes for MCPServers outside
 	// its namespace (organizations' connectors). It lives outside the
 	// aggregator section, so core_config_update_aggregator cannot change it.

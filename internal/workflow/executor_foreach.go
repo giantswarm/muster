@@ -214,6 +214,9 @@ func (we *WorkflowExecutor) runIterationsConcurrently(ctx context.Context, workf
 // runIteration runs the loop's body for one item against its own copy of the
 // loop's context. It only reads execCtx, so iterations may run concurrently.
 func (we *WorkflowExecutor) runIteration(ctx context.Context, workflowName string, l loop, execCtx *executionContext, scope loopScope, idx int, item interface{}) *iteration {
+	// The calls of this iteration carry its index in their idempotency
+	// keys, as its results carry it in their keys.
+	ctx = withCallSuffix(ctx, "_"+strconv.Itoa(idx))
 	as := l.ForEach.LoopVariable()
 	variables := make(map[string]interface{}, len(execCtx.variables)+2)
 	for k, v := range execCtx.variables {

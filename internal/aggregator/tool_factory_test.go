@@ -31,8 +31,8 @@ func TestMapWorkflowToolName(t *testing.T) {
 		},
 		{
 			name: "management tool with multi-word verb",
-			in:   "workflow_execution_get",
-			want: "core_workflow_execution_get",
+			in:   "workflow_run_get",
+			want: "core_workflow_run_get",
 		},
 		{
 			name: "execution tool action_ becomes workflow_",

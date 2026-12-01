@@ -65,7 +65,6 @@ func TestStepFieldNames_AcceptedByValidateAndCreate(t *testing.T) {
 			t.Run(label+"/"+tool, func(t *testing.T) {
 				sa := &stubMusterClient{}
 				adapter := NewAdapterWithClient(sa, "test-ns", nil, nil, "")
-				t.Cleanup(adapter.stopGC)
 
 				result, err := adapter.ExecuteTool(context.Background(), tool, args)
 				if err != nil {

@@ -121,7 +121,6 @@ func newCallerHarness(t *testing.T, existing *musterv1alpha1.Workflow, injectErr
 	}).Build()
 
 	h.adapter = NewAdapterWithClient(h.sa, "test-ns", nil, nil, "")
-	t.Cleanup(h.adapter.stopGC)
 	h.adapter.EnableWritesAsCaller(func(bearerToken string) (ctrlclient.Client, error) {
 		h.tokensSeen = append(h.tokensSeen, bearerToken)
 		return fakeClient, nil
@@ -294,7 +293,6 @@ func TestWritesAsCaller_UnauthorizedMapsToRelogin(t *testing.T) {
 func TestWritesAsCaller_FlagOff(t *testing.T) {
 	sa := &stubMusterClient{existing: existingWorkflow()}
 	adapter := NewAdapterWithClient(sa, "test-ns", nil, nil, "")
-	t.Cleanup(adapter.stopGC)
 	ctx := server.ContextWithIDToken(context.Background(), testJWT(t, callerwrite.DefaultKubernetesAudience))
 
 	result, err := adapter.ExecuteTool(ctx, "workflow_create", workflowArgs("another-workflow"))

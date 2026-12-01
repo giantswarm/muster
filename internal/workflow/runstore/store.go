@@ -45,7 +45,8 @@ type Store interface {
 	Claim(ctx context.Context, owner string, now time.Time, lease time.Duration, limit int) ([]Claimed, error)
 
 	// Update changes a run under its row lock, whoever holds its lease, and
-	// appends the events change returns: cancel and retry. An error from
+	// appends the events change returns: cancel and retry. It writes what
+	// Checkpoint writes, the cancel request and the starter. An error from
 	// change leaves the run as it was and is returned.
 	Update(ctx context.Context, id string, change func(*Run) ([]Event, error)) (*Run, error)
 

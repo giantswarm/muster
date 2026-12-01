@@ -88,6 +88,12 @@ func runOrchestrator(ctx context.Context, services *Services) error {
 		return err
 	}
 
+	// Workflow runs due on this replica -- queued, waking, or left by a
+	// replica that stopped -- are resumed once the aggregator serves tools.
+	if services.Workflows != nil {
+		services.Workflows.StartRuns()
+	}
+
 	logging.Info("CLI", "Services started. Press Ctrl+C to stop all services and exit.")
 
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
@@ -104,6 +110,12 @@ func runOrchestrator(ctx context.Context, services *Services) error {
 
 	// Graceful shutdown sequence
 	logging.Info("CLI", "\n--- Shutting down services ---")
+
+	// Stop resuming workflow runs while the aggregator still serves their
+	// calls; a run still going is left to its lease.
+	if services.Workflows != nil {
+		services.Workflows.StopRuns()
+	}
 
 	// Stop state change bridge first to prevent new reconciliation triggers during shutdown
 	if services.StateChangeBridge != nil {

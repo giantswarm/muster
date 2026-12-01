@@ -64,7 +64,7 @@ func eventDataFromAPI(d api.EventData) EventData {
 		StepID:          d.StepID,
 		StepTool:        d.StepTool,
 		ConditionResult: d.ConditionResult,
-		ExecutionID:     d.ExecutionID,
+		RunID:           d.RunID,
 		ToolNames:       d.ToolNames,
 		AllowFailure:    d.AllowFailure,
 	}

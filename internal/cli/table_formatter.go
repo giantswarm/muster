@@ -294,7 +294,7 @@ func (f *TableFormatter) printServerStatusNotes(data map[string]interface{}) {
 func (f *TableFormatter) findArrayKey(data map[string]interface{}) string {
 	arrayKeys := []string{
 		api.ResourceTypeServices, api.ResponseKeyServiceClasses, api.ResponseKeyMCPServers,
-		api.ResourceTypeWorkflows, api.ResponseKeyExecutions,
+		api.ResourceTypeWorkflows, api.ResponseKeyRuns,
 		"capabilities", api.SchemaKeyItems, "results",
 		api.MCPPrimitiveTools, api.MCPPrimitiveResources, api.MCPPrimitivePrompts,
 	}
@@ -425,8 +425,8 @@ func (f *TableFormatter) optimizeColumns(objects []interface{}) []string {
 		api.ResponseKeyMCPServer:      {api.FieldState, api.SchemaKeyType, "sessionAuth"},
 		api.ResourceTypeWorkflows:     {api.FieldStatus, api.SchemaKeyDescription, api.FieldSteps},
 		api.ResourceTypeWorkflow:      {api.FieldStatus, api.SchemaKeyDescription, api.FieldSteps},
-		api.ResponseKeyExecutions:     {"workflow_name", api.FieldStatus, "started_at", "duration_ms"},
-		"execution":                   {"workflow_name", api.FieldStatus, "started_at", "duration_ms"},
+		api.ResponseKeyRuns:           {"workflow_name", api.FieldStatus, "created_at", "duration_ms"},
+		"run":                         {"workflow_name", api.FieldStatus, "created_at", "duration_ms"},
 		"event":                       {"timestamp", api.SchemaKeyType, "resource_type", "resource_name", "reason", api.FieldMessage},
 		"mcpTool":                     {api.SchemaKeyDescription},
 		"mcpResource":                 {"uri", api.SchemaKeyDescription, api.FieldMimeType},
@@ -444,8 +444,8 @@ func (f *TableFormatter) optimizeColumns(objects []interface{}) []string {
 		"mcpServer":      {"toolsCount", "connectedAt", "url", "command"},
 		"workflows":      {"args"},
 		"workflow":       {"args"},
-		"executions":     {"completed_at"},
-		"execution":      {"completed_at"},
+		"runs":           {"ended_at"},
+		"run":            {"ended_at"},
 		"event":          {"message"},
 		"mcpTool":        {"inputSchema"},
 		"mcpResource":    {"mimeType"},
@@ -533,8 +533,8 @@ func (f *TableFormatter) detectResourceType(sample map[string]interface{}) strin
 	if f.keyExists(sample, "health") && f.keyExists(sample, "state") {
 		return "service"
 	}
-	if f.keyExists(sample, "workflow_name") && f.keyExists(sample, "started_at") {
-		return "execution"
+	if f.keyExists(sample, "workflow_name") && f.keyExists(sample, "created_at") {
+		return "run"
 	}
 	// Check for MCP tools - has inputSchema and name but NOT uri
 	if f.keyExists(sample, "inputSchema") && f.keyExists(sample, "name") && !f.keyExists(sample, "uri") {
@@ -1067,7 +1067,7 @@ func (f *TableFormatter) keyToReadableName(key string) string {
 		"serviceClasses": "service classes",
 		"mcpServers":     "MCP servers",
 		"workflows":      "workflows",
-		"executions":     "executions",
+		"runs":           "workflow runs",
 		"capabilities":   "capabilities",
 		"items":          "items",
 		"results":        "results",

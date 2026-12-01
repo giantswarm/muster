@@ -1,0 +1,145 @@
+package api
+
+import (
+	"context"
+	"sync"
+	"time"
+)
+
+// WorkflowRunStatus is where a workflow run is in its life.
+type WorkflowRunStatus string
+
+// The statuses of a workflow run. Queued, running and waiting runs are open.
+const (
+	WorkflowRunQueued    WorkflowRunStatus = "queued"
+	WorkflowRunRunning   WorkflowRunStatus = "running"
+	WorkflowRunWaiting   WorkflowRunStatus = "waiting"
+	WorkflowRunCompleted WorkflowRunStatus = "completed"
+	WorkflowRunFailed    WorkflowRunStatus = "failed"
+	WorkflowRunCancelled WorkflowRunStatus = "cancelled"
+)
+
+// FieldRunID is the argument and field that names a workflow run. A
+// workflow_<name> call's response names its run under FieldExecutionID.
+const FieldRunID = "run_id"
+
+// WorkflowRunSummary is a workflow run as a list shows it.
+type WorkflowRunSummary struct {
+	// RunID identifies the run (a UUID).
+	RunID string `json:"run_id"`
+	// Namespace is the namespace of the run's Workflow.
+	Namespace    string            `json:"namespace"`
+	WorkflowName string            `json:"workflow_name"`
+	Status       WorkflowRunStatus `json:"status"`
+	// Subject is what the run is about, when it names one.
+	Subject string `json:"subject,omitempty"`
+	// ParentRunID is the run whose step started this one.
+	ParentRunID string `json:"parent_run_id,omitempty"`
+	// StartedBy is the subject of the person or organization principal the
+	// run acts as.
+	StartedBy string     `json:"started_by,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	StartedAt *time.Time `json:"started_at,omitempty"`
+	EndedAt   *time.Time `json:"ended_at,omitempty"`
+	// DurationMs is how long an ended run ran.
+	DurationMs int64 `json:"duration_ms,omitempty"`
+	// WakeAt is when a waiting run is due again.
+	WakeAt          *time.Time `json:"wake_at,omitempty"`
+	CancelRequested bool       `json:"cancel_requested,omitempty"`
+	// Error is why a failed run failed.
+	Error string `json:"error,omitempty"`
+	// Truncated is set when a payload of the run or of one of its steps was
+	// cut to the run store's size limit.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// WorkflowRun is a workflow run with its input, result and steps.
+type WorkflowRun struct {
+	WorkflowRunSummary
+	Input  interface{}       `json:"input,omitempty"`
+	Result interface{}       `json:"result,omitempty"`
+	Steps  []WorkflowRunStep `json:"steps,omitempty"`
+}
+
+// WorkflowRunStep is one step a run ran, as its history keeps it.
+type WorkflowRunStep struct {
+	Seq        int        `json:"seq"`
+	StepID     string     `json:"step_id"`
+	Tool       string     `json:"tool,omitempty"`
+	Status     string     `json:"status"`
+	Attempt    int        `json:"attempt"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+	DurationMs int64      `json:"duration_ms,omitempty"`
+	// Input is the step's resolved arguments; sensitive ones are redacted.
+	Input  interface{} `json:"input,omitempty"`
+	Result interface{} `json:"result,omitempty"`
+	Error  string      `json:"error,omitempty"`
+	// StoredAs is the key later steps read the result under.
+	StoredAs  string `json:"stored_as,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
+}
+
+// ListWorkflowRunsRequest selects and pages workflow runs.
+type ListWorkflowRunsRequest struct {
+	WorkflowName string            `json:"workflow_name,omitempty"`
+	Status       WorkflowRunStatus `json:"status,omitempty"`
+	Subject      string            `json:"subject,omitempty"`
+	// Cursor is the next_cursor of the previous page.
+	Cursor string `json:"cursor,omitempty"`
+	// Limit bounds the page (default 50, at most 1000).
+	Limit int `json:"limit,omitempty"`
+}
+
+// ListWorkflowRunsResponse is a page of workflow runs, newest first.
+type ListWorkflowRunsResponse struct {
+	Runs []WorkflowRunSummary `json:"runs"`
+	// NextCursor fetches the next page; empty on the last one.
+	NextCursor string `json:"next_cursor,omitempty"`
+}
+
+// GetWorkflowRunRequest names a workflow run and how much of it to return.
+type GetWorkflowRunRequest struct {
+	RunID string `json:"run_id"`
+	// IncludeSteps returns the run's steps (default true).
+	IncludeSteps bool `json:"include_steps,omitempty"`
+	// StepID returns only the steps with this ID.
+	StepID string `json:"step_id,omitempty"`
+}
+
+// WorkflowRunIdentity tells who a call is for, and gives muster the context
+// of a person's call back when it resumes a run the person started on
+// another replica or after a restart. The aggregator implements it.
+type WorkflowRunIdentity interface {
+	// CallerOf returns the person ctx is a call of: their subject and their
+	// muster session (token family); empty when ctx carries no person.
+	CallerOf(ctx context.Context) (subject, sessionID string)
+
+	// ContextFor returns ctx as a call of the person of subject in their
+	// session sessionID, as muster serves the person's own calls: with their
+	// login's ID token when muster signs people in. It fails when the session
+	// holds no live login of the person any more; muster then acts as nobody
+	// else.
+	ContextFor(ctx context.Context, subject, sessionID string) (context.Context, error)
+}
+
+var (
+	workflowRunIdentity      WorkflowRunIdentity
+	workflowRunIdentityMutex sync.RWMutex
+)
+
+// RegisterWorkflowRunIdentity registers the identity of workflow runs; nil
+// unregisters it.
+func RegisterWorkflowRunIdentity(h WorkflowRunIdentity) {
+	workflowRunIdentityMutex.Lock()
+	defer workflowRunIdentityMutex.Unlock()
+	workflowRunIdentity = h
+}
+
+// GetWorkflowRunIdentity returns the registered identity of workflow runs,
+// or nil when no aggregator runs.
+func GetWorkflowRunIdentity() WorkflowRunIdentity {
+	workflowRunIdentityMutex.RLock()
+	defer workflowRunIdentityMutex.RUnlock()
+	return workflowRunIdentity
+}

@@ -20,7 +20,6 @@ func newFilesystemAdapter(t *testing.T) (*Adapter, string) {
 	t.Helper()
 	dir := t.TempDir()
 	adapter := NewAdapterWithClient(filesystem.New(dir), "default", nil, nil, dir)
-	t.Cleanup(adapter.stopGC)
 	return adapter, dir
 }
 

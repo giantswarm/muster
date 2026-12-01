@@ -1108,6 +1108,9 @@ func (a *AggregatorServer) Start(ctx context.Context) error {
 	api.RegisterMetaToolsDataProvider(a)
 	logging.Info("Aggregator", "Registered as MetaToolsDataProvider")
 
+	// Workflow runs that resume on this replica act as their starters again.
+	api.RegisterWorkflowRunIdentity(a)
+
 	// Perform initial capability discovery and registration
 	a.updateCapabilities()
 

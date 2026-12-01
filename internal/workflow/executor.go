@@ -2,12 +2,12 @@ package workflow
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
-	"sync"
+	"time"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/clock"
 	"github.com/giantswarm/muster/v5/internal/jq"
 	"github.com/giantswarm/muster/v5/internal/template"
 	"github.com/giantswarm/muster/v5/pkg/logging"
@@ -68,7 +68,9 @@ func extractDebugFlag(args map[string]interface{}) bool {
 	}
 }
 
-// stepMetadata holds metadata about an executed step for tracking purposes
+// stepMetadata holds metadata about an executed step for tracking purposes.
+// The fields without a JSON name are what a run's state keeps to build its
+// response after a restart; the others go into the run's step rows only.
 type stepMetadata struct {
 	ID                  string      // Original step ID from workflow definition
 	Tool                string      // Tool name used in the step
@@ -85,6 +87,15 @@ type stepMetadata struct {
 	ResultKey      string
 	Iteration      *int // The forEach iteration this record belongs to (nil outside a loop)
 	OuterIteration *int // The outer iteration a nested forEach's record belongs to (nil otherwise)
+
+	// Input is the step's resolved arguments; nil for a skipped step.
+	Input map[string]interface{} `json:"-"`
+	// StartedAt and EndedAt bound the tool call; nil for a skipped step.
+	StartedAt *time.Time `json:"-"`
+	EndedAt   *time.Time `json:"-"`
+	// Error is why the step failed: its error, or the text of the error
+	// result its tool returned.
+	Error string `json:"-"`
 }
 
 // executionContext holds the state during workflow execution.
@@ -126,6 +137,8 @@ type WorkflowExecutor struct {
 	template      *template.Engine
 	eventCallback EventCallback
 	jq            jq.Cache
+	// now is the time steps are recorded at.
+	now func() time.Time
 }
 
 // NewWorkflowExecutor creates a new workflow executor
@@ -137,11 +150,26 @@ func NewWorkflowExecutor(toolCaller ToolCaller, eventCallback EventCallback) *Wo
 		toolCaller:    toolCaller,
 		template:      template.New(),
 		eventCallback: eventCallback,
+		now:           func() time.Time { return clock.Now().UTC().Truncate(time.Microsecond) },
 	}
 }
 
-// ExecuteWorkflow executes a workflow with the given arguments
+// ExecuteWorkflow executes a workflow with the given arguments from its first
+// step to its end, keeping nothing: a run of the run store goes through
+// begin and run instead.
 func (we *WorkflowExecutor) ExecuteWorkflow(ctx context.Context, workflow *api.Workflow, args map[string]interface{}) (*mcp.CallToolResult, error) {
+	st, err := we.begin(workflow, args)
+	if err != nil {
+		return nil, err
+	}
+	end := we.run(ctx, workflow, st, nil)
+	return end.result, end.err
+}
+
+// begin validates the arguments of a new run of workflow, applying their
+// defaults, and returns the run's initial state. The reserved _debug
+// argument is taken out of args first.
+func (we *WorkflowExecutor) begin(workflow *api.Workflow, args map[string]interface{}) (*runState, error) {
 	if args == nil {
 		args = make(map[string]interface{})
 	}
@@ -167,773 +195,104 @@ func (we *WorkflowExecutor) ExecuteWorkflow(ctx context.Context, workflow *api.W
 		logging.Error("WorkflowExecutor", err, "Input validation failed for workflow %s", workflow.Name)
 		return nil, fmt.Errorf("input validation failed: %w", err)
 	}
+	return newRunState(args, debug), nil
+}
 
-	// Create execution context with validated input (including default values)
-	execCtx := &executionContext{
-		input:        args,
-		variables:    make(map[string]interface{}),
-		results:      make(map[string]interface{}),
-		templateVars: make([]string, 0),
-		stepMetadata: make([]stepMetadata, 0),
-	}
+// runHooks are told about a run's progress, so it can be kept: the driver
+// commits the run's state around every top-level step.
+type runHooks interface {
+	// beforeStep is told the run is about to start top-level step st.Next. A
+	// non-nil end stops the run there (cancelled, or its lease lost).
+	beforeStep(ctx context.Context, st *runState) *runEnd
+	// afterStep is told the step ended (st.Next already points past it),
+	// the step records it made and the attempt it ran as. A non-nil end
+	// stops the run.
+	afterStep(ctx context.Context, st *runState, records []stepMetadata, attempt int) *runEnd
+}
+
+// runEnd is how a run ended: what the workflow_<name> call returns, and
+// whether the run failed and why.
+type runEnd struct {
+	result *mcp.CallToolResult
+	err    error
+	// failed marks a failed run: a step that failed without allowFailure,
+	// a step error, or an output template that did not render. The call
+	// itself may still return a result without error (a step's error
+	// result), as it always has.
+	failed  bool
+	failure string
+	// cancelled marks a run stopped by a cancel request.
+	cancelled bool
+	// records are the step records made since the last afterStep: those of
+	// a failed step and of the onFailure steps.
+	records []stepMetadata
+}
+
+// run executes workflow's top-level steps from st.Next on, in the state st
+// holds, and builds the response once they are done. hooks may be nil.
+func (we *WorkflowExecutor) run(ctx context.Context, workflow *api.Workflow, st *runState, hooks runHooks) runEnd {
+	execCtx := st.context()
 	logging.Debug("WorkflowExecutor", "Initial execution context: input=%s", logging.KeyNames(execCtx.input))
 
-	// Execute each step
-	var lastStepResult *mcp.CallToolResult
-	var lastResultStepID string
-	for i, step := range workflow.Steps {
+	for st.Next < len(workflow.Steps) {
+		i := st.Next
+		step := workflow.Steps[i]
+		if hooks != nil {
+			if end := hooks.beforeStep(ctx, st); end != nil {
+				return *end
+			}
+		}
 		logging.Debug("WorkflowExecutor", "Executing step %d/%d: %s, tool: %s", i+1, len(workflow.Steps), step.ID, step.Tool)
+		stepCtx := withRunCalls(ctx, st.RunID, st.attempt())
+		first := len(execCtx.stepMetadata)
 
 		// Dispatch by step kind: forEach loop, parallel group, or plain tool call.
 		var outcome stepOutcome
 		var err error
 		switch {
 		case step.ForEach != nil:
-			outcome, err = we.runForEach(ctx, workflow.Name, step, execCtx)
+			outcome, err = we.runForEach(stepCtx, workflow.Name, step, execCtx)
 		case len(step.Parallel) > 0:
-			outcome, err = we.runParallel(ctx, workflow.Name, step, execCtx)
+			outcome, err = we.runParallel(stepCtx, workflow.Name, step, execCtx)
 		default:
-			outcome, err = we.runStep(ctx, workflow.Name, plainStepView(step), execCtx)
+			outcome, err = we.runStep(stepCtx, workflow.Name, plainStepView(step), execCtx)
 		}
 
 		// A Go error (e.g. argument or condition resolution failure) is fatal;
 		// run best-effort cleanup before surfacing it, mirroring step failures.
 		if err != nil {
-			we.runOnFailure(ctx, workflow, execCtx)
-			return nil, err
+			we.runOnFailure(withRunCalls(ctx, st.RunID, st.attempt()), workflow, execCtx)
+			return runEnd{err: err, failed: true, failure: err.Error(), records: execCtx.stepMetadata[first:]}
 		}
 		if outcome.stop {
-			return we.failWorkflow(ctx, workflow, execCtx, outcome)
+			result, err := we.failWorkflow(withRunCalls(ctx, st.RunID, st.attempt()), workflow, execCtx, outcome)
+			return runEnd{result: result, err: err, failed: true, failure: stopReason(step.ID, outcome, err),
+				records: execCtx.stepMetadata[first:]}
 		}
 		// Only plain tool steps surface a single result to merge at the end.
 		if outcome.result != nil {
-			lastStepResult = outcome.result
-			lastResultStepID = step.ID
+			st.noteLast(step.ID, outcome.result)
 		}
-	}
-
-	// When the workflow declares an output template, render it once against the
-	// completed step results and return it in place of the default response. This
-	// lets a workflow return a small, shaped document instead of dumping every
-	// step result. Referencing here works for every step regardless of its output
-	// flag (see #873).
-	if len(workflow.Output) > 0 {
-		rendered, err := we.renderOutputTemplate(workflow.Output, execCtx)
-		if err != nil {
-			// An output template render error must not discard the step results that
-			// already succeeded. Return the full debug response (every recorded
-			// result) alongside the error so the underlying data stays
-			// recoverable for debugging the output template (#877).
-			logging.Error("WorkflowExecutor", err, "Failed to render output template")
-			wrapped := fmt.Errorf("failed to render output template: %w", err)
-			resp := we.buildResponse(workflow, execCtx, statusCompleted, true, map[string]interface{}{
-				"output_error": wrapped.Error(),
-			})
-			return marshalResponse(resp, true), wrapped
-		}
-		// Debug mode keeps the full response (execution_id, status, steps[] with
-		// every recorded result) and surfaces the rendered output template under
-		// "output" (#877). Default mode returns only the output template.
-		if debug {
-			resp := we.buildResponse(workflow, execCtx, statusCompleted, true, map[string]interface{}{
-				fieldOutput: rendered,
-			})
-			return marshalResponse(resp, false), nil
-		}
-		outputJSON, err := json.Marshal(rendered)
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshal rendered output: %w", err)
-		}
-		logging.Debug("WorkflowExecutor", "Rendered output template for workflow %s: %s (%d bytes)", workflow.Name, logging.Shape(rendered), len(outputJSON))
-		return &mcp.CallToolResult{
-			Content: []mcp.Content{mcp.NewTextContent(string(outputJSON))},
-		}, nil
-	}
-
-	// Build clean final result with consolidated step information. Debug mode
-	// surfaces every recorded step result, not just the output-flagged ones.
-	steps := we.buildStepsArray(execCtx.stepMetadata, execCtx.results, -1, "", debug)
-
-	finalResult := map[string]interface{}{
-		api.FieldExecutionID: "", // Will be filled by manager
-		"workflow":           workflow.Name,
-		api.FieldStatus:      statusCompleted,
-		api.FieldInput:       execCtx.input,
-		api.FieldSteps:       steps,
-		"template_vars":      execCtx.templateVars,
-	}
-
-	// If the last step isn't an output step, merge its result into the top level.
-	// Only applies to plain tool steps; forEach/parallel steps produce no single
-	// result to merge. The result merged is the last one a step produced: a
-	// successful step's stored result -- what its paginate and jq options made
-	// of the tool's result -- or an error result's own content.
-	if lastStepResult != nil && len(workflow.Steps) > 0 {
-		lastStep := workflow.Steps[len(workflow.Steps)-1]
-		if !api.OutputEnabled(lastStep.Output, lastStep.Store) && lastStep.Tool != "" {
-			logging.Debug("WorkflowExecutor", "Last step %s is not an output step, merging result into top level", lastStep.ID)
-			lastResultData := execCtx.results[lastResultStepID]
-			if lastStepResult.IsError {
-				lastResultData = parseResultContent(lastStepResult)
-			}
-			if lastResultMap, ok := lastResultData.(map[string]interface{}); ok {
-				for k, v := range lastResultMap {
-					finalResult[k] = v
-				}
-				logging.Debug("WorkflowExecutor", "Merged last step %s result into final result: keys=%s", lastStep.ID, logging.KeyNames(lastResultMap))
+		attempt := st.attempt()
+		st.Next, st.Attempt = i+1, 0
+		st.sync(execCtx)
+		if hooks != nil {
+			if end := hooks.afterStep(ctx, st, execCtx.stepMetadata[first:], attempt); end != nil {
+				return *end
 			}
 		}
 	}
+	return we.finish(workflow, execCtx, st)
+}
 
-	// The final result carries the workflow input and every step result --
-	// user data -- so the log names its keys and reports its size only.
-	logging.Debug("WorkflowExecutor", "Final result for workflow %s: keys=%s", workflow.Name, logging.KeyNames(finalResult))
-
-	resultJSON, err := json.Marshal(finalResult)
+// stopReason says why a stopped step failed the run.
+func stopReason(stepID string, outcome stepOutcome, err error) string {
 	if err != nil {
-		logging.Error("WorkflowExecutor", err, "Failed to marshal final result")
-		return nil, fmt.Errorf("failed to marshal result: %w", err)
+		return err.Error()
 	}
-	logging.Debug("WorkflowExecutor", "Final result JSON for workflow %s: %d bytes", workflow.Name, len(resultJSON))
-
-	return &mcp.CallToolResult{
-		Content: []mcp.Content{
-			mcp.NewTextContent(string(resultJSON)),
-		},
-	}, nil
-}
-
-// buildStepsArray creates a consolidated steps array from step metadata and
-// results. When includeAllResults is true (debug/verbose mode), every recorded
-// step result is surfaced regardless of its output flag; otherwise only
-// output-flagged steps surface their result in the returned document. The
-// record at index failedRecord (-1 for none) carries errorMessage.
-func (we *WorkflowExecutor) buildStepsArray(stepMetadata []stepMetadata, results map[string]interface{}, failedRecord int, errorMessage string, includeAllResults bool) []map[string]interface{} {
-	var steps []map[string]interface{}
-
-	for i, stepMeta := range stepMetadata {
-		step := map[string]interface{}{
-			"id":            stepMeta.ID,
-			"tool":          stepMeta.Tool,
-			api.FieldStatus: stepMeta.Status,
-		}
-
-		// Add condition information if present
-		if stepMeta.ConditionEvaluation != nil {
-			step["condition_evaluation"] = *stepMeta.ConditionEvaluation
-		}
-		if stepMeta.ConditionResult != nil {
-			step["condition_result"] = stepMeta.ConditionResult
-		}
-		if stepMeta.ConditionTool != "" {
-			step["condition_tool"] = stepMeta.ConditionTool
-		}
-
-		// Add allow_failure flag if true
-		if stepMeta.AllowFailure {
-			step["allow_failure"] = stepMeta.AllowFailure
-		}
-
-		// Add result for output steps (the returned document). Results are
-		// always recorded for referencing, but only surfaced here when
-		// requested -- or for every step in debug mode (includeAllResults).
-		resultKey := stepMeta.ID
-		if stepMeta.ResultKey != "" {
-			resultKey = stepMeta.ResultKey
-		}
-		if stepMeta.Iteration != nil {
-			step["iteration"] = *stepMeta.Iteration
-		}
-		if stepMeta.OuterIteration != nil {
-			step["outer_iteration"] = *stepMeta.OuterIteration
-		}
-		if (stepMeta.Output || includeAllResults) && results[resultKey] != nil {
-			step["result"] = results[resultKey]
-		}
-
-		if i == failedRecord {
-			step["error"] = errorMessage
-		}
-
-		steps = append(steps, step)
+	text := firstText(outcome.result)
+	if text == "" {
+		return fmt.Sprintf("step %s returned an error result", stepID)
 	}
-
-	return steps
-}
-
-// buildResponse assembles the default workflow response (execution_id,
-// workflow, status, input, steps[], template_vars). includeAllResults surfaces
-// every recorded step result (debug/verbose); otherwise only output-flagged
-// steps surface theirs. extra carries additional top-level fields, e.g. the
-// rendered output template ("output") or an output template error ("output_error").
-func (we *WorkflowExecutor) buildResponse(workflow *api.Workflow, execCtx *executionContext, status string, includeAllResults bool, extra map[string]interface{}) map[string]interface{} {
-	steps := we.buildStepsArray(execCtx.stepMetadata, execCtx.results, -1, "", includeAllResults)
-	resp := map[string]interface{}{
-		api.FieldExecutionID: "", // Will be filled by manager
-		"workflow":           workflow.Name,
-		api.FieldStatus:      status,
-		api.FieldInput:       execCtx.input,
-		api.FieldSteps:       steps,
-		"template_vars":      execCtx.templateVars,
-	}
-	for k, v := range extra {
-		resp[k] = v
-	}
-	return resp
-}
-
-// marshalResponse serialises an response to a single-text-content MCP result.
-// On a marshal failure it falls back to a minimal error payload so the caller
-// always receives a usable result. isError sets the result's IsError flag.
-func marshalResponse(resp map[string]interface{}, isError bool) *mcp.CallToolResult {
-	respJSON, err := json.Marshal(resp)
-	if err != nil {
-		respJSON = []byte(fmt.Sprintf(`{"error": "failed to marshal workflow response: %s"}`, err.Error()))
-		isError = true
-	}
-	return &mcp.CallToolResult{
-		Content: []mcp.Content{mcp.NewTextContent(string(respJSON))},
-		IsError: isError,
-	}
-}
-
-// subStepView is the common shape of an executable tool step, shared by
-// top-level plain steps, forEach/parallel sub-steps, and onFailure handlers.
-type subStepView struct {
-	ID           string
-	Tool         string
-	Args         map[string]interface{}
-	Condition    *api.WorkflowCondition
-	Output       bool
-	AllowFailure bool
-	Paginate     *api.WorkflowPaginate
-	JQ           string
-}
-
-func plainStepView(step api.WorkflowStep) subStepView {
-	return subStepView{
-		ID:           step.ID,
-		Tool:         step.Tool,
-		Args:         step.Args,
-		Condition:    step.Condition,
-		Output:       api.OutputEnabled(step.Output, step.Store),
-		AllowFailure: step.AllowFailure,
-		Paginate:     step.Paginate,
-		JQ:           step.JQ,
-	}
-}
-
-func subStepViewFrom(ss api.WorkflowSubStep) subStepView {
-	return subStepView{
-		ID:           ss.ID,
-		Tool:         ss.Tool,
-		Args:         ss.Args,
-		Condition:    ss.Condition,
-		Output:       api.OutputEnabled(ss.Output, ss.Store),
-		AllowFailure: ss.AllowFailure,
-		Paginate:     ss.Paginate,
-		JQ:           ss.JQ,
-	}
-}
-
-// stepOutcome reports how a step (or composite step) affected the workflow.
-type stepOutcome struct {
-	// stop indicates the workflow must stop because a non-allowFailure step failed.
-	stop bool
-	// result is the surfaced result: for a plain successful step the tool result;
-	// for a fatal IsError stop the offending error result; nil otherwise.
-	result *mcp.CallToolResult
-	// fatalErr is the Go error that caused a fatal stop (nil for an IsError stop).
-	fatalErr error
-	// failedStepID / errorMessage describe the failing step for partial-result reporting.
-	failedStepID string
-	errorMessage string
-	// failedRecord is the index of the failing step's record in the
-	// stepMetadata of the context the outcome is returned in. The ID alone is
-	// ambiguous: a forEach body step has one record per iteration, and an
-	// onFailure step may reuse a step's ID.
-	failedRecord int
-}
-
-// templateContext builds the variable context exposed to templates: workflow
-// input, user/loop variables, and previous step results.
-func (we *WorkflowExecutor) templateContext(execCtx *executionContext) map[string]interface{} {
-	return map[string]interface{}{
-		api.FieldInput: execCtx.input,
-		"vars":         execCtx.variables,
-		"results":      execCtx.results,
-		"context":      execCtx.results, // Alias for results to support .context.variable syntax
-	}
-}
-
-// isConditionTrue interprets a rendered template-condition result as a boolean.
-func isConditionTrue(rendered interface{}) bool {
-	switch v := rendered.(type) {
-	case bool:
-		return v
-	case string:
-		return v == "true"
-	default:
-		return false
-	}
-}
-
-// runStep executes a single tool step: condition gate, argument resolution,
-// tool call, result storage, and metadata recording. It honors the step's own
-// AllowFailure and reports via stepOutcome whether the workflow must stop.
-func (we *WorkflowExecutor) runStep(ctx context.Context, workflowName string, s subStepView, execCtx *executionContext) (stepOutcome, error) {
-	var conditionEvaluation *bool
-	var conditionResult interface{}
-	var conditionTool string
-
-	if s.Condition != nil {
-		passed, eval, condResult, condTool, err := we.evaluateStepCondition(ctx, workflowName, s, execCtx)
-		if err != nil {
-			return stepOutcome{}, err
-		}
-		conditionEvaluation, conditionResult, conditionTool = eval, condResult, condTool
-
-		we.eventCallback.GenerateStepEvent(workflowName, s.ID, "condition_evaluated", map[string]interface{}{
-			"tool":             s.Tool,
-			"condition_result": fmt.Sprintf("%t", passed),
-		})
-
-		if !passed {
-			logging.Debug("WorkflowExecutor", "Step %s condition failed, skipping step", s.ID)
-			we.eventCallback.GenerateStepEvent(workflowName, s.ID, "step_skipped", map[string]interface{}{
-				"tool":             s.Tool,
-				"condition_result": "false",
-			})
-			execCtx.stepMetadata = append(execCtx.stepMetadata, stepMetadata{
-				ID:                  s.ID,
-				Tool:                s.Tool,
-				Output:              s.Output,
-				Status:              statusSkipped,
-				AllowFailure:        s.AllowFailure,
-				ConditionEvaluation: conditionEvaluation,
-				ConditionResult:     conditionResult,
-				ConditionTool:       conditionTool,
-			})
-			return stepOutcome{}, nil
-		}
-	}
-
-	resolvedArgs, err := we.resolveArguments(s.Args, execCtx)
-	if err != nil {
-		return stepOutcome{}, fmt.Errorf("failed to resolve arguments for step %s: %w", s.ID, err)
-	}
-	logging.Debug("WorkflowExecutor", "Step %s resolved args: %s", s.ID, logging.KeyNames(resolvedArgs))
-
-	we.eventCallback.GenerateStepEvent(workflowName, s.ID, "step_started", map[string]interface{}{"tool": s.Tool})
-
-	stepCtx, endStepSpan := startStepSpan(ctx, workflowName, s.ID, s.Tool)
-	result, resultData, err := we.callTool(stepCtx, s, resolvedArgs)
-	// The jq program reshapes a successful result before it is stored; one
-	// that fails fails the step like a failed call.
-	if err == nil && !result.IsError && s.JQ != "" {
-		resultData, err = we.project(stepCtx, s.JQ, resultData, execCtx)
-	}
-	endStepSpan(result != nil && result.IsError, err)
-
-	if err != nil {
-		logging.Error("WorkflowExecutor", err, "Step %s failed", s.ID)
-		we.eventCallback.GenerateStepEvent(workflowName, s.ID, "step_failed", map[string]interface{}{
-			"tool":          s.Tool,
-			api.FieldError:  err.Error(),
-			"allow_failure": s.AllowFailure,
-		})
-		execCtx.stepMetadata = append(execCtx.stepMetadata, stepMetadata{
-			ID:                  s.ID,
-			Tool:                s.Tool,
-			Output:              s.Output,
-			Status:              statusFailed,
-			AllowFailure:        s.AllowFailure,
-			ConditionEvaluation: conditionEvaluation,
-			ConditionResult:     conditionResult,
-			ConditionTool:       conditionTool,
-		})
-		// Always record a result for the failed step so later steps and the
-		// output template can reference it, regardless of the output flag.
-		execCtx.results[s.ID] = map[string]interface{}{
-			api.FieldError:   err.Error(),
-			api.FieldSuccess: false,
-			"isError":        true,
-		}
-		if s.AllowFailure {
-			logging.Debug("WorkflowExecutor", "Step %s failed but allow_failure is true, continuing", s.ID)
-			return stepOutcome{}, nil
-		}
-		return stepOutcome{stop: true, fatalErr: err, failedStepID: s.ID, errorMessage: err.Error(), failedRecord: len(execCtx.stepMetadata) - 1}, nil
-	}
-
-	// Always record the step result so later steps and the output template can
-	// reference it via {{ .results.<id>.<field> }}, regardless of the output
-	// flag. The output flag only controls visibility in the returned document.
-	execCtx.results[s.ID] = resultData
-	logging.Debug("WorkflowExecutor", "Recorded result from step %s: %s", s.ID, logging.Shape(resultData))
-
-	we.eventCallback.GenerateStepEvent(workflowName, s.ID, "step_completed", map[string]interface{}{"tool": s.Tool})
-
-	execCtx.stepMetadata = append(execCtx.stepMetadata, stepMetadata{
-		ID:                  s.ID,
-		Tool:                s.Tool,
-		Output:              s.Output,
-		Status:              statusCompleted,
-		AllowFailure:        s.AllowFailure,
-		ConditionEvaluation: conditionEvaluation,
-		ConditionResult:     conditionResult,
-		ConditionTool:       conditionTool,
-	})
-
-	if result.IsError {
-		logging.Error("WorkflowExecutor", fmt.Errorf("step returned error"), "Step %s returned error result", s.ID)
-		we.eventCallback.GenerateStepEvent(workflowName, s.ID, "step_failed", map[string]interface{}{
-			"tool":          s.Tool,
-			api.FieldError:  "step returned error result",
-			"allow_failure": s.AllowFailure,
-		})
-		execCtx.stepMetadata[len(execCtx.stepMetadata)-1].Status = statusFailed
-		if s.AllowFailure {
-			var errorMessage string
-			if len(result.Content) > 0 {
-				if textContent, ok := result.Content[0].(mcp.TextContent); ok {
-					errorMessage = textContent.Text
-				}
-			}
-			execCtx.results[s.ID] = map[string]interface{}{
-				api.FieldSuccess: false,
-				"isError":        true,
-				api.FieldError:   errorMessage,
-			}
-			return stepOutcome{result: result}, nil
-		}
-		return stepOutcome{stop: true, result: result}, nil
-	}
-
-	return stepOutcome{result: result}, nil
-}
-
-// evaluateStepCondition resolves a step's condition and reports whether the
-// step should run. It supports three forms: a boolean Go-template gate
-// (Template), a reference to a previous step's result (FromStep), and an
-// inline condition tool call, each validated against Expect/ExpectNot.
-func (we *WorkflowExecutor) evaluateStepCondition(ctx context.Context, workflowName string, s subStepView, execCtx *executionContext) (bool, *bool, interface{}, string, error) {
-	cond := s.Condition
-	logging.Debug("WorkflowExecutor", "Step %s has condition, evaluating...", s.ID)
-
-	// Boolean Go-template gate.
-	if cond.Template != "" {
-		rendered, err := we.template.RenderGoTemplate(cond.Template, we.templateContext(execCtx))
-		if err != nil {
-			return false, nil, nil, "template", fmt.Errorf("failed to evaluate condition template for step %s: %w", s.ID, err)
-		}
-		passed := isConditionTrue(rendered)
-		logging.Debug("WorkflowExecutor", "Step %s template condition %q -> %v", s.ID, cond.Template, passed)
-		return passed, &passed, rendered, "template", nil
-	}
-
-	var conditionToolResult *mcp.CallToolResult
-	var conditionError error
-	var conditionResult interface{}
-	var conditionTool string
-
-	if cond.FromStep != "" {
-		logging.Debug("WorkflowExecutor", "Step %s condition references previous step: %s", s.ID, cond.FromStep)
-
-		var referencedStepResult interface{}
-		found := false
-
-		// Only the latest record counts: inside forEach, an earlier iteration's
-		// record says nothing about this one.
-		if stepMeta, ok := execCtx.latestRecord(cond.FromStep); ok {
-			switch {
-			case execCtx.results[stepMeta.ID] != nil:
-				referencedStepResult = execCtx.results[stepMeta.ID]
-				found = true
-			case stepMeta.Status == statusFailed:
-				referencedStepResult = map[string]interface{}{
-					api.FieldError:   fmt.Sprintf("Step %s failed", stepMeta.ID),
-					api.FieldSuccess: false,
-					"isError":        true,
-					api.FieldStatus:  stepMeta.Status,
-				}
-				found = true
-			case stepMeta.Status == statusCompleted:
-				referencedStepResult = map[string]interface{}{
-					api.FieldSuccess: true,
-					api.FieldStatus:  stepMeta.Status,
-				}
-				found = true
-			}
-		}
-
-		if !found {
-			logging.Error("WorkflowExecutor", fmt.Errorf("referenced step not found"), "Step %s condition references non-existent step result: %s", s.ID, cond.FromStep)
-			return false, nil, nil, "", fmt.Errorf("step %s condition references non-existent step result: %s", s.ID, cond.FromStep)
-		}
-
-		resultJSON, err := json.Marshal(referencedStepResult)
-		if err != nil {
-			return false, nil, nil, "", fmt.Errorf("failed to marshal referenced step result for condition evaluation: %w", err)
-		}
-
-		conditionToolResult = &mcp.CallToolResult{
-			Content: []mcp.Content{mcp.NewTextContent(string(resultJSON))},
-			IsError: false,
-		}
-
-		if resultMap, ok := referencedStepResult.(map[string]interface{}); ok {
-			if isError, exists := resultMap["isError"].(bool); exists && isError {
-				conditionToolResult.IsError = true
-			}
-		}
-
-		conditionTool = fmt.Sprintf("from_step:%s", cond.FromStep)
-		conditionResult = referencedStepResult
-	} else {
-		conditionTool = cond.Tool
-
-		resolvedConditionArgs, err := we.resolveArguments(cond.Args, execCtx)
-		if err != nil {
-			return false, nil, nil, "", fmt.Errorf("failed to resolve condition arguments for step %s: %w", s.ID, err)
-		}
-
-		condCtx, endCondSpan := startStepSpan(ctx, workflowName, s.ID+".condition", cond.Tool)
-		conditionToolResult, conditionError = we.toolCaller.CallToolInternal(condCtx, cond.Tool, resolvedConditionArgs)
-		endCondSpan(conditionToolResult != nil && conditionToolResult.IsError, conditionError)
-		if conditionError != nil {
-			logging.Debug("WorkflowExecutor", "Step %s condition tool failed: %v", s.ID, conditionError)
-			conditionResult = false
-		} else if len(conditionToolResult.Content) > 0 {
-			if textContent, ok := conditionToolResult.Content[0].(mcp.TextContent); ok {
-				var parsedResult interface{}
-				if err := json.Unmarshal([]byte(textContent.Text), &parsedResult); err != nil {
-					conditionResult = textContent.Text
-				} else {
-					conditionResult = parsedResult
-				}
-			}
-		}
-	}
-
-	conditionPassed := true
-
-	if conditionError != nil {
-		conditionPassed = false
-	} else {
-		hasExpect := len(cond.Expect.JsonPath) > 0
-		hasExpectNot := len(cond.ExpectNot.JsonPath) > 0
-		if !hasExpect && !hasExpectNot {
-			hasExpect = true
-		}
-
-		if hasExpect {
-			expectPassed := (!conditionToolResult.IsError) == cond.Expect.Success
-			if expectPassed && len(cond.Expect.JsonPath) > 0 {
-				jsonPathPassed, err := we.validateJsonPath(conditionToolResult, cond.Expect.JsonPath, execCtx)
-				if err != nil {
-					expectPassed = false
-				} else {
-					expectPassed = jsonPathPassed
-				}
-			}
-			conditionPassed = conditionPassed && expectPassed
-		}
-
-		if hasExpectNot {
-			expectNotPassed := true
-			if cond.ExpectNot.Success || len(cond.ExpectNot.JsonPath) == 0 {
-				if len(cond.ExpectNot.JsonPath) == 0 {
-					expectNotPassed = (!conditionToolResult.IsError) == cond.ExpectNot.Success
-				}
-			}
-			if len(cond.ExpectNot.JsonPath) > 0 {
-				jsonPathPassed, err := we.validateJsonPath(conditionToolResult, cond.ExpectNot.JsonPath, execCtx)
-				if err != nil {
-					expectNotPassed = true
-				} else {
-					expectNotPassed = !jsonPathPassed
-				}
-			}
-			conditionPassed = conditionPassed && expectNotPassed
-		}
-	}
-
-	return conditionPassed, &conditionPassed, conditionResult, conditionTool, nil
-}
-
-// runParallel executes a parallel step: its sub-steps run concurrently against
-// isolated contexts (shared read-only input/vars, a snapshot of results), and
-// their effects are merged back deterministically after the group joins. This
-// keeps concurrent execution race-free; siblings cannot observe one another's
-// results.
-func (we *WorkflowExecutor) runParallel(ctx context.Context, workflowName string, step api.WorkflowStep, execCtx *executionContext) (stepOutcome, error) {
-	if skip, outcome, err := we.evaluateCompositeCondition(ctx, workflowName, plainStepView(step), execCtx); err != nil || skip {
-		return outcome, err
-	}
-
-	type subResult struct {
-		local   *executionContext
-		outcome stepOutcome
-		err     error
-	}
-	results := make([]subResult, len(step.Parallel))
-
-	var wg sync.WaitGroup
-	for i, ss := range step.Parallel {
-		wg.Add(1)
-		go func(i int, ss api.WorkflowSubStep) {
-			defer wg.Done()
-			local := &executionContext{
-				input:        execCtx.input,
-				variables:    execCtx.variables,
-				results:      copyResults(execCtx.results),
-				templateVars: make([]string, 0),
-				stepMetadata: make([]stepMetadata, 0),
-				outer:        execCtx,
-				outerRecords: len(execCtx.stepMetadata),
-			}
-			outcome, err := we.runStep(ctx, workflowName, subStepViewFrom(ss), local)
-			results[i] = subResult{local: local, outcome: outcome, err: err}
-		}(i, ss)
-	}
-	wg.Wait()
-
-	var fatal *stepOutcome
-	for i, ss := range step.Parallel {
-		r := results[i]
-		if r.err != nil {
-			return stepOutcome{}, r.err
-		}
-		if v, ok := r.local.results[ss.ID]; ok {
-			execCtx.results[ss.ID] = v
-		}
-		offset := len(execCtx.stepMetadata)
-		execCtx.stepMetadata = append(execCtx.stepMetadata, r.local.stepMetadata...)
-		execCtx.templateVars = append(execCtx.templateVars, r.local.templateVars...)
-		// A Go error takes precedence over an IsError result: only it yields
-		// the failure document, so the outcome does not depend on the order
-		// of the sub-steps.
-		if r.outcome.stop && (fatal == nil || (fatal.fatalErr == nil && r.outcome.fatalErr != nil)) {
-			oc := r.outcome
-			oc.failedRecord += offset
-			fatal = &oc
-		}
-	}
-
-	if fatal != nil && !step.AllowFailure {
-		return *fatal, nil
-	}
-	return stepOutcome{}, nil
-}
-
-// evaluateCompositeCondition evaluates the optional condition on a forEach or
-// parallel step, recording skipped metadata when it does not pass. It returns
-// skip=true when the step should be skipped.
-func (we *WorkflowExecutor) evaluateCompositeCondition(ctx context.Context, workflowName string, step subStepView, execCtx *executionContext) (bool, stepOutcome, error) {
-	if step.Condition == nil {
-		return false, stepOutcome{}, nil
-	}
-	passed, eval, condResult, condTool, err := we.evaluateStepCondition(ctx, workflowName, step, execCtx)
-	if err != nil {
-		return false, stepOutcome{}, err
-	}
-	if passed {
-		return false, stepOutcome{}, nil
-	}
-	we.eventCallback.GenerateStepEvent(workflowName, step.ID, "step_skipped", map[string]interface{}{"tool": ""})
-	execCtx.stepMetadata = append(execCtx.stepMetadata, stepMetadata{
-		ID:                  step.ID,
-		Status:              statusSkipped,
-		AllowFailure:        step.AllowFailure,
-		ConditionEvaluation: eval,
-		ConditionResult:     condResult,
-		ConditionTool:       condTool,
-	})
-	return true, stepOutcome{}, nil
-}
-
-// resolveForEachItems resolves a forEach items expression to a list. The
-// expression must be a reference that yields an array (e.g. "{{ .input.items }}").
-func (we *WorkflowExecutor) resolveForEachItems(itemsExpr string, execCtx *executionContext) ([]interface{}, error) {
-	resolved, err := we.resolveValue(itemsExpr, execCtx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to resolve items expression: %w", err)
-	}
-	switch v := resolved.(type) {
-	case []interface{}:
-		return v, nil
-	case nil:
-		return nil, fmt.Errorf("items expression %q resolved to nil", itemsExpr)
-	default:
-		return nil, fmt.Errorf("items expression %q resolved to %T, expected a list", itemsExpr, resolved)
-	}
-}
-
-// runOnFailure runs the workflow's onFailure handlers best-effort: each is
-// forced to allow failure so cleanup proceeds even if individual steps error.
-func (we *WorkflowExecutor) runOnFailure(ctx context.Context, workflow *api.Workflow, execCtx *executionContext) {
-	if len(workflow.OnFailure) == 0 {
-		return
-	}
-	logging.Debug("WorkflowExecutor", "Running %d onFailure step(s) for workflow %s", len(workflow.OnFailure), workflow.Name)
-	for _, ss := range workflow.OnFailure {
-		view := subStepViewFrom(ss)
-		view.AllowFailure = true
-		if _, err := we.runStep(ctx, workflow.Name, view, execCtx); err != nil {
-			logging.Error("WorkflowExecutor", err, "onFailure step %s errored", ss.ID)
-		}
-	}
-}
-
-// failWorkflow runs onFailure cleanup and produces the failure result. A Go
-// error from a step yields a partial-result payload plus the wrapped error; a
-// step that returned an error *result* surfaces that result directly.
-func (we *WorkflowExecutor) failWorkflow(ctx context.Context, workflow *api.Workflow, execCtx *executionContext, outcome stepOutcome) (*mcp.CallToolResult, error) {
-	we.runOnFailure(ctx, workflow, execCtx)
-
-	if outcome.fatalErr == nil {
-		return outcome.result, nil
-	}
-
-	steps := we.buildStepsArray(execCtx.stepMetadata, execCtx.results, outcome.failedRecord, outcome.errorMessage, false)
-	partialResult := map[string]interface{}{
-		api.FieldExecutionID: "",
-		"workflow":           workflow.Name,
-		api.FieldStatus:      statusFailed,
-		api.FieldInput:       execCtx.input,
-		api.FieldSteps:       steps,
-		"template_vars":      execCtx.templateVars,
-	}
-	partialJSON, jsonErr := json.Marshal(partialResult)
-	if jsonErr != nil {
-		return nil, fmt.Errorf("step %s failed: %w", outcome.failedStepID, outcome.fatalErr)
-	}
-	return &mcp.CallToolResult{
-		Content: []mcp.Content{mcp.NewTextContent(string(partialJSON))},
-		IsError: true,
-	}, fmt.Errorf("step %s failed: %w", outcome.failedStepID, outcome.fatalErr)
-}
-
-// project runs a step's jq program on its result, with the workflow input and
-// loop variables in scope.
-func (we *WorkflowExecutor) project(ctx context.Context, program string, data interface{}, execCtx *executionContext) (interface{}, error) {
-	p, err := we.jq.Get(program)
-	if err != nil {
-		return nil, fmt.Errorf("jq: %w", err)
-	}
-	projected, err := p.Run(ctx, data, execCtx.input, execCtx.variables)
-	if err != nil {
-		return nil, fmt.Errorf("jq: %w", err)
-	}
-	return projected, nil
-}
-
-// copyResults returns a shallow copy of a results map for isolated concurrent reads.
-func copyResults(m map[string]interface{}) map[string]interface{} {
-	c := make(map[string]interface{}, len(m))
-	for k, v := range m {
-		c[k] = v
-	}
-	return c
+	return fmt.Sprintf("step %s returned an error result: %s", stepID, text)
 }

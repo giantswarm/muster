@@ -61,10 +61,10 @@ func (e *MessageTemplateEngine) loadDefaultTemplates() {
 	e.templates[ReasonWorkflowValidationSucceeded] = "Workflow {{.Name}} validation completed successfully"
 
 	// Execution Lifecycle Events
-	e.templates[ReasonWorkflowExecutionStarted] = "Workflow {{.Name}} execution started{{if .ExecutionID}} (execution: {{.ExecutionID}}){{end}}"
-	e.templates[ReasonWorkflowExecutionCompleted] = "Workflow {{.Name}} execution completed successfully{{if .StepCount}} ({{.StepCount}} steps){{end}}{{if .Duration}} in {{.Duration}}{{end}}"
-	e.templates[ReasonWorkflowExecutionFailed] = "Workflow {{.Name}} execution failed{{if .StepID}} at step {{.StepID}}{{end}}{{if .Error}}: {{.Error}}{{end}}"
-	e.templates[ReasonWorkflowExecutionTracked] = "Workflow {{.Name}} execution state persisted{{if .ExecutionID}} (execution: {{.ExecutionID}}){{end}}"
+	e.templates[ReasonWorkflowRunStarted] = "Workflow {{.Name}} run started{{if .RunID}} (run: {{.RunID}}){{end}}"
+	e.templates[ReasonWorkflowRunCompleted] = "Workflow {{.Name}} run completed successfully{{if .RunID}} (run: {{.RunID}}){{end}}{{if .StepCount}} ({{.StepCount}} steps){{end}}{{if .Duration}} in {{.Duration}}{{end}}"
+	e.templates[ReasonWorkflowRunFailed] = "Workflow {{.Name}} run failed{{if .RunID}} (run: {{.RunID}}){{end}}{{if .StepID}} at step {{.StepID}}{{end}}{{if .Error}}: {{.Error}}{{end}}"
+	e.templates[ReasonWorkflowRunCancelled] = "Workflow {{.Name}} run cancelled{{if .RunID}} (run: {{.RunID}}){{end}}"
 
 	// Step-Level Execution Events
 	e.templates[ReasonWorkflowStepStarted] = "Workflow {{.Name}} step {{.StepID}} started (tool: {{.StepTool}})"
@@ -118,7 +118,7 @@ func (e *MessageTemplateEngine) renderTemplate(template string, data EventData) 
 	result = strings.ReplaceAll(result, "{{.StepID}}", data.StepID)
 	result = strings.ReplaceAll(result, "{{.StepTool}}", data.StepTool)
 	result = strings.ReplaceAll(result, "{{.ConditionResult}}", data.ConditionResult)
-	result = strings.ReplaceAll(result, "{{.ExecutionID}}", data.ExecutionID)
+	result = strings.ReplaceAll(result, "{{.RunID}}", data.RunID)
 
 	// Handle duration formatting
 	if strings.Contains(result, "{{.Duration}}") {
@@ -176,8 +176,8 @@ func (e *MessageTemplateEngine) renderConditionals(template string, data EventDa
 	// Handle {{if .StepID}}...{{end}}
 	result = e.renderConditional(result, "{{if .StepID}}", "{{end}}", data.StepID != "")
 
-	// Handle {{if .ExecutionID}}...{{end}}
-	result = e.renderConditional(result, "{{if .ExecutionID}}", "{{end}}", data.ExecutionID != "")
+	// Handle {{if .RunID}}...{{end}}
+	result = e.renderConditional(result, "{{if .RunID}}", "{{end}}", data.RunID != "")
 
 	// Handle {{if .ToolNames}}...{{end}}
 	result = e.renderConditional(result, "{{if .ToolNames}}", "{{end}}", len(data.ToolNames) > 0)

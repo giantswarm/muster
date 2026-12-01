@@ -428,31 +428,24 @@ type WorkflowHandler interface {
 	//	})
 	ExecuteWorkflow(ctx context.Context, workflowName string, args map[string]interface{}) (*CallToolResult, error)
 
-	// Workflow execution tracking
+	// Workflow runs: every run of a workflow is kept in the run store,
+	// whoever started it. The caller of ctx sees the runs it started and the
+	// runs in the namespaces whose Workflows it sees.
 
-	// ListWorkflowExecutions returns paginated list of workflow executions with optional filtering.
-	// This enables users to view execution history and track workflow usage patterns.
-	//
-	// Args:
-	//   - ctx: Context for the operation, including cancellation and timeout
-	//   - req: Request args for filtering, pagination, and sorting
-	//
-	// Returns:
-	//   - *ListWorkflowExecutionsResponse: Paginated list of execution records
-	//   - error: Error if the request is invalid or operation fails
-	ListWorkflowExecutions(ctx context.Context, req *ListWorkflowExecutionsRequest) (*ListWorkflowExecutionsResponse, error)
+	// ListWorkflowRuns returns a page of the runs the caller sees, newest
+	// first.
+	ListWorkflowRuns(ctx context.Context, req *ListWorkflowRunsRequest) (*ListWorkflowRunsResponse, error)
 
-	// GetWorkflowExecution returns detailed information about a specific workflow execution.
-	// This enables users to examine execution results, step details, and debug failed executions.
-	//
-	// Args:
-	//   - ctx: Context for the operation, including cancellation and timeout
-	//   - req: Request args specifying execution ID and optional filtering
-	//
-	// Returns:
-	//   - *WorkflowExecution: Complete execution record with step details
-	//   - error: Error if the execution doesn't exist or operation fails
-	GetWorkflowExecution(ctx context.Context, req *GetWorkflowExecutionRequest) (*WorkflowExecution, error)
+	// GetWorkflowRun returns a run the caller sees, with its steps.
+	GetWorkflowRun(ctx context.Context, req *GetWorkflowRunRequest) (*WorkflowRun, error)
+
+	// CancelWorkflowRun cancels a run the caller sees: a queued or waiting
+	// run at once, a running one before its next step.
+	CancelWorkflowRun(ctx context.Context, runID string) (*WorkflowRun, error)
+
+	// RetryWorkflowRun queues a failed run the caller sees again, from the
+	// step that failed, as a new attempt of that step.
+	RetryWorkflowRun(ctx context.Context, runID string) (*WorkflowRun, error)
 
 	// Workflow information and discovery
 
