@@ -65,7 +65,7 @@ tests:
           path: rules
           content:
             apiGroups: ["muster.giantswarm.io"]
-            resources: ["mcpservers", "workflows", "workflowexecutions"]
+            resources: ["mcpservers", "workflows"]
             verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
         documentIndex: 0
 

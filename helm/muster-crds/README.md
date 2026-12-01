@@ -1,6 +1,6 @@
 # muster-crds
 
-CRD-only chart for muster - ships the MCPServer, Workflow and WorkflowExecution CustomResourceDefinitions
+CRD-only chart for muster - ships the MCPServer and Workflow CustomResourceDefinitions
 
 **Homepage:** <https://github.com/giantswarm/muster>
 

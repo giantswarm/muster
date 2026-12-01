@@ -181,6 +181,26 @@ otherwise: a password in the OAuth Secret is covered by checksum/oauth-secret.
 {{- end -}}
 
 {{/*
+Name of the Secret holding muster's Postgres DSNs
+(muster.postgres.existingSecret). Empty without a database: muster then keeps
+its workflow runs in memory.
+*/}}
+{{- define "muster.postgresSecret" -}}
+{{- .Values.muster.postgres.existingSecret -}}
+{{- end -}}
+
+{{/*
+Value of the pod template's checksum/postgres-secret annotation:
+muster.postgres.existingSecretChecksum verbatim, for the Postgres DSNs in a
+Secret the chart cannot read. Empty without that Secret.
+*/}}
+{{- define "muster.postgresSecretChecksum" -}}
+{{- if include "muster.postgresSecret" . -}}
+{{- .Values.muster.postgres.existingSecretChecksum -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Refuse a route to muster while OAuth resource-server protection is off: the
 server then serves every request as the synthetic default-user. The argument
 is the exposing switch, named in the message. The opt-out is
@@ -198,7 +218,7 @@ muster.oauth.server.acknowledgeUnauthenticatedExposure.
 {{/*
 Secrets of muster's namespace no MCPServer may have muster read
 (secretBinding.protectedSecrets, giantswarm/giantswarm#38827): every Secret
-the chart mounts into muster -- the OAuth and Valkey credentials, the
+the chart mounts into muster -- the OAuth, Valkey and Postgres credentials, the
 extra CA, Secrets of .Values.volumes --, the ingress TLS Secrets, the client
 Secrets of the organization principals, and muster.secretBinding.protectedSecrets.
 A JSON list. Other Secrets muster's configuration names (provider Apps, broker
@@ -215,6 +235,9 @@ targets) are not protected: an MCPServer may share one.
 {{- $names = append $names $key.name -}}
 {{- end -}}
 {{- with $s.storage.valkey.existingSecret -}}
+{{- $names = append $names . -}}
+{{- end -}}
+{{- with include "muster.postgresSecret" . -}}
 {{- $names = append $names . -}}
 {{- end -}}
 {{- with .Values.muster.extraCaFile.secret.name -}}
@@ -314,6 +337,9 @@ any role on any safe list. Prints nothing.
 {{- define "muster.runEgressPeers" -}}
 {{- $policy := .Values.networkPolicy -}}
 {{- $peers := $policy.principalAudienceServers -}}
+{{- if include "muster.postgresSecret" . -}}
+{{- $peers = append $peers $policy.postgres -}}
+{{- end -}}
 {{- $oauth := .Values.muster.oauth.server -}}
 {{- if and $oauth.enabled (eq ($oauth.provider | default "dex") "dex") $policy.principalDex.enabled -}}
 {{- $peers = append $peers $policy.principalDex -}}

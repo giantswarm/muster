@@ -99,16 +99,24 @@ func (m *workflowMetrics) setOpenRuns(counts []runstore.OpenCount) {
 	m.mu.Unlock()
 }
 
-// observeOpen reports the open run counts last set.
+// observeOpen reports the open run counts last set, by workflow and status.
+// The runs' namespace is no label: it would clash with the namespace label
+// the scrape adds.
 func (m *workflowMetrics) observeOpen(_ context.Context, o metric.Int64Observer) error {
+	type key struct {
+		workflow string
+		status   runstore.Status
+	}
 	m.mu.Lock()
-	counts := m.open
+	sums := map[key]int64{}
+	for _, c := range m.open {
+		sums[key{c.Workflow, c.Status}] += c.Count
+	}
 	m.mu.Unlock()
-	for _, c := range counts {
-		o.Observe(c.Count, metric.WithAttributes(
-			attribute.String("namespace", c.Namespace),
-			attribute.String("workflow", c.Workflow),
-			attribute.String("status", string(c.Status)),
+	for k, n := range sums {
+		o.Observe(n, metric.WithAttributes(
+			attribute.String("workflow", k.workflow),
+			attribute.String("status", string(k.status)),
 		))
 	}
 	return nil

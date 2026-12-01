@@ -111,6 +111,11 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | muster.secretBinding.protectedSecrets | list | `[]` |  |
 | muster.governance | object | `{}` |  |
 | muster.approval | object | `{}` |  |
+| muster.postgres.existingSecret | string | `""` |  |
+| muster.postgres.secretKey | string | `"dsn"` |  |
+| muster.postgres.migrateSecretKey | string | `"migrate-dsn"` |  |
+| muster.postgres.existingSecretChecksum | string | `""` |  |
+| muster.workflowRuns.retention | string | `"720h"` |  |
 | muster.toolsetPresets | object | `{}` |  |
 | muster.providerApps | list | `[]` |  |
 | muster.credentialProvider.enabled | bool | `false` |  |
@@ -229,7 +234,7 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | networkPolicy.flavor | string | `"cilium"` |  |
 | networkPolicy.labels | object | `{}` |  |
 | networkPolicy.annotations | object | `{}` |  |
-| networkPolicy.postgres | object | `{"cidr":"","namespace":"","podLabels":{"cnpg.io/cluster":"muster-history"},"port":5432}` | Destination of muster's Postgres database. Not rendered yet: no muster feature uses Postgres in this release. |
+| networkPolicy.postgres | object | `{"cidr":"","namespace":"","podLabels":{"cnpg.io/cluster":"muster-history"},"port":5432}` | Destination of muster's Postgres database (muster.postgres), used only with a Postgres Secret. |
 | networkPolicy.postgres.cidr | string | `""` | External database CIDR. When set, this replaces namespace and podLabels. |
 | networkPolicy.postgres.namespace | string | `""` | Database pod namespace. An empty value uses the Helm release namespace. |
 | networkPolicy.postgres.podLabels | object | `{"cnpg.io/cluster":"muster-history"}` | Labels of the database pods. The default selects a CloudNativePG cluster. |
@@ -367,8 +372,9 @@ Use Helm install/upgrade or Flux helm-controller to preserve it; for render-and-
 an externally managed key. Restore the encryption key with any backup of encrypted token storage.
 
 muster reads its OAuth credentials (the Dex or Google client secret, the registration token, the token
-encryption key) and the Valkey password from Secrets projected into the pod at start and never again. The
-pod template carries a checksum over them beside `checksum/config`, so a rotated credential restarts muster:
+encryption key), the Valkey password and the Postgres DSNs from Secrets projected into the
+pod at start and never again. The pod template carries a checksum over them beside `checksum/config`, so a
+rotated credential restarts muster:
 
 - With `muster.oauth.server.existingSecret` empty the chart renders the Secret `<fullname>-oauth` from the
   values; `checksum/oauth-secret` is the SHA-256 of that Secret's data and follows every change of those
@@ -376,11 +382,23 @@ pod template carries a checksum over them beside `checksum/config`, so a rotated
 - With `muster.oauth.server.existingSecret` set the chart cannot read the Secret; `checksum/oauth-secret` is
   `muster.oauth.server.existingSecretChecksum` verbatim. A Valkey password in a Secret of its own
   (`muster.oauth.server.storage.valkey.existingSecret`) is marked the same way by
-  `muster.oauth.server.storage.valkey.existingSecretChecksum`, rendered as `checksum/valkey-secret`. Change
-  the mark in the same change that rotates the Secret (a hash over the new data, a counter, a date); a Flux
+  `muster.oauth.server.storage.valkey.existingSecretChecksum`, rendered as `checksum/valkey-secret`, and the
+  Postgres DSNs (`muster.postgres.existingSecret`) by
+  `muster.postgres.existingSecretChecksum`, rendered as `checksum/postgres-secret`. Change the
+  mark in the same change that rotates the Secret (a hash over the new data, a counter, a date); a Flux
   `HelmRelease` can feed it from a Secret or ConfigMap key through a `valuesFrom` entry with `targetPath`, so it
   changes with the rotation on its own. While a mark is empty, a rotation of that Secret alone leaves the
   running muster on the old values.
+
+## Workflow runs and Postgres
+
+muster keeps every Workflow run -- its steps, its events and what it needs to go on -- in a run store. With
+`muster.postgres.existingSecret` set it is that Postgres database: runs survive a restart and move between
+replicas, any replica resuming a run whose replica stopped. Without it, muster keeps runs in memory, by the one
+replica that runs them, and loses them when it restarts; the chart does not refuse several replicas without a
+database, but their runs do not move between them. `muster.workflowRuns.retention` (default `720h`) bounds how
+long ended runs and their history are kept; open runs are never deleted. Set `networkPolicy.postgres` to the
+database the DSNs address.
 
 ## CRD lifecycle
 

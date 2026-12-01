@@ -4,10 +4,9 @@ The following CustomResourceDefinitions are now available in the cluster:
 
   - mcpservers.muster.giantswarm.io          (kind: MCPServer)
   - workflows.muster.giantswarm.io           (kind: Workflow)
-  - workflowexecutions.muster.giantswarm.io  (kind: WorkflowExecution)
 
-The CRDs carry `helm.sh/resource-policy: keep`, so they (and any MCPServer,
-Workflow and WorkflowExecution resources) survive
+The CRDs carry `helm.sh/resource-policy: keep`, so they (and any MCPServer
+and Workflow resources) survive
 `helm uninstall {{ .Release.Name }}`.
 
 IMPORTANT: when using this chart, install or upgrade muster-crds BEFORE the
@@ -20,7 +19,6 @@ want CRD changes to apply on `helm upgrade` (Helm never updates a chart's
 
 Verify the CRDs are registered:
 
-  kubectl get crds mcpservers.muster.giantswarm.io workflows.muster.giantswarm.io \
-    workflowexecutions.muster.giantswarm.io
+  kubectl get crds mcpservers.muster.giantswarm.io workflows.muster.giantswarm.io
 
 For more information, visit: https://github.com/giantswarm/muster

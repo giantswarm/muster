@@ -23,10 +23,9 @@ metadata:
   labels:
     {{- include "muster.labels" . | nindent 4 }}
 rules:
-  # Muster CRDs - required for managing MCPServer, Workflow resources
-  # and WorkflowExecution records.
+  # Muster CRDs - required for managing MCPServer and Workflow resources.
   - apiGroups: ["muster.giantswarm.io"]
-    resources: ["mcpservers", "workflows", "workflowexecutions"]
+    resources: ["mcpservers", "workflows"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 
   # Muster CRD status subresources - for updating status fields
