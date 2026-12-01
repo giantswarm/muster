@@ -1,0 +1,133 @@
+name: "workflow-run-resumes-after-restart"
+description: "With Postgres, a run outlives the process that started it: a queued run is still queued after muster restarts, and the new process resumes it from its step, as the same attempt, without repeating the steps before it. The run waits in the queue because a workflow it calls is gone; muster puts a resumed run whose tools are missing back and tries it again later. The child run names its parent."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "postgres", "restart", "resume", "clock"]
+timeout: "4m"
+
+pre_configuration:
+  postgres: true
+  clock: { start: "2026-12-01T09:00:00Z" }
+  mcp_servers:
+    - name: "fixture"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "read"
+            description: "Reads something"
+            responses: [ { response: { read: true } } ]
+          - name: "write"
+            description: "Writes something"
+            responses: [ { response: { written: true } } ]
+
+steps:
+  - id: "write-fails-once"
+    tool: "test_set_mock_tool_fault"
+    args: { server: "fixture", tool: "write", fault: "bug", times: 1 }
+    expected: { success: true }
+
+  - id: "create-child"
+    tool: "core_workflow_create"
+    args:
+      name: "restart-child"
+      steps: [ { id: "write", tool: "x_fixture_write" } ]
+    expected: { success: true }
+
+  - id: "create-parent"
+    tool: "core_workflow_create"
+    args:
+      name: "restart-parent"
+      steps:
+        - { id: "read", tool: "x_fixture_read" }
+        - { id: "child", tool: "workflow_restart-child" }
+    expected: { success: true }
+
+  - id: "run-fails"
+    tool: "workflow_restart-parent"
+    args: {}
+    expected: { success: false }
+
+  - id: "child-gone"
+    tool: "core_workflow_delete"
+    args: { name: "restart-child" }
+    expected: { success: true }
+
+  - id: "retry"
+    tool: "core_workflow_run_retry"
+    args: { run_id: "{{ run-fails.execution_id }}" }
+    expected:
+      success: true
+      json_path: { status: "queued" }
+
+  - id: "claimed-and-put-back"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "crash"
+    tool: "test_restart_instance"
+    args: { crash: true }
+    expected: { success: true }
+
+  - id: "still-queued-after-the-restart"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-fails.execution_id }}" }
+    expected:
+      success: true
+      json_path:
+        status: "queued"
+        steps.0.step_id: "read"
+        steps.1.step_id: "child"
+        steps.1.status: "failed"
+
+  - id: "child-back"
+    tool: "core_workflow_create"
+    args:
+      name: "restart-child"
+      steps: [ { id: "write", tool: "x_fixture_write" } ]
+    expected: { success: true }
+
+  - id: "its-wake-time-passes"
+    tool: "test_advance_clock"
+    args: { duration: "15s" }
+    expected: { success: true }
+
+  - id: "resumed-by-the-new-process"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-fails.execution_id }}" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        status: "completed"
+        steps.2.step_id: "child"
+        steps.2.status: "completed"
+        steps.2.attempt: 2
+
+  - id: "read-not-repeated"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "read" }
+    expected:
+      success: true
+      json_path: { count: 1 }
+
+  - id: "child-runs-name-their-parent"
+    tool: "core_workflow_run_list"
+    args: { workflow_name: "restart-child" }
+    expected:
+      success: true
+      json_path:
+        runs.0.status: "completed"
+        runs.0.parent_run_id: "{{ run-fails.execution_id }}"
+        runs.1.status: "failed"
+        runs.1.parent_run_id: "{{ run-fails.execution_id }}"
+
+cleanup:
+  - id: "delete-parent"
+    tool: "core_workflow_delete"
+    args: { name: "restart-parent" }
+    expected: { success: true }
+  - id: "delete-child"
+    tool: "core_workflow_delete"
+    args: { name: "restart-child" }
+    expected: { success: true }

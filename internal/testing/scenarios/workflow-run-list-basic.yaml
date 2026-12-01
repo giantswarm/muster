@@ -1,7 +1,7 @@
-name: "workflow-execution-list-basic"
+name: "workflow-run-list-basic"
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "execution", "list", "basic"]
+tags: ["workflow", "run", "list", "basic"]
 timeout: "3m"
 
 steps:
@@ -24,7 +24,7 @@ steps:
       args: { name: "list-test-workflow" }
 
 - id: "list-executions-empty"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args: {}
   expected:
     success: true
@@ -51,21 +51,21 @@ steps:
     success: true
 
 - id: "list-all-executions"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args: {}
   expected:
     success: true
-    contains: ["execution_id", "workflow_name", "status", "started_at"]
+    contains: ["run_id", "workflow_name", "status", "started_at"]
 
 - id: "list-executions-default-limit"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args: {}
   expected:
     success: true
     contains: ["list-test-workflow"]
 
 - id: "verify-execution-count"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "list-test-workflow"
   expected:
@@ -73,7 +73,7 @@ steps:
     contains: ["list-test-workflow"]
 
 - id: "list-executions-small-limit"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     limit: 2
   expected:

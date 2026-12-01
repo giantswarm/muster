@@ -1,8 +1,8 @@
-name: "workflow-execution-persistence-regression"
-description: "Durable execution tracking keeps working end-to-end after the storage seam, payload guard, retention GC and metrics changes land: executing a workflow records a per-run document that is listable and retrievable (summary, full steps, and a single step) via the core_workflow_execution_* tools. Backend-agnostic regression for #930."
+name: "workflow-run-persistence-regression"
+description: "Every run of a workflow is kept in the run store: running a workflow keeps a run that is listable and retrievable (summary, full steps, and a single step) via the core_workflow_run_* tools, whichever store muster runs with."
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "execution", "tracking", "persistence", "storage"]
+tags: ["workflow", "run", "tracking", "persistence", "storage"]
 timeout: "3m"
 
 pre_configuration:
@@ -47,9 +47,9 @@ steps:
       status: "completed"
       workflow: "persistence-regression-workflow"
 
-# The execution is discoverable via the list tool.
+# The run is discoverable via the list tool.
 - id: "list-tracked-executions"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "persistence-regression-workflow"
   expected:
@@ -58,9 +58,9 @@ steps:
 
 # The full record (with steps) is retrievable and carries the recorded step data.
 - id: "get-tracked-execution-full"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-tracked-workflow.execution_id }}"
+    run_id: "{{ execute-tracked-workflow.execution_id }}"
     include_steps: true
   expected:
     success: true
@@ -68,9 +68,9 @@ steps:
 
 # The summary view (no steps) still returns execution metadata.
 - id: "get-tracked-execution-summary"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-tracked-workflow.execution_id }}"
+    run_id: "{{ execute-tracked-workflow.execution_id }}"
     include_steps: false
   expected:
     success: true
@@ -79,9 +79,9 @@ steps:
 
 # A single step is retrievable by id.
 - id: "get-tracked-execution-step"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-tracked-workflow.execution_id }}"
+    run_id: "{{ execute-tracked-workflow.execution_id }}"
     step_id: "first_step"
   expected:
     success: true

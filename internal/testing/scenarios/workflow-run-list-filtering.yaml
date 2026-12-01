@@ -1,7 +1,7 @@
-name: "workflow-execution-list-filtering"
+name: "workflow-run-list-filtering"
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "execution", "list", "filtering"]
+tags: ["workflow", "run", "list", "filtering"]
 timeout: "3m"
 
 steps:
@@ -54,14 +54,14 @@ steps:
     success: true
 
 - id: "list-all-executions"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args: {}
   expected:
     success: true
     contains: ["filter-workflow-a", "filter-workflow-b"]
 
 - id: "filter-by-workflow-a"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "filter-workflow-a"
   expected:
@@ -70,7 +70,7 @@ steps:
     not_contains: ["filter-workflow-b"]
 
 - id: "filter-by-workflow-b"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "filter-workflow-b"
   expected:
@@ -79,7 +79,7 @@ steps:
     not_contains: ["filter-workflow-a"]
 
 - id: "filter-by-completed-status"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     status: "completed"
   expected:
@@ -87,7 +87,7 @@ steps:
     contains: ["completed"]
 
 - id: "filter-by-nonexistent-workflow"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "nonexistent-workflow"
   expected:
@@ -95,7 +95,7 @@ steps:
     not_contains: ["filter-workflow-a", "filter-workflow-b"]
 
 - id: "filter-by-workflow-and-status"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "filter-workflow-a"
     status: "completed"

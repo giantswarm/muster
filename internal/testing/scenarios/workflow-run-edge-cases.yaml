@@ -1,7 +1,7 @@
-name: "workflow-execution-edge-cases"
+name: "workflow-run-edge-cases"
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "execution", "edge", "cases"]
+tags: ["workflow", "run", "edge", "cases"]
 timeout: "3m"
 
 steps:
@@ -33,67 +33,55 @@ steps:
     success: true
 
 # Test filtering with special characters
-- id: "list-executions-special-name"
-  tool: "core_workflow_execution_list"
+- id: "list-runs-special-name"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "special-chars-workflow_123"
   expected:
     success: true
     contains: ["special-chars-workflow_123"]
 
-# Test very large offset with no results
-- id: "test-large-offset-no-results"
-  tool: "core_workflow_execution_list"
-  args:
-    limit: 1
-    offset: 999999
-  expected:
-    success: true
-    # Should return empty results, not error
-
 # Test combining all filters
 - id: "test-all-filters-combined"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "special-chars-workflow_123"
     status: "completed"
     limit: 1
-    offset: 0
   expected:
     success: true
     contains: ["special-chars-workflow_123", "completed"]
 
-# Test malformed execution ID patterns
+# Test malformed run ID patterns
 - id: "test-malformed-uuid-format"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "not-a-valid-uuid-format"
+    run_id: "not-a-valid-uuid-format"
   expected:
     success: false
     error_contains: ["not found"]
 
-- id: "test-short-execution-id"
-  tool: "core_workflow_execution_get"
+- id: "test-short-run-id"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "short"
+    run_id: "short"
   expected:
     success: false
     error_contains: ["not found"]
 
-- id: "test-numeric-execution-id"
-  tool: "core_workflow_execution_get"
+- id: "test-numeric-run-id"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "12345"
+    run_id: "12345"
   expected:
     success: false
     error_contains: ["not found"]
 
-# Test edge case with maximum limit and zero offset
-- id: "test-max-limit-zero-offset"
-  tool: "core_workflow_execution_list"
+# Test edge case with maximum limit
+- id: "test-max-limit"
+  tool: "core_workflow_run_list"
   args:
     limit: 1000
-    offset: 0
   expected:
     success: true
 
@@ -120,7 +108,7 @@ steps:
 
 # Test filtering with long workflow names
 - id: "test-long-workflow-name-filtering"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "workflow-with-many-dashes-and-numbers-123-456"
   expected:
@@ -129,9 +117,9 @@ steps:
 
 # Test step_id edge cases
 - id: "test-special-chars-step-id"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-special-name-workflow.execution_id }}"
+    run_id: "{{ execute-special-name-workflow.execution_id }}"
     step_id: "special_step"
   expected:
     success: true
@@ -139,7 +127,7 @@ steps:
 
 # Test case sensitivity in workflow names
 - id: "test-case-sensitive-workflow-name"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "SPECIAL-CHARS-WORKFLOW_123"  # Different case
   expected:
@@ -148,26 +136,17 @@ steps:
 
 # Test with very small limit
 - id: "test-minimum-limit-one"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     limit: 1
-  expected:
-    success: true
-
-# Test large offset with small limit
-- id: "test-large-offset-small-limit"
-  tool: "core_workflow_execution_list"
-  args:
-    limit: 1
-    offset: 1000
   expected:
     success: true
 
 # Test special characters in input args preservation
 - id: "validate-special-chars-preservation"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-special-name-workflow.execution_id }}"
+    run_id: "{{ execute-special-name-workflow.execution_id }}"
   expected:
     success: true
     contains: [
@@ -177,7 +156,7 @@ steps:
 
 # Test empty string filtering behavior
 - id: "test-empty-string-filtering"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: ""
   expected:
@@ -186,31 +165,31 @@ steps:
 
 # Test whitespace in workflow names
 - id: "test-whitespace-workflow-name"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: " "
   expected:
     success: true
     # Should handle whitespace gracefully
 
-# Test concurrent execution edge case
-- id: "test-multiple-executions-same-workflow"
+# Test several runs of the same workflow
+- id: "test-multiple-runs-same-workflow"
   tool: "workflow_special-chars-workflow_123"
   args:
     special_input: "concurrent-test-1"
   expected:
     success: true
 
-- id: "test-second-concurrent-execution"
+- id: "test-second-run"
   tool: "workflow_special-chars-workflow_123"
   args:
     special_input: "concurrent-test-2"
   expected:
     success: true
 
-# Verify both executions are tracked
-- id: "verify-concurrent-executions-tracked"
-  tool: "core_workflow_execution_list"
+# Verify both runs are kept
+- id: "verify-runs-kept"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "special-chars-workflow_123"
     limit: 10
@@ -218,11 +197,10 @@ steps:
     success: true
     contains: ["special-chars-workflow_123"]
 
-# Test zero offset explicitly
-- id: "test-explicit-zero-offset"
-  tool: "core_workflow_execution_list"
+# Test a small page
+- id: "test-limit-five"
+  tool: "core_workflow_run_list"
   args:
-    offset: 0
     limit: 5
   expected:
     success: true

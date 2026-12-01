@@ -1,7 +1,7 @@
-name: "workflow-execution-step-failures"
+name: "workflow-run-step-failures"
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "execution", "step", "failure"]
+tags: ["workflow", "run", "step", "failure"]
 timeout: "3m"
 
 pre_configuration:
@@ -82,9 +82,9 @@ steps:
     error_contains: ["Step 3 intentional failure"]
 
 - id: "verify-successful-execution-all-steps-completed"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-workflow-no-failures.execution_id }}"
+    run_id: "{{ execute-workflow-no-failures.execution_id }}"
   expected:
     success: true
     contains: ["completed", "step_1", "step_2", "step_3"]

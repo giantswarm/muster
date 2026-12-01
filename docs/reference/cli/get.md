@@ -10,7 +10,7 @@ Available resource types:
   service             - Get detailed status of a service (by name)
   mcpserver           - Get MCP server details and configuration (by name)
   workflow            - Get workflow definition and details (by name)
-  workflow-execution  - Get workflow execution details and results (by execution ID)
+  workflow-run        - Get a workflow run with its steps (by run ID)
   tool                - Get MCP tool details including input schema (by name)
   resource            - Get MCP resource metadata (by URI)
   prompt              - Get MCP prompt details including arguments (by name)
@@ -18,7 +18,7 @@ Available resource types:
 Examples:
   muster get service prometheus
   muster get workflow auth-flow
-  muster get workflow-execution abc123-def456-789
+  muster get workflow-run 0b5c3c4e-8d0a-4f43-9a52-3f1d3e5b7c21
   muster get mcpserver kubernetes --output yaml
   muster get tool core_service_list
   muster get resource auth://status

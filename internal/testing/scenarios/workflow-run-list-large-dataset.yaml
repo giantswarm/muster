@@ -1,7 +1,7 @@
-name: "workflow-execution-list-large-dataset"
+name: "workflow-run-list-large-dataset"
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "execution", "list", "performance", "large-dataset"]
+tags: ["workflow", "run", "list", "performance", "large-dataset"]
 timeout: "5m"
 
 steps:
@@ -84,7 +84,7 @@ steps:
     success: true
 
 - id: "list-large-dataset-default"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "performance-workflow"
   expected:
@@ -92,7 +92,7 @@ steps:
     contains: ["performance-workflow"]
 
 - id: "list-large-dataset-with-limit"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "performance-workflow"
     limit: 5
@@ -101,17 +101,16 @@ steps:
     contains: ["performance-workflow"]
 
 - id: "list-large-dataset-with-pagination"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "performance-workflow"
     limit: 3
-    offset: 3
   expected:
     success: true
     contains: ["performance-workflow"]
 
 - id: "list-large-dataset-filter-completed"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "performance-workflow"
     status: "completed"
@@ -121,7 +120,7 @@ steps:
     contains: ["performance-workflow", "completed"]
 
 - id: "list-large-dataset-all-executions"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     limit: 50
   expected:

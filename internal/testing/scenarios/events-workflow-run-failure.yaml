@@ -1,8 +1,8 @@
-name: "events-workflow-execution-failure"
-description: "A failing workflow execution emits a WorkflowExecutionFailed event carrying the error text (proves B1)"
+name: "events-workflow-run-failure"
+description: "A failing workflow run emits a WorkflowRunFailed event carrying the error text (proves B1)"
 category: "behavioral"
 concept: "events"
-tags: ["events", "workflow", "execution", "failure"]
+tags: ["events", "workflow", "run", "failure"]
 timeout: "2m"
 
 pre_configuration:
@@ -40,8 +40,8 @@ steps:
     success: false
     error_contains: ["boom-intentional-failure"]
 
-- id: "expect-execution-failed-event-with-error"
-  description: "WorkflowExecutionFailed event must include the error text (B1)"
+- id: "expect-run-failed-event-with-error"
+  description: "WorkflowRunFailed event must include the error text (B1)"
   tool: "core_events"
   args:
     resourceType: "Workflow"
@@ -50,7 +50,7 @@ steps:
   expected:
     success: true
     contains:
-      - "WorkflowExecutionFailed"
+      - "WorkflowRunFailed"
       - "boom-intentional-failure"
 
 cleanup:

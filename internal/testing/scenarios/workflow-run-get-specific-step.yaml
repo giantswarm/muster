@@ -1,7 +1,7 @@
-name: "workflow-execution-get-specific-step"
+name: "workflow-run-get-specific-step"
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "execution", "get", "step", "specific"]
+tags: ["workflow", "run", "get", "step", "specific"]
 timeout: "3m"
 
 steps:
@@ -37,9 +37,9 @@ steps:
     success: true
 
 - id: "get-first-step-only"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-specific-step-workflow.execution_id }}"
+    run_id: "{{ execute-specific-step-workflow.execution_id }}"
     step_id: "first_step"
   expected:
     success: true
@@ -47,9 +47,9 @@ steps:
     not_contains: ["second_step", "third_step"]
 
 - id: "get-second-step-only"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-specific-step-workflow.execution_id }}"
+    run_id: "{{ execute-specific-step-workflow.execution_id }}"
     step_id: "second_step"
   expected:
     success: true
@@ -57,9 +57,9 @@ steps:
     not_contains: ["first_step", "third_step"]
 
 - id: "get-third-step-only"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-specific-step-workflow.execution_id }}"
+    run_id: "{{ execute-specific-step-workflow.execution_id }}"
     step_id: "third_step"
   expected:
     success: true
@@ -67,9 +67,9 @@ steps:
     not_contains: ["first_step", "second_step"]
 
 - id: "verify-step-timing-data"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-specific-step-workflow.execution_id }}"
+    run_id: "{{ execute-specific-step-workflow.execution_id }}"
     step_id: "first_step"
   expected:
     success: true

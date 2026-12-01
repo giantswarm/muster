@@ -1,7 +1,7 @@
-name: "workflow-execution-basic-tracking"
+name: "workflow-run-basic-tracking"
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "execution", "tracking", "basic"]
+tags: ["workflow", "run", "tracking", "basic"]
 timeout: "3m"
 
 steps:
@@ -33,26 +33,26 @@ steps:
     success: true
 
 - id: "verify-execution-tracked"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "basic-tracking-workflow"
     limit: 5
   expected:
     success: true
-    contains: ["execution_id", "workflow_name", "basic-tracking-workflow", "status"]
+    contains: ["run_id", "workflow_name", "basic-tracking-workflow", "status"]
 
 - id: "get-execution-details"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-workflow-first-time.execution_id }}"
+    run_id: "{{ execute-workflow-first-time.execution_id }}"
   expected:
     success: true
-    contains: ["execution_id", "workflow_name", "status", "started_at", "completed_at", "duration_ms", "input", "result", "steps"]
+    contains: ["run_id", "workflow_name", "status", "started_at", "ended_at", "duration_ms", "input", "result", "steps"]
 
 - id: "verify-execution-data-integrity"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-workflow-first-time.execution_id }}"
+    run_id: "{{ execute-workflow-first-time.execution_id }}"
   expected:
     success: true
     contains: ["api-service", "list_services"]

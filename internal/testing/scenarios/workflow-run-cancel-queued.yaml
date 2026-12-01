@@ -1,0 +1,120 @@
+name: "workflow-run-cancel-queued"
+description: "A queued run is cancelled at once and never runs again. The run waits in the queue because a workflow it calls is gone: muster puts a resumed run whose tools are missing back in the queue and tries it again later."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "cancel", "queue", "clock"]
+timeout: "3m"
+
+pre_configuration:
+  clock: { start: "2026-12-01T09:00:00Z" }
+  mcp_servers:
+    - name: "fixture"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "read"
+            description: "Reads something"
+            responses: [ { response: { read: true } } ]
+          - name: "write"
+            description: "Writes something"
+            responses: [ { response: { written: true } } ]
+
+steps:
+  - id: "write-fails-once"
+    tool: "test_set_mock_tool_fault"
+    args: { server: "fixture", tool: "write", fault: "bug", times: 1 }
+    expected: { success: true }
+
+  - id: "create-child"
+    tool: "core_workflow_create"
+    args:
+      name: "cancel-child"
+      steps: [ { id: "write", tool: "x_fixture_write" } ]
+    expected: { success: true }
+
+  - id: "create-parent"
+    tool: "core_workflow_create"
+    args:
+      name: "cancel-parent"
+      steps:
+        - { id: "read", tool: "x_fixture_read" }
+        - { id: "child", tool: "workflow_cancel-child" }
+    expected: { success: true }
+
+  - id: "run-fails"
+    tool: "workflow_cancel-parent"
+    args: {}
+    expected: { success: false }
+
+  - id: "child-gone"
+    tool: "core_workflow_delete"
+    args: { name: "cancel-child" }
+    expected: { success: true }
+
+  - id: "retry"
+    tool: "core_workflow_run_retry"
+    args: { run_id: "{{ run-fails.execution_id }}" }
+    expected:
+      success: true
+      json_path: { status: "queued" }
+
+  - id: "claimed-and-put-back"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "queued-for-its-tools"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-fails.execution_id }}", include_steps: false }
+    expected:
+      success: true
+      json_path: { status: "queued" }
+      contains: ["wake_at"]
+
+  - id: "cancel"
+    tool: "core_workflow_run_cancel"
+    args: { run_id: "{{ run-fails.execution_id }}" }
+    expected:
+      success: true
+      json_path: { status: "cancelled", cancel_requested: true }
+
+  - id: "child-back"
+    tool: "core_workflow_create"
+    args:
+      name: "cancel-child"
+      steps: [ { id: "write", tool: "x_fixture_write" } ]
+    expected: { success: true }
+
+  - id: "time-passes"
+    tool: "test_advance_clock"
+    args: { duration: "1m" }
+    expected: { success: true }
+
+  - id: "nothing-runs"
+    tool: "test_wait_idle"
+    args: { timeout: "30s" }
+    expected: { success: true }
+
+  - id: "still-cancelled"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-fails.execution_id }}" }
+    expected:
+      success: true
+      json_path: { status: "cancelled" }
+
+  - id: "write-reached-once"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "write" }
+    expected:
+      success: true
+      json_path: { count: 1 }
+
+cleanup:
+  - id: "delete-parent"
+    tool: "core_workflow_delete"
+    args: { name: "cancel-parent" }
+    expected: { success: true }
+  - id: "delete-child"
+    tool: "core_workflow_delete"
+    args: { name: "cancel-child" }
+    expected: { success: true }

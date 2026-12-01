@@ -1,7 +1,7 @@
-name: "workflow-execution-cleanup"
+name: "workflow-run-cleanup"
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "execution", "cleanup", "history"]
+tags: ["workflow", "run", "cleanup", "history"]
 timeout: "3m"
 
 steps:
@@ -47,7 +47,7 @@ steps:
     success: true
 
 - id: "verify-all-executions-exist"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "cleanup-test-workflow"
   expected:
@@ -55,31 +55,31 @@ steps:
     contains: ["cleanup-test-workflow"]
 
 - id: "verify-first-execution-details"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-cleanup-workflow-1.execution_id }}"
+    run_id: "{{ execute-cleanup-workflow-1.execution_id }}"
   expected:
     success: true
     contains: ["cleanup-test-1", "cleanup_step"]
 
 - id: "verify-second-execution-details"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-cleanup-workflow-2.execution_id }}"
+    run_id: "{{ execute-cleanup-workflow-2.execution_id }}"
   expected:
     success: true
     contains: ["cleanup-test-2", "cleanup_step"]
 
 - id: "verify-third-execution-details"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-cleanup-workflow-3.execution_id }}"
+    run_id: "{{ execute-cleanup-workflow-3.execution_id }}"
   expected:
     success: true
     contains: ["cleanup-test-3", "cleanup_step"]
 
 - id: "test-execution-history-persistence"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "cleanup-test-workflow"
     limit: 10
@@ -88,11 +88,10 @@ steps:
     contains: ["cleanup-test-workflow"]
 
 - id: "verify-execution-ordering"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "cleanup-test-workflow"
     limit: 3
-    offset: 0
   expected:
     success: true
     contains: ["cleanup-test-workflow"]

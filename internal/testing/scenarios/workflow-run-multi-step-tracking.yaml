@@ -1,7 +1,7 @@
-name: "workflow-execution-multi-step-tracking"
+name: "workflow-run-multi-step-tracking"
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "execution", "tracking", "multi-step"]
+tags: ["workflow", "run", "tracking", "multi-step"]
 timeout: "3m"
 
 steps:
@@ -37,25 +37,25 @@ steps:
     success: true
 
 - id: "verify-all-steps-tracked"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-multi-step-workflow.execution_id }}"
+    run_id: "{{ execute-multi-step-workflow.execution_id }}"
   expected:
     success: true
     contains: ["list_services", "get_config", "list_workflows", "list_services", "get_config", "list_workflows"]
 
 - id: "verify-step-order-and-timing"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-multi-step-workflow.execution_id }}"
+    run_id: "{{ execute-multi-step-workflow.execution_id }}"
   expected:
     success: true
-    contains: ["started_at", "completed_at", "duration_ms"]
+    contains: ["started_at", "ended_at", "duration_ms"]
 
 - id: "get-specific-step-result"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-multi-step-workflow.execution_id }}"
+    run_id: "{{ execute-multi-step-workflow.execution_id }}"
     step_id: "list_services"
   expected:
     success: true

@@ -1,7 +1,7 @@
-name: "workflow-execution-with-storage"
+name: "workflow-run-with-storage"
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "execution", "tracking", "storage"]
+tags: ["workflow", "run", "tracking", "storage"]
 timeout: "3m"
 
 pre_configuration:
@@ -97,26 +97,26 @@ steps:
       steps.2.status: "completed"
 
 - id: "verify-stored-values-tracked"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-storage-workflow.execution_id }}"
+    run_id: "{{ execute-storage-workflow.execution_id }}"
   expected:
     success: true
     contains: ["initial_services", "config_data", "workflows_data"]
 
 - id: "verify-step-storage-metadata"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-storage-workflow.execution_id }}"
+    run_id: "{{ execute-storage-workflow.execution_id }}"
     step_id: "initial_services"
   expected:
     success: true
     contains: ["initial_services"]
 
 - id: "verify-all-stored-values"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-storage-workflow.execution_id }}"
+    run_id: "{{ execute-storage-workflow.execution_id }}"
     include_steps: true
   expected:
     success: true

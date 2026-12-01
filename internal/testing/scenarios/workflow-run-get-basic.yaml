@@ -1,7 +1,7 @@
-name: "workflow-execution-get-basic"
+name: "workflow-run-get-basic"
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "execution", "get", "basic"]
+tags: ["workflow", "run", "get", "basic"]
 timeout: "3m"
 
 steps:
@@ -31,52 +31,52 @@ steps:
     success: true
 
 - id: "get-execution-basic"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-workflow-for-get-test.execution_id }}"
+    run_id: "{{ execute-workflow-for-get-test.execution_id }}"
   expected:
     success: true
-    contains: ["execution_id", "workflow_name", "get-test-workflow", "status", "started_at", "completed_at", "duration_ms", "input", "result"]
+    contains: ["run_id", "workflow_name", "get-test-workflow", "status", "started_at", "ended_at", "duration_ms", "input", "result"]
 
 - id: "verify-execution-metadata"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-workflow-for-get-test.execution_id }}"
+    run_id: "{{ execute-workflow-for-get-test.execution_id }}"
   expected:
     success: true
     contains: ["get-test-input"]
 
 - id: "verify-execution-includes-steps-by-default"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-workflow-for-get-test.execution_id }}"
+    run_id: "{{ execute-workflow-for-get-test.execution_id }}"
   expected:
     success: true
     contains: ["steps", "get_step", "get_step"]
 
 - id: "verify-execution-step-details"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-workflow-for-get-test.execution_id }}"
+    run_id: "{{ execute-workflow-for-get-test.execution_id }}"
   expected:
     success: true
     contains: ["step_id", "tool", "core_service_list", "status", "started_at", "duration_ms"]
 
 - id: "verify-execution-input-output"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-workflow-for-get-test.execution_id }}"
+    run_id: "{{ execute-workflow-for-get-test.execution_id }}"
   expected:
     success: true
     contains: ["input", "result"]
 
 - id: "verify-timing-data"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-workflow-for-get-test.execution_id }}"
+    run_id: "{{ execute-workflow-for-get-test.execution_id }}"
   expected:
     success: true
-    contains: ["started_at", "completed_at", "duration_ms"]
+    contains: ["started_at", "ended_at", "duration_ms"]
 
 cleanup:
 - id: "final-cleanup-workflow"

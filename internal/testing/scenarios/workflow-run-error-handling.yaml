@@ -1,7 +1,7 @@
-name: "workflow-execution-error-handling"
+name: "workflow-run-error-handling"
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "execution", "error", "failure"]
+tags: ["workflow", "run", "error", "failure"]
 timeout: "3m"
 
 pre_configuration:
@@ -51,7 +51,7 @@ steps:
     error_contains: ["Expected test failure"]
 
 - id: "verify-failed-execution-tracked"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "failing-workflow"
     status: "failed"
@@ -60,34 +60,34 @@ steps:
     contains: ["failing-workflow", "failed"]
 
 - id: "get-failed-execution-details"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-failing-workflow.execution_id }}"
+    run_id: "{{ execute-failing-workflow.execution_id }}"
   expected:
     success: true
-    contains: ["execution_id", "workflow_name", "status", "failed", "error", "Expected test failure"]
+    contains: ["run_id", "workflow_name", "status", "failed", "error", "Expected test failure"]
 
 - id: "verify-partial-step-execution"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-failing-workflow.execution_id }}"
+    run_id: "{{ execute-failing-workflow.execution_id }}"
   expected:
     success: true
     contains: ["successful_step", "completed", "failing_step", "failed"]
 
 - id: "get-successful-step-from-failed-execution"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-failing-workflow.execution_id }}"
+    run_id: "{{ execute-failing-workflow.execution_id }}"
     step_id: "successful_step"
   expected:
     success: true
     contains: ["successful_step", "completed"]
 
 - id: "get-failed-step-details"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-failing-workflow.execution_id }}"
+    run_id: "{{ execute-failing-workflow.execution_id }}"
     step_id: "failing_step"
   expected:
     success: true

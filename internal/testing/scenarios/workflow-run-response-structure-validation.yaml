@@ -1,7 +1,7 @@
-name: "workflow-execution-response-structure-validation"
+name: "workflow-run-response-structure-validation"
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "execution", "response", "structure", "validation"]
+tags: ["workflow", "run", "response", "structure", "validation"]
 timeout: "3m"
 
 steps:
@@ -38,25 +38,25 @@ steps:
   expected:
     success: true
 
-# Validate complete execution response structure (as per issue #16)
+# Validate the run response structure
 - id: "validate-execution-response-structure"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.execution_id }}"
   expected:
     success: true
-    # All required fields from issue #16 WorkflowExecution Response Structure
+    # The fields of a run
     contains: [
-      "execution_id", "workflow_name", "structure-workflow", "status",
-      "started_at", "completed_at", "duration_ms",
+      "run_id", "workflow_name", "structure-workflow", "status",
+      "started_at", "ended_at", "duration_ms",
       "input", "result", "steps"
     ]
 
 # Validate execution-level metadata
 - id: "validate-execution-metadata"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.execution_id }}"
   expected:
     success: true
     contains: [
@@ -65,9 +65,9 @@ steps:
 
 # Validate step response structure (as per issue #16)
 - id: "validate-step-response-structure"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.execution_id }}"
     step_id: "structure_step_1"
   expected:
     success: true
@@ -79,30 +79,30 @@ steps:
 
 # Validate list response structure
 - id: "validate-list-response-structure"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "structure-workflow"
     limit: 1
   expected:
     success: true
     contains: [
-      "execution_id", "workflow_name", "structure-workflow", "status", "started_at"
+      "run_id", "workflow_name", "structure-workflow", "status", "started_at"
     ]
 
-# Validate status enum values (from issue #16: "inprogress|completed|failed")
+# Validate the status of a run that ended (queued|running|waiting|completed|failed|cancelled)
 - id: "validate-status-completed"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.execution_id }}"
   expected:
     success: true
     contains: ["completed"]  # Should be exactly "completed"
 
 # Validate timestamp format (ISO 8601 as per issue #16)
 - id: "validate-timestamp-format"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.execution_id }}"
   expected:
     success: true
     # Timestamps should be ISO 8601 format: "2024-01-01T00:00:00Z"
@@ -110,18 +110,18 @@ steps:
 
 # Validate duration_ms is numeric
 - id: "validate-duration-numeric"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.execution_id }}"
   expected:
     success: true
     contains: ["duration_ms"]
 
 # Validate step timing consistency
 - id: "validate-step-timing-structure"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.execution_id }}"
     step_id: "structure_step_1"
   expected:
     success: true
@@ -129,18 +129,18 @@ steps:
 
 # Validate input/output structure preservation
 - id: "validate-input-output-structure"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.execution_id }}"
   expected:
     success: true
     contains: ["input", "result", "validation-input", "100"]
 
 # Validate steps array structure when include_steps=true
 - id: "validate-steps-array-structure"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.execution_id }}"
     include_steps: true
   expected:
     success: true
@@ -151,20 +151,20 @@ steps:
 
 # Validate response excludes steps when include_steps=false
 - id: "validate-no-steps-when-false"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.execution_id }}"
     include_steps: false
   expected:
     success: true
-    contains: ["execution_id", "workflow_name", "status", "input", "result"]
+    contains: ["run_id", "workflow_name", "status", "input", "result"]
     not_contains: ["steps", "structure_step_1", "structure_step_2"]
 
 # Validate error field is null/absent for successful execution
 - id: "validate-no-error-in-success"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.execution_id }}"
   expected:
     success: true
     contains: ["completed", "status"]
@@ -172,9 +172,9 @@ steps:
 
 # Validate individual step structure completeness
 - id: "validate-complete-step-structure"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-structure-workflow.execution_id }}"
+    run_id: "{{ execute-structure-workflow.execution_id }}"
     step_id: "structure_step_2"
   expected:
     success: true

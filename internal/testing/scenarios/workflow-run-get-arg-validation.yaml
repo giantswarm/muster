@@ -1,7 +1,7 @@
-name: "workflow-execution-get-parameter-validation"
+name: "workflow-run-get-parameter-validation"
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "execution", "get", "validation", "args"]
+tags: ["workflow", "run", "get", "validation", "args"]
 timeout: "3m"
 
 steps:
@@ -29,35 +29,35 @@ steps:
 
 # Test missing required arg
 - id: "test-missing-execution-id"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args: {}
   expected:
     success: false
-    error_contains: ["required", "execution_id"]
+    error_contains: ["required", "run_id"]
 
 # Test empty execution_id
 - id: "test-empty-execution-id"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: ""
+    run_id: ""
   expected:
     success: false
-    error_contains: ["execution_id"]
+    error_contains: ["run_id"]
 
 # Test null execution_id
 - id: "test-null-execution-id"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: null
+    run_id: null
   expected:
     success: false
-    error_contains: ["execution_id"]
+    error_contains: ["run_id"]
 
 # Test invalid step_id (empty string)
 - id: "test-empty-step-id"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-validation-workflow.execution_id }}"
+    run_id: "{{ execute-validation-workflow.execution_id }}"
     step_id: ""
   expected:
     success: false
@@ -65,9 +65,9 @@ steps:
 
 # Test null step_id
 - id: "test-null-step-id"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-validation-workflow.execution_id }}"
+    run_id: "{{ execute-validation-workflow.execution_id }}"
     step_id: null
   expected:
     success: false
@@ -75,18 +75,18 @@ steps:
 
 # Test valid include_steps boolean values
 - id: "test-include-steps-true"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-validation-workflow.execution_id }}"
+    run_id: "{{ execute-validation-workflow.execution_id }}"
     include_steps: true
   expected:
     success: true
     contains: ["steps", "validation_step"]
 
 - id: "test-include-steps-false"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-validation-workflow.execution_id }}"
+    run_id: "{{ execute-validation-workflow.execution_id }}"
     include_steps: false
   expected:
     success: true
@@ -94,9 +94,9 @@ steps:
 
 # Test invalid include_steps type
 - id: "test-include-steps-string"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-validation-workflow.execution_id }}"
+    run_id: "{{ execute-validation-workflow.execution_id }}"
     include_steps: "not-boolean"
   expected:
     success: false
@@ -104,9 +104,9 @@ steps:
 
 # Test invalid include_steps number
 - id: "test-include-steps-number"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-validation-workflow.execution_id }}"
+    run_id: "{{ execute-validation-workflow.execution_id }}"
     include_steps: 1
   expected:
     success: false
@@ -114,18 +114,18 @@ steps:
 
 # Test very long execution_id
 - id: "test-very-long-execution-id"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "this-is-a-very-long-execution-id-that-should-not-exist-in-the-system-and-is-used-for-testing-purposes-only"
+    run_id: "this-is-a-very-long-execution-id-that-should-not-exist-in-the-system-and-is-used-for-testing-purposes-only"
   expected:
     success: false
     error_contains: ["not found", "execution"]
 
 # Test valid execution with all args
 - id: "test-all-valid-args"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-validation-workflow.execution_id }}"
+    run_id: "{{ execute-validation-workflow.execution_id }}"
     include_steps: true
     step_id: "validation_step"
   expected:

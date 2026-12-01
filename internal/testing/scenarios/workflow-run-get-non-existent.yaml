@@ -1,14 +1,14 @@
-name: "workflow-execution-get-non-existent"
+name: "workflow-run-get-non-existent"
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "execution", "get", "error", "non-existent"]
+tags: ["workflow", "run", "get", "error", "non-existent"]
 timeout: "2m"
 
 steps:
 - id: "get-non-existent-execution"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "non-existent-execution-id"
+    run_id: "non-existent-execution-id"
   expected:
     success: false
     error_contains: ["not found", "execution"]
@@ -35,27 +35,27 @@ steps:
     success: true
 
 - id: "get-non-existent-step"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-workflow-for-step-tests.execution_id }}"
+    run_id: "{{ execute-workflow-for-step-tests.execution_id }}"
     step_id: "non-existent-step"
   expected:
     success: false
     error_contains: ["step not found", "non-existent-step"]
 
 - id: "get-empty-step-id"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-workflow-for-step-tests.execution_id }}"
+    run_id: "{{ execute-workflow-for-step-tests.execution_id }}"
     step_id: ""
   expected:
     success: false
     error_contains: ["step", "empty", "invalid"]
 
 - id: "get-execution-with-invalid-uuid"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "invalid-uuid-format"
+    run_id: "invalid-uuid-format"
   expected:
     success: false
     error_contains: ["invalid-uuid-format", "not found"]

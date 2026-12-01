@@ -1,7 +1,7 @@
-name: "workflow-execution-parameter-validation"
+name: "workflow-run-parameter-validation"
 category: "behavioral"
 concept: "workflow"
-tags: ["workflow", "execution", "tracking", "args", "validation"]
+tags: ["workflow", "run", "tracking", "args", "validation"]
 timeout: "3m"
 
 steps:
@@ -51,23 +51,23 @@ steps:
     success: true
 
 - id: "verify-full-params-tracked"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-with-all-params.execution_id }}"
+    run_id: "{{ execute-with-all-params.execution_id }}"
   expected:
     success: true
     contains: ["test-value", "custom-value", "100", "input"]
 
 - id: "verify-default-params-tracked"
-  tool: "core_workflow_execution_get"
+  tool: "core_workflow_run_get"
   args:
-    execution_id: "{{ execute-with-minimal-params.execution_id }}"
+    run_id: "{{ execute-with-minimal-params.execution_id }}"
   expected:
     success: true
     contains: ["minimal-test", "default-value", "42", "input"]
 
 - id: "list-executions-with-different-params"
-  tool: "core_workflow_execution_list"
+  tool: "core_workflow_run_list"
   args:
     workflow_name: "parameter-tracking-workflow"
     limit: 10
