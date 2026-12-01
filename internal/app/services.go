@@ -16,6 +16,7 @@ import (
 	"github.com/giantswarm/muster/v5/internal/config"
 	"github.com/giantswarm/muster/v5/internal/events"
 	"github.com/giantswarm/muster/v5/internal/metatools"
+	"github.com/giantswarm/muster/v5/internal/musterevents"
 	"github.com/giantswarm/muster/v5/internal/orchestrator"
 	"github.com/giantswarm/muster/v5/internal/reconciler"
 	"github.com/giantswarm/muster/v5/internal/services"
@@ -226,6 +227,11 @@ func InitializeServices(cfg *Config) (*Services, error) {
 	}
 	workflowAdapter.UseRunStore(runStore, retention)
 	workflowAdapter.Register()
+
+	// muster's own MCP event types besides the run events the workflow
+	// adapter serves: cron schedules and the bridge for tools without
+	// events.
+	musterevents.Register(musterevents.Options{})
 
 	// Initialize and register MCPServer adapter using the muster client
 	mcpServerAdapter := mcpserverPkg.NewAdapterWithClient(musterClient, namespace)
