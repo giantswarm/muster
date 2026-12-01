@@ -679,9 +679,31 @@ backend that relays any token it is handed lets its users decide for others.
 
 #### Deciding inline from a trusted client
 
-This is a first-party extension between muster and the clients it trusts, not
-MCP URL elicitation support: the link stays opaque to every other client, which
-keeps the external-consent flow on muster's approval page.
+Trusted UI backends read and decide through MCP tools at the normal MCP endpoint.
+These are application tools, not an upstream-defined approval exchange or an
+elicitation response. The link stays opaque to other clients, which use muster's
+browser approval page. Both tools share the HTTP endpoints' ownership, workload,
+expiry, digest and atomic decision checks.
+
+```json
+{"name":"call_tool","arguments":{"name":"core_approval_get","arguments":{"id":"<id>"}}}
+{"name":"call_tool","arguments":{"name":"core_approval_decide","arguments":{"id":"<id>","decision":"approve","digest":"<display digest>"}}}
+```
+
+Send the person's `Authorization` bearer and `X-Muster-Approval-Client` on each
+HTTP request. The workload proof is request-scoped: never send it in tool
+arguments or `_meta`, cache it in an MCP session, or forward it to a downstream
+server. Organization principals and agent credentials cannot decide. For agents,
+these tools are hidden and refused as not found; the handler independently
+checks the caller on every request.
+
+The structured result is `{"view": <the view below>}` for a read,
+`{"status":"approved"}` or `{"status":"declined"}` for a decision, or
+`{"refusal":{"status":403,"error":"untrusted_workload","message":"..."}}`
+with `isError: true` for a refused operation. An already decided request adds
+`decided` to the refusal. Refusals must not be retried through another API.
+
+The HTTP endpoints remain available for existing consumers:
 
 ```
 GET /approvals/<id>

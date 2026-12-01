@@ -242,6 +242,7 @@ func (a *AggregatorServer) buildCoreTools() ([]mcp.Tool, map[string][]string) {
 		api.GetMCPServerManager(),
 		api.GetEventManager(),
 		api.GetProcedureRunTools(),
+		api.GetApprovalTools(),
 	}
 
 	for _, provider := range otherProviders {
