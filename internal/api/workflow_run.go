@@ -141,3 +141,19 @@ func GetWorkflowRunIdentity() WorkflowRunIdentity {
 	defer workflowRunIdentityMutex.RUnlock()
 	return workflowRunIdentity
 }
+
+// workflowManagementTools are the tools under the workflow_ prefix that
+// manage workflows and their runs rather than run a workflow.
+var workflowManagementTools = map[string]bool{
+	"workflow_list": true, "workflow_get": true, "workflow_create": true, "workflow_update": true,
+	"workflow_delete": true, "workflow_validate": true, "workflow_available": true,
+	"workflow_run_list": true, "workflow_run_get": true, "workflow_run_cancel": true,
+	"workflow_run_retry": true, "workflow_run_signal": true,
+}
+
+// IsWorkflowManagementTool reports whether name (workflow_<verb>, without
+// the core_ prefix) manages workflows or their runs rather than running a
+// workflow_<name>.
+func IsWorkflowManagementTool(name string) bool {
+	return workflowManagementTools[name]
+}

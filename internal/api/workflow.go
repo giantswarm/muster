@@ -53,6 +53,15 @@ type Workflow struct {
 	// is returned.
 	Output map[string]interface{} `yaml:"output,omitempty" json:"output,omitempty"`
 
+	// CancelWhen cancels a run when its condition holds: it is checked
+	// between steps and whenever a waiting or queued run wakes.
+	CancelWhen *WorkflowCancelWhen `yaml:"cancelWhen,omitempty" json:"cancelWhen,omitempty"`
+
+	// OnCancel defines best-effort cleanup steps run when a run is
+	// cancelled, before it ends as cancelled. Their own failures are
+	// tolerated.
+	OnCancel []WorkflowSubStep `yaml:"onCancel,omitempty" json:"onCancel,omitempty"`
+
 	// Runtime state fields (for API responses only) - Dynamic runtime information
 
 	// Available indicates whether this workflow is currently available for execution
@@ -266,6 +275,29 @@ type WorkflowStep struct {
 	// Parallel executes a group of sub-steps concurrently.
 	// Mutually exclusive with Tool and ForEach.
 	Parallel []WorkflowSubStep `yaml:"parallel,omitempty" json:"parallel,omitempty"`
+
+	// Wait makes the run wait until a condition holds or a signal arrives,
+	// holding nothing while it waits. Mutually exclusive with the other
+	// kinds.
+	Wait *WorkflowWait `yaml:"wait,omitempty" json:"wait,omitempty"`
+
+	// Repeat runs a body of steps until a condition holds. Mutually
+	// exclusive with the other kinds.
+	Repeat *WorkflowRepeat `yaml:"repeat,omitempty" json:"repeat,omitempty"`
+
+	// Workflow starts a run of the named workflow as a child of this run,
+	// with Args (templated) as its input, and waits until it ends.
+	// Mutually exclusive with the other kinds.
+	Workflow string `yaml:"workflow,omitempty" json:"workflow,omitempty"`
+
+	// Subject is what the child run of a workflow step is about
+	// (templated); only with Workflow.
+	Subject string `yaml:"subject,omitempty" json:"subject,omitempty"`
+
+	// End ends the run here as completed when the step's condition holds;
+	// the workflow's output renders. Mutually exclusive with the other
+	// kinds.
+	End bool `yaml:"end,omitempty" json:"end,omitempty"`
 
 	// AllowFailure indicates whether this step is allowed to fail without failing the workflow.
 	// When true, step failures are recorded but the workflow continues execution.

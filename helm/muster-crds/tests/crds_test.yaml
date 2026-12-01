@@ -62,8 +62,9 @@ tests:
           errorPattern: "at '/crds/annotations/example.com~1replicas': got number, want string"
 
   # Backs the apply-time guard for workflow control flow: the API server itself
-  # must reject a step that is not exactly one of tool/forEach/parallel, and an
-  # empty parallel group, independently of the structured create/validate path.
+  # must reject a step that is not exactly one kind, a repeat body step that is
+  # not exactly one of its kinds, and an empty parallel group, independently of
+  # the structured create/validate path.
   - it: workflows CRD enforces step mutual-exclusivity and non-empty parallel
     documentSelector:
       path: metadata.name
@@ -72,8 +73,13 @@ tests:
       - contains:
           path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.steps.items.x-kubernetes-validations
           content:
-            message: exactly one of tool, forEach, or parallel must be set
-            rule: "(has(self.tool) ? 1 : 0) + (has(self.forEach) ? 1 : 0) + (has(self.parallel) ? 1 : 0) == 1"
+            message: exactly one of tool, forEach, parallel, wait, repeat, workflow or end must be set
+            rule: "(has(self.tool) ? 1 : 0) + (has(self.forEach) ? 1 : 0) + (has(self.parallel) ? 1 : 0) + (has(self.wait) ? 1 : 0) + (has(self.repeat) ? 1 : 0) + (has(self.workflow) ? 1 : 0) + (has(self.end) && self.end ? 1 : 0) == 1"
+      - contains:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.steps.items.properties.repeat.properties.steps.items.x-kubernetes-validations
+          content:
+            message: exactly one of tool, wait, workflow or end must be set
+            rule: "(has(self.tool) ? 1 : 0) + (has(self.wait) ? 1 : 0) + (has(self.workflow) ? 1 : 0) + (has(self.end) && self.end ? 1 : 0) == 1"
       - equal:
           path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.steps.items.properties.parallel.minItems
           value: 1

@@ -251,17 +251,10 @@ func (r *WorkflowReconciler) validateWorkflow(wf *api.Workflow) error {
 		}
 		stepIDs[step.ID] = true
 
-		// A step is a container when it carries a forEach loop or a parallel
-		// group. Container steps legitimately have no top-level tool; their
-		// sub-steps carry the tools. A leaf step must specify exactly one tool.
-		composite := step.ForEach != nil || len(step.Parallel) > 0
-		switch {
-		case step.Tool == "" && !composite:
-			return fmt.Errorf("step '%s': one of tool, forEach, or parallel is required", step.ID)
-		case step.Tool != "" && composite:
-			return fmt.Errorf("step '%s': tool is mutually exclusive with forEach/parallel", step.ID)
-		case step.ForEach != nil && len(step.Parallel) > 0:
-			return fmt.Errorf("step '%s': forEach and parallel are mutually exclusive", step.ID)
+		// A step is exactly one kind: a tool call, a forEach loop, a
+		// parallel group, a wait, a repeat, a child workflow or an end.
+		if err := api.ValidateStepKind(fmt.Sprintf("step '%s'", step.ID), step); err != nil {
+			return err
 		}
 
 		// Sub-steps of a container require a tool of their own; in a forEach
@@ -281,6 +274,9 @@ func (r *WorkflowReconciler) validateWorkflow(wf *api.Workflow) error {
 	}
 
 	if err := api.ValidateLoopsPagingAndJQ(wf, jq.Check); err != nil {
+		return err
+	}
+	if err := api.ValidateLongSteps(wf, jq.Check); err != nil {
 		return err
 	}
 

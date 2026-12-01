@@ -352,6 +352,13 @@ type WorkflowCreateRequest struct {
 
 	// Output is an optional output template that shapes the returned document.
 	Output map[string]interface{} `json:"output,omitempty"`
+
+	// CancelWhen cancels a run when its condition holds.
+	CancelWhen *WorkflowCancelWhen `json:"cancelWhen,omitempty"`
+
+	// OnCancel defines best-effort cleanup steps run when a run is
+	// cancelled, before it ends as cancelled.
+	OnCancel []WorkflowSubStep `json:"onCancel,omitempty"`
 }
 
 // WorkflowUpdateRequest represents a request to update an existing workflow definition.
@@ -384,6 +391,13 @@ type WorkflowUpdateRequest struct {
 
 	// Output is an optional output template that shapes the returned document.
 	Output map[string]interface{} `json:"output,omitempty"`
+
+	// CancelWhen cancels a run when its condition holds.
+	CancelWhen *WorkflowCancelWhen `json:"cancelWhen,omitempty"`
+
+	// OnCancel defines best-effort cleanup steps run when a run is
+	// cancelled, before it ends as cancelled.
+	OnCancel []WorkflowSubStep `json:"onCancel,omitempty"`
 }
 
 // WorkflowValidateRequest represents a request to validate a workflow definition
@@ -413,6 +427,13 @@ type WorkflowValidateRequest struct {
 
 	// Output is an optional output template that shapes the returned document.
 	Output map[string]interface{} `json:"output,omitempty"`
+
+	// CancelWhen cancels a run when its condition holds.
+	CancelWhen *WorkflowCancelWhen `json:"cancelWhen,omitempty"`
+
+	// OnCancel defines best-effort cleanup steps run when a run is
+	// cancelled, before it ends as cancelled.
+	OnCancel []WorkflowSubStep `json:"onCancel,omitempty"`
 }
 
 // ParseRequest converts a map[string]interface{} to a typed request struct.

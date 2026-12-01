@@ -2448,7 +2448,7 @@ func (a *AggregatorServer) callCoreToolDirectly(ctx context.Context, toolName st
 		}
 		if provider, ok := handler.(api.ToolProvider); ok {
 			// Check if this is a workflow management tool or a workflow execution tool
-			isManagementTool := slices.Contains(workflowManagementTools, originalToolName)
+			isManagementTool := api.IsWorkflowManagementTool(originalToolName)
 
 			if isManagementTool {
 				// Use the original tool name for workflow management tools

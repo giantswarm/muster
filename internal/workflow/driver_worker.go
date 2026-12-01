@@ -230,31 +230,22 @@ func toolHints(ctx context.Context) map[string]bool {
 }
 
 // stepTools are the tools a top-level step calls: its own, its condition's
-// and those of its sub-steps.
+// and those of its sub-steps. A child workflow step calls none: its child
+// run's ID is derived from the step, so starting it again finds the child it
+// started.
 func stepTools(step api.WorkflowStep) []string {
 	var tools []string
-	add := func(tool string, cond *api.WorkflowCondition) {
-		if tool != "" {
-			tools = append(tools, tool)
+	for _, s := range api.StepToolSteps(step) {
+		if s.Child {
+			continue
 		}
-		if cond != nil && cond.Tool != "" {
-			tools = append(tools, cond.Tool)
+		if s.Tool != "" {
+			tools = append(tools, s.Tool)
 		}
-	}
-	var addSubs func([]api.WorkflowSubStep)
-	addSubs = func(subs []api.WorkflowSubStep) {
-		for _, s := range subs {
-			add(s.Tool, s.Condition)
-			if s.ForEach != nil {
-				addSubs(s.ForEach.Steps)
-			}
+		if s.Condition != nil && s.Condition.Tool != "" {
+			tools = append(tools, s.Condition.Tool)
 		}
 	}
-	add(step.Tool, step.Condition)
-	if step.ForEach != nil {
-		addSubs(step.ForEach.Steps)
-	}
-	addSubs(step.Parallel)
 	return tools
 }
 

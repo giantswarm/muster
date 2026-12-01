@@ -61,13 +61,25 @@ type WorkflowSpec struct {
 	// returned unchanged.
 	// +kubebuilder:validation:XPreserveUnknownFields
 	Output map[string]apiextensionsv1.JSON `json:"output,omitempty" yaml:"output,omitempty"`
+
+	// CancelWhen cancels a run when its condition holds (see
+	// WorkflowCancelWhen).
+	CancelWhen *WorkflowCancelWhen `json:"cancelWhen,omitempty" yaml:"cancelWhen,omitempty"`
+
+	// OnCancel defines best-effort cleanup steps that run when a run is
+	// cancelled, by cancelWhen or core_workflow_run_cancel, before it ends
+	// as cancelled. The steps are tool calls; they execute sequentially and
+	// their own failures are tolerated.
+	OnCancel []WorkflowNestedStep `json:"onCancel,omitempty" yaml:"onCancel,omitempty"`
 }
 
 // WorkflowStep defines a single step in the workflow execution.
-// A step is exactly one of: a tool call (tool), a loop (forEach), or a
-// concurrent group (parallel).
-// +kubebuilder:validation:XValidation:rule="(has(self.tool) ? 1 : 0) + (has(self.forEach) ? 1 : 0) + (has(self.parallel) ? 1 : 0) == 1",message="exactly one of tool, forEach, or parallel must be set"
+// A step is exactly one of: a tool call (tool), a loop (forEach), a
+// concurrent group (parallel), a wait (wait), a loop until a condition
+// holds (repeat), a child run (workflow) or the run's end (end).
+// +kubebuilder:validation:XValidation:rule="(has(self.tool) ? 1 : 0) + (has(self.forEach) ? 1 : 0) + (has(self.parallel) ? 1 : 0) + (has(self.wait) ? 1 : 0) + (has(self.repeat) ? 1 : 0) + (has(self.workflow) ? 1 : 0) + (has(self.end) && self.end ? 1 : 0) == 1",message="exactly one of tool, forEach, parallel, wait, repeat, workflow or end must be set"
 // +kubebuilder:validation:XValidation:rule="!has(self.paginate) || has(self.tool)",message="paginate applies to a tool step only"
+// +kubebuilder:validation:XValidation:rule="!has(self.subject) || has(self.workflow)",message="subject applies to a workflow step only"
 type WorkflowStep struct {
 	// ID is the unique identifier for this step within the workflow.
 	// +kubebuilder:validation:Required
@@ -109,6 +121,32 @@ type WorkflowStep struct {
 	// exclusive with tool and forEach.
 	// +kubebuilder:validation:MinItems=1
 	Parallel []WorkflowSubStep `json:"parallel,omitempty" yaml:"parallel,omitempty"`
+
+	// Wait makes the run wait until a condition holds or a signal arrives,
+	// holding nothing while it waits (see WorkflowWait). Mutually exclusive
+	// with the other kinds.
+	Wait *WorkflowWait `json:"wait,omitempty" yaml:"wait,omitempty"`
+
+	// Repeat runs a body of steps until a condition holds (see
+	// WorkflowRepeat). Mutually exclusive with the other kinds.
+	Repeat *WorkflowRepeat `json:"repeat,omitempty" yaml:"repeat,omitempty"`
+
+	// Workflow starts a run of the named workflow as a child of this run --
+	// in the same namespace, acting as the same starter, with args
+	// (templated) as its input -- and waits until it ends. The step's
+	// result is {runId, status, output, error}; a failed or cancelled
+	// child fails the step. Cancelling the run cancels the child.
+	// Mutually exclusive with the other kinds.
+	// +kubebuilder:validation:MinLength=1
+	Workflow string `json:"workflow,omitempty" yaml:"workflow,omitempty"`
+
+	// Subject is what the child run of a workflow step is about
+	// (templated).
+	Subject string `json:"subject,omitempty" yaml:"subject,omitempty"`
+
+	// End ends the run here as completed, when its condition holds; the
+	// workflow's output renders. Mutually exclusive with the other kinds.
+	End bool `json:"end,omitempty" yaml:"end,omitempty"`
 
 	// Output indicates whether this step's result is included in the workflow's
 	// returned document (what the caller receives). Every step result is always
@@ -277,7 +315,8 @@ type WorkflowNestedForEach struct {
 	Steps []WorkflowNestedStep `json:"steps" yaml:"steps"`
 }
 
-// WorkflowNestedStep is a tool-call step in the body of a nested forEach.
+// WorkflowNestedStep is a tool-call step: in the body of a nested forEach,
+// among the read steps of a wait or of cancelWhen, and in onCancel.
 type WorkflowNestedStep struct {
 	// ID is the unique identifier for this sub-step.
 	// +kubebuilder:validation:Required
