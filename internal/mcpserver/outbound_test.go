@@ -159,3 +159,21 @@ func TestCrossOriginRedirectCarriesNoCredential(t *testing.T) {
 		assertNoCredential(t, other)
 	})
 }
+
+// The OAuth handler of a platform connector refuses a redirect from https to
+// plain http, as mcp-go's own policy did: its metadata decides where the
+// refresh token goes.
+func TestOAuthHandlerClientRefusesADowngrade(t *testing.T) {
+	plain, plainHits := countingServer(t)
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+"/.well-known/oauth-authorization-server", http.StatusFound)
+	}))
+	t.Cleanup(secure.Close)
+	previous := http.DefaultTransport
+	http.DefaultTransport = secure.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = previous })
+
+	_, err := oauthHandlerClient(egress.Platform).Get(secure.URL + "/.well-known/oauth-authorization-server")
+	require.Error(t, err)
+	assert.Zero(t, plainHits.Load())
+}

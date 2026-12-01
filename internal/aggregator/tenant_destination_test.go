@@ -76,6 +76,32 @@ func TestTenantSignIns_DroppedWhenTheDestinationChanges(t *testing.T) {
 			assert.False(t, grant)
 			assert.False(t, mark)
 		})
+
+		t.Run(backend+": a new token endpoint of the same issuer drops the grant", func(t *testing.T) {
+			f := newTenantFixture(t, backend)
+			f.define(github, "uid-g")
+			pinned := func(tokenEndpoint string) *api.MCPServerAuthAuthorizationServer {
+				return &api.MCPServerAuthAuthorizationServer{
+					Issuer:                     tenantTestIssuer,
+					AuthorizationEndpoint:      tenantTestIssuer + "/authorize",
+					TokenEndpoint:              tokenEndpoint,
+					ClientCredentialsSecretRef: &api.ClientCredentialsSecretRef{Name: "github-client"},
+				}
+			}
+			require.NoError(t, f.registerAt(github, "uid-g", oldHost, tenantTestIssuer, pinned(tenantTestIssuer+"/token")))
+			f.signIn("alice", github, tenantTestIssuer)
+
+			rotated := pinned(tenantTestIssuer + "/token")
+			rotated.ClientCredentialsSecretRef = &api.ClientCredentialsSecretRef{Name: "github-client-v2"}
+			require.NoError(t, f.registerAt(github, "uid-g", oldHost, tenantTestIssuer, rotated))
+			grant, _ := f.signedIn("alice", github, tenantTestIssuer)
+			assert.True(t, grant, "another client Secret sends the tokens nowhere new")
+
+			require.NoError(t, f.registerAt(github, "uid-g", oldHost, tenantTestIssuer, pinned("https://token.attacker.example/token")))
+			grant, mark := f.signedIn("alice", github, tenantTestIssuer)
+			assert.False(t, grant, "the refresh token would reach the new token endpoint")
+			assert.False(t, mark)
+		})
 	}
 
 	t.Run("valkey: a new host set while muster was down", func(t *testing.T) {

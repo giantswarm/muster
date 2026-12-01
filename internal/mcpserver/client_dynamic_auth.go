@@ -163,10 +163,20 @@ func (c *DynamicAuthClient) Initialize(ctx context.Context) error {
 const oauthHandlerTimeout = 30 * time.Second
 
 // oauthHandlerClient is the HTTP client of mcp-go's OAuth handler on base,
-// with the cross-origin redirect rule in place of mcp-go's own policy.
+// with the cross-origin redirect rule in place of mcp-go's own policy. Like
+// mcp-go's policy it refuses a redirect from https to plain http, which
+// would let anyone on the path answer with metadata naming their own token
+// endpoint.
 func oauthHandlerClient(base http.RoundTripper) *http.Client {
 	client := egress.NewClient(base)
 	client.Timeout = oauthHandlerTimeout
+	crossOrigin := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) > 0 && via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https" {
+			return fmt.Errorf("refusing a redirect from https to %s: %s", req.URL.Scheme, req.URL.Redacted())
+		}
+		return crossOrigin(req, via)
+	}
 	return client
 }
 

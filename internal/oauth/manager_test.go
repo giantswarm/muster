@@ -16,6 +16,7 @@ import (
 	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 
 	"github.com/giantswarm/muster/v5/internal/config"
+	"github.com/giantswarm/muster/v5/internal/egress"
 )
 
 const (
@@ -118,10 +119,10 @@ func TestTokenExchangerOptions(t *testing.T) {
 			switch {
 			case tc.wantDefaultDial:
 				require.NotNil(t, got.HTTPClient)
-				require.Same(t, http.DefaultTransport, got.HTTPClient.Transport)
+				require.Equal(t, egress.Platform, got.HTTPClient.Transport)
 			case tc.wantHostScoped:
 				require.NotNil(t, got.HTTPClient)
-				require.NotSame(t, http.DefaultTransport, got.HTTPClient.Transport)
+				require.NotEqual(t, egress.Platform, got.HTTPClient.Transport)
 			default:
 				require.Nil(t, got.HTTPClient)
 			}

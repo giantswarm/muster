@@ -61,14 +61,23 @@ origin (307, 308) is refused.
 ## Grants follow the destination
 
 muster records, for each organization's connector, the origin of its endpoint
-and the authorization server it pins (`spec.auth.authorizationServer.issuer`).
-When either changes, the people's stored tokens for the connector are dropped
-and they sign in again:
+and the authorization server it pins (`spec.auth.authorizationServer`: the
+issuer and its authorization, token and revocation endpoints; not the client
+Secret). When either changes, the people's stored tokens for the connector are
+dropped and they sign in again:
 
-- a new origin drops every grant the connector's sign-ins are filed under,
-  also one that another connector of the namespace shares;
-- a new authorization server drops the old one's grants that no other
-  connector of the namespace uses.
+- a new origin, or new endpoints of the same issuer, drops every grant the
+  connector's sign-ins are filed under, also one that another connector of
+  the namespace shares;
+- a new issuer drops the old one's grants that no other connector of the
+  namespace uses.
+
+A token refresh that is in flight when the grant is dropped does not bring
+it back.
+
+Platform connectors in muster's namespace keep their grants on such a change:
+operators write them, and they share grants by issuer (muster's Dex, for one),
+so a change of one connector would sign everybody out of all of them.
 
 The record lives with the tokens (Valkey when configured), so a change made
 while muster was down is found at the next start.

@@ -6,13 +6,13 @@
 //   - A server outside muster's namespace (an organization's connector) and
 //     everything that follows from it -- its endpoint, the protected resource
 //     metadata, its authorization server's metadata, registration, token and
-//     revocation endpoints, its token exchange endpoint -- goes through
+//     revocation endpoints -- goes through
 //     mcp-oauth's guarded outbound transport (github.com/giantswarm/mcp-oauth/outbound):
 //     internal addresses are refused after name resolution, the configured
 //     proxy is used, and only public https is sent unless the installation
 //     lists a private host (Options.PrivateHosts).
 //   - A server in muster's namespace, filesystem mode, and the operator's own
-//     endpoints (Dex, broker targets) use the process transport
+//     endpoints (Dex, token exchange, broker targets) use the process transport
 //     (http.DefaultTransport, which carries --extra-ca-file and the proxy
 //     environment). The operator wrote them, so they may be private.
 //

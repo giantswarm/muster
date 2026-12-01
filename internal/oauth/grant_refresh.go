@@ -218,6 +218,16 @@ func (c *Client) refreshSubjectGrant(ctx context.Context, userID, issuer string)
 
 	replaced := c.tokenStore.ReplaceByUserAndIssuer(userID, issuer, fresh)
 	if replaced == 0 {
+		if c.tokenStore.GetByIssuerIncludingExpired(subjectKey, issuer) == nil {
+			// The grant was forgotten while the request was in flight (its
+			// server was deleted, or its organization connector got a new
+			// host or authorization server): the refreshed token must not
+			// bring it back.
+			logging.InfoWithAttrs("OAuth", "subject_grant_refresh_discarded",
+				slog.String("issuer", issuer),
+				slog.String("sub", logging.TruncateIdentifier(userID)))
+			return nil
+		}
 		// The sweep found no copy under the person (an entry stored without
 		// a user id, say); the grant itself must still carry the new token.
 		c.tokenStore.Store(TokenKey{SessionID: subjectKey, Issuer: issuer, Scope: fresh.Scope}, fresh, userID)

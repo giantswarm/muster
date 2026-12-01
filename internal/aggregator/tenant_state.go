@@ -111,26 +111,39 @@ func (a *AggregatorServer) adoptTenantServer(ctx context.Context, reg ServerRegi
 }
 
 // tenantDestination is where a server's sign-ins are made for: the origin of
-// its endpoint and its pinned authorization server (spec.auth.
-// authorizationServer.issuer, "" when it discovers one), "" without an
-// endpoint. The people's tokens of the server go to that origin and come from
-// that authorization server.
+// its endpoint, and its pinned authorization server (spec.auth.
+// authorizationServer) as its issuer and the digest of the endpoints its
+// tokens are sent to (api.AuthorizationServerDigest: issuer, authorization,
+// token and revocation endpoint; not the client Secret, so a rotated secret
+// keeps the grants). Both are "" for a server that discovers its
+// authorization server; "" without an endpoint. The people's tokens of the
+// server go to that origin and to those endpoints.
 func tenantDestination(serverURL string, auth *api.MCPServerAuth) string {
 	u, err := url.Parse(serverURL)
 	if err != nil || u.Host == "" {
 		return ""
 	}
 	origin := strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
-	issuer := ""
+	issuer, digest := "", ""
 	if as := authorizationServerOf(auth); as != nil {
 		issuer = strings.TrimSuffix(as.Issuer, "/")
+		digest = api.AuthorizationServerDigest(as)
 	}
-	return origin + destinationSeparator + issuer
+	return strings.Join([]string{origin, issuer, digest}, destinationSeparator)
 }
 
-// destinationSeparator separates the origin and the issuer of a
-// destination; neither holds a space.
+// destinationSeparator separates the origin, the issuer and the digest of a
+// destination; none holds a space.
 const destinationSeparator = " "
+
+// destinationParts splits a destination of tenantDestination.
+func destinationParts(destination string) (origin, issuer, digest string) {
+	parts := strings.SplitN(destination, destinationSeparator, 3)
+	for len(parts) < 3 {
+		parts = append(parts, "")
+	}
+	return parts[0], parts[1], parts[2]
+}
 
 // dropGrantsOnNewDestination forgets the people's grants of a recorded
 // server whose destination changed since it was recorded, then records the
@@ -138,11 +151,13 @@ const destinationSeparator = " "
 // while muster was down, or seen first by another replica, is found at the
 // next registration.
 //
-//   - A new origin: every issuer key the server's sign-ins are filed under is
-//     forgotten, also one another server of the namespace shares: the
-//     people's tokens under it would now be sent to the new origin.
-//   - A new authorization server at the same origin: the keys of the old one
-//     that no other server of the namespace uses are forgotten.
+//   - A new origin, or new endpoints of the same pinned issuer: every issuer
+//     key the server's sign-ins are filed under is forgotten, also one
+//     another server of the namespace shares: the people's tokens under it
+//     would now be sent to the new origin or the new endpoints.
+//   - A new authorization server (another issuer) at the same origin: the
+//     keys of the old one that no other server of the namespace uses are
+//     forgotten; the new one's key holds no grant of the old.
 //
 // The sessions' connections, marks and capabilities of the server go too, so
 // the people sign in again. An unknown destination (""), or one recorded by a
@@ -159,11 +174,11 @@ func (a *AggregatorServer) dropGrantsOnNewDestination(ctx context.Context, names
 		return nil
 	}
 	if recorded != "" {
-		oldOrigin, _, _ := strings.Cut(recorded, destinationSeparator)
-		newOrigin, _, _ := strings.Cut(destination, destinationSeparator)
+		oldOrigin, oldIssuer, _ := destinationParts(recorded)
+		newOrigin, newIssuer, _ := destinationParts(destination)
 		owned := owners[reg.UID].IssuerKeys
 		var forget []string
-		if oldOrigin != newOrigin {
+		if oldOrigin != newOrigin || oldIssuer == newIssuer {
 			for _, key := range slices.Concat(owned, issuerKeys) {
 				if !slices.Contains(forget, key) {
 					forget = append(forget, key)
@@ -219,7 +234,7 @@ func (a *AggregatorServer) recordTenantIssuer(ctx context.Context, info *ServerI
 	if !ok {
 		// Another replica's sweep removed the record (it listed the objects
 		// before this one existed): adopt the server again.
-		return a.adoptTenantServer(ctx, ServerRegistration{Name: info.Name, UID: info.UID}, []string{issuerKey}, "")
+		return a.adoptTenantServer(ctx, ServerRegistration{Name: info.Name, UID: info.UID}, []string{issuerKey}, tenantDestination(info.URL, info.AuthConfig))
 	}
 	return a.recordIssuerKeys(ctx, namespace, info.UID, owner, []string{issuerKey}, false)
 }
