@@ -230,6 +230,9 @@ type ServerInfo struct {
 	Tools     []mcp.Tool     // Cached list of available tools
 	Resources []mcp.Resource // Cached list of available resources
 	Prompts   []mcp.Prompt   // Cached list of available prompts
+	// Events are the MCP event types the server lists, nil for a server
+	// without the events extension (registry_events.go).
+	Events []api.MCPEventType
 
 	// rolledAt is when the aggregator last saw this server's backend change
 	// underneath it: a connection whose MCP session the backend had forgotten

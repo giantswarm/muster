@@ -1120,6 +1120,46 @@ mcp_servers:
       tools: [...]
 ```
 
+#### MCP events
+
+A streamable-http mock declares MCP event types (SEP-3415) under
+`config.events` and serves them by `events/poll` and `events/stream`; it then
+declares the extension in its capabilities. Each type holds its occurrences
+in order: the cursor after the n-th (from 0) is `c<n+1>`, `c0` is the start,
+and a poll with a null cursor answers the cursor after the last one and no
+events. A subscription's arguments filter: each must equal the data field of
+the same name.
+
+```yaml
+mcp_servers:
+  - name: "mail"
+    config:
+      type: "streamable-http"
+      tools: [...]
+      events:
+        - name: "email.received"
+          description: "Fires when an email arrives"
+          delivery: ["poll", "push"]   # default; webhook may be listed, never served
+          input_schema: { type: "object", properties: { from: { type: "string" } } }
+          payload_schema: { type: "object" }
+          next_poll_ms: 30000           # recommended in every poll result (default 1000)
+          retained_from: 1              # a cursor before c1 resumes at c1, truncated
+          page_size: 100                # events per poll without maxEvents
+          occurrences:
+            - { id: "evt-1", data: { from: "ops@example.com", subject: "hello" } }
+```
+
+Two test tools drive them through muster as the current user (the scenario
+needs `protocol_version: "2026-07-28"`):
+
+| Step | What it does |
+|------|--------------|
+| `test_events: {method, params}` | Sends `events/list`, `events/poll`, `events/subscribe` or `events/unsubscribe` with `params` and answers the result; a refusal fails the step with `<message> (code <code>, data <data>)` for `error_contains` |
+| `test_events: {method: events/stream, params, events, heartbeats, wait, emit}` | Holds `events/stream` open until it delivered `events` occurrences (default 1) and `heartbeats` heartbeats, or the server ended it, at most `wait` (default 20s); answers `active`, `events`, `heartbeats`, `cursor` and `terminated`. `emit` (`{server, event, occurrences}`) makes the mock's events happen once the stream is confirmed |
+| `test_emit_mock_events: {server, event, occurrences}` | Appends occurrences to a mock's event type and wakes its streams |
+
+The `mcp-events-*` scenarios show each of them.
+
 ### 6. Resource Management
 
 #### Unique Resource Names

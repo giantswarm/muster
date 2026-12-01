@@ -1552,6 +1552,10 @@ func (r *ServerRegistry) refreshServerCapabilities(ctx context.Context, info *Se
 		info.UpdatePrompts(prompts)
 	}
 
+	// Event types (optional - only a server declaring the events extension
+	// lists them; registry_events.go)
+	info.UpdateEvents(listEventTypes(ctx, info.Name, info.Client))
+
 	return nil
 }
 

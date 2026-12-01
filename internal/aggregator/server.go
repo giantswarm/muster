@@ -1220,8 +1220,10 @@ func (a *AggregatorServer) Start(ctx context.Context) error {
 			mcpserver.WithHTTPContextFunc(httpRequestContext),
 			mcpserver.WithMaxRequestBodyBytes(maxRequestBodyBytes))
 
-		// Create a mux that routes to both MCP and OAuth handlers
-		handler, err := a.createHTTPMux(a.streamableHTTPServer)
+		// Create a mux that routes to both MCP and OAuth handlers. The
+		// MCP events extension, which mcp-go does not know, is served in
+		// front of it (events_service.go).
+		handler, err := a.createHTTPMux(a.eventsHandler(a.streamableHTTPServer))
 		if err != nil {
 			return fmt.Errorf("failed to create HTTP mux with OAuth protection: %w", err)
 		}

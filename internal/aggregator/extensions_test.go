@@ -79,6 +79,13 @@ func extensionDeclarations(settings any) map[string]any {
 	return map[string]any{testExtensionID: settings}
 }
 
+// withEvents adds the MCP events extension muster itself declares on a
+// 2026-07-28 discover (events_service.go).
+func withEvents(extensions map[string]any) map[string]any {
+	extensions[api.MCPEventsExtension] = map[string]any{}
+	return extensions
+}
+
 // newMetaMuster registers each backend in the aggregator's registry and
 // serves, over streamable HTTP with the aggregator's tool-call metadata hooks
 // and relay, a tool "<key>/probe" per backend and a tool "workflow" whose
@@ -150,7 +157,11 @@ func TestExtensionMeta_ThroughMuster(t *testing.T) {
 			c := connectToMuster(t, url, version, mcp.ClientCapabilities{Extensions: extensionDeclarations(map[string]any{})}, nil)
 
 			t.Run("muster preserves its backends' agreed settings", func(t *testing.T) {
-				require.Equal(t, extensionDeclarations(settings), c.GetServerCapabilities().Extensions)
+				want := extensionDeclarations(settings)
+				if mcp.IsModernProtocol(version) {
+					want = withEvents(want)
+				}
+				require.Equal(t, want, c.GetServerCapabilities().Extensions)
 			})
 
 			t.Run("each backend receives the opaque metadata without declaration checks", func(t *testing.T) {
@@ -293,7 +304,7 @@ func TestExtensionSettingsRemainOpaque(t *testing.T) {
 			if name == "different" {
 				want = map[string]any{}
 			}
-			require.Equal(t, extensionDeclarations(want), caller.GetServerCapabilities().Extensions)
+			require.Equal(t, withEvents(extensionDeclarations(want)), caller.GetServerCapabilities().Extensions)
 		})
 	}
 }
@@ -381,7 +392,11 @@ func TestExtensionDiscoveryBootstrap(t *testing.T) {
 						} `json:"result"`
 					}
 					require.NoError(t, json.Unmarshal(encoded, &response))
-					require.Equal(t, extensionDeclarations(map[string]any{}), response.Result.Capabilities.Extensions)
+					want := extensionDeclarations(map[string]any{})
+					if mcp.IsModernProtocol(revision) {
+						want = withEvents(want)
+					}
+					require.Equal(t, want, response.Result.Capabilities.Extensions)
 				})
 			})
 		}

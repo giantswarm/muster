@@ -1,0 +1,48 @@
+name: "mcp-events-legacy-client"
+description: "The MCP events extension is defined from protocol revision 2026-07-28 on: a client that negotiated an earlier revision is not told muster offers it, and an events request on such a session is answered Method not found, as by a server without the extension"
+category: "behavioral"
+concept: "mcpserver"
+tags: ["mcp-events", "sep-3415", "streamable-http", "aggregator", "legacy"]
+timeout: "2m"
+
+# Given: a streamable-http server "mail" on MCP 2026-07-28 declaring the
+#        events extension, and a client of muster on 2025-11-25.
+# When:  the client reads muster's capabilities and sends events/list.
+# Then:  muster does not declare the extension, and answers -32601.
+
+pre_configuration:
+  mcp_servers:
+    - name: "mail"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "read_email"
+            description: "Reads an email"
+            responses: [{ response: { ok: true } }]
+        events:
+          - name: "email.received"
+
+steps:
+  - id: "backend-connected"
+    tool: "x_mail_read_email"
+    args: {}
+    expected:
+      success: true
+      wait_for_state: "30s"
+
+  - id: "extension-not-declared"
+    tool: "test_get_server_info"
+    args: {}
+    expected:
+      success: true
+      json_path:
+        protocol_version: "2025-11-25"
+      not_contains: ["io.modelcontextprotocol/events"]
+
+  - id: "events-list-not-found"
+    tool: "test_events"
+    args:
+      method: "events/list"
+    expected:
+      success: false
+      error_contains: ["-32601"]

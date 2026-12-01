@@ -41,6 +41,7 @@ func (a *AggregatorServer) addExtensionHooks(hooks *server.Hooks) {
 	})
 	hooks.AddAfterDiscover(func(ctx context.Context, _ any, _ *mcp.DiscoverRequest, result *mcp.DiscoverResult) {
 		a.advertiseExtensions(ctx, &result.Capabilities, callerCapabilities(ctx).Extensions)
+		a.advertiseEvents(&result.Capabilities)
 	})
 }
 
