@@ -143,8 +143,11 @@ func (d *driver) start(ctx context.Context, workflow *api.Workflow, args map[str
 	}
 	started := d.event(run, runstore.EventStarted, nil)
 
+	if args == nil {
+		args = map[string]interface{}{}
+	}
 	st, err := d.cfg.executor.begin(workflow, args)
-	recorded := recordedInput(workflow, args)
+	recorded, redacted := recordedInput(workflow, args)
 	run.Input, run.Truncated = runstore.Cap(recorded)
 	if err != nil {
 		// Arguments that do not validate end the run before its first step.
@@ -157,7 +160,7 @@ func (d *driver) start(ctx context.Context, workflow *api.Workflow, args map[str
 		return run, end
 	}
 	st.RunID = run.ID
-	st.Redacted = !sameInput(recorded, args)
+	st.Redacted = redacted
 	st.InFlight = len(workflow.Steps) > 0
 	if run.State, err = d.encodeState(st, recorded); err != nil {
 		return nil, runEnd{err: err, failed: true}
@@ -250,19 +253,6 @@ func (st *runState) settled() *runState {
 	c := *st
 	c.InFlight = false
 	return &c
-}
-
-// sameInput reports whether the recorded input is the input itself, i.e.
-// nothing was redacted.
-func sameInput(recorded, input map[string]interface{}) bool {
-	for k, v := range recorded {
-		if s, ok := v.(string); ok && s == api.RedactedValue {
-			if orig, ok := input[k].(string); !ok || orig != api.RedactedValue {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // resultValue is a tool result as a run keeps it: each text content parsed

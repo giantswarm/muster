@@ -81,5 +81,7 @@ func TestRecordedInput_RedactsSensitiveToolArgs(t *testing.T) {
 func TestRecordedInput_NothingSensitive(t *testing.T) {
 	workflow := &api.Workflow{Steps: []api.WorkflowStep{{ID: "list", Tool: "core_service_list", Args: map[string]interface{}{"x": "{{.input.x}}"}}}}
 	args := map[string]interface{}{"x": "y"}
-	assert.Equal(t, args, recordedInput(workflow, args))
+	recorded, redacted := recordedInput(workflow, args)
+	assert.Equal(t, args, recorded)
+	assert.False(t, redacted)
 }

@@ -139,6 +139,25 @@ func TestDriverRunsInlineAndKeepsTheRun(t *testing.T) {
 		"every call carries <run>/<step>/<attempt>")
 }
 
+func TestDriverKeepsTheDefaultsOfARunStartedWithoutArguments(t *testing.T) {
+	store, clk := runstore.NewMemory(), testingclock.NewFakeClock(driverT0)
+	var state json.RawMessage
+	caller := &recordingCaller{respond: func(ctx context.Context, tool string, _ map[string]interface{}) (*mcp.CallToolResult, error) {
+		if tool == "x_write" {
+			run, _ := store.Get(ctx, runOf(ctx))
+			state = run.State
+		}
+		return nil, nil
+	}}
+	d := testReplica(t, store, clk, caller, nil)
+	run, end := d.start(context.Background(), twoSteps(), nil)
+	require.NoError(t, end.err)
+	assert.JSONEq(t, `{"env":"dev"}`, string(run.Input))
+	st, err := decodeRunState(state)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]interface{}{"env": "dev"}, st.Input, "a resume sees the defaults too")
+}
+
 func TestDriverCommitsEachStepBeforeTheNext(t *testing.T) {
 	store, clk := runstore.NewMemory(), testingclock.NewFakeClock(driverT0)
 	var seen *runstore.Run
