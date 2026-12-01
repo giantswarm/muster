@@ -46,6 +46,7 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | rbac.workflowEditor.subjects[0].kind | string | `"Group"` |  |
 | rbac.workflowEditor.subjects[0].name | string | `"system:authenticated"` |  |
 | mcpServerSecretReferences.enabled | bool | `true` |  |
+| mcpServerInstallationRules.enabled | bool | `true` |  |
 | mcpServerClientSecrets.enabled | bool | `true` |  |
 | procedures.admissionPolicy.enabled | bool | `true` |  |
 | procedures.admissionPolicy.definitionWriters[0] | string | `"system:serviceaccount:flux-system:kustomize-controller"` |  |

@@ -277,6 +277,14 @@ binding. muster's configuration names the binding
 {{- end }}
 
 {{/*
+Name of the ValidatingAdmissionPolicy and its bindings for the MCPServer rules
+that depend on this installation.
+*/}}
+{{- define "muster.mcpServerInstallationRulesName" -}}
+{{- printf "%s-mcpserver-installation-rules" (include "muster.fullname" .) -}}
+{{- end }}
+
+{{/*
 Name of the ValidatingAdmissionPolicy on Secret creates in muster's namespace
 (a writer who may not get a Secret creates only a connector's client) and of
 its binding.
