@@ -64,7 +64,6 @@ func TestAdapter_GetTools_BuildsWorkflowToolsFromTheListing(t *testing.T) {
 		},
 	}}
 	adapter := NewAdapterWithClient(cl, "test-ns", nil, nil, "")
-	t.Cleanup(adapter.stopGC)
 
 	byName := map[string]api.ToolMetadata{}
 	for _, tool := range adapter.GetTools() {

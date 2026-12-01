@@ -283,10 +283,10 @@ func TestAdapter_CreateEventWithData_RendersStructuredData(t *testing.T) {
 		wantType    string
 	}{
 		{
-			name:        "workflow execution failure carries error",
-			reason:      ReasonWorkflowExecutionFailed,
+			name:        "workflow run failure carries error",
+			reason:      ReasonWorkflowRunFailed,
 			data:        api.EventData{StepID: "deploy", Error: "boom"},
-			wantMessage: "Workflow my-wf execution failed at step deploy: boom",
+			wantMessage: "Workflow my-wf run failed at step deploy: boom",
 			wantType:    string(EventTypeWarning),
 		},
 		{
@@ -357,7 +357,7 @@ func TestEventData_APIRoundTrip(t *testing.T) {
 		StepID:          "deploy",
 		StepTool:        "core_service_list",
 		ConditionResult: "true",
-		ExecutionID:     "exec-123",
+		RunID:           "run-123",
 		ToolNames:       []string{"a", "b"},
 		AllowFailure:    true,
 	}

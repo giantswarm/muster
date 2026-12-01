@@ -1,0 +1,51 @@
+name: "workflow-run-payload-truncation"
+description: "A workflow run whose result would exceed the run store's payload cap (256 KiB) is bounded before it is kept: the live workflow result is returned in full, but the run retrieved via core_workflow_run_get carries a truncation marker and the truncated flag, so a run's rows stay small."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "tracking", "truncation", "storage"]
+timeout: "3m"
+
+steps:
+# A workflow whose output template renders a payload far larger than the
+# persistence guard threshold (~256 KB). repeat keeps the scenario file tiny
+# while producing a multi-hundred-KB blob at run time.
+- id: "create-large-payload-workflow"
+  tool: "core_workflow_create"
+  args:
+    name: "large-payload-workflow"
+    steps:
+      - id: "noop"
+        tool: "core_service_list"
+    output:
+      blob: "{{ repeat 400000 \"x\" }}"
+  expected:
+    success: true
+  cleanup:
+    - tool: "core_workflow_delete"
+      args: { name: "large-payload-workflow" }
+
+# The live run returns the full oversized document to the caller.
+- id: "execute-large-payload-workflow"
+  tool: "workflow_large-payload-workflow"
+  args: {}
+  expected:
+    success: true
+
+# The kept run, however, is bounded: retrieving it surfaces the truncation
+# marker rather than the full oversized blob.
+- id: "verify-stored-record-truncated"
+  tool: "core_workflow_run_get"
+  args:
+    run_id: "{{ execute-large-payload-workflow.run_id }}"
+  expected:
+    success: true
+    contains: ["truncated"]
+    json_path:
+      truncated: true
+
+cleanup:
+- id: "final-cleanup-workflow"
+  tool: "core_workflow_delete"
+  args: { name: "large-payload-workflow" }
+  expected:
+    success: true

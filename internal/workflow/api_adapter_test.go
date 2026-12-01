@@ -40,8 +40,8 @@ func TestNestedWorkflowName(t *testing.T) {
 			wantOK:   false,
 		},
 		{
-			name:     "management tool workflow_execution_get is not nested",
-			toolName: "workflow_execution_get",
+			name:     "management tool workflow_run_get is not nested",
+			toolName: "workflow_run_get",
 			wantOK:   false,
 		},
 		{

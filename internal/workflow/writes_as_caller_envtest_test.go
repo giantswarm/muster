@@ -92,7 +92,6 @@ func TestWritesAsCallerEnvtest(t *testing.T) {
 	}
 
 	adapter := NewAdapterWithClient(saClient, "default", nil, nil, "")
-	t.Cleanup(adapter.stopGC)
 	adapter.EnableWritesAsCaller(callerwrite.NewKubernetesClientFactory(adminCfg), "")
 
 	allowedCtx := server.ContextWithIDToken(ctx, allowedToken)

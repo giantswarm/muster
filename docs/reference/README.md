@@ -11,7 +11,7 @@ the reasoning lives in [Explanation](../explanation/README.md).
 | [Meta-tools](meta-tools.md) | The meta-tools' descriptions, annotations and arguments as a client lists them, generated from the code |
 | [Toolsets](toolsets.md) | The `X-muster-Toolset` header, selector grammar, built-in and configured presets |
 | [Configuration](configuration.md) | `config.yaml`, the definition directories, environment variables and the Helm values that set them |
-| [Custom resources](crds.md) | `MCPServer`, `Workflow` and `WorkflowExecution` field by field |
+| [Custom resources](crds.md) | `MCPServer` and `Workflow` field by field |
 | [Events](events.md) | The events muster records for servers and workflows and how to query them |
 | [HTTP endpoints](api.md) | The MCP endpoint, health, metrics, the OAuth endpoints and the admin listener |
 | [CLI](cli/README.md) | Every `muster` command and flag, rendered from the command tree |
@@ -40,7 +40,7 @@ muster call <tool> --key=value                # call any tool, core or aggregate
 
 muster list workflow                          # workflows and their availability
 muster start workflow <name> --arg=value      # run one; prints the execution result
-muster get workflow-execution <id>            # the durable record of a run
+muster get workflow-run <id>                  # a run, kept with its steps
 
 muster context add prod --endpoint https://muster.example.com/mcp --use
 muster auth login                             # browser login to the current context

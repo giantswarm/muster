@@ -320,5 +320,14 @@ data:
     toolsetPresets:
       {{- toYaml . | nindent 6 }}
     {{- end }}
+    {{- if include "muster.postgresSecret" . }}
+    postgres:
+      dsnFile: "/etc/muster/secrets/postgres-dsn"
+      {{- if .Values.muster.postgres.migrateSecretKey }}
+      migrateDsnFile: "/etc/muster/secrets/postgres-migrate-dsn"
+      {{- end }}
+    {{- end }}
+    workflowRuns:
+      retention: {{ .Values.muster.workflowRuns.retention | quote }}
     namespace: {{ include "muster.namespace" . | quote }}
     kubernetes: true

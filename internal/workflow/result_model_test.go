@@ -199,7 +199,7 @@ func TestWorkflowExecutor_OutputTemplate_ComputedLeafKeepsType(t *testing.T) {
 	assert.Equal(t, float64(2), decoded["nextMajor"], "numeric computed leaf stays a number")
 }
 
-// #877: the reserved _debug arg keeps the full response (execution_id, status,
+// #877: the reserved _debug arg keeps the full response (run_id, status,
 // steps[] with every recorded result) and surfaces the rendered output template
 // under "output", while default mode returns only the output template.
 func TestWorkflowExecutor_OutputTemplate_DebugResponse(t *testing.T) {

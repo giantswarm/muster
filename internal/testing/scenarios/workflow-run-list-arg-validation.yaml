@@ -1,0 +1,139 @@
+name: "workflow-run-list-parameter-validation"
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "list", "validation", "args"]
+timeout: "2m"
+
+steps:
+# Test limit arg boundaries
+- id: "test-limit-boundary-minimum"
+  tool: "core_workflow_run_list"
+  args:
+    limit: 1
+  expected:
+    success: true
+
+- id: "test-limit-boundary-maximum"
+  tool: "core_workflow_run_list"
+  args:
+    limit: 1000
+  expected:
+    success: true
+
+- id: "test-limit-below-minimum"
+  tool: "core_workflow_run_list"
+  args:
+    limit: 0
+  expected:
+    success: false
+    error_contains: ["minimum", "limit"]
+
+- id: "test-limit-above-maximum"
+  tool: "core_workflow_run_list"
+  args:
+    limit: 1001
+  expected:
+    success: false
+    error_contains: ["maximum", "limit"]
+
+- id: "test-limit-negative"
+  tool: "core_workflow_run_list"
+  args:
+    limit: -1
+  expected:
+    success: false
+    error_contains: ["minimum", "limit"]
+
+# Test the cursor: only a next_cursor a page returned is one
+- id: "test-cursor-invalid"
+  tool: "core_workflow_run_list"
+  args:
+    cursor: "not-a-cursor"
+  expected:
+    success: false
+    error_contains: ["invalid cursor"]
+
+# Test invalid status enum values
+- id: "test-invalid-status-value"
+  tool: "core_workflow_run_list"
+  args:
+    status: "invalid-status"
+  expected:
+    success: false
+    error_contains: ["enum", "status"]
+
+- id: "test-empty-status-value"
+  tool: "core_workflow_run_list"
+  args:
+    status: ""
+  expected:
+    success: false
+    error_contains: ["enum", "status"]
+
+# Test valid status enum values
+- id: "test-valid-status-queued"
+  tool: "core_workflow_run_list"
+  args:
+    status: "queued"
+  expected:
+    success: true
+
+- id: "test-valid-status-running"
+  tool: "core_workflow_run_list"
+  args:
+    status: "running"
+  expected:
+    success: true
+
+- id: "test-valid-status-waiting"
+  tool: "core_workflow_run_list"
+  args:
+    status: "waiting"
+  expected:
+    success: true
+
+- id: "test-old-status-inprogress-is-refused"
+  tool: "core_workflow_run_list"
+  args:
+    status: "inprogress"
+  expected:
+    success: false
+    error_contains: ["enum", "status"]
+
+- id: "test-valid-status-completed"
+  tool: "core_workflow_run_list"
+  args:
+    status: "completed"
+  expected:
+    success: true
+
+- id: "test-valid-status-failed"
+  tool: "core_workflow_run_list"
+  args:
+    status: "failed"
+  expected:
+    success: true
+
+- id: "test-valid-status-cancelled"
+  tool: "core_workflow_run_list"
+  args:
+    status: "cancelled"
+  expected:
+    success: true
+
+# Test workflow_name arg edge cases
+- id: "test-empty-workflow-name"
+  tool: "core_workflow_run_list"
+  args:
+    workflow_name: ""
+  expected:
+    success: true
+    # Should return empty results for non-existent workflow
+
+- id: "test-nonexistent-workflow-name"
+  tool: "core_workflow_run_list"
+  args:
+    workflow_name: "definitely-does-not-exist"
+  expected:
+    success: true
+    # Should return empty results for non-existent workflow

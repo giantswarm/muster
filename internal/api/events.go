@@ -67,7 +67,7 @@ type EventQueryResult struct {
 
 // EventData carries structured, contextual fields used by the event message
 // templates so that rendered messages include meaningful detail (errors, step
-// counts, durations, execution IDs, ...).
+// counts, durations, run IDs, ...).
 //
 // The Name and Namespace of the involved object are taken from the
 // ObjectReference passed to CreateEventWithData and do not need to be set here.
@@ -93,8 +93,8 @@ type EventData struct {
 	// ConditionResult is the result of step condition evaluation.
 	ConditionResult string
 
-	// ExecutionID is the unique identifier for a workflow execution.
-	ExecutionID string
+	// RunID is the unique identifier of a workflow run.
+	RunID string
 
 	// ToolNames contains the list of tools (for tool-availability events).
 	ToolNames []string

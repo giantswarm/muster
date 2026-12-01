@@ -1,0 +1,86 @@
+name: "workflow-run-get-basic"
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "get", "basic"]
+timeout: "3m"
+
+steps:
+- id: "create-get-test-workflow"
+  tool: "core_workflow_create"
+  args:
+    name: "get-test-workflow"
+    args:
+        test_input:
+          type: "string"
+          default: "test-value"
+    steps:
+      - id: "get_step"
+        tool: "core_service_list"
+        store: true
+  expected:
+    success: true
+  cleanup:
+    - tool: "core_workflow_delete"
+      args: { name: "get-test-workflow" }
+
+- id: "execute-workflow-for-get-test"
+  tool: "workflow_get-test-workflow"
+  args:
+    test_input: "get-test-input"
+  expected:
+    success: true
+
+- id: "get-run-basic"
+  tool: "core_workflow_run_get"
+  args:
+    run_id: "{{ execute-workflow-for-get-test.run_id }}"
+  expected:
+    success: true
+    contains: ["run_id", "workflow_name", "get-test-workflow", "status", "started_at", "ended_at", "duration_ms", "input", "result"]
+
+- id: "verify-run-metadata"
+  tool: "core_workflow_run_get"
+  args:
+    run_id: "{{ execute-workflow-for-get-test.run_id }}"
+  expected:
+    success: true
+    contains: ["get-test-input"]
+
+- id: "verify-run-includes-steps-by-default"
+  tool: "core_workflow_run_get"
+  args:
+    run_id: "{{ execute-workflow-for-get-test.run_id }}"
+  expected:
+    success: true
+    contains: ["steps", "get_step", "get_step"]
+
+- id: "verify-run-step-details"
+  tool: "core_workflow_run_get"
+  args:
+    run_id: "{{ execute-workflow-for-get-test.run_id }}"
+  expected:
+    success: true
+    contains: ["step_id", "tool", "core_service_list", "status", "started_at", "duration_ms"]
+
+- id: "verify-run-input-output"
+  tool: "core_workflow_run_get"
+  args:
+    run_id: "{{ execute-workflow-for-get-test.run_id }}"
+  expected:
+    success: true
+    contains: ["input", "result"]
+
+- id: "verify-timing-data"
+  tool: "core_workflow_run_get"
+  args:
+    run_id: "{{ execute-workflow-for-get-test.run_id }}"
+  expected:
+    success: true
+    contains: ["started_at", "ended_at", "duration_ms"]
+
+cleanup:
+- id: "final-cleanup-workflow"
+  tool: "core_workflow_delete"
+  args: { name: "get-test-workflow" }
+  expected:
+    success: true

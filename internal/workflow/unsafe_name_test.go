@@ -25,7 +25,6 @@ func TestUnsafeName_RejectedByValidateAndCreate(t *testing.T) {
 			t.Run(label+"/"+tool, func(t *testing.T) {
 				sa := &stubMusterClient{existing: existingWorkflow()}
 				adapter := NewAdapterWithClient(sa, "test-ns", nil, nil, "")
-				t.Cleanup(adapter.stopGC)
 
 				// workflow_create surfaces a validation failure as a Go error,
 				// workflow_validate as an error result — either way the call

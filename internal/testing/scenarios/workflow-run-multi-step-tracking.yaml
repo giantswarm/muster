@@ -1,0 +1,69 @@
+name: "workflow-run-multi-step-tracking"
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "tracking", "multi-step"]
+timeout: "3m"
+
+steps:
+- id: "create-multi-step-workflow"
+  tool: "core_workflow_create"
+  args:
+    name: "multi-step-tracking-workflow"
+    args:
+        service_name:
+          type: "string"
+          default: "test-service"
+    steps:
+      - id: "list_services"
+        tool: "core_service_list"
+        store: true
+      - id: "get_config"
+        tool: "core_config_get"
+        store: true
+      - id: "list_workflows"
+        tool: "core_workflow_list"
+        store: true
+  expected:
+    success: true
+  cleanup:
+    - tool: "core_workflow_delete"
+      args: { name: "multi-step-tracking-workflow" }
+
+- id: "execute-multi-step-workflow"
+  tool: "workflow_multi-step-tracking-workflow"
+  args:
+    service_name: "multi-step-service"
+  expected:
+    success: true
+
+- id: "verify-all-steps-tracked"
+  tool: "core_workflow_run_get"
+  args:
+    run_id: "{{ execute-multi-step-workflow.run_id }}"
+  expected:
+    success: true
+    contains: ["list_services", "get_config", "list_workflows", "list_services", "get_config", "list_workflows"]
+
+- id: "verify-step-order-and-timing"
+  tool: "core_workflow_run_get"
+  args:
+    run_id: "{{ execute-multi-step-workflow.run_id }}"
+  expected:
+    success: true
+    contains: ["started_at", "ended_at", "duration_ms"]
+
+- id: "get-specific-step-result"
+  tool: "core_workflow_run_get"
+  args:
+    run_id: "{{ execute-multi-step-workflow.run_id }}"
+    step_id: "list_services"
+  expected:
+    success: true
+    contains: ["step_id", "list_services", "status", "started_at", "duration_ms"]
+
+cleanup:
+- id: "final-cleanup-workflow"
+  tool: "core_workflow_delete"
+  args: { name: "multi-step-tracking-workflow" }
+  expected:
+    success: true

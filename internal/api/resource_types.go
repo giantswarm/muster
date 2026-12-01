@@ -4,14 +4,14 @@ package api
 // list/get JSON responses. Each kind has a singular form (CLI argument,
 // detail-response key) and a plural form (list-response wrapper key).
 const (
-	ResourceTypeService            = "service"
-	ResourceTypeServices           = "services"
-	ResourceTypeMCPServer          = "mcpserver"
-	ResourceTypeMCPServers         = "mcpservers"
-	ResourceTypeWorkflow           = "workflow"
-	ResourceTypeWorkflows          = "workflows"
-	ResourceTypeWorkflowExecution  = "workflow-execution"
-	ResourceTypeWorkflowExecutions = "workflow-executions"
+	ResourceTypeService      = "service"
+	ResourceTypeServices     = "services"
+	ResourceTypeMCPServer    = "mcpserver"
+	ResourceTypeMCPServers   = "mcpservers"
+	ResourceTypeWorkflow     = "workflow"
+	ResourceTypeWorkflows    = "workflows"
+	ResourceTypeWorkflowRun  = "workflow-run"
+	ResourceTypeWorkflowRuns = "workflow-runs"
 
 	// Response-only wrapper keys. These match the JSON shape emitted by the
 	// muster API; they differ from the singular CLI forms above (e.g. the
@@ -20,7 +20,7 @@ const (
 	ResponseKeyMCPServers     = "mcpServers"
 	ResponseKeyServiceClass   = "serviceClass"
 	ResponseKeyServiceClasses = "serviceClasses"
-	ResponseKeyExecutions     = "executions"
+	ResponseKeyRuns           = "runs"
 
 	// MCP primitive aliases recognised at the CLI surface. Singular and
 	// plural both resolve to the singular canonical form.

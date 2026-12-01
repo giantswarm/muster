@@ -67,7 +67,7 @@ var coreSafeTools = []string{
 	"core_mcpserver_list", "core_mcpserver_get", "core_mcpserver_validate", "core_mcpserver_detect",
 	"core_service_list", "core_service_status",
 	"core_workflow_list", "core_workflow_get", "core_workflow_validate", "core_workflow_available",
-	"core_workflow_execution_list", "core_workflow_execution_get",
+	"core_workflow_run_list", "core_workflow_run_get",
 	"core_events", "core_auth_login", "core_auth_logout", "core_auth_status",
 }
 

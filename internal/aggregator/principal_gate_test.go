@@ -80,7 +80,7 @@ func TestPrincipalCoreRefusal(t *testing.T) {
 		"core_config_update_aggregator":        "changes muster's own configuration",
 		"core_mcpserver_detect":                "changes muster's own configuration",
 		"core_mcpserver_list":                  "",
-		"core_workflow_execution_get":          "",
+		"core_workflow_run_get":                "",
 		"core_events":                          "",
 		"workflow_triage":                      "",
 		"x_org-bumblebee_beekeeper_offer_task": "",

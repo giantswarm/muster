@@ -11,12 +11,12 @@ import (
 // {{.input.name}} and {{index .input "name"}}.
 var inputReference = regexp.MustCompile(`\.` + api.FieldInput + `\.([A-Za-z_][A-Za-z0-9_]*)|index\s+\.` + api.FieldInput + `\s+"([^"]+)"`)
 
-// recordedInput returns the workflow inputs an execution record keeps: an
-// input passed into a sensitive argument of a step's tool
+// recordedInput returns the workflow inputs a run keeps, and whether it
+// redacted any: an input passed into a sensitive argument of a step's tool
 // (api.SensitiveToolArgs), such as core_mcpserver_create's
 // clientCredentials, is replaced by api.RedactedValue. The workflow runs
-// with the inputs as given; only the record is redacted.
-func recordedInput(workflow *api.Workflow, args map[string]interface{}) map[string]interface{} {
+// with the inputs as given; only what is kept is redacted.
+func recordedInput(workflow *api.Workflow, args map[string]interface{}) (map[string]interface{}, bool) {
 	sensitive := map[string]struct{}{}
 	visit := func(tool string, stepArgs map[string]interface{}) {
 		for _, name := range api.SensitiveToolArgs(tool) {
@@ -43,16 +43,17 @@ func recordedInput(workflow *api.Workflow, args map[string]interface{}) map[stri
 	}
 	visitSubs(workflow.OnFailure)
 
-	if len(sensitive) == 0 {
-		return args
-	}
-	recorded := maps.Clone(args)
+	redacted := false
+	recorded := args
 	for name := range sensitive {
-		if _, ok := recorded[name]; ok {
+		if _, ok := args[name]; ok {
+			if !redacted {
+				recorded, redacted = maps.Clone(args), true
+			}
 			recorded[name] = api.RedactedValue
 		}
 	}
-	return recorded
+	return recorded, redacted
 }
 
 // collectInputReferences adds the inputs every template string in value

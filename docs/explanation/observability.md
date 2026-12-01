@@ -226,23 +226,25 @@ The verdict of the start-up test of the outbound proxy: 1 for `blocks`,
 `permissive` or `unverified`, 0 for the other two. Absent without a proxy. See
 [Outbound calls](../operations/outbound.md#proxy-self-test).
 
-### Workflow execution metrics
+### Workflow run metrics
 
-The workflow execution tracker emits three instruments, recorded once
-per finished workflow run:
+The workflow run driver emits four instruments:
 
-| OTel name                              | Type                  | Attributes          | Prometheus export name                       |
-|----------------------------------------|-----------------------|---------------------|----------------------------------------------|
-| `muster.workflow_executions`           | `Int64Counter`        | `workflow`, `status`| `muster_workflow_executions_total`           |
-| `muster.workflow_execution.duration`   | `Float64Histogram`/s  | `workflow`, `status`| `muster_workflow_execution_duration_seconds` |
-| `muster.workflow_execution.store_errors`| `Int64Counter`       | `workflow`          | `muster_workflow_execution_store_errors_total`|
+| OTel name                         | Type                  | Attributes           | Prometheus export name                   |
+|-----------------------------------|-----------------------|----------------------|------------------------------------------|
+| `muster.workflow_runs`            | `Int64Counter`        | `workflow`, `status` | `muster_workflow_runs_total`             |
+| `muster.workflow_run.duration`    | `Float64Histogram`/s  | `workflow`, `status` | `muster_workflow_run_duration_seconds`   |
+| `muster.workflow_run.store_errors`| `Int64Counter`        | `workflow`           | `muster_workflow_run_store_errors_total` |
+| `muster.workflow_runs.open`       | `Int64ObservableGauge`| `workflow`, `status` | `muster_workflow_runs_open`              |
 
-`status` is the terminal execution state (`completed` or `failed`).
-These are cheap workflow-level signals; per-step metrics are not wired.
-`muster_workflow_execution_store_errors_total` counts records that
-failed to persist — a non-zero rate means execution history is being
-lost (and dashboards built on the `WorkflowExecution` CRD will be
-incomplete).
+The counter and the histogram are recorded once per run that ended; `status`
+is its terminal status (`completed`, `failed` or `cancelled`), and the
+duration runs from its start to its end, a retry's included.
+`muster_workflow_run_store_errors_total` counts the times the run store failed
+to keep a run: the call of such a run fails. `muster_workflow_runs_open` is the
+number of open runs (`queued`, `running`, `waiting`) as each replica last
+counted them from the store, once a minute: every replica reports the same
+counts, so aggregate with `max`, not `sum`. Per-step metrics are not wired.
 
 ## Structured logs
 

@@ -47,12 +47,13 @@ Kubernetes service that gives a whole organisation one authenticated, observable
   to the MCP servers that accept it, so every downstream call is made as that person. Remote
   servers with their own OAuth get a browser login once per person; AWS-hosted servers can be
   signed with SigV4.
-- **Kubernetes-native.** `MCPServer`, `Workflow` and `WorkflowExecution` are custom resources
+- **Kubernetes-native.** `MCPServer` and `Workflow` are custom resources
   reconciled by muster, with status, conditions and events. The Helm chart ships the CRDs,
   RBAC, network policies, a Prometheus rule set and a Grafana dashboard.
 - **Workflows.** Multi-step procedures become deterministic tools (`workflow_<name>`) with
   templated arguments, conditions, `forEach` loops (nested, with bounded parallelism) and
-  `parallel` steps, paged listings, `jq` result projection and a durable execution record.
+  `parallel` steps, paged listings, `jq` result projection, and every run kept in a run store
+  (Postgres across replicas), resumed after a restart, cancellable and retryable.
 - **Observability.** OpenTelemetry traces, Prometheus metrics and structured logs for every
   session, server and tool call.
 

@@ -2104,52 +2104,6 @@
           ],
           "type": "object"
         },
-        "core_workflow_execution_get": {
-          "description": "Arguments for core_workflow_execution_get tool",
-          "properties": {
-            "execution_id": {
-              "description": "ID of the execution",
-              "type": "string"
-            },
-            "include_steps": {
-              "default": true,
-              "description": "Include step details",
-              "type": "boolean"
-            },
-            "step_id": {
-              "description": "Get specific step details",
-              "type": "string"
-            }
-          },
-          "required": [
-            "execution_id"
-          ],
-          "type": "object"
-        },
-        "core_workflow_execution_list": {
-          "description": "Arguments for core_workflow_execution_list tool",
-          "properties": {
-            "limit": {
-              "default": 50,
-              "description": "Maximum number of executions to return",
-              "type": "number"
-            },
-            "offset": {
-              "default": 0,
-              "description": "Number of executions to skip",
-              "type": "number"
-            },
-            "status": {
-              "description": "Filter by execution status",
-              "type": "string"
-            },
-            "workflow_name": {
-              "description": "Filter by workflow name",
-              "type": "string"
-            }
-          },
-          "type": "object"
-        },
         "core_workflow_get": {
           "description": "Arguments for core_workflow_get tool",
           "properties": {
@@ -2172,6 +2126,81 @@
               "type": "boolean"
             }
           },
+          "type": "object"
+        },
+        "core_workflow_run_cancel": {
+          "description": "Arguments for core_workflow_run_cancel tool",
+          "properties": {
+            "run_id": {
+              "description": "ID of the workflow run",
+              "type": "string"
+            }
+          },
+          "required": [
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "core_workflow_run_get": {
+          "description": "Arguments for core_workflow_run_get tool",
+          "properties": {
+            "include_steps": {
+              "default": true,
+              "description": "Include the run's steps",
+              "type": "boolean"
+            },
+            "run_id": {
+              "description": "ID of the workflow run",
+              "type": "string"
+            },
+            "step_id": {
+              "description": "Only the steps with this ID",
+              "type": "string"
+            }
+          },
+          "required": [
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "core_workflow_run_list": {
+          "description": "Arguments for core_workflow_run_list tool",
+          "properties": {
+            "cursor": {
+              "description": "next_cursor of the previous page",
+              "type": "string"
+            },
+            "limit": {
+              "default": 50,
+              "description": "Maximum number of runs to return (1-1000)",
+              "type": "number"
+            },
+            "status": {
+              "description": "Only the runs in this status: queued, running, waiting, completed, failed, cancelled",
+              "type": "string"
+            },
+            "subject": {
+              "description": "Only the runs about this subject",
+              "type": "string"
+            },
+            "workflow_name": {
+              "description": "Only the runs of this workflow",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "core_workflow_run_retry": {
+          "description": "Arguments for core_workflow_run_retry tool",
+          "properties": {
+            "run_id": {
+              "description": "ID of the workflow run",
+              "type": "string"
+            }
+          },
+          "required": [
+            "run_id"
+          ],
           "type": "object"
         },
         "core_workflow_update": {

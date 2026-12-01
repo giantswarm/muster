@@ -981,6 +981,24 @@
                         }
                     }
                 },
+                "postgres": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "existingSecret": {
+                            "type": "string"
+                        },
+                        "existingSecretChecksum": {
+                            "type": "string"
+                        },
+                        "migrateSecretKey": {
+                            "type": "string"
+                        },
+                        "secretKey": {
+                            "type": "string"
+                        }
+                    }
+                },
                 "providerApps": {
                     "type": "array"
                 },
@@ -1008,6 +1026,16 @@
                                 "maxLength": 65536,
                                 "pattern": "^data:"
                             }
+                        }
+                    }
+                },
+                "workflowRuns": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "retention": {
+                            "type": "string",
+                            "pattern": "^([0-9]+(\\.[0-9]+)?(h|m|s))+$"
                         }
                     }
                 },
@@ -1189,7 +1217,7 @@
                 },
                 "postgres": {
                     "type": "object",
-                    "description": "Destination of muster's Postgres database. Not rendered yet: no muster feature uses Postgres in this release.",
+                    "description": "Destination of muster's Postgres database (muster.postgres), used only with a Postgres Secret.",
                     "required": [
                         "podLabels",
                         "port"

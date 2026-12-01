@@ -126,7 +126,7 @@ steps:
 
 Without an [`output` template](#shaping-the-returned-result-output-template),
 a workflow returns the default response
-(`{execution_id, workflow, status, input, steps[], ...}`), and the exact shape
+(`{run_id, workflow, status, input, steps[], ...}`), and the exact shape
 depends on the last step:
 
 - each step marked `output: true` contributes its result under `steps[]`; and
@@ -141,7 +141,7 @@ replaces the response entirely (see below).
 ## Shaping the returned result (output template)
 
 By default a workflow returns a fixed response
-(`{execution_id, workflow, status, input, steps[], ...}`) where each `output`
+(`{run_id, workflow, status, input, steps[], ...}`) where each `output`
 step contributes its whole result. To return a small, shaped document instead,
 declare a workflow-level `output` template. It is rendered once after all
 steps complete, against `.input` / `.results` / `.vars`, and replaces the
@@ -624,9 +624,11 @@ kubectl apply -f workflow.yaml
 ```
 
 Each workflow is exposed as an `action_<name>` tool once its referenced tools
-are available in the session. Execution history is available through the
-`workflow_execution_list` and `workflow_execution_get` tools, which include
-per-step status (`completed`, `skipped`, `failed`).
+are available in the session. Every run is kept, with its steps: the
+`core_workflow_run_list` and `core_workflow_run_get` tools return them with
+per-step status (`completed`, `skipped`, `failed`), and `core_workflow_run_retry`
+runs a failed run again from the step that failed
+([Workflow runs](../explanation/components/workflows.md#workflow-runs)).
 
 ## Best practices
 

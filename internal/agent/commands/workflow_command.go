@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
+
+	"github.com/giantswarm/muster/v5/internal/api"
 )
 
 // WorkflowCommand executes workflows with parameters
@@ -104,8 +106,8 @@ func (w *WorkflowCommand) formatWorkflowResult(data interface{}) {
 	}
 
 	// Display execution summary
-	if executionID, exists := dataMap["execution_id"]; exists {
-		w.output.OutputLine("Execution ID: %s", executionID)
+	if runID, exists := dataMap[api.FieldRunID]; exists {
+		w.output.OutputLine("Run ID: %s", runID)
 	}
 
 	if workflow, exists := dataMap["workflow"]; exists {

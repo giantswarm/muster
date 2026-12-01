@@ -274,12 +274,12 @@ func TestTableFormatter_detectResourceType(t *testing.T) {
 			expected: "workflows",
 		},
 		{
-			name: "detects execution type",
+			name: "detects run type",
 			sample: map[string]interface{}{
 				"workflow_name": "deploy",
-				"started_at":    "2024-01-01T00:00:00Z",
+				"created_at":    "2024-01-01T00:00:00Z",
 			},
-			expected: "execution",
+			expected: "run",
 		},
 	}
 

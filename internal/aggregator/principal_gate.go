@@ -22,23 +22,26 @@ import (
 // tool through call_tool or a workflow step called it.
 
 // principalCoreTools are the core tools an organization principal may call
-// within its toolset: muster's reads. Newly registered core tools require an
-// explicit decision here.
+// within its toolset: muster's reads, and the cancel and retry of the
+// workflow runs it sees. Newly registered core tools require an explicit
+// decision here.
 var principalCoreTools = map[string]bool{
-	"core_config_get":              true,
-	"core_config_get_aggregator":   true,
-	"core_events":                  true,
-	"core_mcpserver_get":           true,
-	"core_mcpserver_list":          true,
-	"core_mcpserver_validate":      true,
-	"core_service_list":            true,
-	"core_service_status":          true,
-	"core_workflow_available":      true,
-	"core_workflow_execution_get":  true,
-	"core_workflow_execution_list": true,
-	"core_workflow_get":            true,
-	"core_workflow_list":           true,
-	"core_workflow_validate":       true,
+	"core_config_get":            true,
+	"core_config_get_aggregator": true,
+	"core_events":                true,
+	"core_mcpserver_get":         true,
+	"core_mcpserver_list":        true,
+	"core_mcpserver_validate":    true,
+	"core_service_list":          true,
+	"core_service_status":        true,
+	"core_workflow_available":    true,
+	"core_workflow_run_cancel":   true,
+	"core_workflow_run_get":      true,
+	"core_workflow_run_list":     true,
+	"core_workflow_run_retry":    true,
+	"core_workflow_get":          true,
+	"core_workflow_list":         true,
+	"core_workflow_validate":     true,
 }
 
 // principalCoreRefusal returns why the principal may not call the core tool,

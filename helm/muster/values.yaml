@@ -427,6 +427,35 @@ muster:
   # valkey and oauth.mcpClient.publicUrl.
   approval: {}  # @schema additionalProperties: true
 
+  # The Postgres database that keeps every Workflow run: its steps, its
+  # events and what it needs to go on. With it, runs survive a restart and
+  # move between replicas: any replica resumes a run whose replica stopped.
+  # Without existingSecret, muster keeps runs in memory, by the one replica
+  # that runs them, and loses them when it restarts: run one replica only.
+  # A configured database is never replaced by memory: muster waits for it
+  # at start. Set networkPolicy.postgres to the database the DSNs address.
+  postgres:
+    # A Secret of the release namespace holding the DSNs, for example
+    # postgres://muster:<password>@postgres.db.svc:5432/muster?sslmode=verify-full
+    existingSecret: ""
+    # Key of the DSN of muster's runtime role, which reads and writes runs.
+    secretKey: "dsn"
+    # Key of the DSN of the role that owns the schema: it applies the
+    # migrations when muster starts and creates and drops the monthly
+    # partitions of the runs' history. Optional: without the key in the
+    # Secret, the runtime role does both and owns the tables.
+    migrateSecretKey: "migrate-dsn"
+    # A mark of that Secret's revision, rendered verbatim as the pod
+    # template's checksum/postgres-secret annotation, so muster restarts when
+    # the DSNs rotate; change it in the same change as the Secret.
+    existingSecretChecksum: ""
+
+  # How muster keeps Workflow runs.
+  workflowRuns:
+    # How long ended runs and their history are kept, a Go duration (720h is
+    # 30 days). Open runs are never deleted.
+    retention: 720h  # @schema pattern: ^([0-9]+(\.[0-9]+)?(h|m|s))+$
+
   # Toolset presets: named selections of the tool catalogue that an agent's
   # X-Muster-Toolset header (or the filter_tools toolset argument) can reference
   # as preset:<name>. Rendered verbatim into muster's config.yaml as
@@ -1358,8 +1387,7 @@ networkPolicy:
   flavor: cilium  # @schema enum: [cilium, kubernetes]
   labels: {}
   annotations: {}
-  # -- Destination of muster's Postgres database. Not rendered yet: no muster
-  # feature uses Postgres in this release.
+  # -- Destination of muster's Postgres database (muster.postgres), used only with a Postgres Secret.
   postgres:
     # -- External database CIDR. When set, this replaces namespace and podLabels.
     cidr: ""

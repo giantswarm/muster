@@ -1,5 +1,5 @@
 name: "workflow-output-template-absent"
-description: "When no output template is declared the workflow returns the default response unchanged — execution_id, workflow, status, input, steps[] and template_vars are all present and the output-flag-driven steps[].result behavior is preserved (issue #874 back-compat)"
+description: "When no output template is declared the workflow returns the default response unchanged — run_id, workflow, status, input, steps[] and template_vars are all present and the output-flag-driven steps[].result behavior is preserved (issue #874 back-compat)"
 category: "behavioral"
 concept: "workflow"
 tags: ["workflow", "output", "output-template", "back-compat", "core-api"]
@@ -46,7 +46,7 @@ steps:
       steps.0.id: "greet"
       steps.0.status: "completed"
       steps.0.result.said: "hello world"
-    contains: ["execution_id", "template_vars"]
+    contains: ["run_id", "template_vars"]
 
 cleanup:
 - id: "delete-no-output-template"

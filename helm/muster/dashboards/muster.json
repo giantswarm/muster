@@ -15,7 +15,7 @@
       }
     ]
   },
-  "description": "Muster MCP gateway: MCP server fleet state, aggregator tool-call usage and latency, and workflow executions.",
+  "description": "Muster MCP gateway: MCP server fleet state, aggregator tool-call usage and latency, and workflow runs.",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -1413,12 +1413,12 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (status) (increase(muster_workflow_executions_total{cluster_id=~\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval]))",
+          "expr": "sum by (status) (increase(muster_workflow_runs_total{cluster_id=~\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval]))",
           "refId": "A",
           "legendFormat": "{{status}}"
         }
       ],
-      "title": "Workflow executions by status",
+      "title": "Workflow runs by status",
       "type": "timeseries"
     },
     {
@@ -1474,7 +1474,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.95, sum by (workflow, le) (rate(muster_workflow_execution_duration_seconds_bucket{cluster_id=~\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (workflow, le) (rate(muster_workflow_run_duration_seconds_bucket{cluster_id=~\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval])))",
           "refId": "A",
           "legendFormat": "{{workflow}}"
         }
@@ -1535,14 +1535,76 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (workflow) (increase(muster_workflow_execution_store_errors_total{cluster_id=~\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval]))",
+          "expr": "sum by (workflow) (increase(muster_workflow_run_store_errors_total{cluster_id=~\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval]))",
           "refId": "A",
           "legendFormat": "{{workflow}}"
         }
       ],
-      "title": "Execution store errors",
+      "title": "Run store errors",
       "type": "timeseries",
-      "description": "Failures persisting workflow execution records. Executions still run; their history is lost."
+      "description": "Failures of the workflow run store. A run whose store fails stops with an error."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Open workflow runs (queued, running, waiting) by workflow and status, as the replicas last counted them.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            }
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 52
+      },
+      "id": 24,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (workflow, status) (muster_workflow_runs_open{cluster_id=~\"$cluster\", namespace=~\"$namespace\"})",
+          "refId": "A",
+          "legendFormat": "{{workflow}} {{status}}"
+        }
+      ],
+      "title": "Open workflow runs",
+      "type": "timeseries"
     }
   ],
   "refresh": "1m",

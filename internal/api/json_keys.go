@@ -35,7 +35,7 @@ const (
 	FieldMessage      = "message"
 	FieldServer       = "server"
 	FieldMimeType     = "mimeType"
-	FieldExecutionID  = "execution_id"
+	FieldRunID        = "run_id"
 	FieldInput        = "input"
 	FieldInputSchema  = "inputSchema"
 	FieldOutputSchema = "outputSchema"

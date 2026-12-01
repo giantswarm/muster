@@ -71,6 +71,8 @@ namespace: "default"            # Kubernetes namespace for CR discovery (default
 | `secretBinding` | `SecretBindingConfig` | `{}` | The admission policy muster requires before it reads a Secret for an MCPServer, and the Secrets it never reads for one. See [Protected Secrets](#protected-secrets). |
 | `approval` | `ApprovalConfig` | `{}` | The round trip of calls that ask ([Tool approval](../how-to/mcp-server-management.md#when-a-call-asks)): `ttl` (pending approval lifetime, default `5m`, max `30m`), `lastObservedMaxAge` (how old a server's last observed settings may be to decide a call during an API server outage, default `30m`, max `1h`; older: refused as `approval settings unavailable`), `installation` (name shown on the approval page) and `trustedClients` (OAuth client ids trusted with a person's approvals: [deciding inline](../how-to/mcp-server-management.md#deciding-inline-from-a-trusted-client) and [sign-in handoff](../how-to/mcp-server-management.md#sign-in-handoff-from-a-trusted-client); default none, list only the portal's own client). `handoffClients` is the earlier name, still read. muster refuses to start on an invalid duration. Read once at start, outside `aggregator`. Helm: `muster.approval`. |
 | `governance` | `GovernanceConfig` | unset | `mode` (`trusted` or `governed`), `governedServers` (`server` key, optional `role`, `safe` tool names agents call unasked) and `roleFloors` (role to tool names added to the built-in floors) of [governance](../how-to/mcp-server-management.md#governance-and-floors). Invalid roles, duplicate servers, floors on a safe list and the removed `servers` shape fail startup. Read once at start, outside `aggregator`. Unset or another `mode`: the governed default. Helm: `muster.governance`. |
+| `postgres` | `DatabaseConfig` | no database | muster's Postgres database, which keeps every Workflow run. See [Workflow runs](#workflow-runs). |
+| `workflowRuns` | `WorkflowRunsConfig` | `retention: 720h` | How muster keeps Workflow runs. See [Workflow runs](#workflow-runs). |
 | `outbound` | `OutboundConfig` | `{}` | The guarded transport of the destinations organizations choose (servers outside `namespace`, their authorization servers, and every server's icon): internal addresses refused after name resolution, https only. `privateHosts` lists the hostnames that may resolve to RFC 1918 or RFC 4193 addresses and be reached over plain http (exact, no port, no wildcard; loopback and link-local stay refused). `interceptingProxyCAFile` is the PEM CA of a TLS-intercepting proxy, an explicit opt-in: such a proxy sees every credential sent through it. The proxy itself comes from `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`. Read once at start; a CA file that cannot be read stops muster. See [Outbound calls](../operations/outbound.md). Helm: `muster.outbound`. |
 
 ### Protected Secrets
@@ -127,6 +129,33 @@ gets no new right.
 - The sign-ins of such a server go with its namespace's servers: a server that
   appears later in a namespace of the same name starts with none of the old
   namespace's tokens, grants, client registrations or flows.
+
+### Workflow runs
+
+Every run of a Workflow is kept in muster's run store ([Workflow runs](../explanation/components/workflows.md#workflow-runs)):
+in Postgres when `postgres` names a database, else in memory. With Postgres, runs survive a
+restart and move between replicas; in memory, one replica keeps its own runs and loses them when
+it restarts.
+
+```yaml
+postgres:
+  dsnFile: /etc/muster/secrets/postgres-dsn
+  migrateDsnFile: /etc/muster/secrets/postgres-migrate-dsn
+workflowRuns:
+  retention: 720h
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `postgres.dsn` | `string` | `""` | The DSN of muster's runtime role, which reads and writes runs. Prefer `dsnFile`. Without `dsn` and `dsnFile`, `MUSTER_POSTGRES_DSN`. |
+| `postgres.dsnFile` | `string` | `""` | A file holding that DSN, such as a mounted Secret key; read at start. A missing or empty file stops the start. Helm: `muster.postgres.existingSecret` and `secretKey`. |
+| `postgres.migrateDsn` | `string` | `""` | The DSN of the role that owns the schema: it applies the migrations at start and creates and drops the monthly partitions of the runs' steps and events; the runtime role then creates nothing and is granted what it does. Without it, the runtime role does both. Without `migrateDsn` and `migrateDsnFile`, `MUSTER_POSTGRES_MIGRATE_DSN`. Needs a runtime DSN. |
+| `postgres.migrateDsnFile` | `string` | `""` | A file holding that DSN. A file that does not exist means no migrate DSN (the chart mounts the Secret key optionally); an empty one stops the start. Helm: `muster.postgres.migrateSecretKey`. |
+| `workflowRuns.retention` | duration | `720h` | How long ended runs and their history are kept. Open runs are never deleted. Helm: `muster.workflowRuns.retention`. |
+
+A configured database is never replaced by memory: muster retries its first connection (1 s
+doubling to 30 s) and fails its start after eight attempts. A database whose run store schema is
+newer than this build stops muster at once.
 
 ### Toolset Presets
 
@@ -1089,7 +1118,7 @@ In workflow templates, these context roots are available:
 | `service` | ✅ | ✅ | ✅ | ❌ | ✅ |
 | `mcpserver` | ❌ | ✅ | ✅ | ✅ | ❌ |
 | `workflow` | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `workflow-execution` | ❌ | ✅ | ✅ | ❌ | ❌ |
+| `workflow-run` | ❌ | ✅ | ✅ | ❌ | ❌ |
 
 ## See Also
 

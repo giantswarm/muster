@@ -1108,6 +1108,9 @@ func (a *AggregatorServer) Start(ctx context.Context) error {
 	api.RegisterMetaToolsDataProvider(a)
 	logging.Info("Aggregator", "Registered as MetaToolsDataProvider")
 
+	// Workflow runs that resume on this replica act as their starters again.
+	api.RegisterWorkflowRunIdentity(a)
+
 	// Perform initial capability discovery and registration
 	a.updateCapabilities()
 
@@ -2963,12 +2966,12 @@ func discoverProtectedResourceMetadata(ctx context.Context, serverKey, serverURL
 // through to well-known probing. Each abandoned branch logs at debug so
 // failures on this path remain diagnosable.
 func tryWWWAuthenticate(ctx context.Context, httpClient *http.Client, serverURL string) *ProtectedResourceMetadata {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, serverURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, serverURL, nil) //nolint:gosec // G704: the MCPServer's own URL, fetched through its egress-guarded client
 	if err != nil {
 		logging.Debug("AuthTools", "WWW-Authenticate probe: build request for %s failed: %v", serverURL, err)
 		return nil
 	}
-	resp, err := httpClient.Do(req)
+	resp, err := httpClient.Do(req) //nolint:gosec // G704: egress-guarded client
 	if err != nil {
 		logging.Debug("AuthTools", "WWW-Authenticate probe: %s unreachable: %v", serverURL, err)
 		return nil
@@ -3013,12 +3016,12 @@ func tryWWWAuthenticate(ctx context.Context, httpClient *http.Client, serverURL 
 
 // fetchProtectedResourceMetadata fetches and parses an RFC 9728 PRM document.
 func fetchProtectedResourceMetadata(ctx context.Context, httpClient *http.Client, metadataURL string) (*ProtectedResourceMetadata, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, metadataURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, metadataURL, nil) //nolint:gosec // G704: RFC 9728 discovery through the MCPServer's egress-guarded client
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := httpClient.Do(req)
+	resp, err := httpClient.Do(req) //nolint:gosec // G704: egress-guarded client
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch resource metadata: %w", err)
 	}

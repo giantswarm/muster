@@ -48,7 +48,7 @@ type WorkflowSpec struct {
 	// Output is an optional output template that shapes the workflow's
 	// returned document. It is rendered once after all steps complete, against
 	// .input / .results / .vars, and replaces the default
-	// {execution_id, workflow, status, input, steps[], ...} response. Each leaf
+	// {run_id, workflow, status, input, steps[], ...} response. Each leaf
 	// is a Go-template/sprig expression; JSON structure is preserved so numbers
 	// stay numbers and arrays stay arrays (e.g. "{{ .results.pods.items }}" or
 	// "{{ len .results.events.items }}"). A leaf's type comes from the value it

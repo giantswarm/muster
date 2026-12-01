@@ -294,7 +294,7 @@ func (f *TableFormatter) printServerStatusNotes(data map[string]interface{}) {
 func (f *TableFormatter) findArrayKey(data map[string]interface{}) string {
 	arrayKeys := []string{
 		api.ResourceTypeServices, api.ResponseKeyServiceClasses, api.ResponseKeyMCPServers,
-		api.ResourceTypeWorkflows, api.ResponseKeyExecutions,
+		api.ResourceTypeWorkflows, api.ResponseKeyRuns,
 		"capabilities", api.SchemaKeyItems, "results",
 		api.MCPPrimitiveTools, api.MCPPrimitiveResources, api.MCPPrimitivePrompts,
 	}
@@ -425,8 +425,8 @@ func (f *TableFormatter) optimizeColumns(objects []interface{}) []string {
 		api.ResponseKeyMCPServer:      {api.FieldState, api.SchemaKeyType, "sessionAuth"},
 		api.ResourceTypeWorkflows:     {api.FieldStatus, api.SchemaKeyDescription, api.FieldSteps},
 		api.ResourceTypeWorkflow:      {api.FieldStatus, api.SchemaKeyDescription, api.FieldSteps},
-		api.ResponseKeyExecutions:     {"workflow_name", api.FieldStatus, "started_at", "duration_ms"},
-		"execution":                   {"workflow_name", api.FieldStatus, "started_at", "duration_ms"},
+		api.ResponseKeyRuns:           {"workflow_name", api.FieldStatus, "created_at", "duration_ms"},
+		"run":                         {"workflow_name", api.FieldStatus, "created_at", "duration_ms"},
 		"event":                       {"timestamp", api.SchemaKeyType, "resource_type", "resource_name", "reason", api.FieldMessage},
 		"mcpTool":                     {api.SchemaKeyDescription},
 		"mcpResource":                 {"uri", api.SchemaKeyDescription, api.FieldMimeType},
@@ -444,8 +444,8 @@ func (f *TableFormatter) optimizeColumns(objects []interface{}) []string {
 		"mcpServer":      {"toolsCount", "connectedAt", "url", "command"},
 		"workflows":      {"args"},
 		"workflow":       {"args"},
-		"executions":     {"completed_at"},
-		"execution":      {"completed_at"},
+		"runs":           {"ended_at"},
+		"run":            {"ended_at"},
 		"event":          {"message"},
 		"mcpTool":        {"inputSchema"},
 		"mcpResource":    {"mimeType"},
@@ -533,8 +533,8 @@ func (f *TableFormatter) detectResourceType(sample map[string]interface{}) strin
 	if f.keyExists(sample, "health") && f.keyExists(sample, "state") {
 		return "service"
 	}
-	if f.keyExists(sample, "workflow_name") && f.keyExists(sample, "started_at") {
-		return "execution"
+	if f.keyExists(sample, "workflow_name") && f.keyExists(sample, "created_at") {
+		return "run"
 	}
 	// Check for MCP tools - has inputSchema and name but NOT uri
 	if f.keyExists(sample, "inputSchema") && f.keyExists(sample, "name") && !f.keyExists(sample, "uri") {
@@ -675,8 +675,8 @@ func (f *TableFormatter) getServerType(data map[string]interface{}) string {
 // Returns:
 //   - bool: true if the data appears to be workflow-related
 func (f *TableFormatter) isWorkflowData(data map[string]interface{}) bool {
-	// Check for workflow execution result first
-	if f.isWorkflowExecutionResult(data) {
+	// Check for a workflow run's result first
+	if f.isWorkflowRunResult(data) {
 		return true
 	}
 
@@ -693,15 +693,17 @@ func (f *TableFormatter) isWorkflowData(data map[string]interface{}) bool {
 	return hasName && (hasSteps || hasInputSchema)
 }
 
-// isWorkflowExecutionResult checks if the data represents a workflow execution result
-func (f *TableFormatter) isWorkflowExecutionResult(data map[string]interface{}) bool {
-	// Check for execution-specific fields
-	hasExecutionID := f.keyExists(data, "execution_id")
+// isWorkflowRunResult checks if the data is what a workflow_<name> call
+// returned: its run's ID beside the workflow's name, not a run record (whose
+// workflow is under workflow_name).
+func (f *TableFormatter) isWorkflowRunResult(data map[string]interface{}) bool {
+	hasRunID := f.keyExists(data, api.FieldRunID)
+	hasWorkflow := f.keyExists(data, "workflow")
 	hasStatus := f.keyExists(data, "status")
 	hasResults := f.keyExists(data, "results")
 	hasInput := f.keyExists(data, "input")
 
-	return hasExecutionID && hasStatus && (hasResults || hasInput)
+	return hasRunID && hasWorkflow && hasStatus && (hasResults || hasInput)
 }
 
 // formatWorkflowDetails provides a clean, readable format for workflow data.
@@ -714,9 +716,9 @@ func (f *TableFormatter) isWorkflowExecutionResult(data map[string]interface{}) 
 // Returns:
 //   - error: Formatting error, if any
 func (f *TableFormatter) formatWorkflowDetails(data map[string]interface{}) error {
-	// Check if this is a workflow execution result
-	if f.isWorkflowExecutionResult(data) {
-		return f.formatWorkflowExecutionResult(data)
+	// Check if this is what a workflow_<name> call returned
+	if f.isWorkflowRunResult(data) {
+		return f.formatWorkflowRunResult(data)
 	}
 
 	// Extract workflow data from the "workflow" field if it exists
@@ -753,10 +755,11 @@ func (f *TableFormatter) formatWorkflowDetails(data map[string]interface{}) erro
 	return nil
 }
 
-// formatWorkflowExecutionResult formats workflow execution results in a user-friendly way
-func (f *TableFormatter) formatWorkflowExecutionResult(data map[string]interface{}) error {
-	// Main execution info
-	fmt.Println("Workflow Execution Completed")
+// formatWorkflowRunResult formats what a workflow_<name> call returned in a
+// user-friendly way
+func (f *TableFormatter) formatWorkflowRunResult(data map[string]interface{}) error {
+	// Main run info
+	fmt.Println("Workflow Run Completed")
 	fmt.Println()
 
 	// Create kubectl-style plain table for execution summary
@@ -765,8 +768,8 @@ func (f *TableFormatter) formatWorkflowExecutionResult(data map[string]interface
 	tw.SetNoHeaders(f.options.NoHeaders)
 
 	// Add execution details
-	if executionID, exists := data["execution_id"]; exists {
-		tw.AppendRow([]string{"execution_id", fmt.Sprintf("%v", executionID)})
+	if runID, exists := data[api.FieldRunID]; exists {
+		tw.AppendRow([]string{api.FieldRunID, fmt.Sprintf("%v", runID)})
 	}
 
 	if workflow, exists := data["workflow"]; exists {
@@ -1067,7 +1070,7 @@ func (f *TableFormatter) keyToReadableName(key string) string {
 		"serviceClasses": "service classes",
 		"mcpServers":     "MCP servers",
 		"workflows":      "workflows",
-		"executions":     "executions",
+		"runs":           "workflow runs",
 		"capabilities":   "capabilities",
 		"items":          "items",
 		"results":        "results",

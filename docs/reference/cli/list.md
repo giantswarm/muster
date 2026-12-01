@@ -10,7 +10,7 @@ Available resource types:
   service(s)              - List all services with their status
   mcpserver(s)            - List all MCP server definitions
   workflow(s)             - List all workflow definitions
-  workflow-execution(s)   - List all workflow execution history
+  workflow-run(s)         - List workflow runs, newest first
   tool(s)                 - List all MCP tools from aggregated servers
   resource(s)             - List all MCP resources from aggregated servers
   prompt(s)               - List all MCP prompts from aggregated servers
@@ -38,7 +38,7 @@ Examples:
   muster list service
   muster list services -o wide
   muster list workflow
-  muster list workflow-execution
+  muster list workflow-run
   muster list mcpservers -o wide
   muster list tool
   muster list tools -o wide
