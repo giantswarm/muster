@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/template"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -25,6 +26,9 @@ type Server struct {
 	tools     []ToolConfig
 	resources []ResourceConfig
 	prompts   []PromptConfig
+	// events serves the configured MCP event types (events.go); nil when
+	// the server declares none, and does not offer the extension.
+	events *mockEvents
 	// protocolVersion, when set, replaces the revision mcp-go answers
 	// initialize with; see buildMCPServer.
 	protocolVersion string
@@ -57,6 +61,7 @@ func NewServerFromFile(configPath string, debug bool) (*Server, error) {
 		Tools           []ToolConfig     `yaml:"tools"`
 		Resources       []ResourceConfig `yaml:"resources"`
 		Prompts         []PromptConfig   `yaml:"prompts"`
+		Events          []EventConfig    `yaml:"events"`
 		ProtocolVersion string           `yaml:"protocol_version"`
 	}
 	if err := yaml.Unmarshal(content, &configData); err != nil {
@@ -75,6 +80,9 @@ func NewServerFromFile(configPath string, debug bool) (*Server, error) {
 		protocolVersion: configData.ProtocolVersion,
 		templateEngine:  template.New(),
 		debug:           debug,
+	}
+	if len(configData.Events) > 0 {
+		mockServer.events = newMockEvents(configData.Events)
 	}
 	mockServer.mcpServer = mockServer.buildMCPServer()
 
@@ -112,15 +120,18 @@ func (s *Server) buildMCPServer() *server.MCPServer {
 		addRevisionHooks(hooks, s.protocolVersion)
 	}
 
-	mcpServer := server.NewMCPServer(
-		fmt.Sprintf("mock-%s", s.name),
-		"1.0.0",
+	options := []server.ServerOption{
 		server.WithToolCapabilities(true),
 		server.WithResourceCapabilities(false, len(s.resources) > 0),
 		server.WithPromptCapabilities(len(s.prompts) > 0),
 		server.WithHooks(hooks),
 		server.WithToolHandlerMiddleware(answerToolFaults),
-	)
+	}
+	if s.events != nil {
+		// Served by the Streamable HTTP handler in front of mcp-go.
+		options = append(options, server.WithExtensions(map[string]any{api.MCPEventsExtension: map[string]any{}}))
+	}
+	mcpServer := server.NewMCPServer(fmt.Sprintf("mock-%s", s.name), "1.0.0", options...)
 
 	// Initialize tool handlers and register tools
 	s.toolHandlers = make(map[string]*ToolHandler, len(s.tools))
@@ -335,6 +346,13 @@ func (s *Server) RemoveDynamicTool(toolName string) {
 func (s *Server) Start(ctx context.Context) error {
 	if s.debug {
 		fmt.Fprintf(os.Stderr, "🚀 Starting mock MCP server '%s' on stdio transport\n", s.name)
+	}
+
+	// The MCP events extension is served by the Streamable HTTP handler
+	// alone (http_server.go): a stdio mock cannot serve the event types it
+	// would declare.
+	if s.events != nil {
+		return fmt.Errorf("mock MCP server '%s' declares events: they are served on type: streamable-http only", s.name)
 	}
 
 	// Use the proper MCP library to serve stdio

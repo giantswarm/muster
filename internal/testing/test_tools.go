@@ -364,6 +364,8 @@ var testToolNames = []string{
 	TestToolValkeyFootprint,
 	TestToolDecideApproval,
 	TestToolApprovalAPI,
+	TestToolEvents,
+	TestToolEmitMockEvents,
 }
 
 // testTools is testToolNames as a set.
@@ -498,6 +500,10 @@ func (h *TestToolsHandler) HandleTestTool(ctx context.Context, toolName string, 
 		return h.handleMeasureMetaTool(ctx, args)
 	case TestToolValkeyFootprint:
 		return h.handleValkeyFootprint(ctx, args)
+	case TestToolEvents:
+		return h.handleEvents(ctx, args)
+	case TestToolEmitMockEvents:
+		return h.handleEmitMockEvents(ctx, args)
 	default:
 		return nil, fmt.Errorf("unknown test tool: %s", toolName)
 	}
@@ -1626,6 +1632,9 @@ func (h *TestToolsHandler) handleGetServerInfo(_ context.Context, _ map[string]i
 	if resources := initResult.Capabilities.Resources; resources != nil {
 		result["resources_subscribe"] = resources.Subscribe
 		result["resources_list_changed"] = resources.ListChanged
+	}
+	if extensions := initResult.Capabilities.Extensions; len(extensions) > 0 {
+		result["extensions"] = extensions
 	}
 
 	return result, nil

@@ -531,6 +531,9 @@ func (m *musterInstanceManager) startRegularMockHTTPServer(
 	if version, ok := mcpServer.Config["protocol_version"].(string); ok && version != "" {
 		mockConfig["protocol_version"] = version
 	}
+	if events, ok := mcpServer.Config["events"]; ok {
+		mockConfig["events"] = events
+	}
 
 	yamlData, err := yaml.Marshal(mockConfig)
 	if err != nil {

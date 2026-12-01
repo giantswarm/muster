@@ -1,0 +1,63 @@
+name: "mcp-events-webhook-refused"
+protocol_version: "2026-07-28"
+description: "muster takes no inbound calls, so it offers MCP events by poll and push only: events/subscribe and events/unsubscribe (webhook delivery) are answered Unsupported with data naming the webhook delivery mode, even for an event type its backend offers by webhook"
+category: "behavioral"
+concept: "mcpserver"
+tags: ["mcp-events", "sep-3415", "streamable-http", "aggregator", "webhook"]
+timeout: "2m"
+
+# Given: a streamable-http server "pager" on MCP 2026-07-28 whose
+#        incident.created is delivered by webhook, push and poll.
+# When:  the client calls events/subscribe and events/unsubscribe for it
+#        through muster.
+# Then:  both are answered Unsupported (-32026) with data
+#        {feature: deliveryMode, value: webhook}.
+
+pre_configuration:
+  mcp_servers:
+    - name: "pager"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "ack"
+            description: "Acknowledges an incident"
+            responses: [{ response: { ok: true } }]
+        events:
+          - name: "incident.created"
+            delivery: ["webhook", "push", "poll"]
+
+steps:
+  - id: "listed-without-webhook"
+    tool: "test_events"
+    args:
+      method: "events/list"
+    expected:
+      success: true
+      wait_for_state: "30s"
+      contains: ["x_pager_incident.created"]
+      not_contains: ["webhook"]
+
+  - id: "subscribe-refused"
+    tool: "test_events"
+    args:
+      method: "events/subscribe"
+      params:
+        name: "x_pager_incident.created"
+        arguments: {}
+        delivery: { mode: "webhook", url: "https://hooks.example.com/pager", secret: "whsec_dGVzdHNlY3JldHRlc3RzZWNyZXR0ZXN0c2VjcmV0" }
+        cursor: null
+    expected:
+      success: false
+      error_contains: ["code -32026", "\"feature\":\"deliveryMode\"", "\"value\":\"webhook\""]
+
+  - id: "unsubscribe-refused"
+    tool: "test_events"
+    args:
+      method: "events/unsubscribe"
+      params:
+        name: "x_pager_incident.created"
+        arguments: {}
+        delivery: { url: "https://hooks.example.com/pager" }
+    expected:
+      success: false
+      error_contains: ["code -32026", "\"value\":\"webhook\""]
