@@ -20,6 +20,13 @@ const (
 	// MaxChildDepth bounds how deep child runs nest: a run at this depth
 	// starts no child, so a workflow that starts itself stops there.
 	MaxChildDepth = 8
+	// MaxWorkflowSteps, MaxRepeatSteps and MaxReadSteps bound a workflow's
+	// steps, a repeat body and the read steps of a wait or cancelWhen and
+	// onCancel, as the CRD does: its validation rules fit the API server's
+	// cost budget only with bounded lists.
+	MaxWorkflowSteps = 1000
+	MaxRepeatSteps   = 50
+	MaxReadSteps     = 20
 )
 
 // WorkflowWait makes a run wait until Until holds or Signal arrives. The run
@@ -139,6 +146,9 @@ func ValidateSignalName(name string) error {
 // create/validate path and the CRD reconciler, like
 // ValidateLoopsPagingAndJQ.
 func ValidateLongSteps(wf *Workflow, checkJQ func(program string) error) error {
+	if len(wf.Steps) > MaxWorkflowSteps {
+		return fmt.Errorf("a workflow has at most %d steps, this one %d", MaxWorkflowSteps, len(wf.Steps))
+	}
 	ids := map[string]bool{}
 	for _, step := range wf.Steps {
 		ids[step.ID] = true
@@ -210,6 +220,8 @@ func validateRepeat(label string, r *WorkflowRepeat, ids map[string]bool, checkJ
 		return fmt.Errorf("%s: steps must contain at least one step", label)
 	case r.Until == "":
 		return fmt.Errorf("%s: until is required", label)
+	case len(r.Steps) > MaxRepeatSteps:
+		return fmt.Errorf("%s: steps holds at most %d steps", label, MaxRepeatSteps)
 	case r.Max < 1 || r.Max > MaxRepeatRounds:
 		return fmt.Errorf("%s: max must be between 1 and %d, got %d", label, MaxRepeatRounds, r.Max)
 	}
@@ -254,6 +266,9 @@ func validateEvery(label, every string) error {
 // validateReadSteps checks the read steps of a wait or cancelWhen, or the
 // onCancel steps: tool calls with unique ids.
 func validateReadSteps(label string, subs []WorkflowSubStep, checkJQ func(string) error) error {
+	if len(subs) > MaxReadSteps {
+		return fmt.Errorf("%s: at most %d steps", label, MaxReadSteps)
+	}
 	seen := map[string]bool{}
 	for _, sub := range subs {
 		switch {

@@ -8,12 +8,13 @@ import (
 // arrives. The run holds nothing while it waits: it is checked again at the
 // next interval, when a signal arrives, and once more at its deadline, when
 // the step fails as timed out unless it allows failure. The step's result
-// is {satisfied, timedOut, checks, since}.
-// +kubebuilder:validation:XValidation:rule="has(self.until) || has(self.signal)",message="a wait needs until or signal"
-// +kubebuilder:validation:XValidation:rule="!has(self.steps) || has(self.until)",message="a wait with steps needs until"
+// is {satisfied, timedOut, checks, since}. A wait needs until or signal,
+// and until when it has steps; muster checks that when it reads the
+// Workflow.
 type WorkflowWait struct {
 	// Steps are read steps (tool calls) run on every check; their results
 	// are visible as .results.<id> like other steps'.
+	// +kubebuilder:validation:MaxItems=20
 	Steps []WorkflowNestedStep `json:"steps,omitempty" yaml:"steps,omitempty"`
 
 	// Every is how often to check, a Go duration of at least 10s. Defaults
@@ -49,6 +50,7 @@ type WorkflowRepeat struct {
 	// Steps is the body.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=50
 	Steps []WorkflowRepeatStep `json:"steps" yaml:"steps"`
 
 	// Until is a Go template that renders true when the repeat is over.
@@ -67,8 +69,6 @@ type WorkflowRepeat struct {
 // child workflow or an end. It holds no repeat, forEach or parallel step,
 // which keeps the CRD schema structural (non-recursive).
 // +kubebuilder:validation:XValidation:rule="(has(self.tool) ? 1 : 0) + (has(self.wait) ? 1 : 0) + (has(self.workflow) ? 1 : 0) + (has(self.end) && self.end ? 1 : 0) == 1",message="exactly one of tool, wait, workflow or end must be set"
-// +kubebuilder:validation:XValidation:rule="!has(self.paginate) || has(self.tool)",message="paginate applies to a tool step only"
-// +kubebuilder:validation:XValidation:rule="!has(self.subject) || has(self.workflow)",message="subject applies to a workflow step only"
 type WorkflowRepeatStep struct {
 	// ID is the unique identifier for this step within the workflow.
 	// +kubebuilder:validation:Required
@@ -135,6 +135,7 @@ type WorkflowRepeatStep struct {
 // cancelled.
 type WorkflowCancelWhen struct {
 	// Steps are read steps (tool calls) run on every check.
+	// +kubebuilder:validation:MaxItems=20
 	Steps []WorkflowNestedStep `json:"steps,omitempty" yaml:"steps,omitempty"`
 
 	// Every is how often to check, a Go duration of at least 10s. Defaults

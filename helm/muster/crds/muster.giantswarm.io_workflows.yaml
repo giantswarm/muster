@@ -245,6 +245,7 @@ spec:
                       - id
                       - tool
                       type: object
+                    maxItems: 20
                     type: array
                   until:
                     description: |-
@@ -409,6 +410,7 @@ spec:
                   - id
                   - tool
                   type: object
+                maxItems: 20
                 type: array
               onFailure:
                 description: |-
@@ -2001,6 +2003,7 @@ spec:
                                       - id
                                       - tool
                                       type: object
+                                    maxItems: 20
                                     type: array
                                   timeout:
                                     description: Timeout bounds the wait, a Go duration
@@ -2016,11 +2019,6 @@ spec:
                                 required:
                                 - timeout
                                 type: object
-                                x-kubernetes-validations:
-                                - message: a wait needs until or signal
-                                  rule: has(self.until) || has(self.signal)
-                                - message: a wait with steps needs until
-                                  rule: '!has(self.steps) || has(self.until)'
                               workflow:
                                 description: |-
                                   Workflow starts a child run of the named workflow and waits until it
@@ -2036,10 +2034,7 @@ spec:
                               rule: '(has(self.tool) ? 1 : 0) + (has(self.wait) ?
                                 1 : 0) + (has(self.workflow) ? 1 : 0) + (has(self.end)
                                 && self.end ? 1 : 0) == 1'
-                            - message: paginate applies to a tool step only
-                              rule: '!has(self.paginate) || has(self.tool)'
-                            - message: subject applies to a workflow step only
-                              rule: '!has(self.subject) || has(self.workflow)'
+                          maxItems: 50
                           minItems: 1
                           type: array
                         until:
@@ -2244,6 +2239,7 @@ spec:
                             - id
                             - tool
                             type: object
+                          maxItems: 20
                           type: array
                         timeout:
                           description: Timeout bounds the wait, a Go duration (such
@@ -2259,11 +2255,6 @@ spec:
                       required:
                       - timeout
                       type: object
-                      x-kubernetes-validations:
-                      - message: a wait needs until or signal
-                        rule: has(self.until) || has(self.signal)
-                      - message: a wait with steps needs until
-                        rule: '!has(self.steps) || has(self.until)'
                     workflow:
                       description: |-
                         Workflow starts a run of the named workflow as a child of this run --
@@ -2286,8 +2277,7 @@ spec:
                       (has(self.end) && self.end ? 1 : 0) == 1'
                   - message: paginate applies to a tool step only
                     rule: '!has(self.paginate) || has(self.tool)'
-                  - message: subject applies to a workflow step only
-                    rule: '!has(self.subject) || has(self.workflow)'
+                maxItems: 1000
                 minItems: 1
                 type: array
             required:

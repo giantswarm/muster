@@ -38,6 +38,7 @@ type WorkflowSpec struct {
 	// Steps defines the sequence of workflow steps defining the execution flow.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=1000
 	Steps []WorkflowStep `json:"steps" yaml:"steps"`
 
 	// OnFailure defines best-effort cleanup/rollback steps that run when the
@@ -70,6 +71,7 @@ type WorkflowSpec struct {
 	// cancelled, by cancelWhen or core_workflow_run_cancel, before it ends
 	// as cancelled. The steps are tool calls; they execute sequentially and
 	// their own failures are tolerated.
+	// +kubebuilder:validation:MaxItems=20
 	OnCancel []WorkflowNestedStep `json:"onCancel,omitempty" yaml:"onCancel,omitempty"`
 }
 
@@ -79,7 +81,6 @@ type WorkflowSpec struct {
 // holds (repeat), a child run (workflow) or the run's end (end).
 // +kubebuilder:validation:XValidation:rule="(has(self.tool) ? 1 : 0) + (has(self.forEach) ? 1 : 0) + (has(self.parallel) ? 1 : 0) + (has(self.wait) ? 1 : 0) + (has(self.repeat) ? 1 : 0) + (has(self.workflow) ? 1 : 0) + (has(self.end) && self.end ? 1 : 0) == 1",message="exactly one of tool, forEach, parallel, wait, repeat, workflow or end must be set"
 // +kubebuilder:validation:XValidation:rule="!has(self.paginate) || has(self.tool)",message="paginate applies to a tool step only"
-// +kubebuilder:validation:XValidation:rule="!has(self.subject) || has(self.workflow)",message="subject applies to a workflow step only"
 type WorkflowStep struct {
 	// ID is the unique identifier for this step within the workflow.
 	// +kubebuilder:validation:Required
