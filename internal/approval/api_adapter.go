@@ -11,7 +11,7 @@ import (
 func (d *DecisionAPI) GetTools() []api.ToolMetadata {
 	id := api.ArgMetadata{Name: "id", Type: api.ArgTypeString, Required: true, Description: "The pending approval's identifier."}
 	return []api.ToolMetadata{
-		{Name: api.ApprovalGet, Description: "Read your approval request through a trusted human UI client. Requires the client's current workload proof.", Annotations: api.ReadOnlyAnnotations(), Args: []api.ArgMetadata{id}},
+		{Name: api.ApprovalGet, Description: "Read your approval request through a trusted human UI client. Requires the client's current projected ServiceAccount token.", Annotations: api.ReadOnlyAnnotations(), Args: []api.ArgMetadata{id}},
 		{Name: api.ApprovalDecide, Description: "Submit your decision on the exact approval shown by a trusted human UI. Agent credentials cannot decide.", Annotations: api.WriteAnnotations(true, true), Args: []api.ArgMetadata{
 			id,
 			{Name: "decision", Type: api.ArgTypeString, Required: true, Description: "approve or decline", Schema: map[string]any{"enum": []string{"approve", "decline"}}},
