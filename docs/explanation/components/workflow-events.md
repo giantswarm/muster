@@ -57,7 +57,8 @@ spec:
   `when`.
 - An occurrence whose `subject` an open run of the Workflow has is delivered
   to that run, as a `delivered` run event, and starts none: one open run per
-  subject. Without a subject, every occurrence starts a run.
+  subject (an open dry run counts for dry runs only, a live one for live
+  runs). Without a subject, every occurrence starts a run.
 - A run started by an occurrence is queued with `args` as its input and the
   subject, acts as the namespace's principal, and gets the occurrence as its
   first `delivered` run event.
@@ -66,7 +67,9 @@ spec:
 
 A subscription is a row of the run store, shared by everyone who names the
 same event type with the same arguments in the same namespace as the same
-principal: one per key, however many Workflows and waiting runs use it.
+principal: one per key, however many Workflows and waiting runs use it. The
+`on:` of a [dry Workflow](workflows.md#dry-runs) subscribes apart from a live
+one; waits and `cancelWhen`, which only read, share either.
 
 - Each replica reads the Workflows' `on:` at start, whenever a Workflow
   changes, and every 30 s, and makes the subscriptions they need.
@@ -98,6 +101,13 @@ principal: one per key, however many Workflows and waiting runs use it.
   since when, why, its last success and its next poll.
 - A subscription no Workflow uses, and that no open run waits on, is dropped
   after an hour.
+- **Going live.** A dry Workflow's `on:` starts dry runs. Removing its
+  `spec.dryRun` makes its entries subscribe afresh, with cursors of their
+  own: a source that fires for what is there already -- `core_tool_changed`
+  with `includeExisting` -- fires again for every item and starts live runs
+  for them, though dry runs of the same subjects may still be open. Those
+  stay dry; the dry subscription, which no Workflow uses any more, is
+  dropped after an hour.
 
 Without Postgres (the memory store), every replica keeps its own
 subscriptions and polls them: a muster with more than one replica needs
@@ -134,6 +144,8 @@ spec:
 
   A task-augmented call's task is `working`, its status message the reason.
 - A failed run retried is admitted again, or held.
+- Dry runs count against the limits as live ones do: admission is muster's
+  own write, which a dry run makes for real.
 
 Postgres serializes the admission of one Workflow's runs with a transaction
 lock, counts the admitted runs of a key through an index over the runs' keys,

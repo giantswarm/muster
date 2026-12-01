@@ -956,6 +956,7 @@ status:
 | `onCancel` | `[]WorkflowNestedStep` | No | Cleanup tool steps run, as the run's starter, when a run is cancelled, before it ends as cancelled | At most 20 |
 | `on` | `[]WorkflowSubscription` | No | MCP event types whose occurrences each start a run, as the namespace's organization principal. See [Workflows started by events](../explanation/components/workflow-events.md) | At most 20; only in a namespace with an organization principal |
 | `concurrency` | `[]WorkflowConcurrency` | No | Limits of how many runs that share a key run at once; a run a limit holds is queued until a run of its key ends | At most 10 |
+| `dryRun` | `boolean` | No | Makes every run of the Workflow dry, whoever or whatever starts it: reads run for real, every write is held and recorded instead of made, and children are dry too. Removing it goes live: `on` then subscribes afresh. See [Dry runs](../explanation/components/workflows.md#dry-runs) | Default: `false`; shown by `kubectl get wf` |
 
 #### WorkflowStep Fields
 
@@ -979,6 +980,7 @@ A step is exactly one of: a tool call (`tool`), a loop (`forEach`), a concurrent
 | `output` | `boolean` | No | Include this step's result in the returned document. Every step result is referenceable by later steps (`{{.results.<id>}}`) regardless of this flag | Default: `false` |
 | `store` | `boolean` | No | Deprecated alias for `output`; kept for backwards compatibility | Default: `false` |
 | `allowFailure` | `boolean` | No | Continue on step failure | Default: `false` |
+| `dryRun` | `any` | No | What a dry run takes as the step's result when it holds the step's write: any JSON, templated like `args`, seen by later steps as `{{.results.<id>}}` (no `paginate` or `jq` applies). Without it a dry run stops at the step | Tool steps only |
 | `description` | `string` | No | Human-readable step documentation | Max 500 characters |
 
 *Exactly one of `tool`, `forEach`, `parallel`, `wait`, `repeat`, `workflow` or `end` must be set. This is enforced by the CRD at apply time (a CEL validation rule), so `kubectl apply` rejects a step that sets none or more than one.
@@ -1108,6 +1110,7 @@ call or, in a `forEach` body only, a nested `forEach`.
 | `output` | `boolean` | No | Include this sub-step's result in the returned document (default `false`). The result is referenceable by later steps regardless of this flag. Inside `forEach`, each iteration is also addressable as `{{.results.<id>_<index>}}` (after the loop, the plain `{{.results.<id>}}` keeps the last iteration that ran it); a sub-step skipped by its `condition` has no result in that iteration, under either key. |
 | `store` | `boolean` | No | Deprecated alias for `output`; kept for backwards compatibility (default `false`) |
 | `allowFailure` | `boolean` | No | Continue on failure (default `false`). In a `forEach` body the iteration is reported as failed in the loop's records and the loop goes on |
+| `dryRun` | `any` | No | What a dry run takes as the sub-step's result when it holds its write (see `WorkflowStep`); tool sub-steps only. `WorkflowNestedStep` (nested `forEach` bodies, the read steps of `wait` and `cancelWhen`, `onCancel`) and `WorkflowRepeatStep` take it too |
 | `description` | `string` | No | Human-readable documentation |
 
 *Exactly one of `tool` or `forEach` must be set (a CEL validation rule).
