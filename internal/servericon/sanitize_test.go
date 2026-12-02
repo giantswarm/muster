@@ -111,6 +111,8 @@ func TestBrandIcon(t *testing.T) {
 		"https://mcp.miro.com/":                                                "Miro",
 		"https://mcp.kagi.com/mcp":                                             "Kagi",
 		"https://kagi.com.evil.example/":                                       "",
+		"https://mcp.hubspot.com/anthropic":                                    "HubSpot",
+		"https://hubspot.com.evil.example/":                                    "",
 		"https://mcp.slack.com/mcp":                                            "Slack",
 		"http://kyverno-policy-reporter.kyverno:9090/mcp":                      "Kyverno",
 		"http://kyverno-playground-mcp.mcp-kyverno-playground:8080":            "Kyverno",
