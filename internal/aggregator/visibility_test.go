@@ -69,7 +69,7 @@ func TestVisibility_ServerTheCallerMayNotSeeIsAbsent(t *testing.T) {
 
 	t.Run("setting off: every server, as before", func(t *testing.T) {
 		a := visibilityTestServer(t)
-		assert.Equal(t, []string{"x_github_create_issue", "x_org-a_github_create_issue", hiddenTool}, toolNames(a.GetToolsForSession(ctx, "test-session")))
+		assert.Equal(t, []string{"x_github_create_issue", "x_org-a_github_create_issue", hiddenTool}, toolNames(a.GetToolsForSession(ctx, "test-session", readyWait{})))
 		_, err := a.CallToolInternal(ctx, hiddenTool, nil)
 		assert.NoError(t, err)
 	})
@@ -78,11 +78,11 @@ func TestVisibility_ServerTheCallerMayNotSeeIsAbsent(t *testing.T) {
 		a := visibilityTestServer(t)
 		useVisibility(t, api.ServersOfNamespacesVisible("muster", []string{"muster", "org-a"}))
 
-		assert.Equal(t, []string{"x_github_create_issue", "x_org-a_github_create_issue"}, toolNames(a.GetToolsForSession(ctx, "test-session")))
-		for _, r := range a.GetResourcesForSession(ctx, "test-session") {
+		assert.Equal(t, []string{"x_github_create_issue", "x_org-a_github_create_issue"}, toolNames(a.GetToolsForSession(ctx, "test-session", readyWait{})))
+		for _, r := range a.GetResourcesForSession(ctx, "test-session", readyWait{}) {
 			assert.NotEqual(t, "org-b/github", r.Server, "resource %s", r.Resource.URI)
 		}
-		for _, p := range a.GetPromptsForSession(ctx, "test-session") {
+		for _, p := range a.GetPromptsForSession(ctx, "test-session", readyWait{}) {
 			assert.NotEqual(t, "org-b/github", p.Server, "prompt %s", p.Prompt.Name)
 		}
 		for _, s := range a.ListServersRequiringAuth(ctx) {
@@ -121,8 +121,8 @@ func TestVisibility_ServerTheCallerMayNotSeeIsAbsent(t *testing.T) {
 		a := visibilityTestServer(t)
 		useVisibility(t, api.NoServerVisibleWithError(&api.CallerAuthenticationError{Message: "A re-login is required: sign in again."}))
 
-		assert.Empty(t, a.GetToolsForSession(ctx, "test-session"))
-		assert.Empty(t, a.GetResourcesForSession(ctx, "test-session"))
+		assert.Empty(t, a.GetToolsForSession(ctx, "test-session", readyWait{}))
+		assert.Empty(t, a.GetResourcesForSession(ctx, "test-session", readyWait{}))
 		assert.Empty(t, a.ListServersRequiringAuth(ctx))
 		status := a.sessionAuthStatus(ctx)
 		assert.Empty(t, status.Servers)

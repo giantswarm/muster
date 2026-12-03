@@ -367,6 +367,13 @@ muster:
     # Transport protocol for MCP communication
     # Options: "streamable-http", "sse"
     transport: "streamable-http"
+    # -- How long a request waits for the session's MCP servers to be ready
+    # (connected, the person's grant adopted, the tool list fresh) before it
+    # answers with what is ready, as a Go duration. It bounds the listings
+    # (list_tools, filter_tools, describe_tool, resources, prompts, call_tool
+    # with a toolset) and a call's tool resolution; what is still running
+    # finishes in the background. "0" waits without a bound.
+    serverReadyWait: "3s"
 
   # Namespace for MCPServer and Workflow discovery
   # Defaults to the release namespace if not set

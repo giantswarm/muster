@@ -239,6 +239,16 @@ type AggregatorServer struct {
 	// sessionID/serverName.
 	subjectGrantGroup singleflight.Group
 
+	// subjectGrantRuns deduplicates whole runs of adoptSubjectGrants (every
+	// subject-scoped server) that requests start in the background past their
+	// Server ready wait, keyed by sessionID and subject; each server's connect
+	// within a run still goes through subjectGrantGroup.
+	subjectGrantRuns singleflight.Group
+
+	// connects is the one record of the servers each session is still
+	// connecting to (sessionConnects).
+	connects sessionConnects
+
 	// discovered remembers the issuer muster learned for each server that
 	// discovers a subject-scoped issuer, and its failed lookups
 	// (subject_grant_discovered.go).
@@ -1972,20 +1982,20 @@ func (a *AggregatorServer) GetTools() []mcp.Tool {
 // as GetAllTools).
 //
 // A server the caller of ctx may not see contributes nothing (visibility.go).
-func (a *AggregatorServer) GetToolsForSession(ctx context.Context, sessionID string) []mcp.Tool {
-	return a.registry.ToolsForSessionViewOf(a.sessionView(ctx, sessionID), seesFunc(api.CallerVisibility(ctx)))
+func (a *AggregatorServer) GetToolsForSession(ctx context.Context, sessionID string, wait readyWait) []mcp.Tool {
+	return a.registry.ToolsForSessionViewOf(a.sessionView(ctx, sessionID, wait), seesFunc(api.CallerVisibility(ctx)))
 }
 
 // GetResourcesForSession returns a session-specific view of all available resources.
 // For OAuth servers, resources are read from the CapabilityStore keyed by session ID.
-func (a *AggregatorServer) GetResourcesForSession(ctx context.Context, sessionID string) []api.ResourceOrigin {
-	return seenResources(api.CallerVisibility(ctx), a.registry.ResourcesForSessionView(a.sessionView(ctx, sessionID)))
+func (a *AggregatorServer) GetResourcesForSession(ctx context.Context, sessionID string, wait readyWait) []api.ResourceOrigin {
+	return seenResources(api.CallerVisibility(ctx), a.registry.ResourcesForSessionView(a.sessionView(ctx, sessionID, wait)))
 }
 
 // GetPromptsForSession returns a session-specific view of all available prompts.
 // For OAuth servers, prompts are read from the CapabilityStore keyed by session ID.
-func (a *AggregatorServer) GetPromptsForSession(ctx context.Context, sessionID string) []api.PromptOrigin {
-	return seenPrompts(api.CallerVisibility(ctx), a.registry.PromptsForSessionView(a.sessionView(ctx, sessionID)))
+func (a *AggregatorServer) GetPromptsForSession(ctx context.Context, sessionID string, wait readyWait) []api.PromptOrigin {
+	return seenPrompts(api.CallerVisibility(ctx), a.registry.PromptsForSessionView(a.sessionView(ctx, sessionID, wait)))
 }
 
 // sessionToolFilter is the WithToolFilter callback for MCP tools/list.
@@ -2077,6 +2087,7 @@ func (a *AggregatorServer) CallToolInternal(ctx context.Context, toolName string
 	logging.DebugWithAttrs("Aggregator", "CallToolInternal called",
 		slog.String("tool", toolName))
 
+	wait := a.startReadyWait()
 	sub := getUserSubjectFromContext(ctx)
 	sessionID := getSessionIDFromContext(ctx)
 
@@ -2091,7 +2102,7 @@ func (a *AggregatorServer) CallToolInternal(ctx context.Context, toolName string
 	// A session whose servers are still connecting (its fan-out runs in the
 	// background) cannot resolve a tool of theirs yet: hold the call for the
 	// servers that could own the name, and only those.
-	a.awaitToolOwnersBootstrap(ctx, sessionID, toolName, args)
+	a.awaitToolOwnersBootstrap(ctx, sessionID, toolName, args, wait)
 
 	// Family-grouped tools carry a required routing parameter selecting which
 	// instance handles the call. When the target is family-grouped, strip the
@@ -2101,7 +2112,7 @@ func (a *AggregatorServer) CallToolInternal(ctx context.Context, toolName string
 	// fall back to legacy single-server resolution). For non-family tools
 	// (including core tools that legitimately accept "server" as a regular
 	// argument), the value is passed through untouched.
-	if a.isFamilyToolForSession(ctx, toolName, args, sessionID, sub) {
+	if a.isFamilyToolForSession(ctx, toolName, args, sessionID, sub, wait) {
 		instanceArg := a.registry.FamilyInstanceArgFor(toolName)
 		explicitServer, _ := args[instanceArg].(string)
 		if explicitServer == "" {
@@ -2118,7 +2129,7 @@ func (a *AggregatorServer) CallToolInternal(ctx context.Context, toolName string
 		}
 		originalName, resolveErr := a.registry.ResolveToolNameForServer(toolName, explicitServer)
 		if resolveErr != nil {
-			if result, answered, err := a.answerSignedOutOwner(ctx, toolName, args); answered {
+			if result, answered, err := a.answerSignedOutOwner(ctx, toolName, args, wait); answered {
 				return result, err
 			}
 			return nil, resolveErr
@@ -2145,7 +2156,7 @@ func (a *AggregatorServer) CallToolInternal(ctx context.Context, toolName string
 			// grant persisted, a fresh CLI session). Connecting now fills the
 			// capability cache the lookup above reads from, so the session's
 			// first call resolves as its first listing would.
-			if a.connectToolOwnersOnCall(ctx, sessionID, sub, toolName, args) > 0 {
+			if a.connectToolOwnersOnCall(ctx, sessionID, sub, toolName, args, wait) > 0 {
 				sessionServerName, originalName, sessionErr = a.resolveUserTool(sessionID, toolName)
 			}
 		}
@@ -2189,7 +2200,14 @@ func (a *AggregatorServer) CallToolInternal(ctx context.Context, toolName string
 	if err := a.refusePrincipalOnlyOwner(ctx, toolName, args); err != nil {
 		return nil, err
 	}
-	if result, answered, err := a.answerSignedOutOwner(ctx, toolName, args); answered {
+	// The servers that could own the name are still connecting past the
+	// call's Server ready wait: the call is retried, not refused as unknown.
+	if wait.bounded() {
+		if owner, connecting := a.ConnectingOwnerOf(ctx, toolName, args); connecting {
+			return nil, &api.ServerConnectingError{Server: owner}
+		}
+	}
+	if result, answered, err := a.answerSignedOutOwner(ctx, toolName, args, wait); answered {
 		return result, err
 	}
 	if family := a.registry.FamilyOfExposedName(toolName); family != "" {
@@ -2211,7 +2229,7 @@ type signInRetriedKey struct{}
 // connects the session instead, the call is routed again, now that the
 // server's tools are listed. answered is false when no signed-out server
 // owns the call.
-func (a *AggregatorServer) answerSignedOutOwner(ctx context.Context, toolName string, args map[string]any) (*mcp.CallToolResult, bool, error) {
+func (a *AggregatorServer) answerSignedOutOwner(ctx context.Context, toolName string, args map[string]any, wait readyWait) (*mcp.CallToolResult, bool, error) {
 	if ctx.Value(signInRetriedKey{}) != nil {
 		return nil, false, nil
 	}
@@ -2223,7 +2241,7 @@ func (a *AggregatorServer) answerSignedOutOwner(ctx context.Context, toolName st
 	if err != nil || !connected {
 		return result, true, err
 	}
-	a.GetToolsForSession(ctx, getSessionIDFromContext(ctx))
+	a.GetToolsForSession(ctx, getSessionIDFromContext(ctx), wait)
 	result, err = a.CallToolInternal(context.WithValue(ctx, signInRetriedKey{}, true), toolName, args)
 	return result, true, err
 }
@@ -2243,16 +2261,16 @@ func (a *AggregatorServer) answerSignedOutOwner(ctx context.Context, toolName st
 // way list_tools assembles it, connecting the session to the members that
 // could own the name first when that alone does not resolve it, as the
 // per-server path in CallToolInternal does.
-func (a *AggregatorServer) isFamilyToolForSession(ctx context.Context, toolName string, args map[string]any, sessionID, sub string) bool {
+func (a *AggregatorServer) isFamilyToolForSession(ctx context.Context, toolName string, args map[string]any, sessionID, sub string, wait readyWait) bool {
 	if a.registry.IsFamilyTool(toolName) {
 		return true
 	}
 	if sessionID == "" || a.registry.FamilyOfExposedName(toolName) == "" {
 		return false
 	}
-	a.GetToolsForSession(ctx, sessionID)
-	if !a.registry.IsFamilyTool(toolName) && sub != "" && a.connectToolOwnersOnCall(ctx, sessionID, sub, toolName, args) > 0 {
-		a.GetToolsForSession(ctx, sessionID)
+	a.GetToolsForSession(ctx, sessionID, wait)
+	if !a.registry.IsFamilyTool(toolName) && sub != "" && a.connectToolOwnersOnCall(ctx, sessionID, sub, toolName, args, wait) > 0 {
+		a.GetToolsForSession(ctx, sessionID, wait)
 	}
 	resolved := a.registry.IsFamilyTool(toolName)
 	logging.DebugWithAttrs("Aggregator", "Family routing rebuilt from the session's view on call",
@@ -2638,6 +2656,7 @@ func (a *AggregatorServer) IsToolAvailable(toolName string) bool {
 // The session tool set is resolved at most once per call (lazily, on the first
 // non-core tool), so checking many tools does not rebuild it repeatedly.
 func (a *AggregatorServer) MissingToolsForSession(ctx context.Context, toolNames []string) []string {
+	wait := a.startReadyWait()
 	sessionID := getSessionIDFromContext(ctx)
 	hasSession := sessionID != ""
 
@@ -2654,8 +2673,8 @@ func (a *AggregatorServer) MissingToolsForSession(ctx context.Context, toolNames
 		// Like a listing, availability counts the servers the session's start
 		// connects: a workflow run right after a sign-in must not find its
 		// tools missing while their servers are still connecting.
-		a.awaitSessionBootstrap(ctx, sessionID)
-		tools := a.GetToolsForSession(ctx, sessionID)
+		a.awaitSessionBootstrap(ctx, sessionID, wait)
+		tools := a.GetToolsForSession(ctx, sessionID, wait)
 		set := make(map[string]struct{}, len(tools))
 		for _, tool := range tools {
 			set[tool.Name] = struct{}{}
@@ -3699,22 +3718,23 @@ func (a *AggregatorServer) ListToolsForContext(ctx context.Context) []mcp.Tool {
 		return a.applyApprovals(ctx, coreTools)
 	}
 	start := time.Now()
+	wait := a.startReadyWait()
 
 	// A listing shows what the session's start connects, so it waits for the
 	// fan-out when one is still running; a person's subject-scoped grants make
 	// their servers' tools visible to every session of that person, not only
-	// to the one that logged in.
-	a.awaitSessionBootstrap(ctx, sessionID)
+	// to the one that logged in. Both waits end with the Server ready wait.
+	a.awaitSessionBootstrap(ctx, sessionID, wait)
 	principal, isPrincipal := api.OrganizationPrincipalFromContext(ctx)
 	if isPrincipal {
 		// An organization principal holds no person's grant; the servers
 		// that serve it are connected with its own token.
 		a.connectPrincipalServers(ctx, principal)
 	} else {
-		a.adoptSubjectGrants(ctx, sessionID, getUserSubjectFromContext(ctx))
+		a.adoptSubjectGrantsWithin(ctx, sessionID, getUserSubjectFromContext(ctx), wait)
 	}
 
-	mcpServerTools := a.GetToolsForSession(ctx, sessionID)
+	mcpServerTools := a.GetToolsForSession(ctx, sessionID, wait)
 	coreTools, workflowSteps := a.coreTools()
 
 	allTools := make([]mcp.Tool, 0, len(mcpServerTools)+len(coreTools))
@@ -3746,9 +3766,10 @@ func (a *AggregatorServer) ListResourcesForContext(ctx context.Context) []api.Re
 		logging.Warn("Aggregator", "ListResourcesForContext: no session ID in context — returning empty")
 		return nil
 	}
-	a.awaitSessionBootstrap(ctx, sessionID)
-	a.adoptSubjectGrants(ctx, sessionID, getUserSubjectFromContext(ctx))
-	return a.GetResourcesForSession(ctx, sessionID)
+	wait := a.startReadyWait()
+	a.awaitSessionBootstrap(ctx, sessionID, wait)
+	a.adoptSubjectGrantsWithin(ctx, sessionID, getUserSubjectFromContext(ctx), wait)
+	return a.GetResourcesForSession(ctx, sessionID, wait)
 }
 
 // ListPromptsForContext returns all available prompts for the current session context.
@@ -3758,9 +3779,10 @@ func (a *AggregatorServer) ListPromptsForContext(ctx context.Context) []api.Prom
 		logging.Warn("Aggregator", "ListPromptsForContext: no session ID in context — returning empty")
 		return nil
 	}
-	a.awaitSessionBootstrap(ctx, sessionID)
-	a.adoptSubjectGrants(ctx, sessionID, getUserSubjectFromContext(ctx))
-	return a.GetPromptsForSession(ctx, sessionID)
+	wait := a.startReadyWait()
+	a.awaitSessionBootstrap(ctx, sessionID, wait)
+	a.adoptSubjectGrantsWithin(ctx, sessionID, getUserSubjectFromContext(ctx), wait)
+	return a.GetPromptsForSession(ctx, sessionID, wait)
 }
 
 // ReadResource retrieves the contents of a resource by URI.
@@ -3923,6 +3945,11 @@ func (a *AggregatorServer) ListServersRequiringAuth(ctx context.Context) []api.S
 
 	for name, info := range servers {
 		if !needsManualLogin(info) || info.IsDown() || !view.Sees(name) {
+			continue
+		}
+		// A server the session is still connecting to awaits no sign-in:
+		// the listing names it connecting.
+		if a.config.ServerReadyWait > 0 && a.serverConnecting(sessionID, name) {
 			continue
 		}
 

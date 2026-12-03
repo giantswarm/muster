@@ -405,6 +405,15 @@ type AggregatorConfig struct {
 	// sign-in handoff tickets and the decision API. Empty trusts none.
 	ApprovalTrustedClients []string
 
+	// ServerReadyWait bounds how long a request waits for the session's MCP
+	// servers to be ready (connected, the person's grant adopted, the tool
+	// list fresh) before it answers with what is ready. It bounds the
+	// listings (list_tools, filter_tools, describe_tool, resources, prompts,
+	// a workflow's availability check) and a call's tool resolution. What is
+	// still running past it finishes in the background. Zero waits without a
+	// bound.
+	ServerReadyWait time.Duration
+
 	// Port specifies the port number to listen on for the aggregated MCP endpoint
 	Port int
 
