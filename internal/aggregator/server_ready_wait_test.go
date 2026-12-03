@@ -130,6 +130,7 @@ func TestListToolsForContext_ReturnsWithinTheServerReadyWaitWhileAServerConnects
 		assert.Contains(t, tools, "x_alpha_ping")
 		assert.NotContains(t, tools, "x_beta_ping")
 		assert.Equal(t, []string{"beta"}, f.connecting())
+		assert.Equal(t, []string{"beta"}, f.a.ListServersConnecting(sessionContext(readyWaitSession, "alice")))
 
 		_, took = f.list()
 		assert.Zero(t, took, "a later listing of the same fan-out does not pay the wait again")
@@ -141,6 +142,7 @@ func TestListToolsForContext_ReturnsWithinTheServerReadyWaitWhileAServerConnects
 		assert.Contains(t, tools, "x_alpha_ping")
 		assert.Contains(t, tools, "x_beta_ping", "listing again after beta connected shows its tools")
 		assert.Empty(t, f.connecting())
+		assert.Empty(t, f.a.ListServersConnecting(sessionContext(readyWaitSession, "alice")))
 	})
 }
 
@@ -220,10 +222,13 @@ func TestListToolsForContext_ReturnsWithinTheServerReadyWaitWhileAGrantConnectHa
 		a.ListToolsForContext(ctx)
 		assert.Equal(t, 3*time.Second, time.Since(start), "the grant adoption is not awaited past the Server ready wait")
 		assert.Equal(t, []string{"github"}, a.connects.servers(readyWaitSession), "the adoption's connect is registered while it runs")
+		assert.Equal(t, []string{"github"}, a.ListServersConnecting(ctx))
+		assert.Empty(t, serverNamesOf(a.ListServersRequiringAuth(ctx)), "a server still connecting awaits no sign-in")
 
 		close(hung)
 		synctest.Wait()
 		assert.Empty(t, a.connects.servers(readyWaitSession))
+		assert.Empty(t, a.ListServersConnecting(ctx))
 	})
 }
 
@@ -285,7 +290,7 @@ func TestMissingToolsForSession_ReturnsWithinTheServerReadyWait(t *testing.T) {
 	})
 }
 
-func TestCallToolInternal_WaitsForItsServerUpToTheServerReadyWait(t *testing.T) {
+func TestCallToolInternal_AnswersRetryForAServerStillConnecting(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newReadyWaitFixture(t, 3*time.Second, "alpha", "beta")
 		f.start(t)
@@ -295,7 +300,15 @@ func TestCallToolInternal_WaitsForItsServerUpToTheServerReadyWait(t *testing.T) 
 		start := time.Now()
 		_, err := f.a.CallToolInternal(sessionContext(readyWaitSession, "alice"), "x_beta_ping", nil)
 		assert.Equal(t, 3*time.Second, time.Since(start), "the call waits for beta up to the Server ready wait")
-		require.Error(t, err)
+		var connecting *api.ServerConnectingError
+		require.ErrorAs(t, err, &connecting)
+		assert.Equal(t, "beta", connecting.Server)
+
+		owner, isConnecting := f.a.ConnectingOwnerOf(sessionContext(readyWaitSession, "alice"), "x_beta_ping", nil)
+		assert.True(t, isConnecting)
+		assert.Equal(t, "beta", owner)
+		_, isConnecting = f.a.ConnectingOwnerOf(sessionContext(readyWaitSession, "alice"), "x_alpha_ping", nil)
+		assert.False(t, isConnecting)
 
 		f.release("beta")
 		synctest.Wait()
@@ -320,6 +333,9 @@ func TestListToolsForContext_UnboundedServerReadyWaitWaitsForTheFanOut(t *testin
 			t.Fatal("without a bound the listing waits for every connect of the fan-out")
 		default:
 		}
+		assert.Nil(t, f.a.ListServersConnecting(sessionContext(readyWaitSession, "alice")), "without a bound no listing names a server connecting")
+		_, connecting := f.a.ConnectingOwnerOf(sessionContext(readyWaitSession, "alice"), "x_beta_ping", nil)
+		assert.False(t, connecting)
 
 		f.release("beta")
 		tools := <-listed
@@ -338,4 +354,12 @@ func listedTool(t *testing.T, tools []mcp.Tool, name string) mcp.Tool {
 	}
 	require.Failf(t, "tool not listed", "%s not in %v", name, namesOf(tools))
 	return mcp.Tool{}
+}
+
+func serverNamesOf(servers []api.ServerAuthInfo) []string {
+	names := make([]string, 0, len(servers))
+	for _, s := range servers {
+		names = append(names, s.Name)
+	}
+	return names
 }

@@ -2200,6 +2200,13 @@ func (a *AggregatorServer) CallToolInternal(ctx context.Context, toolName string
 	if err := a.refusePrincipalOnlyOwner(ctx, toolName, args); err != nil {
 		return nil, err
 	}
+	// The servers that could own the name are still connecting past the
+	// call's Server ready wait: the call is retried, not refused as unknown.
+	if wait.bounded() {
+		if owner, connecting := a.ConnectingOwnerOf(ctx, toolName, args); connecting {
+			return nil, &api.ServerConnectingError{Server: owner}
+		}
+	}
 	if result, answered, err := a.answerSignedOutOwner(ctx, toolName, args, wait); answered {
 		return result, err
 	}
@@ -3938,6 +3945,11 @@ func (a *AggregatorServer) ListServersRequiringAuth(ctx context.Context) []api.S
 
 	for name, info := range servers {
 		if !needsManualLogin(info) || info.IsDown() || !view.Sees(name) {
+			continue
+		}
+		// A server the session is still connecting to awaits no sign-in:
+		// the listing names it connecting.
+		if a.config.ServerReadyWait > 0 && a.serverConnecting(sessionID, name) {
 			continue
 		}
 

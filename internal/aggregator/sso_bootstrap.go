@@ -60,6 +60,8 @@ const ssoBootstrapGrace = 5 * time.Second
 //   - handleAuthStatusResource (auth://status): awaitGrantAdoptions for the
 //     servers connected with the person's grant; an SSO server still
 //     connecting reads sso_pending (sessionConnects), without a wait
+//   - ListServersConnecting, ConnectingOwnerOf (a listing or a call past its
+//     Server ready wait): sessionConnects, without a wait
 //
 // A new reader of that state joins this list.
 //

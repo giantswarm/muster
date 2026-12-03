@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/pkg/logging"
 )
 
@@ -16,7 +17,9 @@ import (
 // lists are fresh. Each entry point (a listing, a call) starts its own
 // readyWait and hands it to the functions that wait; past its deadline the
 // connects and re-listings go on in the background and the request answers
-// with what is ready.
+// with what is ready: a listing names the servers still connecting
+// (ListServersConnecting) and a call to one of them is answered with
+// api.ServerConnectingError.
 
 // readyWait is one request's Server ready wait. The zero value waits
 // without a bound.
@@ -160,4 +163,49 @@ func (a *AggregatorServer) adoptSubjectGrantsWithin(ctx context.Context, session
 			slog.Any("connecting", a.connects.servers(sessionID)))
 		return 0
 	}
+}
+
+// serverConnecting reports whether the session is still connecting to the
+// server (sessionConnects).
+func (a *AggregatorServer) serverConnecting(sessionID, server string) bool {
+	return a.connects.connecting(sessionServer{sessionID: sessionID, server: server})
+}
+
+// ListServersConnecting names, sorted, the servers the caller may see that
+// its session is still connecting to: the servers of its fan-out that have
+// not finished and those a connect with the person's grant is in flight to.
+// A listing that names one is incomplete, and listing again once the name is
+// gone shows the server's tools. Nil when the Server ready wait is
+// unbounded: a listing then waits for every connect.
+func (a *AggregatorServer) ListServersConnecting(ctx context.Context) []string {
+	if a.config.ServerReadyWait <= 0 {
+		return nil
+	}
+	sessionID := getSessionIDFromContext(ctx)
+	if sessionID == "" {
+		return nil
+	}
+	view := api.CallerVisibility(ctx)
+	return slices.DeleteFunc(a.connects.servers(sessionID), func(name string) bool { return !view.Sees(name) })
+}
+
+// ConnectingOwnerOf returns the server the session is still connecting to
+// that could own the exposed tool name: a call to the name cannot be
+// resolved until that connect finishes. ok is false when the Server ready
+// wait is unbounded, or when no owner the caller may see is connecting.
+func (a *AggregatorServer) ConnectingOwnerOf(ctx context.Context, name string, args map[string]any) (string, bool) {
+	if a.config.ServerReadyWait <= 0 {
+		return "", false
+	}
+	sessionID := getSessionIDFromContext(ctx)
+	if sessionID == "" {
+		return "", false
+	}
+	view := api.CallerVisibility(ctx)
+	for _, owner := range a.registry.ServersInNameSpaceOf(name, args) {
+		if view.Sees(owner) && a.serverConnecting(sessionID, owner) {
+			return owner, true
+		}
+	}
+	return "", false
 }
