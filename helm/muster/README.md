@@ -85,7 +85,7 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | strategy.rollingUpdate.maxSurge | int | `1` |  |
 | strategy.rollingUpdate.maxUnavailable | int | `0` |  |
 | resources.limits.cpu | string | `"500m"` |  |
-| resources.limits.memory | string | `"512Mi"` |  |
+| resources.limits.memory | string | `"1Gi"` |  |
 | resources.limits.ephemeral-storage | string | `"100Mi"` |  |
 | resources.requests.cpu | string | `"100m"` |  |
 | resources.requests.memory | string | `"128Mi"` |  |
