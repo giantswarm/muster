@@ -267,6 +267,28 @@ func (a *Adapter) ListServersRequiringAuth(ctx context.Context) []api.ServerAuth
 	return provider.ListServersRequiringAuth(ctx)
 }
 
+// ListServersConnecting names, through the data provider, the servers the
+// session is still connecting to.
+func (a *Adapter) ListServersConnecting(ctx context.Context) []string {
+	provider, err := a.getDataProvider()
+	if err != nil {
+		logging.Warn("metatools", "ListServersConnecting: %v", err)
+		return nil
+	}
+	return provider.ListServersConnecting(ctx)
+}
+
+// ConnectingOwnerOf returns, through the data provider, the server the
+// session is still connecting to that could own the tool name.
+func (a *Adapter) ConnectingOwnerOf(ctx context.Context, name string, args map[string]any) (string, bool) {
+	provider, err := a.getDataProvider()
+	if err != nil {
+		logging.Warn("metatools", "ConnectingOwnerOf: %v", err)
+		return "", false
+	}
+	return provider.ConnectingOwnerOf(ctx, name, args)
+}
+
 // SignedOutOwnerOf returns, through the data provider, the server awaiting
 // the session's sign-in that a call to the name with args would be routed to.
 func (a *Adapter) SignedOutOwnerOf(ctx context.Context, name string, args map[string]any) (api.ServerAuthInfo, bool) {

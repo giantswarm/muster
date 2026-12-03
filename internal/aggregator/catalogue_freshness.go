@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"sync"
 	"time"
@@ -111,18 +112,21 @@ func (a *AggregatorServer) observeSessionRecovery(serverName, sessionID string, 
 
 // sessionView reads what every server offered the session, in one store
 // read, and brings the entries that predate a change seen on their server up
-// to date before they are served.
-func (a *AggregatorServer) sessionView(ctx context.Context, sessionID string) map[string]*oauthstore.Capabilities {
+// to date before they are served, within the request's Server ready wait.
+func (a *AggregatorServer) sessionView(ctx context.Context, sessionID string, wait readyWait) map[string]*oauthstore.Capabilities {
 	caps := sessionCapabilities(ctx, a.capabilityStore, sessionID)
-	a.freshenSessionView(ctx, sessionID, caps)
+	a.freshenSessionView(ctx, sessionID, caps, wait)
 	return caps
 }
 
 // freshenSessionView re-lists, in place, every entry of caps that predates
 // the change last seen on its server, at most capabilityPollConcurrency at a
 // time. An entry whose server is down is left alone: it contributes nothing
-// anyway. A listing that fails leaves the entry served as it is.
-func (a *AggregatorServer) freshenSessionView(ctx context.Context, sessionID string, caps map[string]*oauthstore.Capabilities) {
+// anyway. A listing that fails leaves the entry served as it is. Within a
+// bounded Server ready wait the re-listings that have not finished by its
+// deadline go on in the background, on a context the request's end does not
+// cancel, and their entries are served as they are.
+func (a *AggregatorServer) freshenSessionView(ctx context.Context, sessionID string, caps map[string]*oauthstore.Capabilities, wait readyWait) {
 	if a.capabilityStore == nil || len(caps) == 0 {
 		return
 	}
@@ -145,23 +149,51 @@ func (a *AggregatorServer) freshenSessionView(ctx context.Context, sessionID str
 	}
 	sort.Strings(stale)
 
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	slots := make(chan struct{}, capabilityPollConcurrency)
-	for _, serverName := range stale {
-		wg.Add(1)
-		slots <- struct{}{}
-		go func(serverName string) {
-			defer wg.Done()
-			defer func() { <-slots }()
-			if fresh := a.relistForRead(ctx, sessionID, serverName); fresh != nil {
-				mu.Lock()
-				caps[serverName] = fresh
-				mu.Unlock()
-			}
-		}(serverName)
+	relistCtx := ctx
+	if wait.bounded() {
+		relistCtx = context.WithoutCancel(ctx)
 	}
-	wg.Wait()
+	var mu sync.Mutex
+	relisted := make(map[string]*oauthstore.Capabilities, len(stale))
+	served := false
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		slots := make(chan struct{}, capabilityPollConcurrency)
+		for _, serverName := range stale {
+			wg.Add(1)
+			slots <- struct{}{}
+			go func(serverName string) {
+				defer wg.Done()
+				defer func() { <-slots }()
+				if fresh := a.relistForRead(relistCtx, sessionID, serverName); fresh != nil {
+					mu.Lock()
+					if !served {
+						relisted[serverName] = fresh
+					}
+					mu.Unlock()
+				}
+			}(serverName)
+		}
+		wg.Wait()
+	}()
+	if wait.bounded() {
+		waitCtx, cancel := wait.within(ctx)
+		select {
+		case <-done:
+		case <-waitCtx.Done():
+			logging.Info("Aggregator", "Session capability refresh (read): stale entries of session %s served while %d re-listing(s) go on past the Server ready wait",
+				logging.TruncateIdentifier(sessionID), len(stale))
+		}
+		cancel()
+	} else {
+		<-done
+	}
+	mu.Lock()
+	served = true
+	maps.Copy(caps, relisted)
+	mu.Unlock()
 }
 
 // relistForRead re-lists one session's stale entry through the session's

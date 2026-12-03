@@ -3,6 +3,20 @@ templates:
   - templates/configmap.yaml
 
 tests:
+  - it: renders the server ready wait into config.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'serverReadyWait: "3s"'
+
+  - it: renders an unbounded server ready wait into config.yaml
+    set:
+      muster.aggregator.serverReadyWait: "0"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'serverReadyWait: "0"'
+
   - it: renders allowed browser origins into config.yaml
     set:
       muster.oauth.server.enabled: true

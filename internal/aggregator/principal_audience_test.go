@@ -365,7 +365,7 @@ func TestPrincipalOnlyServerHidesCapabilitiesCachedForAPerson(t *testing.T) {
 	ctx := sessionContext("person-session", "alice")
 	const name = "org-bumblebee/beekeeper"
 	require.NoError(t, a.capabilityStore.Set(ctx, "person-session", name, &oauthstore.Capabilities{Tools: []mcp.Tool{mcp.NewTool("offer_task")}}))
-	require.NotContains(t, a.sessionView(ctx, "person-session"), name)
+	require.NotContains(t, a.sessionView(ctx, "person-session", readyWait{}), name)
 }
 
 // The status a person reads leaves the server out; the principal's keeps it.
