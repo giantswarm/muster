@@ -35,6 +35,9 @@ Kubernetes service that gives a whole organisation one authenticated, observable
   health-checked and reconnected; their tools appear as `x_<server>_<tool>`. Servers that offer
   the same tools for different targets can form a *family* and appear as one tool surface with an
   instance argument.
+- **MCP events.** muster relays the MCP events extension (SEP-3415): a client lists, polls and
+  streams the event types of every server it sees through one endpoint, as the person, without
+  connecting to each server ([MCP events](docs/explanation/mcp-events.md)).
 - **Discovery that fits a context window.** Clients see thirteen meta-tools: `list_tools`,
   `filter_tools`, `describe_tool`, `call_tool` and their resource and prompt counterparts.
   Listings are paged and summarised; `filter_tools` ranks by relevance, so finding the right tool
@@ -47,12 +50,13 @@ Kubernetes service that gives a whole organisation one authenticated, observable
   to the MCP servers that accept it, so every downstream call is made as that person. Remote
   servers with their own OAuth get a browser login once per person; AWS-hosted servers can be
   signed with SigV4.
-- **Kubernetes-native.** `MCPServer`, `Workflow` and `WorkflowExecution` are custom resources
+- **Kubernetes-native.** `MCPServer` and `Workflow` are custom resources
   reconciled by muster, with status, conditions and events. The Helm chart ships the CRDs,
   RBAC, network policies, a Prometheus rule set and a Grafana dashboard.
 - **Workflows.** Multi-step procedures become deterministic tools (`workflow_<name>`) with
   templated arguments, conditions, `forEach` loops (nested, with bounded parallelism) and
-  `parallel` steps, paged listings, `jq` result projection and a durable execution record.
+  `parallel` steps, paged listings, `jq` result projection, and every run kept in a run store
+  (Postgres across replicas), resumed after a restart, cancellable and retryable.
 - **Observability.** OpenTelemetry traces, Prometheus metrics and structured logs for every
   session, server and tool call.
 

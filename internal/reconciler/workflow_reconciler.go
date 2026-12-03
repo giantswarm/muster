@@ -18,6 +18,13 @@ import (
 type WorkflowManager interface {
 	GetWorkflows() []api.Workflow
 	GetWorkflow(name string) (*api.Workflow, error)
+	// GetWorkflowIn returns a workflow of namespace (muster's when empty).
+	GetWorkflowIn(namespace, name string) (*api.Workflow, error)
+	// IsOrganizationNamespace reports whether namespace has an
+	// organization principal, which subscriptions need.
+	IsOrganizationNamespace(namespace string) bool
+	// WorkflowsChanged tells the manager a Workflow changed.
+	WorkflowsChanged()
 }
 
 // WorkflowReconciler reconciles Workflow resources.
@@ -65,7 +72,7 @@ func (r *WorkflowReconciler) Reconcile(ctx context.Context, req ReconcileRequest
 	logging.Debug("WorkflowReconciler", "Reconciling Workflow: %s", req.Name)
 
 	// Fetch the desired state from the definition source
-	workflow, err := r.workflowManager.GetWorkflow(req.Name)
+	workflow, err := r.workflowManager.GetWorkflowIn(req.Namespace, req.Name)
 	if err != nil {
 		// If not found, this might be a delete operation
 		if IsNotFoundError(err) {
@@ -113,6 +120,9 @@ func (r *WorkflowReconciler) syncStatus(ctx context.Context, name, namespace str
 	validationErrors := []string{}
 	if validateErr := r.validateWorkflow(wf); validateErr != nil {
 		validationErrors = append(validationErrors, validateErr.Error())
+	}
+	if nsErr := api.ValidateWorkflowNamespace(withNamespace(wf, namespace), r.workflowManager.IsOrganizationNamespace(namespace)); nsErr != nil {
+		validationErrors = append(validationErrors, nsErr.Error())
 	}
 
 	// Calculate step count (computed once)
@@ -174,6 +184,9 @@ func (r *WorkflowReconciler) extractReferencedTools(wf *api.Workflow) []string {
 func (r *WorkflowReconciler) reconcileCreateOrUpdate(ctx context.Context, req ReconcileRequest, wf *api.Workflow) ReconcileResult {
 	logging.Info("WorkflowReconciler", "Reconciling Workflow: %s", req.Name)
 
+	// The Workflow's subscriptions follow it, valid or not.
+	r.workflowManager.WorkflowsChanged()
+
 	// Validate the Workflow definition
 	if err := r.validateWorkflow(wf); err != nil {
 		logging.Warn("WorkflowReconciler", "Workflow %s validation failed: %v", req.Name, err)
@@ -181,6 +194,11 @@ func (r *WorkflowReconciler) reconcileCreateOrUpdate(ctx context.Context, req Re
 			Error:   fmt.Errorf("workflow validation failed: %w", err),
 			Requeue: true,
 		}
+	}
+	namespace := r.GetNamespace(req.Namespace)
+	if err := api.ValidateWorkflowNamespace(withNamespace(wf, namespace), r.workflowManager.IsOrganizationNamespace(namespace)); err != nil {
+		logging.Warn("WorkflowReconciler", "Workflow %s/%s is invalid in its namespace: %v", namespace, req.Name, err)
+		return ReconcileResult{Error: fmt.Errorf("workflow validation failed: %w", err)}
 	}
 
 	// Surface non-fatal authoring nudges (deprecated `store`, inert per-step
@@ -210,7 +228,9 @@ func (r *WorkflowReconciler) reconcileDelete(ctx context.Context, req ReconcileR
 	// Workflow deletion is handled by the filesystem/Kubernetes watching.
 	// The WorkflowManager will automatically remove deleted definitions.
 	// Here we acknowledge the deletion and let the aggregator drop the
-	// workflow's execution tool from the core catalogue.
+	// workflow's execution tool from the core catalogue, and its
+	// subscriptions go.
+	r.workflowManager.WorkflowsChanged()
 	refreshAggregatorCapabilities(req.Name)
 
 	logging.Debug("WorkflowReconciler", "Workflow %s deletion acknowledged", req.Name)
@@ -251,17 +271,10 @@ func (r *WorkflowReconciler) validateWorkflow(wf *api.Workflow) error {
 		}
 		stepIDs[step.ID] = true
 
-		// A step is a container when it carries a forEach loop or a parallel
-		// group. Container steps legitimately have no top-level tool; their
-		// sub-steps carry the tools. A leaf step must specify exactly one tool.
-		composite := step.ForEach != nil || len(step.Parallel) > 0
-		switch {
-		case step.Tool == "" && !composite:
-			return fmt.Errorf("step '%s': one of tool, forEach, or parallel is required", step.ID)
-		case step.Tool != "" && composite:
-			return fmt.Errorf("step '%s': tool is mutually exclusive with forEach/parallel", step.ID)
-		case step.ForEach != nil && len(step.Parallel) > 0:
-			return fmt.Errorf("step '%s': forEach and parallel are mutually exclusive", step.ID)
+		// A step is exactly one kind: a tool call, a forEach loop, a
+		// parallel group, a wait, a repeat, a child workflow or an end.
+		if err := api.ValidateStepKind(fmt.Sprintf("step '%s'", step.ID), step); err != nil {
+			return err
 		}
 
 		// Sub-steps of a container require a tool of their own; in a forEach
@@ -283,6 +296,9 @@ func (r *WorkflowReconciler) validateWorkflow(wf *api.Workflow) error {
 	if err := api.ValidateLoopsPagingAndJQ(wf, jq.Check); err != nil {
 		return err
 	}
+	if err := api.ValidateLongSteps(wf, jq.Check); err != nil {
+		return err
+	}
 
 	// Validate argument definitions
 	for argName, argDef := range wf.Args {
@@ -292,4 +308,11 @@ func (r *WorkflowReconciler) validateWorkflow(wf *api.Workflow) error {
 	}
 
 	return nil
+}
+
+// withNamespace is wf as it is in namespace, for messages naming it.
+func withNamespace(wf *api.Workflow, namespace string) *api.Workflow {
+	c := *wf
+	c.Namespace = namespace
+	return &c
 }

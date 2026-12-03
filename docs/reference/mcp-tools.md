@@ -317,7 +317,10 @@ workflow whose steps call only read-only tools stays read-only when one of them 
 
 | Tool | readOnly | destructive | idempotent | openWorld | Why |
 |---|---|---|---|---|---|
-| `core_workflow_list`, `core_workflow_get`, `core_workflow_validate`, `core_workflow_available`, `core_workflow_execution_list`, `core_workflow_execution_get` | true | false | true | false | Read or validate; nothing changes. |
+| `core_workflow_list`, `core_workflow_get`, `core_workflow_validate`, `core_workflow_available`, `core_workflow_run_list`, `core_workflow_run_get` | true | false | true | false | Read or validate; nothing changes. |
+| `core_workflow_run_cancel` | false | true | true | false | Ends a run; cancelling it again changes nothing more. |
+| `core_workflow_run_retry` | false | false | false | false | Queues a failed run again as a new attempt of its failed step. |
+| `core_workflow_run_signal` | false | false | false | false | Sends a signal an open run reads; each signal is a new event. |
 | `core_workflow_create` | false | false | false | false | Adds a definition. |
 | `core_workflow_update` | false | true | true | false | Replaces a definition. |
 | `core_workflow_delete` | false | true | false | false | Removes a definition. |
@@ -1104,6 +1107,8 @@ Create a new workflow definition with advanced step configuration.
     - `expectNot` (object, optional) - Results that make the condition false
   - `allowFailure` (boolean, optional) - Whether step failure should not fail entire workflow
   - `store` (boolean, optional) - Whether to store step result in workflow results
+  - `dryRun` (any JSON, optional) - What a dry run takes as this tool step's result when it holds the step's write (templated like `args`); without it a dry run stops at the step. See [Dry runs](../explanation/components/workflows.md#dry-runs)
+- `dryRun` (boolean, optional) - Make every run of the workflow dry: reads run for real, every write is held and recorded instead of made
 - `args` (object, optional) - Workflow argument schema with validation:
   - Each argument has: `type`, `required`, `default`, `description`
   - Supported types: `string`, `integer`, `boolean`, `number`, `object`, `array`
@@ -1183,8 +1188,9 @@ Get detailed information about a specific workflow definition.
 
 **Arguments:**
 - `name` (string, required) - Name of the workflow to retrieve
+- `namespace` (string, optional) - Namespace of an organization's workflow; muster's when omitted
 
-**Returns:** Complete workflow definition with all steps and configuration; `tags` (array) is omitted when unset
+**Returns:** Complete workflow definition with all steps and configuration; `tags` (array) is omitted when unset. For a workflow with `subscriptions`, the top-level `subscriptions` says for each of its entries, in order, how its event subscription is observed: `event`, `arguments`, `condition` (`observing`, `unobserved`, `gap` or `not subscribed`), `since`, `reason`, `last_success` and `next_poll`. See [Workflows started by events](../explanation/components/workflow-events.md).
 
 **Example Request:**
 ```json
@@ -1324,92 +1330,114 @@ Validate a workflow definition without creating it.
 - Check template syntax and argument references
 - Ensure workflow compatibility with current environment
 
-### `core_workflow_execution_list`
-List workflow execution history with filtering options.
+### `core_workflow_run_list`
+List workflow runs, newest first: the runs you started and the runs of the
+Workflows you see (every caller sees the Workflows in muster's namespace). Every
+run of a workflow is kept, however it was started; see
+[Workflow runs](../explanation/components/workflows.md#workflow-runs).
 
 **Arguments:**
-- `limit` (number, optional, default: 50) - Maximum number of executions to return
-- `offset` (number, optional, default: 0) - Number of executions to skip (pagination)
-- `status` (string, optional) - Filter by execution status (`running`, `completed`, `failed`, `cancelled`)
-- `workflow_name` (string, optional) - Filter by specific workflow name
+- `workflow_name` (string, optional) - Only the runs of this workflow
+- `status` (string, optional) - Only the runs in this status: `queued`, `running`, `waiting`, `completed`, `failed`, `cancelled`
+- `subject` (string, optional) - Only the runs about this subject
+- `dry_run` (boolean, optional) - Only the dry runs (`true`) or only the live ones (`false`)
+- `limit` (number, optional, default: 50, at most 1000) - Maximum number of runs to return
+- `cursor` (string, optional) - The `next_cursor` of the previous page
 
-**Returns:** Array of workflow executions with metadata
+**Returns:** `runs` (run summaries: `run_id`, `namespace`, `workflow_name`, `status`,
+`started_by`, `created_at`, `started_at`, `ended_at`, `duration_ms`, `error`,
+`dry_run` for a dry run, ...) and
+`next_cursor` while more runs follow. Pages follow each other by cursor (keyset), never
+by offset.
 
 **Example Request:**
 ```json
 {
-  "name": "core_workflow_execution_list",
+  "name": "core_workflow_run_list",
   "arguments": {
     "workflow_name": "deploy-with-monitoring",
-    "status": "completed",
+    "status": "failed",
     "limit": 10
   }
 }
 ```
 
-**Use Cases:**
-- Monitor workflow execution history
-- Debug failed executions
-- Track deployment activities
-- Generate workflow usage reports
-
-### `core_workflow_execution_get`
-Get detailed information about a specific workflow execution.
+### `core_workflow_run_get`
+Get a workflow run with its steps.
 
 **Arguments:**
-- `execution_id` (string, required) - ID of the execution to retrieve
-- `include_steps` (boolean, optional, default: true) - Whether to include detailed step information
-- `step_id` (string, optional) - Get details for a specific step only
+- `run_id` (string, required) - The run's ID: the `run_id` of a `workflow_<name>` call's response
+- `include_steps` (boolean, optional, default: true) - Include the run's steps. Without them, the run's result leaves out the step records of a workflow's default response (`steps`, `template_vars`) too.
+- `step_id` (string, optional) - Only the steps with this ID; the run then comes without its own input, result and error
 
-**Returns:** Complete execution details including step results, timing, and status
+**Returns:** The run's summary fields, its `input` (values of sensitive arguments
+redacted), its `result` (completed runs) and its `steps`: `seq`, `step_id`, `tool`,
+`status`, `attempt`, `started_at`, `ended_at`, `duration_ms`, `input`, `result`,
+`error`, `stored_as`. A payload over 256 KiB is replaced by a marker and flagged
+`truncated`. A dry run counts the writes it held (`held_writes`, with or without
+its steps), and each step it held has status `held` and `held`:
+`idempotency_key`, `destructive_hint`, `idempotent_hint`, `position` (the index
+of the top-level step) and `answered` (its `dryRun` answer stood in for the
+result). See [Dry runs](../explanation/components/workflows.md#dry-runs).
 
 **Example Request:**
 ```json
 {
-  "name": "core_workflow_execution_get",
+  "name": "core_workflow_run_get",
   "arguments": {
-    "execution_id": "exec_123456789",
+    "run_id": "0b5c3c4e-8d0a-4f43-9a52-3f1d3e5b7c21",
     "include_steps": true
   }
 }
 ```
 
-**Use Cases:**
-- Debug workflow execution issues
-- Analyze step performance and timing
-- Retrieve execution outputs and results
-- Monitor long-running workflow progress
+### `core_workflow_run_cancel`
+Cancel a workflow run and its open child runs: a queued or waiting run ends at
+once, a running run before its next step. A run whose workflow has `onCancel`
+steps ends once a worker ran them, as whoever started the run (the answer shows
+it still `queued` or `waiting` with `cancel_requested`). A cancelled run runs no
+`onFailure` steps. A run that ended is not cancelled again.
+
+**Arguments:**
+- `run_id` (string, required) - The run's ID
+
+### `core_workflow_run_retry`
+Queue a failed run again from the step that failed, as that step's next attempt
+(a new idempotency key); a worker resumes it. The run acts as whoever started it;
+a person retrying their own run lends it their current session. A run that failed
+before its first step (its arguments did not validate) or whose input held a value
+for a sensitive argument cannot be retried: start a new run.
+
+**Arguments:**
+- `run_id` (string, required) - The run's ID
+
+### `core_workflow_run_signal`
+Send a signal to an open workflow run. The run keeps it as a run event and sees
+the latest signal of each name as `.signals.<name>` (`{data, at}`); a waiting
+run wakes at once and checks again. A `wait` on a signal takes the signal that
+ended it, so a later wait on the same name needs a newer one. A signal to a run
+that ended is refused. Who sees a run may signal it, as who may cancel it.
+
+**Arguments:**
+- `run_id` (string, required) - The run's ID
+- `name` (string, required) - The signal's name: 1 to 63 letters, digits or underscores
+- `data` (object, optional) - What the signal carries, as `.signals.<name>.data` (at most 256 KiB)
+
+**Returns:** The run's summary; a waiting run's `wake_at` is now.
+
+**Example Request:**
+```json
+{
+  "name": "core_workflow_run_signal",
+  "arguments": {
+    "run_id": "0b5c3c4e-8d0a-4f43-9a52-3f1d3e5b7c21",
+    "name": "decision",
+    "data": { "verdict": "merge" }
+  }
+}
+```
 
 ---
-
-## Procedure run tools
-
-In Kubernetes mode with Procedures enabled, call these tools through `call_tool`. Each takes
-an optional `namespace`, defaulting to the organization's namespace for its principal and to
-muster's namespace for other callers.
-
-| Tool | Arguments | Result |
-| --- | --- | --- |
-| `core_procedure_run_start` | `procedure`, `subject`, optional `args` object | `run`, `uid`, `created`. A repeat returns the open run with its original inputs. After it ends, a start creates its successor. |
-| `core_procedure_run_cancel` | `run`, `reason` | Acknowledges the cancellation request. Get the run to follow cleanup and see the final outcome. |
-| `core_procedure_run_signal` | `run`, `name`, `value` | Records the JSON value and wakes the run. The encoded value can be up to 4,096 bytes. |
-| `core_procedure_run_get` | `run` | State, UID, revision, mode, visited states, wait, admission or hold, refusals, pending call, children, `heldWrites`, `dryRun` (`stoppedAt` / `wouldEnd`) and outcome. |
-| `core_procedure_run_list` | Optional `procedure`, `state`, `subject`; `workflow` and `subjects` for a dependency read | `count` and `runs`, oldest first, with the same explanation as get. |
-
-For a person, the Kubernetes API checks their own session's identity for `create` (start),
-`patch` (cancel or signal), `get` or `list` on `procedureruns` in the namespace. Get, cancel
-and signal check the named run. After authorization, muster writes the resource under the
-chart's existing admission policy. The organization's configured principal can start, cancel,
-get and list runs in its own namespace when its toolset includes the corresponding core tool.
-
-A Procedure can observe `muster.list_runs`, the same tool. Without `namespace` it lists the
-runs of the reading run's own namespace: in an organization's namespace the read is made as the
-organization's principal, whose toolset must then include `core_procedure_run_list`. With
-`procedure` and `state` it answers `count` and `runs` as above. For the compact dependency form, pass `workflow` as the
-Procedure filter and `subjects` as an array of subject names. This form returns `count` and
-`items`, each with `name`, `subject` and `visited`. An empty string or omitted `subjects` selects all subjects.
-An empty array selects none. A read with named subjects waits for all of them to exist so a
-dependency check such as `deps.items.all(d, 'MERGED' in d.visited)` cannot pass on a partial list.
 
 ## Dynamic Workflow Execution Tools
 
@@ -1460,6 +1488,33 @@ This generates a `workflow_deploy-webapp` tool that you execute via:
   }
 }
 ```
+
+### Runs that wait, and MCP tasks
+
+A call drives its run until the run ends, or until a step makes it wait (a
+`wait`, a child `workflow`, a `repeat` that reaches one): the call then returns
+a normal result and the run goes on without the caller, its progress read with
+`core_workflow_run_get`:
+
+```json
+{
+  "run_id": "0b5c3c4e-8d0a-4f43-9a52-3f1d3e5b7c21",
+  "status": "waiting",
+  "waiting": { "step": "ci", "for": "its until condition", "next_check": "2026-12-01T09:05:00Z", "deadline": "2026-12-31T09:00:00Z" }
+}
+```
+
+A call whose run a concurrency limit holds answers at once with
+`"status": "queued"` and `"waiting": {"for": "concurrency alice 2/2"}`; the run
+is admitted, and runs on a worker, when a run of its key ends. See
+[concurrency](../explanation/components/workflow-events.md#concurrency).
+
+`call_tool` and the workflow tools declare `execution.taskSupport: optional`
+([MCP tasks](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks)):
+a task-augmented `call_tool` of a workflow tool is answered at once with a task
+whose `taskId` is the run's ID, and `tasks/get`, `tasks/result`, `tasks/cancel`
+and `tasks/list` are served from the run store. See
+[Workflow runs as MCP tasks](../explanation/components/workflows.md#mcp-tasks).
 
 ### Workflow Tool Naming Convention
 

@@ -216,60 +216,67 @@ label your Grafana sidecar selects on in `grafanaDashboard.labels` (upstream:
 clusters additionally set `grafanaDashboard.giantswarm.enabled: true` to have the
 observability platform pick it up.
 
-### Workflow execution metrics
+### Outbound proxy self-test
 
-The workflow execution tracker emits three instruments, recorded once
-per finished workflow run:
+| OTel name | Type | Attributes | Prometheus name |
+|---|---|---|---|
+| `muster.outbound.proxy_check` | gauge | `result` | `muster_outbound_proxy_check` |
 
-| OTel name                              | Type                  | Attributes          | Prometheus export name                       |
-|----------------------------------------|-----------------------|---------------------|----------------------------------------------|
-| `muster.workflow_executions`           | `Int64Counter`        | `workflow`, `status`| `muster_workflow_executions_total`           |
-| `muster.workflow_execution.duration`   | `Float64Histogram`/s  | `workflow`, `status`| `muster_workflow_execution_duration_seconds` |
-| `muster.workflow_execution.store_errors`| `Int64Counter`       | `workflow`          | `muster_workflow_execution_store_errors_total`|
+The verdict of the start-up test of the outbound proxy: 1 for `blocks`,
+`permissive` or `unverified`, 0 for the other two. Absent without a proxy. See
+[Outbound calls](../operations/outbound.md#proxy-self-test).
 
-`status` is the terminal execution state (`completed` or `failed`).
-These are cheap workflow-level signals; per-step metrics are not wired.
-`muster_workflow_execution_store_errors_total` counts records that
-failed to persist — a non-zero rate means execution history is being
-lost (and dashboards built on the `WorkflowExecution` CRD will be
-incomplete).
+### Workflow run metrics
 
-### Durable run metrics
+The workflow run driver emits these instruments:
 
-The [durable-run](components/durable-runs.md#metrics) controller and its leader elector emit
-these instruments. None carries a label per run; one run's story is its history in Postgres.
+| OTel name                          | Type                  | Attributes                      | Prometheus export name                   |
+|------------------------------------|-----------------------|---------------------------------|------------------------------------------|
+| `muster.workflow_runs`             | `Int64Counter`        | `workflow`, `status`, `dry_run` | `muster_workflow_runs_total`             |
+| `muster.workflow_run.duration`     | `Float64Histogram`/s  | `workflow`, `status`, `dry_run` | `muster_workflow_run_duration_seconds`   |
+| `muster.workflow_run.store_errors` | `Int64Counter`        | `workflow`                      | `muster_workflow_run_store_errors_total` |
+| `muster.workflow_runs.open`        | `Int64ObservableGauge`| `workflow`, `status`, `dry_run` | `muster_workflow_runs_open`              |
+| `muster.workflow_run.held_writes`  | `Int64Counter`        | `workflow`                      | `muster_workflow_run_held_writes_total`  |
 
-| OTel name                                       | Type                       | Attributes                                | Prometheus export name                               |
-|-------------------------------------------------|----------------------------|-------------------------------------------|------------------------------------------------------|
-| `muster.procedure_runs`                         | `Int64ObservableGauge`     | `namespace`, `procedure`, `state`, `mode` | `muster_procedure_runs`                              |
-| `muster.procedure_run_state_age`                | `Float64ObservableGauge`/s | `namespace`, `procedure`, `state`, `mode` | `muster_procedure_run_state_age_seconds`             |
-| `muster.procedure_state_duration`               | `Float64Histogram`/s       | `procedure`, `state`, `mode`              | `muster_procedure_state_duration_seconds`            |
-| `muster.procedure_held_writes`                  | `Int64Counter`             | `namespace`, `procedure`, `mode`          | `muster_procedure_held_writes_total`                 |
-| `muster.procedure_bugs` | `Int64Counter` | `procedure` | `muster_procedure_bugs_total` |
-| `muster.procedure_reconcile_errors`             | `Int64Counter`             | `kind`, `reason`                          | `muster_procedure_reconcile_errors_total`            |
-| `muster.observation.polls` | `Int64Counter` | `namespace`, `server`, `tool`, `event` | `muster_observation_polls_total` |
-| `muster.observation.freshness` | `Float64ObservableGauge`/s | `namespace`, `server`, `tool`, `event` | `muster_observation_freshness_seconds` |
-| `muster.observation.unobserved` | `Int64ObservableGauge` | `namespace`, `server`, `tool`, `event` | `muster_observation_unobserved` |
-| `muster.procedure_waits_past_deadline`          | `Int64ObservableGauge`     | `namespace`, `procedure`                  | `muster_procedure_waits_past_deadline`               |
-| `muster.procedure_stalls`                       | `Int64ObservableGauge`     | `namespace`, `procedure`                  | `muster_procedure_stalls`                            |
-| `muster.procedure_controller_leader`            | `Int64ObservableGauge`     | `lease`                                   | `muster_procedure_controller_leader`                 |
-| `muster.procedure_controller_leader_decisions`  | `Int64Counter`             | `lease`, `decision`                       | `muster_procedure_controller_leader_decisions_total` |
+The counter and the histogram are recorded once per run that ended; `status`
+is its terminal status (`completed`, `failed` or `cancelled`), and the
+duration runs from its start to its end, a retry's included.
+`muster_workflow_run_store_errors_total` counts the times the run store failed
+to keep a run: the call of such a run fails. `muster_workflow_runs_open` is the
+number of open runs (`queued`, `running`, `waiting`) as each replica last
+counted them from the store, once a minute: every replica reports the same
+counts, so aggregate with `max`, not `sum`. `dry_run` tells
+[dry runs](components/workflows.md#dry-runs) apart, and
+`muster_workflow_run_held_writes_total` counts the writes they held instead of
+making. Per-step metrics are not wired.
 
-Observation polls count actual shared read attempts. Freshness is the age of the oldest
-successful answer among active keys for that source. Unobserved counts the keys whose most
-recent attempt failed. Evaluated arguments stay out of the metric labels.
+The event subscriptions of Workflows and concurrency limits add:
 
-`muster_procedure_runs` counts open runs; `muster_procedure_run_state_age_seconds` is how long
-the oldest of them has been in its state, on muster's clock, and
-`muster_procedure_state_duration_seconds` records the time a run spent in a state as it leaves
-it (buckets from a second to a week). `muster_procedure_held_writes_total` counts writes held
-instead of executed by dry runs, labelled by `namespace`, `procedure` and `mode`. `muster_procedure_waits_past_deadline` reports every
-Procedure muster knows, 0 included, so an alert on it can tell "nothing is late" from "nothing
-reports"; so does `muster_procedure_stalls`, the open runs whose followed task went silent or
-whose wait is past its deadline without a fresh observation. Only the replica that leads reports runs; every replica reports
-`muster_procedure_controller_leader` (1 while it leads and its fence is open), so "no replica
-leads" is visible. `kind` is `run` or `procedure`; `decision` is `acquired`, `lost`, `released`
-or `fenced`.
+| OTel name                                   | Type                  | Attributes  | Prometheus export name                           |
+|---------------------------------------------|-----------------------|-------------|--------------------------------------------------|
+| `muster.workflow_subscriptions`             | `Int64ObservableGauge`| `condition` | `muster_workflow_subscriptions`                  |
+| `muster.workflow_subscription.occurrences`  | `Int64Counter`        | `event`     | `muster_workflow_subscription_occurrences_total` |
+| `muster.workflow_subscription.gaps`         | `Int64Counter`        | `event`     | `muster_workflow_subscription_gaps_total`        |
+| `muster.workflow_runs.started_by_events`    | `Int64Counter`        | `workflow`  | `muster_workflow_runs_started_by_events_total`   |
+| `muster.workflow_run.deliveries`            | `Int64Counter`        | `event`     | `muster_workflow_run_deliveries_total`           |
+| `muster.workflow_runs.held`                 | `Int64Counter`        | `workflow`  | `muster_workflow_runs_held_total`                |
+
+`muster_workflow_subscriptions` counts the subscriptions by condition
+(`observing`, `unobserved`, `gap`) as each replica last counted them, once a
+minute: aggregate with `max`. A subscription `unobserved` or with a gap is
+one whose Workflows may miss events. See
+[Workflows started by events](components/workflow-events.md).
+
+### MCP event metrics
+
+`muster_mcp_events_polls_total{event, outcome}` counts the polls of muster's
+own MCP event types (`core_workflow_run`, `core_schedule`,
+`core_tool_changed`), whether a client polled or a stream did; `outcome` is
+`ok`, `truncated`, a refusal or `error`.
+`muster_mcp_events_tool_changed_cursor_size_bytes{outcome}` is a histogram of
+the size of the `core_tool_changed` cursors, which carry a subscription's
+snapshot; `outcome="exceeded"` counts those refused for passing 256 KiB. See
+[MCP events](mcp-events.md#metrics).
 
 ## Structured logs
 

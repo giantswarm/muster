@@ -254,8 +254,10 @@ Tools are backed by persistent configuration in `.muster/`:
 ├── status/                  # Written by muster: the recorded status per definition
 │   ├── mcpservers/          # status/mcpservers/<name>.yaml
 │   └── workflows/
-└── workflow_executions/    # Execution history
 ```
+
+Workflow runs are not files: muster keeps them in its run store, Postgres or memory
+([Workflow runs](components/workflows.md#workflow-runs)).
 
 This three-tier architecture enables:
 - **Immediate availability** of core tools (no dependencies)

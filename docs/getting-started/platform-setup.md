@@ -116,7 +116,7 @@ becomes the tool `workflow_inspect-directory`:
 muster list workflow
 muster check workflow inspect-directory          # are all tools it needs available?
 muster start workflow inspect-directory --path=$HOME --file=.bashrc
-muster list workflow-execution                   # every run is recorded
+muster list workflow-run                         # every run is kept
 ```
 
 Conditions, `forEach` loops, `parallel` groups, error handling and output shaping are covered

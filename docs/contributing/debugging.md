@@ -63,7 +63,7 @@ suite, and fix the race it shows: a rerun is not a fix.
   files in `<dir>/workflows/` are loaded when the instance starts.
 - What a workflow received is the "Input Parameters" table of `muster start workflow` and
   `muster call workflow_<name>`, and later `.input` of
-  `muster get workflow-execution <id> -o json`. The list (`muster list workflow-execution`) carries
+  `muster get workflow-run <id> -o json`. The list (`muster list workflow-run`) carries
   no input, and `--debug` on `muster call` shows the session's handshake, not the call's arguments.
 - For a before and after, `git archive HEAD | tar -x -C <dir>` and a `go build` there give the
   binary without your change.

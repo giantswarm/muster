@@ -352,6 +352,19 @@ type WorkflowCreateRequest struct {
 
 	// Output is an optional output template that shapes the returned document.
 	Output map[string]interface{} `json:"output,omitempty"`
+
+	// CancelWhen cancels a run when its condition holds.
+	CancelWhen *WorkflowCancelWhen `json:"cancelWhen,omitempty"`
+
+	// OnCancel defines best-effort cleanup steps run when a run is
+	// cancelled, before it ends as cancelled.
+	OnCancel []WorkflowSubStep `json:"onCancel,omitempty"`
+
+	// Concurrency limits how many runs run at once, per key.
+	Concurrency []WorkflowConcurrency `json:"concurrency,omitempty"`
+
+	// DryRun makes every run of the workflow dry.
+	DryRun bool `json:"dryRun,omitempty"`
 }
 
 // WorkflowUpdateRequest represents a request to update an existing workflow definition.
@@ -384,6 +397,19 @@ type WorkflowUpdateRequest struct {
 
 	// Output is an optional output template that shapes the returned document.
 	Output map[string]interface{} `json:"output,omitempty"`
+
+	// CancelWhen cancels a run when its condition holds.
+	CancelWhen *WorkflowCancelWhen `json:"cancelWhen,omitempty"`
+
+	// OnCancel defines best-effort cleanup steps run when a run is
+	// cancelled, before it ends as cancelled.
+	OnCancel []WorkflowSubStep `json:"onCancel,omitempty"`
+
+	// Concurrency limits how many runs run at once, per key.
+	Concurrency []WorkflowConcurrency `json:"concurrency,omitempty"`
+
+	// DryRun makes every run of the workflow dry.
+	DryRun bool `json:"dryRun,omitempty"`
 }
 
 // WorkflowValidateRequest represents a request to validate a workflow definition
@@ -413,6 +439,19 @@ type WorkflowValidateRequest struct {
 
 	// Output is an optional output template that shapes the returned document.
 	Output map[string]interface{} `json:"output,omitempty"`
+
+	// CancelWhen cancels a run when its condition holds.
+	CancelWhen *WorkflowCancelWhen `json:"cancelWhen,omitempty"`
+
+	// OnCancel defines best-effort cleanup steps run when a run is
+	// cancelled, before it ends as cancelled.
+	OnCancel []WorkflowSubStep `json:"onCancel,omitempty"`
+
+	// Concurrency limits how many runs run at once, per key.
+	Concurrency []WorkflowConcurrency `json:"concurrency,omitempty"`
+
+	// DryRun makes every run of the workflow dry.
+	DryRun bool `json:"dryRun,omitempty"`
 }
 
 // ParseRequest converts a map[string]interface{} to a typed request struct.

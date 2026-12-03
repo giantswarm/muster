@@ -34,12 +34,13 @@ func TestFleetScanCELEnvtest(t *testing.T) {
 		ErrorIfCRDPathMissing: true,
 	}
 	cfg, err := testEnv.Start()
-	require.NoError(t, err, "start envtest")
+	// A control plane that started but refused the CRDs is stopped too.
 	t.Cleanup(func() {
 		if err := testEnv.Stop(); err != nil {
 			t.Errorf("stop envtest: %v", err)
 		}
 	})
+	require.NoError(t, err, "start envtest")
 	k8s, err := kubernetesclient.New(cfg)
 	require.NoError(t, err)
 

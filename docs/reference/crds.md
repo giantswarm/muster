@@ -10,11 +10,6 @@ muster provides these CRDs:
 |-----|-------------|------|------------|---------|
 | **MCPServer** | `muster.giantswarm.io/v1alpha1` | `MCPServer` | `mcps` | Manages MCP (Model Context Protocol) servers that provide tools |
 | **Workflow** | `muster.giantswarm.io/v1alpha1` | `Workflow` | `wf` | Defines multi-step processes for automated task execution |
-| **WorkflowExecution** | `muster.giantswarm.io/v1alpha1` | `WorkflowExecution` | `wfe` | Durable, immutable record of a single workflow run |
-| **Procedure** | `muster.giantswarm.io/v1alpha1` | `Procedure` | `proc` | Durable definition: states, steps and transitions of a process that outlives muster's process |
-| **ProcedureRun** | `muster.giantswarm.io/v1alpha1` | `ProcedureRun` | `prun` | One durable run of a Procedure for one subject |
-| **Trigger** | `muster.giantswarm.io/v1alpha1` | `Trigger` | | Starts a ProcedureRun for an observed subject or due time |
-| **Queue** | `muster.giantswarm.io/v1alpha1` | `Queue` | | Orders ProcedureRun admission and records leases and holds |
 
 ## MCPServer
 
@@ -186,6 +181,10 @@ muster reads the Secrets that `headersFrom`, `auth.tokenExchange.clientCredentia
 
 One reference is exempt: an `auth.authorizationServer.clientCredentialsSecretRef` of an MCPServer in muster's namespace, without a namespace or naming muster's, whose name is `<server>-muster-client-<10 of [a-z0-9]>` (`<server>` cut to 38 characters, a trailing `.` or `-` trimmed). `core_mcpserver_create` and `core_mcpserver_connect` generate that name for `clientCredentials` and write the Secret as the caller, who needs only `create` on `secrets`. muster reads a Secret with such a name only when it has an `ownerReference` to the MCPServer's UID and its `muster.giantswarm.io/authorization-server` annotation matches the `issuer`, `authorizationEndpoint`, `tokenEndpoint` and `revocationEndpoint` the spec names now; otherwise the server reads `Failed` with `the Secret is not owned by the MCPServer` or `the Secret holds a client stored for another authorization server`. Changing those fields needs the client again (`clientCredentials`). A replaced client's Secret stays, owned by the server, until the server is deleted, and an editor can point the reference back to it: a client that leaked must be revoked at the provider.
 
+A `clientCredentialsSecretRef.namespace` selects the namespace checked by the authorizer; an omitted or empty namespace selects the MCPServer's namespace. A permission to get `muster/client` does not authorize a reference to `other/client`. The generated-client exemption also requires the reference to resolve to muster's namespace.
+
+A Secret name prefix grants no exemption. A writer without `get` cannot name an existing credential through another connector or change a connector's destination while it names that credential. Namespace-local credentials require an enforced binding to their permitted consumers and destinations before they can be referenced without `get`.
+
 A writer who may not `get` a Secret of muster's namespace creates only such a client Secret there: the chart's ValidatingAdmissionPolicy `<fullname>-mcpserver-client-secrets` (Helm: `mcpServerClientSecrets.enabled`, default `true`) admits a Secret they create only as `Opaque` and named `<server>-muster-client-<10 of [a-z0-9]>`, so the `create` on `secrets` that the `mcpserver-editor` Role grants for `clientCredentials` mints no ServiceAccount token and takes no name muster expects. A writer who may `get` the Secret, Helm or a GitOps controller, is not held. A refused create reads `a writer who may not get Secrets of this namespace creates only a connector client, ...`. The Secret muster writes also carries the annotation `muster.giantswarm.io/mcpserver: <server>`, and the label of the same name where the server's name is a valid label value, to list a server's Secrets; the `ownerReference` is what binds it.
 
 A refused write reads `the writer of an MCPServer may name only Secrets they may get; it names <namespace>/<name>, ...`. Helm: `mcpServerSecretReferences.enabled` (default `true`). The policies need Kubernetes 1.30 or later.
@@ -193,6 +192,22 @@ A refused write reads `the writer of an MCPServer may name only Secrets they may
 muster does not rely on the policy being there. In Kubernetes mode it reads none of these Secrets unless the binding named in `secretBinding.admissionPolicyBinding` ([configuration](configuration.md#protected-secrets)) has `validationActions` with `Deny` and no `matchResources`, and its policy exists with `failurePolicy: Fail`. It checks again at most a minute after a check that passed. Otherwise the server reads `Failed` with `the MCPServer Secret reference policy is not in force` and the reason in `status.lastError`, and is retried. Disabling the chart's policy therefore turns these Secret references off.
 
 Whoever writes it, muster never reads for an MCPServer its own Secrets (`secretBinding.protectedSecrets`, [configuration](configuration.md#protected-secrets)) or Secrets of type `helm.sh/release.v1`, `kubernetes.io/tls`, `kubernetes.io/service-account-token`, `bootstrap.kubernetes.io/token`, `kubernetes.io/dockerconfigjson` and `kubernetes.io/dockercfg`: the server reads `Failed` with the reason in `status.lastError`. A Secret muster's configuration names (a provider App's client, a broker target's credentials) is an ordinary Secret here: an MCPServer may share it.
+
+#### Rules of the installation
+
+Some rules muster applies to an MCPServer depend on the installation: its mode, its namespace and its configuration. muster checks them when it reconciles and connects a server, and the server reads `Failed` when one fails. The chart's ValidatingAdmissionPolicy `<fullname>-mcpserver-installation-rules` (Helm: `mcpServerInstallationRules.enabled`, default `true`) gives the same answer when the MCPServer is written. It reads the values muster reads, so the two agree:
+
+| Rule | Refused write reads |
+|------|---------------------|
+| No `type: stdio`: the chart runs muster in Kubernetes mode | `type "stdio" is not supported in Kubernetes mode: ...` |
+| Outside muster's namespace, no `family`, `auth.requiredAudiences`, `auth.forwardToken`, `auth.forwardIdentity`, `auth.tokenExchange` or `auth.type: sigv4` (and so no `auth.providerApps`) | `an MCPServer outside muster's namespace gets no identity from muster: ...` |
+| Outside muster's namespace, a `clientCredentialsSecretRef.namespace` is empty or the server's own | `an MCPServer outside muster's namespace reads Secrets of its own namespace only: ...` |
+| No reference muster reads (`headersFrom`, `auth.authorizationServer`'s, an enabled `auth.tokenExchange`'s) resolves to one of muster's own Secrets in its namespace (`secretBinding.protectedSecrets` as the chart renders it) | `muster never reads this Secret for an MCPServer: <namespace>/<name> is one of muster's own; ...` |
+| `auth.principalAudience` and the server's `url` are listed in `muster.oauth.server.principalAudiences`, compared as muster compares them, and the installation has organization principals and `muster.oauth.server.enabled`. When the host of the server's URL or of a URL listed for its audience has a non-ASCII character (also percent-encoded), the audience must be listed and muster's own check compares the URLs | `principalAudience <audience> may not be sent to <url>: ...` |
+
+The policy checks every create and every update that changes `spec`, like the Secret-reference policy. Its bindings select the MCPServers muster serves: those of muster's namespace and, when `muster.mcpServerNamespaceSelector` is set, of the namespaces it selects, narrowed by `muster.mcpServerSelector` on the object's new labels, so an update that takes a server out of muster's selection is admitted. An MCPServer written before the policy, or while it is disabled, is not refused until its `spec` changes; muster's own checks still refuse it.
+
+A rule that looks at other MCPServers stays with muster: a server of muster's namespace that takes the exposed names of another namespace's servers makes those read `Failed` ([configuration](configuration.md)).
 
 #### Credentials in the definition
 
@@ -833,7 +848,8 @@ spec:
       description: "<description>"
 
   # Required: Workflow steps. Each step is exactly one of: a tool call (tool),
-  # a loop (forEach), or a concurrent group (parallel).
+  # a loop (forEach), a concurrent group (parallel), or one of the steps for
+  # long work (wait, repeat, workflow, end; see WorkflowWait and below).
   steps:
     # 1) A plain tool call
     - id: "<step_id>"
@@ -933,13 +949,18 @@ status:
 |-------|------|----------|-------------|-------------|
 | `description` | `string` | No | Human-readable description | Max 1000 characters |
 | `args` | `map[string]ArgDefinition` | No | Argument schema for execution validation | - |
-| `steps` | `[]WorkflowStep` | Yes | Sequence of workflow steps | Min 1 item |
+| `steps` | `[]WorkflowStep` | Yes | Sequence of workflow steps | 1 to 1000 items |
 | `onFailure` | `[]WorkflowSubStep` | No | Cleanup/rollback steps run when the workflow fails on a non-`allowFailure` step | - |
 | `output` | `map[string]any` | No | Templated output template rendered after all steps complete, returned in place of the default response. Each leaf is evaluated against `.input`/`.results`/`.vars` with JSON structure preserved | - |
+| `cancelWhen` | `WorkflowCancelWhen` | No | Cancels a run when its `until` holds, checked when the run starts or wakes and between steps | - |
+| `onCancel` | `[]WorkflowNestedStep` | No | Cleanup tool steps run, as the run's starter, when a run is cancelled, before it ends as cancelled | At most 20 |
+| `subscriptions` | `[]WorkflowSubscription` | No | MCP event types whose occurrences each start a run, as the namespace's organization principal. See [Workflows started by events](../explanation/components/workflow-events.md) | At most 20; only in a namespace with an organization principal |
+| `concurrency` | `[]WorkflowConcurrency` | No | Limits of how many runs that share a key run at once; a run a limit holds is queued until a run of its key ends | At most 10 |
+| `dryRun` | `boolean` | No | Makes every run of the Workflow dry, whoever or whatever starts it: reads run for real, every write is held and recorded instead of made, and children are dry too. Removing it goes live: `subscriptions` then subscribe afresh. See [Dry runs](../explanation/components/workflows.md#dry-runs) | Default: `false`; shown by `kubectl get wf` |
 
 #### WorkflowStep Fields
 
-A step is exactly one of: a tool call (`tool`), a loop (`forEach`), or a concurrent group (`parallel`).
+A step is exactly one of: a tool call (`tool`), a loop (`forEach`), a concurrent group (`parallel`), a wait (`wait`), a loop until a condition holds (`repeat`), a child run (`workflow`) or the run's end (`end`). See [Steps that wait](../explanation/components/workflows.md#steps-that-wait).
 
 | Field | Type | Required | Description | Constraints |
 |-------|------|----------|-------------|-------------|
@@ -949,14 +970,20 @@ A step is exactly one of: a tool call (`tool`), a loop (`forEach`), or a concurr
 | `condition` | `WorkflowCondition` | No | Optional execution condition | - |
 | `forEach` | `WorkflowForEach` | No* | Run a body of sub-steps once per list item | Mutually exclusive with `tool`/`parallel` |
 | `parallel` | `[]WorkflowSubStep` | No* | Sub-steps executed concurrently | Mutually exclusive with `tool`/`forEach` |
+| `wait` | `WorkflowWait` | No* | Wait, holding nothing, until `until` holds or `signal` arrives; result `{satisfied, timedOut, checks, since}` | Exclusive with the other kinds |
+| `repeat` | `WorkflowRepeat` | No* | Run a body until `until` holds, at most `max` rounds; result `{rounds, satisfied}` | Exclusive with the other kinds |
+| `workflow` | `string` | No* | Start a child run of this workflow with `args` as its input and wait until it ends; result `{runId, status, output, error}` | Exclusive with the other kinds |
+| `subject` | `string` | No | What the child run of a `workflow` step is about (templated) | `workflow` steps only |
+| `end` | `boolean` | No* | End the run here as completed when the step's condition holds | Exclusive with the other kinds |
 | `paginate` | `WorkflowPaginate` | No | Follow the tool's next-page token and store every page's items as one list | Tool steps only |
 | `jq` | `string` | No | jq program reshaping the step's result before it is stored: the tool's result, or a `forEach`'s per-iteration records. `$input` and `$vars` are in scope; it must yield one value | Must compile |
 | `output` | `boolean` | No | Include this step's result in the returned document. Every step result is referenceable by later steps (`{{.results.<id>}}`) regardless of this flag | Default: `false` |
 | `store` | `boolean` | No | Deprecated alias for `output`; kept for backwards compatibility | Default: `false` |
 | `allowFailure` | `boolean` | No | Continue on step failure | Default: `false` |
+| `dryRun` | `any` | No | What a dry run takes as the step's result when it holds the step's write: any JSON, templated like `args`, seen by later steps as `{{.results.<id>}}` (no `paginate` or `jq` applies). Without it a dry run stops at the step | Tool steps only |
 | `description` | `string` | No | Human-readable step documentation | Max 500 characters |
 
-*Exactly one of `tool`, `forEach`, or `parallel` must be set. This is enforced by the CRD at apply time (a CEL validation rule), so `kubectl apply` rejects a step that sets none or more than one.
+*Exactly one of `tool`, `forEach`, `parallel`, `wait`, `repeat`, `workflow` or `end` must be set. This is enforced by the CRD at apply time (a CEL validation rule), so `kubectl apply` rejects a step that sets none or more than one.
 
 > **Referencing vs. returning**: Every step's result is referenceable by later
 > steps as `{{.results.<step_id>}}` without any flag. The `output` flag (and its
@@ -996,6 +1023,63 @@ result is kept per iteration as `{{.results.<id>_<outer>_<inner>}}`.
 | `parallelism` | `integer` | No | Iterations run at once within one outer iteration, 1–50 |
 | `steps` | `[]WorkflowNestedStep` | Yes | Tool calls executed once per item; ids must differ from the outer body's |
 
+#### WorkflowWait Fields
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `steps` | `[]WorkflowNestedStep` | No | Read steps (tool calls) run on every check, at most 20; their results are `.results.<id>` |
+| `every` | `string` | No | How often to check, a Go duration of at least `10s` (default `1m` with `steps`) |
+| `signal` | `string` | No | A signal name: a check happens at once when it arrives; without `until` the wait is over once one arrives that no earlier wait took |
+| `until` | `string` | No | Go template that renders `true` when the wait is over; required with `steps`, and one of `until`, `signal` and `event` is |
+| `timeout` | `string` | Yes | The wait's deadline, a Go duration (`30m`, `720h`): it checks once more then, and then fails as timed out |
+| `event` | `WorkflowEvent` | No | Wait for an MCP event, subscribed as the run's starter: over when an occurrence delivered since the wait began holds `until` (seen as `.event`), any occurrence without `until`. Excludes `steps`, `every` and `signal`; the result adds `event` |
+
+#### WorkflowRepeat Fields
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `steps` | `[]WorkflowRepeatStep` | Yes | The body, 1 to 50 steps: each a `tool`, `wait`, `workflow` or `end` step with the `WorkflowStep` fields those take |
+| `until` | `string` | Yes | Go template that renders `true` when the repeat is over; `.repeat.round` is the round, from 1 |
+| `max` | `integer` | Yes | The most rounds, 1–1000; the step fails when `until` does not hold after the last |
+
+#### WorkflowCancelWhen Fields
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `steps` | `[]WorkflowNestedStep` | No | Read steps run on every check, at most 20 |
+| `every` | `string` | No | How often a waiting run checks, a Go duration of at least `10s` (default `1m` with `steps`); between steps, a check happens once it passed |
+| `until` | `string` | Yes | Go template that renders `true` when the run is to be cancelled |
+| `event` | `WorkflowEvent` | No | Check `until` for each occurrence of an MCP event, seen as `.event`, subscribed as the run's starter when the run is created. Excludes `steps` and `every` |
+
+#### WorkflowSubscription Fields
+
+An entry of `subscriptions`. Its templates see the occurrence as `.event`
+(`eventId`, `name`, `timestamp`, `data`).
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `event` | `string` | Yes | The event type, as `events/list` names it for the namespace's organization principal (`x_<prefix>_<event>`, `core_schedule`, `core_tool_changed`, ...) |
+| `arguments` | `map[string]any` | No | The subscription's arguments; everyone naming the same event type with the same arguments shares one subscription |
+| `when` | `string` | No | Template that renders `true` for an occurrence that starts a run; every occurrence does without it |
+| `subject` | `string` | No | Template naming what the run is about: an occurrence whose subject an open run of the Workflow has goes to that run and starts none |
+| `args` | `map[string]any` | No | The run's input (templated) |
+
+#### WorkflowConcurrency Fields
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `key` | `string` | Yes | Template over `.input`, rendered when a run is created; an empty key does not limit |
+| `max` | `integer` | Yes | How many runs that share the key are admitted at once, 1–10000 |
+
+#### WorkflowEvent Fields
+
+The `event` of a wait or `cancelWhen`.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `name` | `string` | Yes | The event type, as `events/list` names it for the run's starter |
+| `arguments` | `map[string]any` | No | The subscription's arguments, templates rendered from the run's state when the wait begins (when the run is created, for `cancelWhen`) |
+
 #### WorkflowPaginate Fields
 
 | Field | Type | Required | Description |
@@ -1026,6 +1110,7 @@ call or, in a `forEach` body only, a nested `forEach`.
 | `output` | `boolean` | No | Include this sub-step's result in the returned document (default `false`). The result is referenceable by later steps regardless of this flag. Inside `forEach`, each iteration is also addressable as `{{.results.<id>_<index>}}` (after the loop, the plain `{{.results.<id>}}` keeps the last iteration that ran it); a sub-step skipped by its `condition` has no result in that iteration, under either key. |
 | `store` | `boolean` | No | Deprecated alias for `output`; kept for backwards compatibility (default `false`) |
 | `allowFailure` | `boolean` | No | Continue on failure (default `false`). In a `forEach` body the iteration is reported as failed in the loop's records and the loop goes on |
+| `dryRun` | `any` | No | What a dry run takes as the sub-step's result when it holds its write (see `WorkflowStep`); tool sub-steps only. `WorkflowNestedStep` (nested `forEach` bodies, the read steps of `wait` and `cancelWhen`, `onCancel`) and `WorkflowRepeatStep` take it too |
 | `description` | `string` | No | Human-readable documentation |
 
 *Exactly one of `tool` or `forEach` must be set (a CEL validation rule).
@@ -1055,7 +1140,7 @@ call or, in a `forEach` body only, a nested `forEach`.
 The optional workflow-level `output` field shapes the document returned to the
 caller. It is a templated object rendered once after all steps complete, against
 the same `.input` / `.results` / `.vars` context used by step args, and returned
-in place of the default `{execution_id, workflow, status, input, steps[], ...}`
+in place of the default `{run_id, workflow, status, input, steps[], ...}`
 response.
 
 ```yaml
@@ -1198,440 +1283,15 @@ kubectl apply -f workflow.yaml
 
 ---
 
-## WorkflowExecution
-
-A `WorkflowExecution` is the durable, immutable record of a single workflow run. When muster runs in Kubernetes mode, every `workflow_<name>` call persists one `WorkflowExecution` so execution history survives process restarts and is visible across replicas and through `kubectl`. In standalone `muster serve` the same records are kept on the filesystem instead.
-
-These records are written and pruned by muster — you do not create them by hand. They have **no status subresource**: the record is append-only history, not a reconciled resource. The object's `metadata.name` is the execution UUID.
-
-### Resource Definition
-
-```yaml
-apiVersion: muster.giantswarm.io/v1alpha1
-kind: WorkflowExecution
-metadata:
-  name: <execution-uuid>
-  namespace: <namespace>
-spec:
-  workflowName: <workflow-name>
-  status: inprogress|completed|failed
-  startedAt: <timestamp>
-  completedAt: <timestamp>        # unset while in progress
-  durationMs: <int>
-  input: { ... }                  # original workflow arguments (arbitrary JSON)
-  result: { ... }                 # final result (arbitrary JSON; unset on failure/in progress)
-  error: "<message>"              # set only on failure
-  truncated: false                # true when oversized payloads were truncated to fit
-  steps:
-    - stepId: <id>
-      tool: <tool-name>
-      status: inprogress|completed|failed
-      startedAt: <timestamp>
-      completedAt: <timestamp>
-      durationMs: <int>
-      input: { ... }
-      result: { ... }
-      error: "<message>"
-      storedAs: <variable-name>
-```
-
-### Field Reference
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `spec.workflowName` | string (required) | Name of the workflow that was executed; a selectable field |
-| `spec.status` | enum | `inprogress`, `completed`, or `failed`; a selectable field |
-| `spec.startedAt` | timestamp (required) | When the execution began |
-| `spec.completedAt` | timestamp | When the execution finished (unset while in progress) |
-| `spec.durationMs` | int64 | Total execution duration in milliseconds |
-| `spec.input` | object | Original arguments passed to the workflow |
-| `spec.result` | object | Final result (unset on failure or while in progress) |
-| `spec.error` | string | Error message when `status: failed` |
-| `spec.steps[]` | list | Per-step records (id, tool, status, timings, input/result, error) |
-| `spec.truncated` | bool | True when oversized payloads were replaced with a truncation marker to keep the record within the size limit (256 KB) |
-
-### Retention
-
-Records are pruned automatically by a background GC: anything older than 21 days, plus a newest-10000 burst safety cap. These bounds are fixed in the current version.
-
-### CLI Usage
-
-```bash
-# List recent workflow executions
-kubectl get workflowexecutions
-# or using short name
-kubectl get wfe
-
-# Filter by workflow or status (selectable fields, Kubernetes 1.31 or later)
-kubectl get wfe --field-selector spec.workflowName=deploy-application
-kubectl get wfe --field-selector spec.status=failed
-
-# Inspect a single run
-kubectl describe wfe <execution-uuid>
-```
-
-> Prefer the `core_workflow_execution_list` / `core_workflow_execution_get` tools for programmatic access — they return the same records through muster's API in both Kubernetes and filesystem modes.
-
----
-
-## Procedure
-
-A `Procedure` is a durable definition: the states a process moves through, the steps each state
-runs and the transitions between them. Unlike a [Workflow](#workflow), which runs inside one tool
-call, each run of a Procedure is a [ProcedureRun](#procedurerun) of its own that waits for days,
-survives restarts and leader changes, and keeps a history. See
-[Durable runs](../explanation/components/durable-runs.md#definitions-and-runs) for how a run
-moves, and [ADR 012](../explanation/decisions/012-durable-runs-are-a-new-kind.md) for why this is a
-kind of its own.
-
-muster drives the Procedures and runs of its own namespace. A Procedure acts as the organization:
-the chart's admission policy lets only Flux write one (`procedures.admissionPolicy.definitionWriters`)
-and only muster write its status.
-
-### Resource Definition
-
-```yaml
-apiVersion: muster.giantswarm.io/v1alpha1
-kind: Procedure
-metadata:
-  name: durable-wait
-spec:
-  mode: live
-  start: STARTING
-  escalate: ESCALATED
-  states:
-    STARTING:
-      steps:
-        - call: fixture.mark
-          args: { subject: "${ subject }" }
-        - id: task
-          call: fixture.start
-          args: { subject: "${ subject }" }
-      transitions:
-        - to: WAITING
-    WAITING:
-      steps:
-        - id: check
-          waitUntil: "check.status == 'done'"
-          observe: fixture.check
-          args: { handle: "${ task.handle }" }
-          deadline: 1h
-          atDeadline: escalate
-      transitions:
-        - end: done
-    ESCALATED:
-      transitions:
-        - end: escalated
-```
-
-A run of `durable-wait` calls `fixture.mark` and `fixture.start` once, keeps the answer of the
-second as `task`, then polls `fixture.check` with `task.handle` until its answer's `status` is
-`done` and ends `done`. If the answer is still not `done` an hour after the wait began, the run
-moves to `ESCALATED` and ends `escalated`.
-
-### Field Reference
-
-#### Spec Fields
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `description` | string | No | What the procedure is for |
-| `mode` | enum | No | `live` makes every call; `dryRun` (the default) makes the calls to read-only tools and holds every other call. A run keeps the mode of the revision it started on |
-| `start` | string | Yes | The state a run starts in; must name a state |
-| `escalate` | string | No | The state a run moves to when a wait's deadline passes with `atDeadline: escalate`, an attempt budget runs out, or every transition is false; must name a state. Without it, such a run ends `blocked` |
-| `observe` | map | No | Named read-only sources with a `tool` and argument templates |
-| `let` | map | No | Named constants and templates, evaluated in dependency order |
-| `always` | list | No | Ordered transitions evaluated during steps and waits |
-| `ensure` | list | No | Calls issued when their evaluated arguments change |
-| `onCancel` | list | No | Cleanup calls executed in order on cancellation, after owned tasks and children; each may have `if` and `forEach` |
-| `states` | map of [ProcedureState](#procedurestate-fields) | Yes | The procedure's states by name, at least one |
-| `migrate` | list of [ProcedureMigration](#proceduremigration-fields) | No | Moves the open runs of older revisions onto this one. Without it, a run stays on the revision it started on until it ends |
-
-A revision can contain up to 256 states. Each list of steps, transitions, interrupts or cleanup calls can contain up to 256 entries. These bounds keep admission checks within the Kubernetes CEL cost budget.
-
-#### ProcedureState Fields
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `attempts` | number or object | Positive visit limit or `{max, onExhausted}` with an exhaustion state |
-| `always`, `ensure` | lists | Interrupts and maintained calls scoped to this state |
-| `steps` | list of [ProcedureStep](#procedurestep-fields) | Run in order when a run enters the state |
-| `transitions` | list of [ProcedureTransition](#proceduretransition-fields) | Checked in order once the steps are done; the first whose `when` holds fires. When none holds, the run escalates |
-
-#### ProcedureStep Fields
-
-Select one operation per step: `call`, `waitUntil`, `ask`, `decide`, `start`, `run`, `admit` or `release`. A wait can omit its `id`. Its status and history then use its definition path. Give it an `id` when another step needs to read its result.
-
-The API server refuses a step that sets more than one of `call`, `ask`, `decide`, `start`, `run`, `admit` and `release`. `waitUntil`, `deadline` and `atDeadline` take a string or an object, which the API server's CEL rules can't read, so muster checks the rest when it compiles the generation: a step with no operation or with `waitUntil` beside another, and a `waitUntil` step missing either `deadline` or `atDeadline`, are refused as `DefinitionRefused` (reason `Invalid`).
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `id` | string | Names the step; later expressions read its answer by it. Letters, digits and `_`, not starting with a digit. Required for a wait |
-| `admit` | string | Request a lease from this Queue in the run's own namespace |
-| `class`, `fields` | string, object | Templates for the admission class and dimensions, rendered each time the run reaches the step. They read what a call's `args` read. Until a named source they read has answered, the request waits with an input error |
-| `release` | string | Give back this Queue's lease and continue |
-| `call` | string | The tool the step calls, as `<MCPServer>.<tool>`, a server of the run's own namespace named without a namespace. Made once per attempt of the state, with an [idempotency key](../explanation/components/durable-runs.md#keyed-calls) |
-| `dryRun` | string | Optional CEL expression giving the assumed result of a held `call` step during a dry run, allowing the dry run to continue past it |
-| `readOnly` | boolean | Forbidden on a step: `readOnlyHint` comes from the tool's server. Present in the schema so admission does not prune it, and refused at compile time (`DefinitionRefused`, reason `ReadOnlyDeclared`) |
-| `args` | object | The arguments of the call or observation. A string `"${ <expression> }"` is replaced by the expression's value; `${ … }` inside a longer string by its text; `$${` writes a literal `${` |
-| `waitUntil` | string or map | A CEL condition over named sources, followed handles, child views or the step’s own observation, or a map of named conditions that must all hold. `party` names the person or team the run is waiting for |
-| `if` | string | CEL condition that selects the step or element |
-| `forEach`, `as` | strings | CEL list expression and element binding |
-| `classify` | map | Rules keyed by `bug`, `refusal` or `transient`. Each has a CEL `when` and optional CEL `reason`, with `result` and `error` available |
-| `key`, `timeout` | strings | Optional call key template and call timeout |
-| `start`, `follow`, `cancel` | tool references | `start` starts a task and returns a string `handle`. `follow` reads it. Optional `cancel` releases it on state exit; without `cancel`, an in-flight task is left to finish and recorded in `status.leaving.leftToFinish`. `maxSilence` bounds the age of a reported `heartbeatAt` and the time between follows |
-| `run` | string | Child Procedure name. `subject` and `args` are evaluated for each child |
-| `ask` | string | Recipient of `question` with `options`. Set a `deadline`, `atDeadline` and either a `default` choice (or `atDeadline: {default: <CEL>}`) or an `escalateTo` recipient. An optional `key` shares the decision across runs; `reversible: false` forbids a default |
-| `decide` | string | Name of a decision point. `type` is `choice`, `yesno` or `score`. In `mode: rule`, CEL `rule` selects one of `options` from `inputs` and the definition’s bindings; `mode: shadow` also records the `shadow` expression's answer as evidence |
-| `observe` | string | The read-only tool a wait polls, as `<MCPServer>.<tool>`: when the wait begins, then as often as its answer's `_meta.nextPollMs` asks (a minute without it) |
-| `deadline` | string or object | A duration such as `1h`, a wait expression returning a duration string, or `{quantile: 0.9, times: 2, atLeast: 30m}` to estimate a wait from earlier runs |
-| `atDeadline` | string or object | After a fresh read, `pass`, `re-observe`, `escalate`, apply a CEL `{default: …}`, move to `{to: …}` or finish with `{end: …}`. An ask uses `default` or `escalate` |
-
-Expressions are [CEL](https://cel.dev). They read `subject` (the run's subject), `run` (the run,
-for example `run.escalation.reason`) and every step's answer by its `id`; a step that has not run
-yet is `null`. Answers come from JSON, so numbers are doubles.
-
-#### ProcedureTransition Fields
-
-Choose one destination per transition: `to`, `end` or `cancel`. The value of `cancel` is the reason recorded on the run.
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `when` | string | A CEL condition; empty always holds |
-| `to` | string | A state name or `previous` to return to the preceding state |
-| `cancel` | string | Cancels the run with the given reason |
-| `in`, `notIn` | lists | State names that restrict when the transition applies |
-| `end` | string | Ends the run with this outcome |
-
-#### ProcedureMigration Fields
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `fromGeneration` | int64 | The older revision (`metadata.generation`) whose open runs move onto this one |
-| `states` | map of string | Maps a state of that revision to a state of this one. It must name every state an open run of that revision is in, or the whole revision is refused (`MigrationRefused`) |
-
-#### Status Fields
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `observedGeneration` | int64 | The generation muster last checked |
-| `currentRevision` | int64 | The last accepted generation: new runs start on it. A refused generation leaves it unchanged |
-| `revisions[]` | list | The current revision and every older one an open run still uses, oldest first: `generation` and `openRuns` |
-| `conditions[]` | list | `Accepted` (the current revision compiled and maps every open run it migrates), `DefinitionRefused` (reason `ReadOnlyDeclared`, `UndeclaredReference`, `TypeError` or `Invalid` with a field path such as `states.WAITING.steps.0.waitUntil`), `MigrationRefused` (reason `UnmappedState`: the generation's `migrate` leaves an open run's state unmapped; the message names each run and state) |
-
-Every accepted revision's spec is kept in the history database, so a run pinned to it finds it
-after a restart, a new leader or an upgrade, whatever the Procedure says now.
-
-### CLI Usage
-
-```bash
-# List procedures with their mode and current revision
-kubectl get procedures
-# or using short name
-kubectl get proc
-
-# Why a generation was refused
-kubectl get procedure durable-wait -o jsonpath='{.status.conditions}'
-```
-
-`kubectl get procedures` prints `Mode` (`spec.mode`), `Revision` (`status.currentRevision`) and
-`Age`.
-
----
-
-## Queue
-
-A Queue controls which runs may start work together. The definition below
-allows two active runs per owner and checks free capacity before admitting a
-run in the `starting` class.
-
-```yaml
-apiVersion: muster.giantswarm.io/v1alpha1
-kind: Queue
-metadata:
-  name: starts
-spec:
-  order:
-    - "{'repair': 0, 'starting': 1}[entry.class]"
-    - entry.fields.priority
-  limits:
-    - {name: items per person, key: entry.fields.owner, max: 2}
-  gates:
-    - name: capacity
-      tool: runners.capacity
-      args: {team: "${ entry.fields.team }"}
-      pass: result.available
-      reason: result.reason
-      maxAge: 2m
-      appliesTo: [starting]
-  bypass: [repair]
-```
-
-In a Procedure, `admit: starts` takes the lease using the step's `class` and
-`fields`. The Queue's `status.waiting` lists held run names in order.
-`status.observedGeneration` is the generation evaluated, including when the Queue
-is empty. `status.leases` lists grants in admission order with their fields, grant
-time, input versions and, until their run has recorded them, the tool gate readings used. `status.reservations` lists
-distinct slots held until a group ends.
-A limit with `max: null` is disabled. A limit with `max: 0` has no free
-slots. See [Queue admission](../explanation/components/durable-runs.md#queue-admission)
-for ordering, decision gates and recovery.
-
-## ProcedureRun
-
-A `ProcedureRun` is one durable run of a [Procedure](#procedure) for one subject. Its spec names
-the procedure and the subject. Its status says where the run is. The chart's admission policy
-lets muster's ServiceAccount and `procedures.admissionPolicy.runWriters` write the run. Only
-muster's ServiceAccount may write its status. The spec is immutable. A finalizer,
-`muster.giantswarm.io/history`, holds a deleted run until its last history rows are written; the
-rows outlive the run. A run muster creates carries `muster.giantswarm.io/started-at`, its start
-on muster's clock to the nanosecond, which orders runs created within the same second.
-
-### Resource Definition
-
-```yaml
-apiVersion: muster.giantswarm.io/v1alpha1
-kind: ProcedureRun
-metadata:
-  name: durable-wait-subject-1
-spec:
-  procedure: durable-wait
-  subject: fixture/subject-1
-status:                       # written by muster
-  revision: { generation: 1, procedureUID: 3f6c… }
-  mode: live
-  state: WAITING
-  previous: STARTING
-  visited: [STARTING, WAITING]
-  attempts: { STARTING: 1, WAITING: 1 }
-  step: 0
-  enteredAt: "2026-11-23T09:00:00Z"
-  results:
-    task: { handle: task-1 }
-    check: { status: running }
-  wait:
-    on: check
-    since: "2026-11-23T09:00:00Z"
-    deadline: "2026-11-23T10:00:00Z"
-    atDeadline: escalate
-    observedAt: "2026-11-23T09:00:00Z"
-  historySeq: 5
-```
-
-### Field Reference
-
-#### Spec Fields
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `procedure` | string | Yes | The name of the Procedure in the run's namespace; a selectable field |
-| `subject` | string | Yes | What the run is about. Expressions read it as `subject` |
-| `args` | object | No | Immutable input values available as `input` |
-| `dryRun` | boolean | No | Forces dry-run mode for this run, including a child of a dry parent |
-| `version` | string | No | The subject version that started this run |
-| `ordinal` | integer | No | The sequence number of the triggered run for this Procedure and subject |
-| `queue`, `fields` | string, object | No | Admission inputs supplied by the Trigger: the run waits in `queue` with `fields`, its class in `fields.class`, before its first step |
-
-#### Status Fields
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `revision` | object | The revision the run is pinned to: the Procedure's `generation` and `procedureUID` (so a Procedure deleted and created again hands an old run no new revision of the same number) |
-| `mode` | enum | `live` or `dryRun`, from the revision the run started on |
-| `state` | string | The state the run is in |
-| `previous` | string | The state before it |
-| `visited` | list of string | The states entered, in order |
-| `attempts` | map of int | How many times the run entered each state; a call's key includes the attempt |
-| `step` | int | The index of the next step of the current state |
-| `refusals` | list | Refused calls, and refused reads (slot `follow/<task>` or `answer/<step>`), with the step, argument digest, reason and first refusal time; a refused read is not made again until its arguments change |
-| `cancelReason` | string | Reason supplied to a cancellation |
-| `observations` | map | Last successful reading of each named source: each up to 64 KiB of encoded JSON, within what `results` leave of 512 KiB. A reading past either bound is replaced by `{"tooLarge": true, "bytes": <its size>}`, with a `resultTooLarge` history row naming the source; the source's next reading is kept whole once it fits |
-| `enteredAt` | timestamp | When the run entered its state, on muster's clock |
-| `results` | object | The steps' answers by step `id`: each up to 64 KiB of encoded JSON, 512 KiB in all. An answer past either bound is replaced by `{"tooLarge": true, "bytes": <its size>}`, with a `resultTooLarge` history row |
-| `wait` | object | The wait the run is in: `on` (the step's id or definition path), `since`, `deadline` (fixed when the wait began; `sampled` once estimated from earlier runs), `atDeadline`, `observedAt` (when its own observation last changed; for a wait on named observations, the oldest last answer among its inputs), `party` and `ref` (who the run waits for, and its decision or inline Observation), `unmet` (conditions still pending), `readings` (their inputs and each input's `lastAnswerAt`, absent until the first answer) and `unobservedSince` (when visibility was lost) |
-| `tasks`, `children` | maps | Owned task handles by slot, and child run names by step in creation order |
-| `signals` | object | Latest JSON value by signal name, available as `signals.<name>` in CEL. Each delivery creates a `signalled` history row and wakes the run. Values are limited to 4,096 encoded bytes each and 64 KiB in total. |
-| `pendingCall` | object | A `start` or `ask` frozen before its first delivery: `slot`, `tool`, `key` and `args`. It is replayed with the same key until its answer is checkpointed |
-| `leaving` | object | A pending exit (`to` a state or an `outcome`) whose cleanup of tasks, children and `onCancel` calls is not yet checkpointed; `leftToFinish` lists handles of started tasks without a `cancel` tool that were left running |
-| `escalation` | object | Why the run escalated, once it has: `from` (the state) and `reason`, in words |
-| `heldWrites` | int | Number of writes held instead of executed during this run |
-| `dryRun` | object | Present on a run that ended `dryRun`: `stoppedAt` (`state`, `step`, `why`: `unknown-result`, `start-would-follow`, or `ask-without-default`, and `unknown` names when applicable) or `wouldEnd` (the end transition reached after holding writes) |
-| `ended` | bool | True once the run has ended |
-| `outcome` | string | How it ended: the `end` of a transition, `blocked` (it had to escalate and had nowhere to go), or `dryRun` (a dry run held writes or stopped where it needed a real answer) |
-| `endedAt` | timestamp | When it ended |
-| `admission` | object | Queue, class, fields, time and decision. A grant keeps `inputs.entry`, `inputs.queue`, `inputs.ledger` and the timestamp of each tool gate answer in `inputs.gates.<gate>`. A hold includes the first failed limit or gate, its reason and start time, and the queue generation, ledger version, entry version and gate reading times used |
-| `childNames` | map | Maps each child creation key to the assigned name. `children` lists the names in first-seen order by step |
-| `historySeq` | int64 | The sequence number of the last history row the run committed |
-| `pendingHistory[]` | list | History rows committed with this status and not yet confirmed written to the history database (the outbox) |
-| `conditions[]` | list | `Blocked`: the run cannot proceed and says why (`ProcedureNotFound`, `NoAcceptedRevision`, `RevisionNotFound`, `RevisionInvalid`, `InvalidStatus`, `NoOrganizationPrincipal` for an untouched run of a namespace this muster does not drive; `ToolNotServed` while no server serves a step's tool, retried until one does). `Stalled`: a followed task's `heartbeatAt` is older than its `maxSilence` (`HeartbeatSilent`), or a wait is past its deadline and can't be re-observed (`DeadlinePassed`). `SourceRefused`: an observation tool is not read-only (`NotReadOnly`) or its server is outside `procedures.dryRun.trustedServers` in a dry run (`HintNotTrusted`). `SourceNotServed`: a named observation or a task's follow names a tool no server serves now (`ToolNotServed`); it goes once the tool is served |
-
-### CLI Usage
-
-```bash
-# List runs with their procedure, subject, state and outcome
-kubectl get procedureruns
-# or using short name
-kubectl get prun
-
-# Where a run is and why it waits
-kubectl get prun durable-wait-subject-1 -o jsonpath='{.status.wait}'
-```
-
-`kubectl get procedureruns` prints `Procedure`, `Subject`, `State`, `Outcome` and `Age`.
-
----
-
-## Observation
-
-Muster creates one Observation for active readers of the same source in a namespace.
-Its spec contains the server, tool and evaluated arguments. Event sources include the event
-name and cursor. Status reports the reader count, last attempt, last successful answer and
-an `Observing` or `Unobserved` condition with its start time and reason. To find the age of
-an inline wait's reading, look up its `status.wait.ref` in the run's namespace and subtract
-`status.lastAnswerAt` from the current time. The controller deletes the Observation after
-the last reader leaves.
-
-## Trigger
-
-A namespaced Trigger starts ProcedureRuns from a list, an event stream, or a schedule.
-For example, this trigger starts one run per invoice returned by a read-only list tool.
-
-```yaml
-apiVersion: muster.giantswarm.io/v1alpha1
-kind: Trigger
-metadata:
-  name: invoices
-spec:
-  procedure: invoice
-  source:
-    tool: ledger.list
-    args: { account: incoming }
-    items: result.invoices
-    key: item.id
-    version: item.updatedAt
-  interval: { min: 1m, max: 10m }
-  subject: item.id
-  fields: { owner: item.owner }
-```
-
-| Field | Meaning |
-|---|---|
-| `source.tool` | A read-only `server.tool`. CEL `items` selects a list from `result`. CEL `key` and `version` select nonempty strings from each `item`. For a log, `cursor` selects the next cursor and `gap` selects the truncation flag. The next request can use `${ cursor }` in its arguments. |
-| `source.events` | `{server, name, arguments}` identifies an MCP `events/poll` subscription. The event ID supplies the key and version. A page with `hasMore` and an advancing cursor is drained immediately. The organization's principal needs a `server:<name>` grant for native event reads. |
-| `source.schedule` | `{cron, timeZone}` uses five cron fields and an IANA time zone. Use `subject: item.due` for the UTC RFC 3339 due time. The first reconciliation schedules the next occurrence. After downtime the trigger catches up one due time per checkpoint. |
-| `interval` | Bounds on the source's requested polling interval. Defaults to one second through ten minutes. |
-| `subject`, `procedure` | A CEL expression giving the subject string, and the Procedure name in the same namespace. |
-| `fields`, `queue` | Optional named CEL expressions over the item and the queue name to put on the run. |
-| `onGap` | An ordered list of `{call, args}` notifications. `${ gap.cursor }` reads the cursor preceding the first truncated answer. Calls are keyed by Trigger UID, gap number and step, so a receiver can deduplicate a replay. |
-
-`status.seen` records the latest batch's keys and versions. The runs themselves decide what starts.
-An open run keeps its subject through edits. After the run ends, a different version starts its
-successor, including a return to an earlier version; switching the target Procedure from `dryRun`
-to `live` also starts one live run for each subject whose last run ended `dryRun` without waiting
-for a version change. Inspect `status.lastAnswerAt`, `status.nextPollAt` and `status.condition`
-for freshness. `Unobserved` names the failure and when observation stopped. `SourceRefused` means
-the source tool does not declare `readOnlyHint: true` or its server is not trusted for a dry-run
-Procedure. `Gap` means the source reported missing events. Returned items still start runs.
+## Workflow runs
+
+There is no custom resource for a workflow's runs. muster keeps every run in
+its run store (Postgres, or memory without a database) and serves them with
+`core_workflow_run_list` and `core_workflow_run_get`; see
+[Workflow runs](../explanation/components/workflows.md#workflow-runs). The
+`WorkflowExecution` CRD of earlier releases is gone: an upgrade leaves the CRD
+and its records in the cluster (it carries `helm.sh/resource-policy: keep`),
+and `kubectl delete crd workflowexecutions.muster.giantswarm.io` removes them.
 
 ---
 

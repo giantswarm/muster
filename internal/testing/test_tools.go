@@ -181,10 +181,6 @@ const (
 	// or due on its clock, so a scenario can assert that nothing more
 	// happens.
 	TestToolWaitIdle = "test_wait_idle"
-	// TestToolLoseLeader SIGKILLs the replica holding the leader Lease,
-	// waits until another replica holds it and brings the killed one back
-	// as a follower. Requires pre_configuration.replicas.
-	TestToolLoseLeader = "test_lose_leader"
 	// TestToolUpgradeInstance rolls every replica of an instance started on
 	// pre_configuration.upgrade_from onto the binary under test, one at a
 	// time, the new process ready before the old one stops.
@@ -360,7 +356,6 @@ var testToolNames = []string{
 	TestToolSetMockToolResponses,
 	TestToolAdvanceClock,
 	TestToolWaitIdle,
-	TestToolLoseLeader,
 	TestToolUpgradeInstance,
 	TestToolApply,
 	TestToolListCRs,
@@ -369,6 +364,9 @@ var testToolNames = []string{
 	TestToolValkeyFootprint,
 	TestToolDecideApproval,
 	TestToolApprovalAPI,
+	TestToolMCPTask,
+	TestToolEvents,
+	TestToolEmitMockEvents,
 }
 
 // testTools is testToolNames as a set.
@@ -451,8 +449,6 @@ func (h *TestToolsHandler) HandleTestTool(ctx context.Context, toolName string, 
 		return h.handleAdvanceClock(ctx, args)
 	case TestToolWaitIdle:
 		return h.handleWaitIdle(ctx, args)
-	case TestToolLoseLeader:
-		return h.handleLoseLeader(ctx, args)
 	case TestToolUpgradeInstance:
 		return h.handleUpgradeInstance(ctx, args)
 	case TestToolApply:
@@ -463,6 +459,8 @@ func (h *TestToolsHandler) HandleTestTool(ctx context.Context, toolName string, 
 		return h.handleDeleteCR(ctx, args)
 	case TestToolCallMetaTool:
 		return h.handleCallMetaTool(ctx, h.GetCurrentClient(), args)
+	case TestToolMCPTask:
+		return h.handleMCPTask(ctx, h.GetCurrentClient(), args)
 	case TestToolScrapeMetrics:
 		return h.handleScrapeMetrics(ctx, args)
 	case TestToolGetServerInfo:
@@ -505,6 +503,10 @@ func (h *TestToolsHandler) HandleTestTool(ctx context.Context, toolName string, 
 		return h.handleMeasureMetaTool(ctx, args)
 	case TestToolValkeyFootprint:
 		return h.handleValkeyFootprint(ctx, args)
+	case TestToolEvents:
+		return h.handleEvents(ctx, args)
+	case TestToolEmitMockEvents:
+		return h.handleEmitMockEvents(ctx, args)
 	default:
 		return nil, fmt.Errorf("unknown test tool: %s", toolName)
 	}
@@ -1633,6 +1635,9 @@ func (h *TestToolsHandler) handleGetServerInfo(_ context.Context, _ map[string]i
 	if resources := initResult.Capabilities.Resources; resources != nil {
 		result["resources_subscribe"] = resources.Subscribe
 		result["resources_list_changed"] = resources.ListChanged
+	}
+	if extensions := initResult.Capabilities.Extensions; len(extensions) > 0 {
+		result["extensions"] = extensions
 	}
 
 	return result, nil

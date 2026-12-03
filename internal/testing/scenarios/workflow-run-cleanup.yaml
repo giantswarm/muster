@@ -1,0 +1,104 @@
+name: "workflow-run-cleanup"
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "cleanup", "history"]
+timeout: "3m"
+
+steps:
+- id: "create-cleanup-test-workflow"
+  tool: "core_workflow_create"
+  args:
+    name: "cleanup-test-workflow"
+    args:
+      test_id:
+        type: "string"
+        default: "cleanup-1"
+    steps:
+      - id: "cleanup_step"
+        tool: "core_service_list"
+        store: true
+  expected:
+    success: true
+  cleanup:
+    - id: "cleanup-workflow-after-create"
+      tool: "core_workflow_delete"
+      args: { name: "cleanup-test-workflow" }
+
+# Run the workflow several times to create run history
+- id: "execute-cleanup-workflow-1"
+  tool: "workflow_cleanup-test-workflow"
+  args:
+    test_id: "cleanup-test-1"
+  expected:
+    success: true
+
+- id: "execute-cleanup-workflow-2"
+  tool: "workflow_cleanup-test-workflow"
+  args:
+    test_id: "cleanup-test-2"
+  expected:
+    success: true
+
+- id: "execute-cleanup-workflow-3"
+  tool: "workflow_cleanup-test-workflow"
+  args:
+    test_id: "cleanup-test-3"
+  expected:
+    success: true
+
+- id: "verify-all-runs-exist"
+  tool: "core_workflow_run_list"
+  args:
+    workflow_name: "cleanup-test-workflow"
+  expected:
+    success: true
+    contains: ["cleanup-test-workflow"]
+
+- id: "verify-first-run-details"
+  tool: "core_workflow_run_get"
+  args:
+    run_id: "{{ execute-cleanup-workflow-1.run_id }}"
+  expected:
+    success: true
+    contains: ["cleanup-test-1", "cleanup_step"]
+
+- id: "verify-second-run-details"
+  tool: "core_workflow_run_get"
+  args:
+    run_id: "{{ execute-cleanup-workflow-2.run_id }}"
+  expected:
+    success: true
+    contains: ["cleanup-test-2", "cleanup_step"]
+
+- id: "verify-third-run-details"
+  tool: "core_workflow_run_get"
+  args:
+    run_id: "{{ execute-cleanup-workflow-3.run_id }}"
+  expected:
+    success: true
+    contains: ["cleanup-test-3", "cleanup_step"]
+
+- id: "test-run-history-persistence"
+  tool: "core_workflow_run_list"
+  args:
+    workflow_name: "cleanup-test-workflow"
+    limit: 10
+  expected:
+    success: true
+    contains: ["cleanup-test-workflow"]
+
+- id: "verify-run-ordering"
+  tool: "core_workflow_run_list"
+  args:
+    workflow_name: "cleanup-test-workflow"
+    limit: 3
+  expected:
+    success: true
+    contains: ["cleanup-test-workflow"]
+
+cleanup:
+- id: "final-cleanup-workflow"
+  tool: "core_workflow_delete"
+  args: { name: "cleanup-test-workflow" }
+  expected:
+    success: true

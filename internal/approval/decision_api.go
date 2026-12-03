@@ -3,7 +3,6 @@ package approval
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -48,10 +47,11 @@ const (
 //	GET  /approvals/{id}           (with Authorization: Bearer) -> what the page shows, and its digest
 //	POST /approvals/{id}/decision  {"decision": "approve"|"decline", "digest": "<from the GET>"}
 //
-// Both sit behind the OAuth server's subject check, which validates the
-// bearer and refuses a token naming an acting party (act). DecisionAPI then
+// ExecuteTool exposes the same operations through MCP. HTTP endpoints sit
+// behind the OAuth server's subject check; MCP supplies an authenticated
+// context. DecisionAPI independently
 // refuses any agent's credential (actor JWT, delegated token, an actor
-// Session), any bearer whose OAuth client is not trusted, any request without
+// Session), organization principals, any bearer whose OAuth client is not trusted, any request without
 // the trusted client's own workload token (ClientWorkloadHeader, reviewed by
 // Workload), and any person but the request's. The person's bearer proves who
 // decides; the workload token proves the portal backend presents it, so a
@@ -120,73 +120,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// caller checks the bearer and the client's workload (callerCheck). It
-// answers the refusal itself and returns ok false.
-func (d *DecisionAPI) caller(r *http.Request, refuse refuseFunc) (trustedCaller, bool) {
-	caller, refusal := callerCheck{
-		clients:         d.Clients,
-		clientOf:        d.ClientOf,
-		agentCredential: d.AgentCredential,
-		workload:        d.Workload,
-	}.check(r)
-	if refusal != nil {
-		refuse.with(refusal.subject, refusal.client)(refusal.status, refusal.code, refusal.reason, refusal.message)
-		return trustedCaller{}, false
-	}
-	return caller, true
-}
-
-// load reads the request and checks it is the caller's.
-func (d *DecisionAPI) load(r *http.Request, identity api.SignInIdentity, refuse func(int, string, string, string)) (*api.ApprovalRequest, api.ApprovalStore, bool) {
-	store := d.Store()
-	if store == nil {
-		refuse(http.StatusServiceUnavailable, apiErrUnavailable, "no approval store", "Approval is unavailable: muster's shared store is not set up.")
-		return nil, nil, false
-	}
-	request, err := store.Get(r.Context(), r.PathValue("id"))
-	switch {
-	case errors.Is(err, api.ErrApprovalNotFound):
-		refuse(http.StatusNotFound, apiErrNotFound, "unknown, expired or used", "Nothing to decide: this request expired or was already used. If the tool still needs to run, run it again; it will ask anew.")
-		return nil, nil, false
-	case err != nil:
-		logging.Warn("Approval", "Approval store unavailable for the decision API: %v", err)
-		refuse(http.StatusServiceUnavailable, apiErrUnavailable, "store unavailable", "Approval is unavailable right now. Try again in a moment.")
-		return nil, nil, false
-	case request.Identity != identity:
-		refuse(http.StatusForbidden, apiErrForeign, "another person's request", "This request was made for someone else; only they can decide it.")
-		return nil, nil, false
-	}
-	return request, store, true
-}
-
-// refuseFunc answers a refusal; with names the subject and client the audit
-// event carries.
-type refuseFunc struct {
-	w    http.ResponseWriter
-	r    *http.Request
-	kind string
-}
-
-func (d *DecisionAPI) refuser(w http.ResponseWriter, r *http.Request, kind string) refuseFunc {
-	return refuseFunc{w: w, r: r, kind: kind}
-}
-
-// with returns the refusal answer for a caller of subject through client.
-func (f refuseFunc) with(subject, client string) func(int, string, string, string) {
-	return func(status int, code, reason, message string) {
-		ctx := f.r.Context()
-		metricReason := refusalReason(code)
-		DefaultMetrics().DecisionRefused(ctx, metricReason, "", PathAPI)
-		logging.WarnWithAttrs("Approval", "decision API refused: nothing was decided",
-			slog.String("approval", logging.TruncateIdentifier(f.r.PathValue("id"))),
-			slog.String("request", f.kind), slog.String("reason", reason))
-		if audited(code) {
-			auditRefusal(ctx, f.r.PathValue("id"), f.kind, metricReason, reason, subject, client)
-		}
-		writeJSON(f.w, status, apiError{Error: code, Message: message})
-	}
-}
-
 // audited says which refusals are written to the audit log: who tried to
 // decide what they may not (an agent, a foreign client or workload, another
 // person) and a decision on something else than was shown. Store outages,
@@ -233,98 +166,50 @@ func refusalReason(code string) string {
 		return ReasonNotFound
 	case apiErrExpired:
 		return ReasonExpired
+	case apiErrDecided:
+		return ReasonNotPending
 	case apiErrBadRequest:
 		return ReasonBadRequest
 	}
 	return ReasonNotPending
 }
 
-// ServeView answers GET /approvals/{id} for a trusted client: what the page
-// shows, made safe the same way, and the digest a decision must carry.
 func (d *DecisionAPI) ServeView(w http.ResponseWriter, r *http.Request) {
-	refuser := d.refuser(w, r, "view")
-	caller, ok := d.caller(r, refuser)
-	if !ok {
+	caller, refusal := d.authorize(r.Context(), r.Header.Get(ClientWorkloadHeader))
+	if refusal != nil {
+		writeDecisionRefusal(w, r, "view", refusal)
 		return
 	}
-	request, _, ok := d.load(r, caller.identity, refuser.with(caller.identity.Subject, caller.client))
-	if !ok {
+	request, _, refusal := d.loadApproval(r.Context(), caller, r.PathValue("id"))
+	if refusal != nil {
+		writeDecisionRefusal(w, r, "view", refusal)
 		return
 	}
 	writeJSON(w, http.StatusOK, d.view(request))
 }
 
-// ServeDecision answers POST /approvals/{id}/decision.
 func (d *DecisionAPI) ServeDecision(w http.ResponseWriter, r *http.Request) {
-	refuser := d.refuser(w, r, "decision")
-	caller, ok := d.caller(r, refuser)
-	if !ok {
+	caller, refusal := d.authorize(r.Context(), r.Header.Get(ClientWorkloadHeader))
+	if refusal != nil {
+		writeDecisionRefusal(w, r, "decision", refusal)
 		return
 	}
-	identity, client := caller.identity, caller.client
-	refuse := refuser.with(identity.Subject, client)
 	var body decisionBody
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxDecisionBody)).Decode(&body); err != nil {
-		refuse(http.StatusBadRequest, apiErrBadRequest, "body unreadable", `The body must be {"decision": "approve"|"decline", "digest": "<digest>"}.`)
+		writeDecisionRefusal(w, r, "decision", decisionRefusal(caller, http.StatusBadRequest, apiErrBadRequest, "body unreadable", "The body must contain decision and digest."))
 		return
 	}
-	var approve bool
-	switch body.Decision {
-	case "approve":
-		approve = true
-	case "decline":
-	default:
-		refuse(http.StatusBadRequest, apiErrBadRequest, "decision neither approve nor decline", `decision must be "approve" or "decline".`)
+	status, refusal := d.decideApproval(r.Context(), caller, r.PathValue("id"), body.Decision, body.Digest)
+	if refusal != nil {
+		writeDecisionRefusal(w, r, "decision", refusal)
 		return
-	}
-	request, store, ok := d.load(r, identity, refuse)
-	if !ok {
-		return
-	}
-	if request.Status != api.ApprovalStatusPending {
-		answered(w, r, request)
-		return
-	}
-	if !d.now().Before(request.ExpiresAt) {
-		refuse(http.StatusGone, apiErrExpired, "expired", "Nothing was decided: this request expired. If the tool still needs to run, run it again; it will ask anew.")
-		return
-	}
-	if body.Digest == "" || body.Digest != DisplayDigest(request, d.Installation) {
-		refuse(http.StatusConflict, apiErrChanged, "digest does not match", "Nothing was decided: the request is not the one shown. Look at it again before deciding.")
-		return
-	}
-	if err := store.Decide(r.Context(), request.ID, approve, identity); err != nil {
-		if errors.Is(err, api.ErrApprovalDecided) {
-			if current, getErr := store.Get(r.Context(), request.ID); getErr == nil {
-				answered(w, r, current)
-				return
-			}
-		}
-		if errors.Is(err, api.ErrApprovalNotFound) {
-			refuse(http.StatusNotFound, apiErrNotFound, "gone meanwhile", "Nothing to decide: this request expired or was already used.")
-			return
-		}
-		logging.Warn("Approval", "Approval store unavailable for the decision API: %v", err)
-		refuse(http.StatusServiceUnavailable, apiErrUnavailable, "store unavailable", "Nothing was decided: approval is unavailable right now. Try again in a moment.")
-		return
-	}
-	auditDecision(r.Context(), request, approve, identity, PathAPI, client)
-	recordDecision(r.Context(), request, approve, d.now(), PathAPI)
-	if d.OnDecided != nil {
-		d.OnDecided(request)
-	}
-	status := api.ApprovalStatusDeclined
-	if approve {
-		status = api.ApprovalStatusApproved
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": status})
 }
 
-// answered tells the client the request was answered already, and how.
-func answered(w http.ResponseWriter, r *http.Request, request *api.ApprovalRequest) {
-	DefaultMetrics().DecisionRefused(r.Context(), ReasonNotPending, request.CallerKind, PathAPI)
-	writeJSON(w, http.StatusConflict, apiError{Error: apiErrDecided, Status: request.Status,
-		Message: "This request was already " + request.Status + "; this answer changes nothing."})
+func writeDecisionRefusal(w http.ResponseWriter, r *http.Request, kind string, refusal *callerRefusal) {
+	recordRefusal(r.Context(), r.PathValue("id"), kind, refusal)
+	writeJSON(w, refusal.status, apiError{Error: refusal.code, Message: refusal.message, Status: refusal.decided})
 }
 
 // HasBearer reports whether a request carries an Authorization bearer: the

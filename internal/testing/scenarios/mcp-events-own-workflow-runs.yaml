@@ -1,0 +1,211 @@
+name: "mcp-events-own-workflow-runs"
+protocol_version: "2026-07-28"
+description: "muster serves the events of Workflow runs itself as core_workflow_run: a poll from now finds nothing, then the started and ended events of each workflow call in order, each with the run, its status after the event and, for a failed run, why; a subscription narrows them by workflow and event type, pages with maxEvents and hasMore and resumes from its cursor, and a stream delivers a run's events the moment a workflow call appends them"
+category: "behavioral"
+concept: "workflow"
+tags: ["mcp-events", "sep-3415", "streamable-http", "workflow", "run", "poll", "push"]
+timeout: "3m"
+
+# Given: a server "ops" whose tool check answers and whose tool explode
+#        fails, and two workflows on them: steady (check) and fragile
+#        (explode).
+# When:  the client polls core_workflow_run from now, calls both workflows,
+#        and polls again: from the cursor it kept, narrowed to fragile's
+#        failures, one event at a time, and once more from the cursor of the
+#        last answer; then streams steady's events from now while it calls
+#        steady.
+# Then:  muster lists its own event types; the poll from now has no events;
+#        the next one has steady's started and completed and fragile's
+#        started and failed events, in that order; the narrowed poll has the
+#        failure only, with its error; maxEvents 1 answers one event and
+#        hasMore, and its cursor resumes at the next; the last cursor finds
+#        nothing new; the stream delivers the new run's started and
+#        completed events; types that are no run event are refused.
+
+pre_configuration:
+  mcp_servers:
+    - name: "ops"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "check"
+            description: "Checks the service"
+            input_schema: { type: "object", properties: {} }
+            responses: [{ response: { healthy: true } }]
+          - name: "explode"
+            description: "Always fails"
+            input_schema: { type: "object", properties: {} }
+            responses: [{ error: "explode-intentional-failure" }]
+
+steps:
+  - id: "backend-connected"
+    tool: "x_ops_check"
+    args: {}
+    expected:
+      success: true
+      wait_for_state: "30s"
+
+  - id: "create-steady"
+    tool: "core_workflow_create"
+    args:
+      name: "steady"
+      args: {}
+      steps:
+        - { id: "check", tool: "x_ops_check" }
+    expected:
+      success: true
+    cleanup:
+      - id: "delete-steady"
+        tool: "core_workflow_delete"
+        args: { name: "steady" }
+
+  - id: "create-fragile"
+    tool: "core_workflow_create"
+    args:
+      name: "fragile"
+      args: {}
+      steps:
+        - { id: "explode", tool: "x_ops_explode" }
+    expected:
+      success: true
+    cleanup:
+      - id: "delete-fragile"
+        tool: "core_workflow_delete"
+        args: { name: "fragile" }
+
+  - id: "own-event-types-listed"
+    tool: "test_events"
+    args:
+      method: "events/list"
+    expected:
+      success: true
+      contains: ["core_workflow_run", "core_schedule", "core_tool_changed"]
+
+  - id: "poll-from-now"
+    description: "A null cursor starts at the head: no events, a cursor to resume from"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_workflow_run", arguments: {}, cursor: null }
+    expected:
+      success: true
+      json_path:
+        events: []
+        hasMore: false
+        truncated: false
+        nextPollMs: 1000
+
+  - id: "run-steady"
+    tool: "workflow_steady"
+    args: {}
+    expected:
+      success: true
+      wait_for_state: "30s"
+
+  - id: "run-fragile"
+    tool: "workflow_fragile"
+    args: {}
+    expected:
+      success: false
+      error_contains: ["explode-intentional-failure"]
+
+  - id: "poll-after-the-calls"
+    description: "Both runs' events, in the order they happened"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_workflow_run", arguments: {}, cursor: "{{ poll-from-now.cursor }}" }
+    expected:
+      success: true
+      json_path:
+        events.0.name: "core_workflow_run"
+        events.0.data.runId: "{{ run-steady.run_id }}"
+        events.0.data.workflow: "steady"
+        events.0.data.type: "started"
+        events.0.data.status: "running"
+        events.1.data.runId: "{{ run-steady.run_id }}"
+        events.1.data.type: "completed"
+        events.1.data.status: "completed"
+        events.2.data.workflow: "fragile"
+        events.2.data.type: "started"
+        events.3.data.workflow: "fragile"
+        events.3.data.type: "failed"
+        events.3.data.status: "failed"
+        hasMore: false
+      contains: ["explode-intentional-failure"]
+
+  - id: "poll-fragile-failures-only"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_workflow_run", arguments: { workflow: "fragile", types: ["failed"] }, cursor: "{{ poll-from-now.cursor }}" }
+    expected:
+      success: true
+      json_path:
+        events.0.data.workflow: "fragile"
+        events.0.data.type: "failed"
+      contains: ["explode-intentional-failure"]
+      not_contains: ["\"started\"", "steady"]
+
+  - id: "poll-one-at-a-time"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_workflow_run", arguments: { workflow: "steady" }, cursor: "{{ poll-from-now.cursor }}", maxEvents: 1 }
+    expected:
+      success: true
+      json_path:
+        events.0.data.type: "started"
+        hasMore: true
+      not_contains: ["\"completed\""]
+
+  - id: "resume-from-the-page-cursor"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_workflow_run", arguments: { workflow: "steady" }, cursor: "{{ poll-one-at-a-time.cursor }}" }
+    expected:
+      success: true
+      json_path:
+        events.0.data.type: "completed"
+        hasMore: false
+      not_contains: ["\"started\""]
+
+  - id: "resume-finds-nothing-new"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_workflow_run", arguments: {}, cursor: "{{ poll-after-the-calls.cursor }}" }
+    expected:
+      success: true
+      json_path:
+        events: []
+
+  - id: "stream-delivers-a-new-run"
+    description: "A stream from now delivers the run a workflow call starts while it is open"
+    tool: "test_events"
+    args:
+      method: "events/stream"
+      params: { name: "core_workflow_run", arguments: { workflow: "steady" }, cursor: null }
+      events: 2
+      wait: "30s"
+      then:
+        - { tool: "workflow_steady", args: {} }
+    expected:
+      success: true
+      json_path:
+        events.0.name: "core_workflow_run"
+        events.0.data.workflow: "steady"
+        events.0.data.type: "started"
+        events.1.data.type: "completed"
+      not_contains: ["fragile"]
+    timeout: "45s"
+
+  - id: "unknown-type-refused"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "core_workflow_run", arguments: { types: ["ended"] }, cursor: null }
+    expected:
+      success: false
+      error_contains: ["code -32602", "ended"]

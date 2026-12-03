@@ -64,5 +64,9 @@ func mcpServerCapabilityOptions() []server.ServerOption {
 		server.WithToolCapabilities(true),
 		server.WithResourceCapabilities(true, true),
 		server.WithPromptCapabilities(true),
+		// Tasks: call_tool takes a task for a workflow run, whose task is
+		// served from the run store (workflow_tasks.go); they can be listed
+		// and cancelled.
+		server.WithTaskCapabilities(true, true, true),
 	}
 }

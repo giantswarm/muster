@@ -156,16 +156,15 @@ nav:
       - The problem muster solves: explanation/problem-statement.md
       - Architecture: explanation/architecture.md
       - MCP aggregation: explanation/mcp-aggregation.md
+      - MCP events: explanation/mcp-events.md
       - Service orchestration and workflows: explanation/orchestration.md
       - Observability: explanation/observability.md
       - Design principles: explanation/design-principles.md
-      - Admission cases: explanation/admission-cases.md
-      - Beekeeper placement cases: explanation/beekeeper-placement-cases.md
       - Components:
           - explanation/components/README.md
           - Aggregator: explanation/components/aggregator.md
           - Workflows: explanation/components/workflows.md
-          - Durable runs: explanation/components/durable-runs.md
+          - Workflows started by events: explanation/components/workflow-events.md
       - Decision records:
           - explanation/decisions/README.md
           - 001 API service locator: explanation/decisions/001-api-service-locator.md
@@ -180,6 +179,7 @@ nav:
           - 010 Server-side meta-tools: explanation/decisions/010-server-side-meta-tools.md
           - 011 Session connection pool: explanation/decisions/011-session-connection-pool.md
           - 012 Durable runs are a new kind: explanation/decisions/012-durable-runs-are-a-new-kind.md
+          - 013 Workflows run on one engine: explanation/decisions/013-workflows-run-on-one-engine.md
       - MCP 2026-07-28 analysis:
           - explanation/mcp-2026-07-28/README.md
           - Stateless protocol: explanation/mcp-2026-07-28/01-stateless-protocol.md

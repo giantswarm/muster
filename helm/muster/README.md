@@ -46,10 +46,8 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | rbac.workflowEditor.subjects[0].kind | string | `"Group"` |  |
 | rbac.workflowEditor.subjects[0].name | string | `"system:authenticated"` |  |
 | mcpServerSecretReferences.enabled | bool | `true` |  |
+| mcpServerInstallationRules.enabled | bool | `true` |  |
 | mcpServerClientSecrets.enabled | bool | `true` |  |
-| procedures.admissionPolicy.enabled | bool | `true` |  |
-| procedures.admissionPolicy.definitionWriters[0] | string | `"system:serviceaccount:flux-system:kustomize-controller"` |  |
-| procedures.admissionPolicy.runWriters | list | `[]` |  |
 | podAnnotations | object | `{}` |  |
 | podLabels | object | `{}` |  |
 | podSecurityContext.runAsUser | int | `1000` |  |
@@ -114,14 +112,11 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | muster.secretBinding.protectedSecrets | list | `[]` |  |
 | muster.governance | object | `{}` |  |
 | muster.approval | object | `{}` |  |
-| muster.observations.interval.min | string | `"1s"` |  |
-| muster.observations.interval.max | string | `"10m"` |  |
-| muster.procedures.enabled | bool | `false` |  |
-| muster.procedures.dryRun.trustedServers | list | `[]` |  |
-| muster.procedures.postgres.existingSecret | string | `""` |  |
-| muster.procedures.postgres.secretKey | string | `"dsn"` |  |
-| muster.procedures.postgres.migrateSecretKey | string | `"migrate-dsn"` |  |
-| muster.procedures.postgres.existingSecretChecksum | string | `""` |  |
+| muster.postgres.existingSecret | string | `""` |  |
+| muster.postgres.secretKey | string | `"dsn"` |  |
+| muster.postgres.migrateSecretKey | string | `"migrate-dsn"` |  |
+| muster.postgres.existingSecretChecksum | string | `""` |  |
+| muster.workflowRuns.retention | string | `"720h"` |  |
 | muster.toolsetPresets | object | `{}` |  |
 | muster.providerApps | list | `[]` |  |
 | muster.credentialProvider.enabled | bool | `false` |  |
@@ -240,13 +235,14 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | networkPolicy.flavor | string | `"cilium"` |  |
 | networkPolicy.labels | object | `{}` |  |
 | networkPolicy.annotations | object | `{}` |  |
-| networkPolicy.postgres | object | `{"cidr":"","namespace":"","podLabels":{"cnpg.io/cluster":"muster-history"},"port":5432}` | Destination for run history, used only with durable runs and a Postgres Secret. |
+| networkPolicy.postgres | object | `{"cidr":"","namespace":"","podLabels":{"cnpg.io/cluster":"muster-history"},"port":5432}` | Destination of muster's Postgres database (muster.postgres), used only with a Postgres Secret. |
 | networkPolicy.postgres.cidr | string | `""` | External database CIDR. When set, this replaces namespace and podLabels. |
 | networkPolicy.postgres.namespace | string | `""` | Database pod namespace. An empty value uses the Helm release namespace. |
 | networkPolicy.postgres.podLabels | object | `{"cnpg.io/cluster":"muster-history"}` | Labels of the database pods. The default selects a CloudNativePG cluster. |
 | networkPolicy.principalDex | object | `{"enabled":true,"namespace":"dex","podLabels":{"app.kubernetes.io/name":"dex"},"port":5554}` | Direct Dex token endpoint for client_credentials when muster uses Dex as its OAuth provider. Set enabled to false when the issuer is reached through an ingress gateway. |
 | networkPolicy.principalAudienceServers | list | `[]` | In-cluster MCP servers muster calls with spec.auth.principalAudience. Give each backend its own namespace, pod labels and TCP target port. |
 | networkPolicy.mcpServerPorts | list | `[8080,8443]` | TCP ports muster may reach on every in-cluster peer. Organizations register MCPServers at runtime, so the chart can't name their pods; these ports cover the backends behind them. An empty list removes the rule. |
+| networkPolicy.outboundProxy | object | `{"cidr":"","enabled":false,"namespace":"","podLabels":{},"port":3128}` | Egress to the internet through the outbound proxy (muster.outbound.proxy) only. When enabled, the rule that lets muster reach any public address on 80 and 443 is replaced by a rule to the proxy below: muster then reaches the proxy, DNS, the Kubernetes API and the in-cluster destinations of the rules above, and no other address. Needs networkPolicy.enabled and muster.outbound.proxy.httpsProxy; the kubernetes flavor also needs kubernetes.apiServerCIDR narrower than 0.0.0.0/0. A host listed in muster.outbound.proxy.noProxy is dialled directly: allow it with additionalEgress, or it is cut off. Name the proxy by cidr, or by namespace (empty: the release namespace) and podLabels, with its TCP port. See docs/operations/outbound.md. |
 | networkPolicy.cilium.allowClusterIngress | bool | `false` |  |
 | networkPolicy.cilium.ingressAuthenticationMode | string | `""` | Cilium mutual authentication required of the pods that call muster: empty or "required". When set, kubelet probes from the host and the remote nodes still reach the aggregator port without it. |
 | networkPolicy.cilium.ingressGateway.endpointSelector."k8s:io.kubernetes.pod.namespace" | string | `"envoy-gateway-system"` |  |
@@ -348,28 +344,6 @@ Every subject bound to the binder is trusted to send grant marks, and every subj
 bound to the decider can approve for any person whose token it holds. Never bind a
 group "to make it work".
 
-## Durable runs RBAC
-
-When `muster.procedures.enabled` is true (the default) and `rbac.create` is true,
-the chart grants muster's ServiceAccount:
-
-* Through the `ClusterRole`: `get`, `list`, `watch` on `procedures`,
-  `procedureruns`, `triggers` and `queues`; `get` and `list` on `observations`
-  (a new term reads back the Observations it published); `update` and `patch`
-  on `procedures` and `procedureruns` (for finalizers, child cancellation and
-  the run cancel tool); `get`, `update`, `patch` on `procedures/status`,
-  `procedureruns/status` (also the run signal tool), `triggers/status` and
-  `queues/status`; and the writes it makes in the namespaces it drives:
-  `create` on `procedureruns` for triggered, child and tool-started runs,
-  `create` and `delete` on `observations` and `update` on `observations/status`.
-  muster drives its own namespace and each organization namespace configured in
-  `muster.oauth.server.organizationPrincipals`, and no other: the engine scopes
-  these writes by principal. The chart binds nothing in an organization's
-  namespace, since a platform may refuse a RoleBinding there to another
-  namespace's ServiceAccount.
-* Through the `<fullname>-leader-election` `Role` and `RoleBinding` in
-  `muster.namespace`: `get`, `create`, `update` on `leases` (`coordination.k8s.io`).
-
 ## Rolling on credential rotation
 
 Token encryption and a shared requestState sealing key are enabled by default, even with inbound OAuth
@@ -399,7 +373,7 @@ Use Helm install/upgrade or Flux helm-controller to preserve it; for render-and-
 an externally managed key. Restore the encryption key with any backup of encrypted token storage.
 
 muster reads its OAuth credentials (the Dex or Google client secret, the registration token, the token
-encryption key), the Valkey password and the Postgres DSNs of durable runs from Secrets projected into the
+encryption key), the Valkey password and the Postgres DSNs from Secrets projected into the
 pod at start and never again. The pod template carries a checksum over them beside `checksum/config`, so a
 rotated credential restarts muster:
 
@@ -410,12 +384,22 @@ rotated credential restarts muster:
   `muster.oauth.server.existingSecretChecksum` verbatim. A Valkey password in a Secret of its own
   (`muster.oauth.server.storage.valkey.existingSecret`) is marked the same way by
   `muster.oauth.server.storage.valkey.existingSecretChecksum`, rendered as `checksum/valkey-secret`, and the
-  Postgres DSNs (`muster.procedures.postgres.existingSecret`) by
-  `muster.procedures.postgres.existingSecretChecksum`, rendered as `checksum/postgres-secret`. Change the
+  Postgres DSNs (`muster.postgres.existingSecret`) by
+  `muster.postgres.existingSecretChecksum`, rendered as `checksum/postgres-secret`. Change the
   mark in the same change that rotates the Secret (a hash over the new data, a counter, a date); a Flux
   `HelmRelease` can feed it from a Secret or ConfigMap key through a `valuesFrom` entry with `targetPath`, so it
   changes with the rotation on its own. While a mark is empty, a rotation of that Secret alone leaves the
   running muster on the old values.
+
+## Workflow runs and Postgres
+
+muster keeps every Workflow run -- its steps, its events and what it needs to go on -- in a run store. With
+`muster.postgres.existingSecret` set it is that Postgres database: runs survive a restart and move between
+replicas, any replica resuming a run whose replica stopped. Without it, muster keeps runs in memory, by the one
+replica that runs them, and loses them when it restarts; the chart does not refuse several replicas without a
+database, but their runs do not move between them. `muster.workflowRuns.retention` (default `720h`) bounds how
+long ended runs and their history are kept; open runs are never deleted. Set `networkPolicy.postgres` to the
+database the DSNs address.
 
 ## CRD lifecycle
 

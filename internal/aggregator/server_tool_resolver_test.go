@@ -70,12 +70,6 @@ func TestResolveServerTool(t *testing.T) {
 	assert.Equal(t, "org-a/fixture", server)
 	assert.Equal(t, "check", original)
 
-	// A server an organization names muster is not muster's own.
-	require.NoError(t, a.registry.Register(t.Context(), ServerRegistration{Name: "org-a/muster", Namespace: "org-a"}, &mockMCPClient{tools: tools}))
-	got, ok = a.ResolveServerTool("org-a", "muster", "check")
-	require.True(t, ok)
-	assert.False(t, got.Builtin, "only muster's own tools are built in")
-
 	// A session-auth server returns ok=false with SessionAuth=true and its
 	// previewed exposed name without mutating the registry's reverse mapping.
 	signedOut, ok := a.ResolveServerTool("org-a", "notes", "add_note")

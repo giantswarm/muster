@@ -1,0 +1,85 @@
+name: "mcp-events-stream-relay"
+protocol_version: "2026-07-28"
+description: "events/stream through muster relays the backend's push stream as the client: muster confirms the subscription with notifications/events/active, delivers the backend's events under the name muster exposes, each with the backend's cursor, keeps the stream alive with heartbeats at the granted interval, and delivers an event the moment it happens upstream"
+category: "behavioral"
+concept: "mcpserver"
+tags: ["mcp-events", "sep-3415", "streamable-http", "aggregator", "push"]
+timeout: "2m"
+
+# Given: a streamable-http server "mail" on MCP 2026-07-28 whose
+#        email.received holds two occurrences.
+# When:  the client streams x_mail_email.received through muster from c0 with
+#        a 1s heartbeat; then from now, while a new email arrives upstream.
+# Then:  the first stream is confirmed at c0 with a 1s heartbeat, replays
+#        both events with cursors c1 and c2, and goes on with heartbeats;
+#        the second delivers the new email with cursor c3.
+
+pre_configuration:
+  mcp_servers:
+    - name: "mail"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "read_email"
+            description: "Reads an email"
+            responses: [{ response: { ok: true } }]
+        events:
+          - name: "email.received"
+            description: "Fires when an email arrives"
+            occurrences:
+              - { id: "evt-1", data: { subject: "first" } }
+              - { id: "evt-2", data: { subject: "second" } }
+
+steps:
+  - id: "backend-connected"
+    tool: "x_mail_read_email"
+    args: {}
+    expected:
+      success: true
+      wait_for_state: "30s"
+
+  - id: "stream-replays-and-beats"
+    tool: "test_events"
+    args:
+      method: "events/stream"
+      params: { name: "x_mail_email.received", arguments: {}, cursor: "c0", heartbeatMs: 1000 }
+      events: 2
+      heartbeats: 1
+      wait: "20s"
+    expected:
+      success: true
+      json_path:
+        active.0.cursor: "c0"
+        active.0.truncated: false
+        active.0.heartbeatMs: 1000
+        events.0.eventId: "evt-1"
+        events.0.name: "x_mail_email.received"
+        events.0.data.subject: "first"
+        events.0.cursor: "c1"
+        events.1.eventId: "evt-2"
+        events.1.cursor: "c2"
+        cursor: "c2"
+    timeout: "30s"
+
+  - id: "stream-delivers-what-happens-upstream"
+    tool: "test_events"
+    args:
+      method: "events/stream"
+      params: { name: "x_mail_email.received", arguments: {}, cursor: null }
+      events: 1
+      wait: "20s"
+      emit:
+        server: "mail"
+        event: "email.received"
+        occurrences:
+          - { id: "evt-3", data: { subject: "live" } }
+    expected:
+      success: true
+      json_path:
+        active.0.cursor: "c2"
+        events.0.eventId: "evt-3"
+        events.0.name: "x_mail_email.received"
+        events.0.data.subject: "live"
+        events.0.cursor: "c3"
+      not_contains: ["evt-1", "evt-2"]
+    timeout: "30s"

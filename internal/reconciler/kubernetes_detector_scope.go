@@ -29,6 +29,15 @@ func (d *KubernetesDetector) WatchMCPServerScope(namespaces, servers labels.Sele
 	d.mcpServersInAllNamespaces = namespaces != nil
 }
 
+// WatchWorkflowNamespaces widens the watch of Workflow objects to the
+// namespaces with an organization principal, besides muster's. Call it
+// before Start.
+func (d *KubernetesDetector) WatchWorkflowNamespaces(namespaces []string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.workflowNamespaces = namespaces
+}
+
 // watchesNamespaces reports whether the detector watches Namespace objects.
 func (d *KubernetesDetector) watchesNamespaces() bool {
 	return d.mcpServerNamespaces != nil && !d.mcpServerNamespaces.Empty()

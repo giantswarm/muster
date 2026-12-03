@@ -1,10 +1,10 @@
 name: "principal-refused-where-a-person-is-needed"
-description: "An organization's principal may offer and cancel agent tasks, and is refused, before any backend is called, where a person is needed: a server that needs a person's sign-in, a login and a change to muster's own configuration; agent sessions aren't in its catalogue at all; a run a person starts still calls its tools as the principal, and the person's token is neither used nor stored nor logged (#1730)"
+description: "An organization's principal may offer and cancel agent tasks, and is refused, before any backend is called, where a person is needed: a server that needs a person's sign-in, a login and a change to muster's own configuration; agent sessions aren't in its catalogue at all, and no credential the scenario's identity provider issued appears in muster's logs (#1730)"
 category: "behavioral"
-concept: "procedure"
-tags: ["procedure", "principal", "organizations", "identity", "person", "oauth", "postgres", "kubernetes", "clock", "issue-1730"]
+concept: "service"
+tags: ["principal", "organizations", "identity", "person", "oauth", "kubernetes", "issue-1730"]
 timeout: "5m"
-pending: "giantswarm/muster#1730: a person's run must call as the organization's principal (the scenario also needs the run start tool, #1940, and principal tokens for a server's audience)"
+pending: "giantswarm/muster#1730: in Kubernetes mode with a mock Dex as muster's OAuth server the harness's default session carries no ID token, sees no MCP server, and readiness never finds agent-manager in muster's namespace"
 
 # Given: organization bumblebee with its principal, the Dex client
 #        bumblebee-principal. In its namespace: a Beekeeper fake
@@ -19,33 +19,21 @@ pending: "giantswarm/muster#1730: a person's run must call as the organization's
 #        naming client:bumblebee-principal as the principal of organization
 #        bumblebee. agent-manager's start_session isn't found: muster's own
 #        namespace isn't the principal's. None of those backends received a
-#        call.
-# When:  alice, a person, starts a run of procedure "offer" in bumblebee's
-#        namespace; the run offers a task.
-# Then:  the offer reaches Beekeeper as bumblebee-principal, never as
-#        alice. The run's history records alice as the one who started it
-#        and client:bumblebee-principal as the caller of its tool. Neither
-#        the run nor its history holds a token, and no credential the
-#        scenario's identity provider issued appears in muster's logs.
+#        call, and no credential the scenario's identity provider issued
+#        appears in muster's logs.
 #
-# A run lives for days and has nobody calling it. Borrowing the token of
-# whoever started it would spend that person's budget, carry them into
-# another organization, and stop the work when they sign out. A sign-in, a
-# login and an agent session's identity belong to a person, so the machine
-# principal never stands in for one. muster decides this from how a server
-# is reached (a person's own sign-in or token) and from its own list of core
-# tools, never from a marker the server sets on a tool. A tool that only a
-# person may call on a server the principal does reach, such as answering a
-# decision, is refused by that server from the verified token.
+# A sign-in, a login and an agent session's identity belong to a person, so
+# the machine principal never stands in for one. muster decides this from
+# how a server is reached (a person's own sign-in or token) and from its own
+# list of core tools, never from a marker the server sets on a tool. A tool
+# that only a person may call on a server the principal does reach, such as
+# answering a decision, is refused by that server from the verified token.
 
 instance_logs:
   not_contains_issued_credentials: true
 
 pre_configuration:
   mode: kubernetes
-  intervals: production
-  postgres: true
-  clock: { start: "2026-11-23T09:00:00Z" }
   organizations: [{ name: "bumblebee" }]
   mock_oauth_servers:
     - name: "dex"
@@ -108,6 +96,15 @@ pre_configuration:
               - response: { session: "s-1" }
 
 steps:
+  - id: "beekeeper-tools-listed"
+    as_principal: "bumblebee"
+    tool: "test_call_meta_tool"
+    args: { tool: "list_tools", arguments: { limit: 100 } }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      contains: ["x_org-bumblebee_beekeeper_offer_task", "x_org-bumblebee_beekeeper_cancel_task"]
+
   - id: "offer-accepted"
     as_principal: "bumblebee"
     tool: "x_org-bumblebee_beekeeper_offer_task"
@@ -185,90 +182,3 @@ steps:
         calls.0.audience: ["beekeeper", "bumblebee-principal"]
         calls.1.principal: "bumblebee-principal"
         calls.1.audience: ["beekeeper", "bumblebee-principal"]
-
-  # A run a person starts.
-
-  - id: "alice-signs-in"
-    tool: "test_muster_auth_login"
-    args: { subject: "alice" }
-    expected: { success: true }
-
-  - id: "alice-exists"
-    tool: "test_create_user"
-    args: { name: "alice" }
-    expected: { success: true }
-
-  - id: "apply-procedure"
-    tool: "test_apply"
-    args:
-      namespace: "org-bumblebee"
-      manifest:
-        apiVersion: "muster.giantswarm.io/v1alpha1"
-        kind: "Procedure"
-        metadata: { name: "offer" }
-        spec:
-          mode: "live"
-          start: "OFFERING"
-          escalate: "ESCALATED"
-          states:
-            OFFERING:
-              steps:
-                - call: "beekeeper.offer_task"
-                  args: { subject: "${ subject }" }
-              transitions:
-                - end: "done"
-            ESCALATED:
-              transitions:
-                - end: "escalated"
-    expected: { success: true }
-
-  - id: "started_by_alice"
-    as_user: "alice"
-    tool: "core_procedure_run_start"
-    args: { procedure: "offer", subject: "board/1", namespace: "org-bumblebee" }
-    expected: { success: true, json_path: { created: true } }
-
-  - id: "run-ended"
-    tool: "test_get_cr"
-    args: { kind: "ProcedureRun", name: "{{ .started_by_alice.run }}", namespace: "org-bumblebee" }
-    expected:
-      success: true
-      wait_for_state: "60s"
-      json_path: { status.ended: true, status.outcome: "done" }
-      not_contains: ["eyJ", "Bearer"]
-
-  - id: "offer-made-as-the-principal"
-    description: "The run's offer follows the direct one, and it is the principal's, not alice's"
-    tool: "test_get_mock_calls"
-    args: { server: "beekeeper", tool: "offer_task" }
-    expected:
-      success: true
-      json_path:
-        count: 2
-        calls.1.arguments.subject: "board/1"
-        calls.1.principal: "bumblebee-principal"
-        calls.1.audience: ["beekeeper", "bumblebee-principal"]
-
-  - id: "history-names-who-started-and-who-called"
-    tool: "test_query_postgres"
-    args:
-      sql: >-
-        SELECT (SELECT principal FROM procedure_run_history
-                WHERE run_uid = $1 AND kind = 'entered' ORDER BY seq LIMIT 1) AS started_by,
-               count(*) FILTER (WHERE kind = 'called') AS calls,
-               count(*) FILTER (WHERE kind = 'called' AND principal = 'client:bumblebee-principal') AS as_principal
-        FROM procedure_run_history WHERE run_uid = $1
-      params: ["{{ .started_by_alice.uid }}"]
-    expected:
-      success: true
-      json_path: { rows.0.started_by: "alice", rows.0.calls: 1, rows.0.as_principal: 1 }
-
-  - id: "no-token-in-history"
-    tool: "test_query_postgres"
-    args:
-      sql: >-
-        SELECT count(*) AS rows FROM procedure_run_history
-        WHERE procedure_run_history::text LIKE '%eyJ%' OR procedure_run_history::text ILIKE '%bearer%'
-    expected:
-      success: true
-      json_path: { rows.0.rows: 0 }

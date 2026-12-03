@@ -33,20 +33,30 @@ import (
 // chart's own CEL.
 func chartAdmissionPolicy(t *testing.T, file, name, namespace string) (*admissionregistrationv1.ValidatingAdmissionPolicy, *admissionregistrationv1.ValidatingAdmissionPolicyBinding) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "helm", "muster", "templates", file))
-	require.NoError(t, err)
-	text := regexp.MustCompile(`(?s)\{\{/\*.*?\*/\}\}`).ReplaceAllString(string(raw), "")
-	text = regexp.MustCompile(`(?m)^\s*\{\{-.*\}\}\s*$\n?`).ReplaceAllString(text, "")
-	text = strings.ReplaceAll(text, "{{ $name }}", name)
-	text = strings.ReplaceAll(text, "{{ $namespace }}", namespace)
-	require.NotContains(t, text, "{{", "a template directive the test does not render")
-	docs := strings.Split(text, "\n---\n")
+	docs := renderChartTemplate(t, file, map[string]string{"name": name, "namespace": namespace})
 	require.Len(t, docs, 2)
 	policy := &admissionregistrationv1.ValidatingAdmissionPolicy{}
 	require.NoError(t, yaml.UnmarshalStrict([]byte(docs[0]), policy))
 	binding := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{}
 	require.NoError(t, yaml.UnmarshalStrict([]byte(docs[1]), binding))
 	return policy, binding
+}
+
+// renderChartTemplate renders a chart template (file, under
+// helm/muster/templates) into its YAML documents: comments and whole-line
+// directives ({{- ... }}) are dropped, and each {{ $variable }} is replaced
+// with values[variable].
+func renderChartTemplate(t *testing.T, file string, values map[string]string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "helm", "muster", "templates", file))
+	require.NoError(t, err)
+	text := regexp.MustCompile(`(?s)\{\{/\*.*?\*/\}\}`).ReplaceAllString(string(raw), "")
+	text = regexp.MustCompile(`(?m)^\s*\{\{-.*\}\}\s*$\n?`).ReplaceAllString(text, "")
+	for variable, value := range values {
+		text = strings.ReplaceAll(text, "{{ $"+variable+" }}", value)
+	}
+	require.NotContains(t, text, "{{", "a template directive the test does not render")
+	return strings.Split(text, "\n---\n")
 }
 
 // TestClientCredentialsEnvtest runs clientCredentials against a real

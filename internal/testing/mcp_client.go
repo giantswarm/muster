@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
+
+	"github.com/giantswarm/muster/v5/internal/mcpevents"
 )
 
 // testTokenStore implements transport.TokenStore for the test client.
@@ -59,6 +62,13 @@ type mcpTestClient struct {
 	logger      TestLogger
 	accessToken string // Current access token used for authentication
 	initResult  *mcp.InitializeResult
+
+	// eventStreams routes the notifications of the MCP event streams the
+	// client holds open (test_events); eventsWiredFor is the mcp-go client
+	// whose notification handler feeds it.
+	eventsMu       sync.Mutex
+	eventsWiredFor *client.Client
+	eventStreams   mcpevents.Router
 }
 
 // NewMCPTestClient creates a new MCP test client

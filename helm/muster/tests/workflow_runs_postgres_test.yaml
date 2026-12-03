@@ -1,0 +1,129 @@
+suite: Workflow runs and muster's Postgres database
+templates:
+  - templates/deployment.yaml
+  - templates/configmap.yaml
+  - templates/networkpolicy.yaml
+
+tests:
+  - it: keeps runs in memory, 30 days after they end, by default
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^workflowRuns:\\n  retention: \"720h\"\\n"
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^postgres:"
+
+  - it: renders the configured retention
+    template: templates/configmap.yaml
+    set:
+      muster.workflowRuns.retention: 168h
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^workflowRuns:\\n  retention: \"168h\"\\n"
+
+  - it: refuses a retention that is no duration
+    template: templates/configmap.yaml
+    set:
+      muster.workflowRuns.retention: a week
+    asserts:
+      - failedTemplate: {}
+
+  - it: reads both DSNs from the Secret's files
+    template: templates/configmap.yaml
+    set:
+      muster.postgres.existingSecret: muster-postgres
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^postgres:\\n  dsnFile: \"/etc/muster/secrets/postgres-dsn\"\\n  migrateDsnFile: \"/etc/muster/secrets/postgres-migrate-dsn\"\\nworkflowRuns:"
+
+  - it: reads only the runtime DSN without a migrate key
+    template: templates/configmap.yaml
+    set:
+      muster.postgres.existingSecret: muster-postgres
+      muster.postgres.migrateSecretKey: ""
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "(?m)^postgres:\\n  dsnFile: \"/etc/muster/secrets/postgres-dsn\"\\nworkflowRuns:"
+
+  - it: mounts the runtime DSN, and the migrate DSN when the Secret holds it, without OAuth
+    template: templates/deployment.yaml
+    set:
+      muster.postgres.existingSecret: muster-postgres
+      muster.postgres.secretKey: runtime
+      muster.postgres.migrateSecretKey: owner
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: oauth-secrets
+            mountPath: /etc/muster/secrets
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: oauth-secrets
+            projected:
+              defaultMode: 0440
+              sources:
+                - secret:
+                    name: muster-postgres
+                    items:
+                      - key: runtime
+                        path: postgres-dsn
+                - secret:
+                    name: muster-postgres
+                    optional: true
+                    items:
+                      - key: owner
+                        path: postgres-migrate-dsn
+
+  - it: mounts no DSN without a database
+    template: templates/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: oauth-secrets
+            mountPath: /etc/muster/secrets
+            readOnly: true
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/postgres-secret"]
+
+  - it: rolls muster when the DSN Secret's mark changes
+    template: templates/deployment.yaml
+    set:
+      muster.postgres.existingSecret: muster-postgres
+      muster.postgres.existingSecretChecksum: rev-7
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/postgres-secret"]
+          value: rev-7
+
+  - it: does not refuse several replicas without a database
+    template: templates/deployment.yaml
+    set:
+      replicaCount: 3
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: lets muster reach its database through the network policy
+    template: templates/networkpolicy.yaml
+    release:
+      namespace: workflows
+    set:
+      networkPolicy.enabled: true
+      networkPolicy.flavor: kubernetes
+      muster.postgres.existingSecret: muster-postgres
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: workflows}}
+                podSelector: {matchLabels: {cnpg.io/cluster: muster-history}}
+            ports: [{port: 5432, protocol: TCP}]

@@ -50,6 +50,53 @@
 //   - Has access to the workflow's execution context
 //   - Supports arg templating for dynamic argument construction
 //
+// # Runs
+//
+// Every run of a workflow is a run in the run store (package runstore),
+// driven the same way whoever starts it. A workflow_<name> call creates the
+// run with this replica's lease and drives it inline, so a workflow without
+// waits ends inside the call and returns what it always returned. After each
+// top-level step the driver commits the step's rows and the run's state
+// (what the steps produced and the position of the next step, marked in
+// flight) before the next step starts.
+//
+// A worker on every replica claims the runs that are due: queued runs, runs
+// whose wake time passed, and running runs whose replica stopped (their lease
+// expired). It resumes them as whoever started them: an organization
+// principal from its own credentials, a person from their muster session
+// (api.WorkflowRunIdentity). A step a crash interrupted is repeated only when
+// every tool it calls declares readOnlyHint or idempotentHint; otherwise the
+// run fails as interrupted. Every call a run makes carries the idempotency
+// key "<run>/<step>/<attempt>" in _meta (api.IdempotencyKeyRequestMetaKey).
+//
+// A run is cancelled before its next step (core_workflow_run_cancel) and a
+// failed run is retried from the step that failed as its next attempt
+// (core_workflow_run_retry).
+//
+// # Steps that wait
+//
+// A wait, a repeat whose body waits and a workflow step that starts a child
+// run make a run wait (executor_long.go, executor_repeat.go): the driver keeps
+// it as waiting, with a wake time (its next check or deadline) or none while
+// only a signal, its child's end or a cancel can wake it, and gives up its
+// lease (driver_long.go); a worker claims it when it is due again. Child runs
+// are created queued through enqueue (driver_enqueue.go). Signals are run
+// events, read by the run as .signals.<name>. Cancelling a run, by the cancel
+// tool or cancelWhen, cancels its open children and runs its onCancel steps
+// first (driver_cancel.go). A task-augmented call's run goes on in the
+// background (driver_task.go), and the aggregator serves its MCP task from
+// the run store.
+//
+// # Dry runs
+//
+// A dry run (spec.dryRun, the reserved _dryRun argument, a dry parent) is
+// driven like any run; only its writes are held (dry_run.go). Each call of a
+// tool whose readOnlyHint is not true, as the run's starter sees it, is not
+// made: its step is kept as held, with what the call would have sent, and
+// its dryRun answer is its result. Without an answer the run ends there as
+// completed. A dry Workflow's subscriptions subscribe apart from a live
+// one's.
+//
 // ## Arg Templating
 //
 // Workflows support Go template syntax for dynamic arg substitution:
@@ -66,7 +113,7 @@
 //   - **Definition Management**: Load workflows from CRDs or YAML files
 //   - **Validation**: Comprehensive validation of workflow definitions
 //   - **CRUD Operations**: Create, read, update, and delete workflows
-//   - **Execution**: Execute workflows with arg validation and tracking
+//   - **Execution**: Run workflows with arg validation, every run kept in the run store
 //   - **Tool Integration**: Automatic registration as MCP tools via API layer
 //   - **Availability Checking**: Dynamic tool availability validation
 //

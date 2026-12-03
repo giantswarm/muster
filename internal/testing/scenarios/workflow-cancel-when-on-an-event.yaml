@@ -1,0 +1,129 @@
+name: "workflow-cancel-when-on-an-event"
+protocol_version: "2026-07-28"
+description: "cancelWhen on an MCP event subscribes when the run is created, as its starter, with arguments rendered from its input; each occurrence polled wakes the waiting run, which checks until for it as .event: one that does not hold leaves it waiting, one that holds cancels it with its onCancel steps run, long before its own wait times out."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "cancel", "cancelWhen", "onCancel", "mcp-events", "sep-3415", "subscription", "clock"]
+timeout: "3m"
+
+# Given: a server "tracker" whose event "issue_changed" occurs per issue,
+#        polled every second; a Workflow that waits a day for a decision
+#        and is cancelled when its issue is closed, unclaiming the issue.
+# When:  a run for issue 42 starts; issue 42 is edited and issue 43
+#        closed; the clock moves 2s; issue 42 is closed; the clock moves 2s.
+# Then:  the run still waits after the first occurrences; it is cancelled
+#        after the third, and its onCancel step ran.
+
+pre_configuration:
+  clock: { start: "2026-12-01T09:00:00Z" }
+  mcp_servers:
+    - name: "tracker"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "unclaim"
+            description: "Unclaims an issue"
+            input_schema: { type: "object", properties: { issue: { type: "string" } } }
+            responses: [ { response: { unclaimed: true } } ]
+        events:
+          - name: "issue_changed"
+            description: "An issue changed"
+            next_poll_ms: 1000
+            occurrences: []
+
+steps:
+  - id: "create"
+    tool: "core_workflow_create"
+    args:
+      name: "guarded-issue"
+      args:
+        issue: { type: "string", required: true }
+      cancelWhen:
+        event: { name: "x_tracker_issue_changed", arguments: { issue: "{{ .input.issue }}" } }
+        until: "{{ eq .event.data.state \"closed\" }}"
+      onCancel:
+        - { id: "unclaim", tool: "x_tracker_unclaim", args: { issue: "{{ .input.issue }}" } }
+      steps:
+        - id: "decision"
+          wait: { signal: "decision", timeout: "24h" }
+    expected: { success: true }
+
+  - id: "run-waits"
+    tool: "workflow_guarded-issue"
+    args: { issue: "42" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path: { status: "waiting", waiting.signal: "decision" }
+
+  - id: "subscribed"
+    tool: "test_wait_idle"
+    args: { timeout: "20s" }
+    expected: { success: true }
+
+  - id: "edited-and-another-closed"
+    tool: "test_emit_mock_events"
+    args:
+      server: "tracker"
+      event: "issue_changed"
+      occurrences:
+        - { id: "e1", data: { issue: "42", state: "open", title: "edited" } }
+        - { id: "e2", data: { issue: "43", state: "closed" } }
+    expected: { success: true }
+
+  - id: "polled"
+    tool: "test_advance_clock"
+    args: { duration: "2s" }
+    expected: { success: true }
+
+  # The edit wakes the run to check its cancelWhen; once nothing is in
+  # flight, it waits again.
+  - id: "checked"
+    tool: "test_wait_idle"
+    args: { timeout: "20s" }
+    expected: { success: true }
+
+  - id: "still-waiting"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-waits.run_id }}" }
+    expected:
+      success: true
+      json_path: { status: "waiting" }
+
+  - id: "closed"
+    tool: "test_emit_mock_events"
+    args:
+      server: "tracker"
+      event: "issue_changed"
+      occurrences:
+        - { id: "e3", data: { issue: "42", state: "closed" } }
+    expected: { success: true }
+
+  - id: "polled-again"
+    tool: "test_advance_clock"
+    args: { duration: "2s" }
+    expected: { success: true }
+
+  - id: "run-cancelled"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-waits.run_id }}" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path: { status: "cancelled" }
+      contains: ["its cancelWhen held for an occurrence of x_tracker_issue_changed"]
+
+  - id: "unclaimed"
+    tool: "test_get_mock_calls"
+    args: { server: "tracker", tool: "unclaim" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+        calls.0.arguments.issue: "42"
+
+cleanup:
+  - id: "delete"
+    tool: "core_workflow_delete"
+    args: { name: "guarded-issue" }
+    expected: { success: true }

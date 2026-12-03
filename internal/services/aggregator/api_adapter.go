@@ -271,6 +271,16 @@ func (a *APIAdapter) DeregisterServer(name string) error {
 func (a *APIAdapter) Register() {
 	api.RegisterAggregator(a)
 	api.RegisterServerToolResolver(a)
+	api.RegisterMCPEventPoller(a)
+}
+
+// PollMCPEvents implements api.MCPEventPoller: an events/poll answered as
+// muster answers its clients', as the caller of ctx.
+func (a *APIAdapter) PollMCPEvents(ctx context.Context, req api.MCPEventPollRequest) (*api.MCPEventPollResult, error) {
+	if a.service == nil || a.service.GetManager() == nil || a.service.GetManager().GetAggregatorServer() == nil {
+		return nil, fmt.Errorf("aggregator server is unavailable")
+	}
+	return a.service.GetManager().GetAggregatorServer().PollMCPEvents(ctx, req)
 }
 
 // ResolveServerTool implements api.ServerToolResolver.

@@ -262,8 +262,8 @@ spec:
                 path: oauth-encryption-key
         {{- end }}
         {{- if or .Values.muster.oauth.server.enabled (include "muster.postgresSecret" .) }}
-        # The secrets muster reads from files: the OAuth credentials and,
-        # for durable runs, the Postgres DSNs.
+        # The secrets muster reads from files: the OAuth credentials and the
+        # Postgres DSNs.
         - name: oauth-secrets
           projected:
             defaultMode: 0440
@@ -286,9 +286,9 @@ spec:
               - secret:
                   name: {{ . }}
                   items:
-                    - key: {{ $.Values.muster.procedures.postgres.secretKey | default "dsn" }}
+                    - key: {{ $.Values.muster.postgres.secretKey | default "dsn" }}
                       path: postgres-dsn
-              {{- with $.Values.muster.procedures.postgres.migrateSecretKey }}
+              {{- with $.Values.muster.postgres.migrateSecretKey }}
               # Postgres DSN of the schema's owner (mounted as
               # postgres-migrate-dsn), when the Secret holds one
               - secret:

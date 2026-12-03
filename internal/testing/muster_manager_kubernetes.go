@@ -431,11 +431,9 @@ func (m *musterInstanceManager) stopKubernetes(instanceID string, logger TestLog
 		m.releaseNamespace(ctx, ns, logger)
 	}
 	if ik.callerIssuer != nil {
-		account, role, binding := callerObjects(ik.namespace)
-		for _, obj := range []client.Object{binding, role, account} {
-			if err := m.controlPlane.client.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
-				logger.Debug("⚠️  Failed to delete scenario caller %T in namespace %s: %v\n", obj, ik.namespace, err)
-			}
+		account := callerAccount(ik.namespace)
+		if err := m.controlPlane.client.Delete(ctx, account); err != nil && !apierrors.IsNotFound(err) {
+			logger.Debug("⚠️  Failed to delete scenario caller %T in namespace %s: %v\n", account, ik.namespace, err)
 		}
 	}
 	inNamespace := client.InNamespace(ik.namespace)

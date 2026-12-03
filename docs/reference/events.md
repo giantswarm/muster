@@ -242,31 +242,31 @@ Workflows define sequences of tool executions. Events track configuration, execu
 - **Triggered When**: Successful validation check
 - **Next Steps**: Workflow is ready for execution
 
-### Execution Lifecycle Events
+### Run Lifecycle Events
 
-#### WorkflowExecutionStarted
+#### WorkflowRunStarted
 - **Type**: Normal
-- **Meaning**: Workflow execution began
-- **Message Example**: "Workflow 'deploy-app' execution started with 5 steps (execution ID: abc123)"
-- **Triggered When**: Workflow executed via CLI or tool call
+- **Meaning**: A run of the workflow began
+- **Message Example**: "Workflow deploy-app run started (run: 0b5c3c4e-8d0a-4f43-9a52-3f1d3e5b7c21)"
+- **Triggered When**: Workflow run via CLI or tool call
 - **Next Steps**: Monitor step completion events
 
-#### WorkflowExecutionCompleted
+#### WorkflowRunCompleted
 - **Type**: Normal
-- **Meaning**: Workflow execution completed successfully
-- **Message Example**: "Workflow 'deploy-app' execution completed successfully in 2m30s (execution ID: abc123)"
+- **Meaning**: The run completed successfully
+- **Message Example**: "Workflow deploy-app run completed successfully (run: 0b5c3c4e-...) (5 steps) in 2m30s"
 - **Triggered When**: All steps complete successfully
-- **Next Steps**: Check execution results if needed
+- **Next Steps**: Check the run's result if needed
 
-#### WorkflowExecutionFailed
+#### WorkflowRunFailed
 - **Type**: Warning
-- **Meaning**: Workflow execution failed
-- **Message Example**: "Workflow 'deploy-app' execution failed at step 3: tool 'docker_run' returned error (execution ID: abc123)"
-- **Triggered When**: Step fails and doesn't allow failure, or critical error
+- **Meaning**: The run failed
+- **Message Example**: "Workflow deploy-app run failed (run: 0b5c3c4e-...): step deploy failed: tool 'docker_run' returned error"
+- **Triggered When**: A step fails and doesn't allow failure (an error, or an error result), its arguments do not validate, or its output template does not render
 - **Troubleshooting**:
   ```bash
-  # Check execution details
-  muster get workflow-execution abc123
+  # Check the run and its steps
+  muster get workflow-run 0b5c3c4e-8d0a-4f43-9a52-3f1d3e5b7c21
 
   # Review failed step
   # Check tool availability
@@ -275,14 +275,17 @@ Workflows define sequences of tool executions. Events track configuration, execu
   # Test individual step if possible
   muster agent --repl
   # > call tool_name {"param": "value"}
+
+  # Retry the run from the step that failed
+  # > call core_workflow_run_retry {"run_id": "0b5c3c4e-..."}
   ```
 
-#### WorkflowExecutionTracked
+#### WorkflowRunCancelled
 - **Type**: Normal
-- **Meaning**: Execution state was persisted for tracking
-- **Message Example**: "Workflow 'deploy-app' execution state tracked (execution ID: abc123)"
-- **Triggered When**: Execution state is saved (start, steps, completion)
-- **Next Steps**: Execution can be queried for status and results
+- **Meaning**: The run was cancelled (`core_workflow_run_cancel`)
+- **Message Example**: "Workflow deploy-app run cancelled (run: 0b5c3c4e-...)"
+- **Triggered When**: A queued or waiting run is cancelled, or a running run stops before its next step
+- **Next Steps**: None; a cancelled run runs no `onFailure` steps
 
 ### Step-Level Execution Events
 
@@ -490,7 +493,7 @@ muster start mcpserver <server>
 ### Scenario 2: Workflow Execution Fails
 
 **Symptoms:**
-- `WorkflowExecutionFailed` events
+- `WorkflowRunFailed` events
 - `WorkflowStepFailed` events
 - Incomplete workflow results
 
@@ -499,8 +502,8 @@ muster start mcpserver <server>
 # 1. Check workflow execution events
 muster events --resource-type workflow --resource-name <workflow> --since 30m
 
-# 2. Get execution details
-muster get workflow-execution <execution-id>
+# 2. Get the run with its steps
+muster get workflow-run <run-id>
 
 # 3. Test failed tool manually
 muster agent --repl

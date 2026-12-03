@@ -58,3 +58,13 @@ func registerOrganizationPrincipals(serverCfg config.OAuthServerConfig, musterNa
 	}
 	return nil
 }
+
+// organizationNamespaces are the namespaces with an organization principal,
+// whose Workflows muster reads besides its own namespace's.
+func organizationNamespaces() []string {
+	principals := api.GetOrganizationPrincipals()
+	if principals == nil {
+		return nil
+	}
+	return principals.Namespaces()
+}

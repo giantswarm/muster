@@ -1431,13 +1431,315 @@
               "description": "Workflow arguments definition",
               "type": "object"
             },
+            "cancelWhen": {
+              "additionalProperties": false,
+              "description": "Optional condition that cancels a run",
+              "properties": {
+                "event": {
+                  "additionalProperties": false,
+                  "description": "Check until for each occurrence of an MCP event, subscribed as the run's starter, seen as .event. Excludes steps and every",
+                  "properties": {
+                    "arguments": {
+                      "description": "The subscription's arguments (templated, rendered when the wait starts)",
+                      "type": "object"
+                    },
+                    "name": {
+                      "description": "The event type, as events/list names it",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "every": {
+                  "description": "How often to check, a Go duration of at least 10s (default 1m with steps); also bounds how long a waiting run sleeps",
+                  "type": "string"
+                },
+                "steps": {
+                  "description": "Read steps run on every check",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "A tool-call sub-step",
+                    "properties": {
+                      "allowFailure": {
+                        "description": "Whether this sub-step is allowed to fail",
+                        "type": "boolean"
+                      },
+                      "args": {
+                        "description": "Arguments to pass to the tool (supports templating)",
+                        "type": "object"
+                      },
+                      "condition": {
+                        "additionalProperties": false,
+                        "description": "Run the step only if this holds: exactly one of template, tool or fromStep; a tool or fromStep condition needs expect or expectNot.",
+                        "properties": {
+                          "args": {
+                            "description": "Arguments for the condition tool",
+                            "type": "object"
+                          },
+                          "expect": {
+                            "description": "Expected results for condition evaluation",
+                            "properties": {
+                              "jsonPath": {
+                                "additionalProperties": {
+                                  "description": "Expected value for the JSON path"
+                                },
+                                "description": "JSON path expressions to evaluate against tool result",
+                                "type": "object"
+                              },
+                              "success": {
+                                "description": "Whether the tool call should succeed",
+                                "type": "boolean"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "expectNot": {
+                            "description": "Negated expected results for condition evaluation",
+                            "type": "object"
+                          },
+                          "fromStep": {
+                            "description": "Reference a previous step's result for condition evaluation",
+                            "type": "string"
+                          },
+                          "template": {
+                            "description": "Boolean Go-template gate, e.g. \"{{ eq .input.env \\\"production\\\" }}\"",
+                            "type": "string"
+                          },
+                          "tool": {
+                            "description": "Tool to call for condition evaluation",
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "description": {
+                        "description": "Human-readable documentation for this sub-step",
+                        "type": "string"
+                      },
+                      "dryRun": {
+                        "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                      },
+                      "id": {
+                        "description": "Unique identifier for this sub-step",
+                        "type": "string"
+                      },
+                      "jq": {
+                        "description": "jq program reshaping the step's result (a loop's: its records) before it is stored; $input, $vars in scope; one value, e.g. '[.items[].metadata.name]'",
+                        "type": "string"
+                      },
+                      "output": {
+                        "description": "Whether this sub-step's result is included in the returned document. Results are always referenceable by later steps regardless of this flag.",
+                        "type": "boolean"
+                      },
+                      "paginate": {
+                        "additionalProperties": false,
+                        "description": "Tool steps only: follow the next-page token and store every page's items as one list, with pagination.pages and pagination.truncated.",
+                        "properties": {
+                          "itemsField": {
+                            "description": "Where a page's list is, a dotted path (default \"items\")",
+                            "type": "string"
+                          },
+                          "maxPages": {
+                            "description": "Most pages fetched, 1 to 1000 (default 10)",
+                            "maximum": 1000,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "tokenArg": {
+                            "description": "The tool argument the token is passed in (default \"continue\")",
+                            "type": "string"
+                          },
+                          "tokenField": {
+                            "description": "Where a page's next-page token is, a dotted path (default \"continue\")",
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "store": {
+                        "description": "Deprecated alias for output; kept for backwards compatibility",
+                        "type": "boolean"
+                      },
+                      "tool": {
+                        "description": "Name of the tool to execute",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "until": {
+                  "description": "Go template that renders true when the run is to be cancelled",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "until"
+              ],
+              "type": "object"
+            },
+            "concurrency": {
+              "description": "Optional concurrency limits of the workflow's runs",
+              "items": {
+                "additionalProperties": false,
+                "description": "A concurrency limit",
+                "properties": {
+                  "key": {
+                    "description": "Go template over .input, rendered when a run is created; an empty key does not limit",
+                    "type": "string"
+                  },
+                  "max": {
+                    "description": "Runs admitted at once per key",
+                    "maximum": 10000,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "key",
+                  "max"
+                ],
+                "type": "object"
+              },
+              "maxItems": 10,
+              "type": "array"
+            },
             "description": {
               "description": "Description of the workflow",
               "type": "string"
             },
+            "dryRun": {
+              "description": "Make every run of the workflow dry: reads run for real, every write (a tool whose readOnlyHint is not true) is held and recorded instead of made",
+              "type": "boolean"
+            },
             "name": {
               "description": "Name of the workflow",
               "type": "string"
+            },
+            "onCancel": {
+              "description": "Optional cleanup steps run when a run is cancelled",
+              "items": {
+                "additionalProperties": false,
+                "description": "A tool-call sub-step",
+                "properties": {
+                  "allowFailure": {
+                    "description": "Whether this sub-step is allowed to fail",
+                    "type": "boolean"
+                  },
+                  "args": {
+                    "description": "Arguments to pass to the tool (supports templating)",
+                    "type": "object"
+                  },
+                  "condition": {
+                    "additionalProperties": false,
+                    "description": "Run the step only if this holds: exactly one of template, tool or fromStep; a tool or fromStep condition needs expect or expectNot.",
+                    "properties": {
+                      "args": {
+                        "description": "Arguments for the condition tool",
+                        "type": "object"
+                      },
+                      "expect": {
+                        "description": "Expected results for condition evaluation",
+                        "properties": {
+                          "jsonPath": {
+                            "additionalProperties": {
+                              "description": "Expected value for the JSON path"
+                            },
+                            "description": "JSON path expressions to evaluate against tool result",
+                            "type": "object"
+                          },
+                          "success": {
+                            "description": "Whether the tool call should succeed",
+                            "type": "boolean"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "expectNot": {
+                        "description": "Negated expected results for condition evaluation",
+                        "type": "object"
+                      },
+                      "fromStep": {
+                        "description": "Reference a previous step's result for condition evaluation",
+                        "type": "string"
+                      },
+                      "template": {
+                        "description": "Boolean Go-template gate, e.g. \"{{ eq .input.env \\\"production\\\" }}\"",
+                        "type": "string"
+                      },
+                      "tool": {
+                        "description": "Tool to call for condition evaluation",
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "description": {
+                    "description": "Human-readable documentation for this sub-step",
+                    "type": "string"
+                  },
+                  "dryRun": {
+                    "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                  },
+                  "id": {
+                    "description": "Unique identifier for this sub-step",
+                    "type": "string"
+                  },
+                  "jq": {
+                    "description": "jq program reshaping the step's result (a loop's: its records) before it is stored; $input, $vars in scope; one value, e.g. '[.items[].metadata.name]'",
+                    "type": "string"
+                  },
+                  "output": {
+                    "description": "Whether this sub-step's result is included in the returned document. Results are always referenceable by later steps regardless of this flag.",
+                    "type": "boolean"
+                  },
+                  "paginate": {
+                    "additionalProperties": false,
+                    "description": "Tool steps only: follow the next-page token and store every page's items as one list, with pagination.pages and pagination.truncated.",
+                    "properties": {
+                      "itemsField": {
+                        "description": "Where a page's list is, a dotted path (default \"items\")",
+                        "type": "string"
+                      },
+                      "maxPages": {
+                        "description": "Most pages fetched, 1 to 1000 (default 10)",
+                        "maximum": 1000,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "tokenArg": {
+                        "description": "The tool argument the token is passed in (default \"continue\")",
+                        "type": "string"
+                      },
+                      "tokenField": {
+                        "description": "Where a page's next-page token is, a dotted path (default \"continue\")",
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "store": {
+                    "description": "Deprecated alias for output; kept for backwards compatibility",
+                    "type": "boolean"
+                  },
+                  "tool": {
+                    "description": "Name of the tool to execute",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
             },
             "onFailure": {
               "description": "Cleanup/rollback steps run when the workflow fails",
@@ -1500,6 +1802,9 @@
                   "description": {
                     "description": "Human-readable documentation for this sub-step",
                     "type": "string"
+                  },
+                  "dryRun": {
+                    "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                   },
                   "id": {
                     "description": "Unique identifier for this sub-step",
@@ -1621,6 +1926,13 @@
                     "description": "Human-readable documentation for this step's purpose",
                     "type": "string"
                   },
+                  "dryRun": {
+                    "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                  },
+                  "end": {
+                    "description": "End the run here as completed when the step's condition holds; the workflow's output renders",
+                    "type": "boolean"
+                  },
                   "forEach": {
                     "additionalProperties": false,
                     "description": "Run a body of sub-steps once per item of a list; a body sub-step may itself be a forEach, one level deep",
@@ -1701,6 +2013,9 @@
                               "description": "Human-readable documentation for this sub-step",
                               "type": "string"
                             },
+                            "dryRun": {
+                              "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                            },
                             "forEach": {
                               "additionalProperties": false,
                               "description": "A nested loop, one level deep, only in a forEach body; its sub-steps are tool calls, its `as` differs from the outer loop's. Exclusive with tool.",
@@ -1780,6 +2095,9 @@
                                       "description": {
                                         "description": "Human-readable documentation for this sub-step",
                                         "type": "string"
+                                      },
+                                      "dryRun": {
+                                        "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                                       },
                                       "id": {
                                         "description": "Unique identifier for this sub-step",
@@ -2002,6 +2320,9 @@
                           "description": "Human-readable documentation for this sub-step",
                           "type": "string"
                         },
+                        "dryRun": {
+                          "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                        },
                         "id": {
                           "description": "Unique identifier for this sub-step",
                           "type": "string"
@@ -2056,12 +2377,497 @@
                     "minItems": 1,
                     "type": "array"
                   },
+                  "repeat": {
+                    "additionalProperties": false,
+                    "description": "Run the body, then until, round after round until it holds, at most max rounds; .repeat.round is the round. Result: {rounds, satisfied}",
+                    "properties": {
+                      "max": {
+                        "description": "Most rounds, 1-1000; the step fails when until does not hold after the last",
+                        "maximum": 1000,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "steps": {
+                        "description": "The body: tool, wait, workflow and end steps",
+                        "items": {
+                          "additionalProperties": false,
+                          "description": "A step of a repeat body: a tool call, a wait, a child workflow or an end",
+                          "properties": {
+                            "allowFailure": {
+                              "description": "Whether this step is allowed to fail without failing the workflow. On a forEach or parallel step this tolerates a failure of the whole group.",
+                              "type": "boolean"
+                            },
+                            "args": {
+                              "description": "Arguments to pass to the tool, supporting templating with {{.input.argName}} for workflow args and {{.results.stepId.field}} for stored step results",
+                              "type": "object"
+                            },
+                            "condition": {
+                              "additionalProperties": false,
+                              "description": "Run the step only if this holds: exactly one of template, tool or fromStep; a tool or fromStep condition needs expect or expectNot.",
+                              "properties": {
+                                "args": {
+                                  "description": "Arguments for the condition tool",
+                                  "type": "object"
+                                },
+                                "expect": {
+                                  "description": "Expected results for condition evaluation",
+                                  "properties": {
+                                    "jsonPath": {
+                                      "additionalProperties": {
+                                        "description": "Expected value for the JSON path"
+                                      },
+                                      "description": "JSON path expressions to evaluate against tool result",
+                                      "type": "object"
+                                    },
+                                    "success": {
+                                      "description": "Whether the tool call should succeed",
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "expectNot": {
+                                  "description": "Negated expected results for condition evaluation",
+                                  "type": "object"
+                                },
+                                "fromStep": {
+                                  "description": "Reference a previous step's result for condition evaluation",
+                                  "type": "string"
+                                },
+                                "template": {
+                                  "description": "Boolean Go-template gate, e.g. \"{{ eq .input.env \\\"production\\\" }}\"",
+                                  "type": "string"
+                                },
+                                "tool": {
+                                  "description": "Tool to call for condition evaluation",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "description": {
+                              "description": "Human-readable documentation for this step's purpose",
+                              "type": "string"
+                            },
+                            "dryRun": {
+                              "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                            },
+                            "end": {
+                              "description": "End the run here as completed when the step's condition holds; the workflow's output renders",
+                              "type": "boolean"
+                            },
+                            "id": {
+                              "description": "Unique identifier for this step within the workflow",
+                              "type": "string"
+                            },
+                            "jq": {
+                              "description": "jq program reshaping the step's result (a loop's: its records) before it is stored; $input, $vars in scope; one value, e.g. '[.items[].metadata.name]'",
+                              "type": "string"
+                            },
+                            "output": {
+                              "description": "Include this step's result in the workflow's answer; later steps read every result via {{.results.stepId.field}} either way.",
+                              "type": "boolean"
+                            },
+                            "paginate": {
+                              "additionalProperties": false,
+                              "description": "Tool steps only: follow the next-page token and store every page's items as one list, with pagination.pages and pagination.truncated.",
+                              "properties": {
+                                "itemsField": {
+                                  "description": "Where a page's list is, a dotted path (default \"items\")",
+                                  "type": "string"
+                                },
+                                "maxPages": {
+                                  "description": "Most pages fetched, 1 to 1000 (default 10)",
+                                  "maximum": 1000,
+                                  "minimum": 1,
+                                  "type": "integer"
+                                },
+                                "tokenArg": {
+                                  "description": "The tool argument the token is passed in (default \"continue\")",
+                                  "type": "string"
+                                },
+                                "tokenField": {
+                                  "description": "Where a page's next-page token is, a dotted path (default \"continue\")",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "store": {
+                              "description": "Deprecated alias for output; kept for backwards compatibility",
+                              "type": "boolean"
+                            },
+                            "subject": {
+                              "description": "What the child run of a workflow step is about (templated)",
+                              "type": "string"
+                            },
+                            "tool": {
+                              "description": "Name of the tool to execute for this step (mutually exclusive with forEach/parallel)",
+                              "type": "string"
+                            },
+                            "wait": {
+                              "additionalProperties": false,
+                              "description": "Wait, holding nothing, until until holds or signal arrives; checked at once, every interval, on a signal and at the deadline, then it times out",
+                              "properties": {
+                                "event": {
+                                  "additionalProperties": false,
+                                  "description": "Wait for an MCP event, subscribed as the run's starter: over when an occurrence holds until (any without until). Excludes steps, every, signal",
+                                  "properties": {
+                                    "arguments": {
+                                      "description": "The subscription's arguments (templated, rendered when the wait starts)",
+                                      "type": "object"
+                                    },
+                                    "name": {
+                                      "description": "The event type, as events/list names it",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "name"
+                                  ],
+                                  "type": "object"
+                                },
+                                "every": {
+                                  "description": "How often to check, a Go duration of at least 10s (default 1m with steps)",
+                                  "type": "string"
+                                },
+                                "signal": {
+                                  "description": "A signal name (core_workflow_run_signal): a check happens at once when it arrives; without until the wait is over once it arrives",
+                                  "type": "string"
+                                },
+                                "steps": {
+                                  "description": "Read steps run on every check; their results are .results.\u003cid\u003e",
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "description": "A tool-call sub-step",
+                                    "properties": {
+                                      "allowFailure": {
+                                        "description": "Whether this sub-step is allowed to fail",
+                                        "type": "boolean"
+                                      },
+                                      "args": {
+                                        "description": "Arguments to pass to the tool (supports templating)",
+                                        "type": "object"
+                                      },
+                                      "condition": {
+                                        "additionalProperties": false,
+                                        "description": "Run the step only if this holds: exactly one of template, tool or fromStep; a tool or fromStep condition needs expect or expectNot.",
+                                        "properties": {
+                                          "args": {
+                                            "description": "Arguments for the condition tool",
+                                            "type": "object"
+                                          },
+                                          "expect": {
+                                            "description": "Expected results for condition evaluation",
+                                            "properties": {
+                                              "jsonPath": {
+                                                "additionalProperties": {
+                                                  "description": "Expected value for the JSON path"
+                                                },
+                                                "description": "JSON path expressions to evaluate against tool result",
+                                                "type": "object"
+                                              },
+                                              "success": {
+                                                "description": "Whether the tool call should succeed",
+                                                "type": "boolean"
+                                              }
+                                            },
+                                            "type": "object"
+                                          },
+                                          "expectNot": {
+                                            "description": "Negated expected results for condition evaluation",
+                                            "type": "object"
+                                          },
+                                          "fromStep": {
+                                            "description": "Reference a previous step's result for condition evaluation",
+                                            "type": "string"
+                                          },
+                                          "template": {
+                                            "description": "Boolean Go-template gate, e.g. \"{{ eq .input.env \\\"production\\\" }}\"",
+                                            "type": "string"
+                                          },
+                                          "tool": {
+                                            "description": "Tool to call for condition evaluation",
+                                            "type": "string"
+                                          }
+                                        },
+                                        "type": "object"
+                                      },
+                                      "description": {
+                                        "description": "Human-readable documentation for this sub-step",
+                                        "type": "string"
+                                      },
+                                      "dryRun": {
+                                        "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                                      },
+                                      "id": {
+                                        "description": "Unique identifier for this sub-step",
+                                        "type": "string"
+                                      },
+                                      "jq": {
+                                        "description": "jq program reshaping the step's result (a loop's: its records) before it is stored; $input, $vars in scope; one value, e.g. '[.items[].metadata.name]'",
+                                        "type": "string"
+                                      },
+                                      "output": {
+                                        "description": "Whether this sub-step's result is included in the returned document. Results are always referenceable by later steps regardless of this flag.",
+                                        "type": "boolean"
+                                      },
+                                      "paginate": {
+                                        "additionalProperties": false,
+                                        "description": "Tool steps only: follow the next-page token and store every page's items as one list, with pagination.pages and pagination.truncated.",
+                                        "properties": {
+                                          "itemsField": {
+                                            "description": "Where a page's list is, a dotted path (default \"items\")",
+                                            "type": "string"
+                                          },
+                                          "maxPages": {
+                                            "description": "Most pages fetched, 1 to 1000 (default 10)",
+                                            "maximum": 1000,
+                                            "minimum": 1,
+                                            "type": "integer"
+                                          },
+                                          "tokenArg": {
+                                            "description": "The tool argument the token is passed in (default \"continue\")",
+                                            "type": "string"
+                                          },
+                                          "tokenField": {
+                                            "description": "Where a page's next-page token is, a dotted path (default \"continue\")",
+                                            "type": "string"
+                                          }
+                                        },
+                                        "type": "object"
+                                      },
+                                      "store": {
+                                        "description": "Deprecated alias for output; kept for backwards compatibility",
+                                        "type": "boolean"
+                                      },
+                                      "tool": {
+                                        "description": "Name of the tool to execute",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "timeout": {
+                                  "description": "Deadline of the wait, a Go duration such as 30m or 720h",
+                                  "type": "string"
+                                },
+                                "until": {
+                                  "description": "Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat, and .event on an event",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "timeout"
+                              ],
+                              "type": "object"
+                            },
+                            "workflow": {
+                              "description": "Start a child run of this workflow as the same starter, args as its input, and wait until it ends. Result: {runId, status, output, error}",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id"
+                          ],
+                          "type": "object"
+                        },
+                        "minItems": 1,
+                        "type": "array"
+                      },
+                      "until": {
+                        "description": "Go template that renders true when the repeat is over",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "steps",
+                      "until",
+                      "max"
+                    ],
+                    "type": "object"
+                  },
                   "store": {
                     "description": "Deprecated alias for output; kept for backwards compatibility",
                     "type": "boolean"
                   },
+                  "subject": {
+                    "description": "What the child run of a workflow step is about (templated)",
+                    "type": "string"
+                  },
                   "tool": {
-                    "description": "Name of the tool to execute for this step (mutually exclusive with forEach/parallel)",
+                    "description": "Name of the tool to execute for this step (exclusive with the other kinds of step)",
+                    "type": "string"
+                  },
+                  "wait": {
+                    "additionalProperties": false,
+                    "description": "Wait, holding nothing, until until holds or signal arrives; checked at once, every interval, on a signal and at the deadline, then it times out",
+                    "properties": {
+                      "event": {
+                        "additionalProperties": false,
+                        "description": "Wait for an MCP event, subscribed as the run's starter: over when an occurrence holds until (any without until). Excludes steps, every, signal",
+                        "properties": {
+                          "arguments": {
+                            "description": "The subscription's arguments (templated, rendered when the wait starts)",
+                            "type": "object"
+                          },
+                          "name": {
+                            "description": "The event type, as events/list names it",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      "every": {
+                        "description": "How often to check, a Go duration of at least 10s (default 1m with steps)",
+                        "type": "string"
+                      },
+                      "signal": {
+                        "description": "A signal name (core_workflow_run_signal): a check happens at once when it arrives; without until the wait is over once it arrives",
+                        "type": "string"
+                      },
+                      "steps": {
+                        "description": "Read steps run on every check; their results are .results.\u003cid\u003e",
+                        "items": {
+                          "additionalProperties": false,
+                          "description": "A tool-call sub-step",
+                          "properties": {
+                            "allowFailure": {
+                              "description": "Whether this sub-step is allowed to fail",
+                              "type": "boolean"
+                            },
+                            "args": {
+                              "description": "Arguments to pass to the tool (supports templating)",
+                              "type": "object"
+                            },
+                            "condition": {
+                              "additionalProperties": false,
+                              "description": "Run the step only if this holds: exactly one of template, tool or fromStep; a tool or fromStep condition needs expect or expectNot.",
+                              "properties": {
+                                "args": {
+                                  "description": "Arguments for the condition tool",
+                                  "type": "object"
+                                },
+                                "expect": {
+                                  "description": "Expected results for condition evaluation",
+                                  "properties": {
+                                    "jsonPath": {
+                                      "additionalProperties": {
+                                        "description": "Expected value for the JSON path"
+                                      },
+                                      "description": "JSON path expressions to evaluate against tool result",
+                                      "type": "object"
+                                    },
+                                    "success": {
+                                      "description": "Whether the tool call should succeed",
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "expectNot": {
+                                  "description": "Negated expected results for condition evaluation",
+                                  "type": "object"
+                                },
+                                "fromStep": {
+                                  "description": "Reference a previous step's result for condition evaluation",
+                                  "type": "string"
+                                },
+                                "template": {
+                                  "description": "Boolean Go-template gate, e.g. \"{{ eq .input.env \\\"production\\\" }}\"",
+                                  "type": "string"
+                                },
+                                "tool": {
+                                  "description": "Tool to call for condition evaluation",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "description": {
+                              "description": "Human-readable documentation for this sub-step",
+                              "type": "string"
+                            },
+                            "dryRun": {
+                              "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                            },
+                            "id": {
+                              "description": "Unique identifier for this sub-step",
+                              "type": "string"
+                            },
+                            "jq": {
+                              "description": "jq program reshaping the step's result (a loop's: its records) before it is stored; $input, $vars in scope; one value, e.g. '[.items[].metadata.name]'",
+                              "type": "string"
+                            },
+                            "output": {
+                              "description": "Whether this sub-step's result is included in the returned document. Results are always referenceable by later steps regardless of this flag.",
+                              "type": "boolean"
+                            },
+                            "paginate": {
+                              "additionalProperties": false,
+                              "description": "Tool steps only: follow the next-page token and store every page's items as one list, with pagination.pages and pagination.truncated.",
+                              "properties": {
+                                "itemsField": {
+                                  "description": "Where a page's list is, a dotted path (default \"items\")",
+                                  "type": "string"
+                                },
+                                "maxPages": {
+                                  "description": "Most pages fetched, 1 to 1000 (default 10)",
+                                  "maximum": 1000,
+                                  "minimum": 1,
+                                  "type": "integer"
+                                },
+                                "tokenArg": {
+                                  "description": "The tool argument the token is passed in (default \"continue\")",
+                                  "type": "string"
+                                },
+                                "tokenField": {
+                                  "description": "Where a page's next-page token is, a dotted path (default \"continue\")",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "store": {
+                              "description": "Deprecated alias for output; kept for backwards compatibility",
+                              "type": "boolean"
+                            },
+                            "tool": {
+                              "description": "Name of the tool to execute",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "timeout": {
+                        "description": "Deadline of the wait, a Go duration such as 30m or 720h",
+                        "type": "string"
+                      },
+                      "until": {
+                        "description": "Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat, and .event on an event",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "timeout"
+                    ],
+                    "type": "object"
+                  },
+                  "workflow": {
+                    "description": "Start a child run of this workflow as the same starter, args as its input, and wait until it ends. Result: {runId, status, output, error}",
                     "type": "string"
                   }
                 },
@@ -2104,57 +2910,15 @@
           ],
           "type": "object"
         },
-        "core_workflow_execution_get": {
-          "description": "Arguments for core_workflow_execution_get tool",
-          "properties": {
-            "execution_id": {
-              "description": "ID of the execution",
-              "type": "string"
-            },
-            "include_steps": {
-              "default": true,
-              "description": "Include step details",
-              "type": "boolean"
-            },
-            "step_id": {
-              "description": "Get specific step details",
-              "type": "string"
-            }
-          },
-          "required": [
-            "execution_id"
-          ],
-          "type": "object"
-        },
-        "core_workflow_execution_list": {
-          "description": "Arguments for core_workflow_execution_list tool",
-          "properties": {
-            "limit": {
-              "default": 50,
-              "description": "Maximum number of executions to return",
-              "type": "number"
-            },
-            "offset": {
-              "default": 0,
-              "description": "Number of executions to skip",
-              "type": "number"
-            },
-            "status": {
-              "description": "Filter by execution status",
-              "type": "string"
-            },
-            "workflow_name": {
-              "description": "Filter by workflow name",
-              "type": "string"
-            }
-          },
-          "type": "object"
-        },
         "core_workflow_get": {
           "description": "Arguments for core_workflow_get tool",
           "properties": {
             "name": {
               "description": "Name of the workflow",
+              "type": "string"
+            },
+            "namespace": {
+              "description": "Namespace of an organization's workflow; muster's when omitted",
               "type": "string"
             }
           },
@@ -2172,6 +2936,107 @@
               "type": "boolean"
             }
           },
+          "type": "object"
+        },
+        "core_workflow_run_cancel": {
+          "description": "Arguments for core_workflow_run_cancel tool",
+          "properties": {
+            "run_id": {
+              "description": "ID of the workflow run",
+              "type": "string"
+            }
+          },
+          "required": [
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "core_workflow_run_get": {
+          "description": "Arguments for core_workflow_run_get tool",
+          "properties": {
+            "include_steps": {
+              "default": true,
+              "description": "Include the run's steps",
+              "type": "boolean"
+            },
+            "run_id": {
+              "description": "ID of the workflow run",
+              "type": "string"
+            },
+            "step_id": {
+              "description": "Only the steps with this ID",
+              "type": "string"
+            }
+          },
+          "required": [
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "core_workflow_run_list": {
+          "description": "Arguments for core_workflow_run_list tool",
+          "properties": {
+            "cursor": {
+              "description": "next_cursor of the previous page",
+              "type": "string"
+            },
+            "dry_run": {
+              "description": "Only the dry runs (true) or only the live ones (false)",
+              "type": "boolean"
+            },
+            "limit": {
+              "default": 50,
+              "description": "Maximum number of runs to return (1-1000)",
+              "type": "number"
+            },
+            "status": {
+              "description": "Only the runs in this status: queued, running, waiting, completed, failed, cancelled",
+              "type": "string"
+            },
+            "subject": {
+              "description": "Only the runs about this subject",
+              "type": "string"
+            },
+            "workflow_name": {
+              "description": "Only the runs of this workflow",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "core_workflow_run_retry": {
+          "description": "Arguments for core_workflow_run_retry tool",
+          "properties": {
+            "run_id": {
+              "description": "ID of the workflow run",
+              "type": "string"
+            }
+          },
+          "required": [
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "core_workflow_run_signal": {
+          "description": "Arguments for core_workflow_run_signal tool",
+          "properties": {
+            "data": {
+              "description": "What the signal carries, as .signals.\u003cname\u003e.data",
+              "type": "object"
+            },
+            "name": {
+              "description": "The signal's name: letters, digits and underscores",
+              "type": "string"
+            },
+            "run_id": {
+              "description": "ID of the workflow run",
+              "type": "string"
+            }
+          },
+          "required": [
+            "run_id",
+            "name"
+          ],
           "type": "object"
         },
         "core_workflow_update": {
@@ -2214,13 +3079,315 @@
               "description": "Workflow arguments definition",
               "type": "object"
             },
+            "cancelWhen": {
+              "additionalProperties": false,
+              "description": "Optional condition that cancels a run",
+              "properties": {
+                "event": {
+                  "additionalProperties": false,
+                  "description": "Check until for each occurrence of an MCP event, subscribed as the run's starter, seen as .event. Excludes steps and every",
+                  "properties": {
+                    "arguments": {
+                      "description": "The subscription's arguments (templated, rendered when the wait starts)",
+                      "type": "object"
+                    },
+                    "name": {
+                      "description": "The event type, as events/list names it",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "every": {
+                  "description": "How often to check, a Go duration of at least 10s (default 1m with steps); also bounds how long a waiting run sleeps",
+                  "type": "string"
+                },
+                "steps": {
+                  "description": "Read steps run on every check",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "A tool-call sub-step",
+                    "properties": {
+                      "allowFailure": {
+                        "description": "Whether this sub-step is allowed to fail",
+                        "type": "boolean"
+                      },
+                      "args": {
+                        "description": "Arguments to pass to the tool (supports templating)",
+                        "type": "object"
+                      },
+                      "condition": {
+                        "additionalProperties": false,
+                        "description": "Run the step only if this holds: exactly one of template, tool or fromStep; a tool or fromStep condition needs expect or expectNot.",
+                        "properties": {
+                          "args": {
+                            "description": "Arguments for the condition tool",
+                            "type": "object"
+                          },
+                          "expect": {
+                            "description": "Expected results for condition evaluation",
+                            "properties": {
+                              "jsonPath": {
+                                "additionalProperties": {
+                                  "description": "Expected value for the JSON path"
+                                },
+                                "description": "JSON path expressions to evaluate against tool result",
+                                "type": "object"
+                              },
+                              "success": {
+                                "description": "Whether the tool call should succeed",
+                                "type": "boolean"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "expectNot": {
+                            "description": "Negated expected results for condition evaluation",
+                            "type": "object"
+                          },
+                          "fromStep": {
+                            "description": "Reference a previous step's result for condition evaluation",
+                            "type": "string"
+                          },
+                          "template": {
+                            "description": "Boolean Go-template gate, e.g. \"{{ eq .input.env \\\"production\\\" }}\"",
+                            "type": "string"
+                          },
+                          "tool": {
+                            "description": "Tool to call for condition evaluation",
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "description": {
+                        "description": "Human-readable documentation for this sub-step",
+                        "type": "string"
+                      },
+                      "dryRun": {
+                        "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                      },
+                      "id": {
+                        "description": "Unique identifier for this sub-step",
+                        "type": "string"
+                      },
+                      "jq": {
+                        "description": "jq program reshaping the step's result (a loop's: its records) before it is stored; $input, $vars in scope; one value, e.g. '[.items[].metadata.name]'",
+                        "type": "string"
+                      },
+                      "output": {
+                        "description": "Whether this sub-step's result is included in the returned document. Results are always referenceable by later steps regardless of this flag.",
+                        "type": "boolean"
+                      },
+                      "paginate": {
+                        "additionalProperties": false,
+                        "description": "Tool steps only: follow the next-page token and store every page's items as one list, with pagination.pages and pagination.truncated.",
+                        "properties": {
+                          "itemsField": {
+                            "description": "Where a page's list is, a dotted path (default \"items\")",
+                            "type": "string"
+                          },
+                          "maxPages": {
+                            "description": "Most pages fetched, 1 to 1000 (default 10)",
+                            "maximum": 1000,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "tokenArg": {
+                            "description": "The tool argument the token is passed in (default \"continue\")",
+                            "type": "string"
+                          },
+                          "tokenField": {
+                            "description": "Where a page's next-page token is, a dotted path (default \"continue\")",
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "store": {
+                        "description": "Deprecated alias for output; kept for backwards compatibility",
+                        "type": "boolean"
+                      },
+                      "tool": {
+                        "description": "Name of the tool to execute",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "until": {
+                  "description": "Go template that renders true when the run is to be cancelled",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "until"
+              ],
+              "type": "object"
+            },
+            "concurrency": {
+              "description": "Optional concurrency limits of the workflow's runs",
+              "items": {
+                "additionalProperties": false,
+                "description": "A concurrency limit",
+                "properties": {
+                  "key": {
+                    "description": "Go template over .input, rendered when a run is created; an empty key does not limit",
+                    "type": "string"
+                  },
+                  "max": {
+                    "description": "Runs admitted at once per key",
+                    "maximum": 10000,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "key",
+                  "max"
+                ],
+                "type": "object"
+              },
+              "maxItems": 10,
+              "type": "array"
+            },
             "description": {
               "description": "Description of the workflow",
               "type": "string"
             },
+            "dryRun": {
+              "description": "Make every run of the workflow dry: reads run for real, every write (a tool whose readOnlyHint is not true) is held and recorded instead of made",
+              "type": "boolean"
+            },
             "name": {
               "description": "Name of the workflow to update",
               "type": "string"
+            },
+            "onCancel": {
+              "description": "Optional cleanup steps run when a run is cancelled",
+              "items": {
+                "additionalProperties": false,
+                "description": "A tool-call sub-step",
+                "properties": {
+                  "allowFailure": {
+                    "description": "Whether this sub-step is allowed to fail",
+                    "type": "boolean"
+                  },
+                  "args": {
+                    "description": "Arguments to pass to the tool (supports templating)",
+                    "type": "object"
+                  },
+                  "condition": {
+                    "additionalProperties": false,
+                    "description": "Run the step only if this holds: exactly one of template, tool or fromStep; a tool or fromStep condition needs expect or expectNot.",
+                    "properties": {
+                      "args": {
+                        "description": "Arguments for the condition tool",
+                        "type": "object"
+                      },
+                      "expect": {
+                        "description": "Expected results for condition evaluation",
+                        "properties": {
+                          "jsonPath": {
+                            "additionalProperties": {
+                              "description": "Expected value for the JSON path"
+                            },
+                            "description": "JSON path expressions to evaluate against tool result",
+                            "type": "object"
+                          },
+                          "success": {
+                            "description": "Whether the tool call should succeed",
+                            "type": "boolean"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "expectNot": {
+                        "description": "Negated expected results for condition evaluation",
+                        "type": "object"
+                      },
+                      "fromStep": {
+                        "description": "Reference a previous step's result for condition evaluation",
+                        "type": "string"
+                      },
+                      "template": {
+                        "description": "Boolean Go-template gate, e.g. \"{{ eq .input.env \\\"production\\\" }}\"",
+                        "type": "string"
+                      },
+                      "tool": {
+                        "description": "Tool to call for condition evaluation",
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "description": {
+                    "description": "Human-readable documentation for this sub-step",
+                    "type": "string"
+                  },
+                  "dryRun": {
+                    "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                  },
+                  "id": {
+                    "description": "Unique identifier for this sub-step",
+                    "type": "string"
+                  },
+                  "jq": {
+                    "description": "jq program reshaping the step's result (a loop's: its records) before it is stored; $input, $vars in scope; one value, e.g. '[.items[].metadata.name]'",
+                    "type": "string"
+                  },
+                  "output": {
+                    "description": "Whether this sub-step's result is included in the returned document. Results are always referenceable by later steps regardless of this flag.",
+                    "type": "boolean"
+                  },
+                  "paginate": {
+                    "additionalProperties": false,
+                    "description": "Tool steps only: follow the next-page token and store every page's items as one list, with pagination.pages and pagination.truncated.",
+                    "properties": {
+                      "itemsField": {
+                        "description": "Where a page's list is, a dotted path (default \"items\")",
+                        "type": "string"
+                      },
+                      "maxPages": {
+                        "description": "Most pages fetched, 1 to 1000 (default 10)",
+                        "maximum": 1000,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "tokenArg": {
+                        "description": "The tool argument the token is passed in (default \"continue\")",
+                        "type": "string"
+                      },
+                      "tokenField": {
+                        "description": "Where a page's next-page token is, a dotted path (default \"continue\")",
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "store": {
+                    "description": "Deprecated alias for output; kept for backwards compatibility",
+                    "type": "boolean"
+                  },
+                  "tool": {
+                    "description": "Name of the tool to execute",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
             },
             "onFailure": {
               "description": "Cleanup/rollback steps run when the workflow fails",
@@ -2283,6 +3450,9 @@
                   "description": {
                     "description": "Human-readable documentation for this sub-step",
                     "type": "string"
+                  },
+                  "dryRun": {
+                    "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                   },
                   "id": {
                     "description": "Unique identifier for this sub-step",
@@ -2404,6 +3574,13 @@
                     "description": "Human-readable documentation for this step's purpose",
                     "type": "string"
                   },
+                  "dryRun": {
+                    "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                  },
+                  "end": {
+                    "description": "End the run here as completed when the step's condition holds; the workflow's output renders",
+                    "type": "boolean"
+                  },
                   "forEach": {
                     "additionalProperties": false,
                     "description": "Run a body of sub-steps once per item of a list; a body sub-step may itself be a forEach, one level deep",
@@ -2484,6 +3661,9 @@
                               "description": "Human-readable documentation for this sub-step",
                               "type": "string"
                             },
+                            "dryRun": {
+                              "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                            },
                             "forEach": {
                               "additionalProperties": false,
                               "description": "A nested loop, one level deep, only in a forEach body; its sub-steps are tool calls, its `as` differs from the outer loop's. Exclusive with tool.",
@@ -2563,6 +3743,9 @@
                                       "description": {
                                         "description": "Human-readable documentation for this sub-step",
                                         "type": "string"
+                                      },
+                                      "dryRun": {
+                                        "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                                       },
                                       "id": {
                                         "description": "Unique identifier for this sub-step",
@@ -2785,6 +3968,9 @@
                           "description": "Human-readable documentation for this sub-step",
                           "type": "string"
                         },
+                        "dryRun": {
+                          "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                        },
                         "id": {
                           "description": "Unique identifier for this sub-step",
                           "type": "string"
@@ -2839,12 +4025,497 @@
                     "minItems": 1,
                     "type": "array"
                   },
+                  "repeat": {
+                    "additionalProperties": false,
+                    "description": "Run the body, then until, round after round until it holds, at most max rounds; .repeat.round is the round. Result: {rounds, satisfied}",
+                    "properties": {
+                      "max": {
+                        "description": "Most rounds, 1-1000; the step fails when until does not hold after the last",
+                        "maximum": 1000,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "steps": {
+                        "description": "The body: tool, wait, workflow and end steps",
+                        "items": {
+                          "additionalProperties": false,
+                          "description": "A step of a repeat body: a tool call, a wait, a child workflow or an end",
+                          "properties": {
+                            "allowFailure": {
+                              "description": "Whether this step is allowed to fail without failing the workflow. On a forEach or parallel step this tolerates a failure of the whole group.",
+                              "type": "boolean"
+                            },
+                            "args": {
+                              "description": "Arguments to pass to the tool, supporting templating with {{.input.argName}} for workflow args and {{.results.stepId.field}} for stored step results",
+                              "type": "object"
+                            },
+                            "condition": {
+                              "additionalProperties": false,
+                              "description": "Run the step only if this holds: exactly one of template, tool or fromStep; a tool or fromStep condition needs expect or expectNot.",
+                              "properties": {
+                                "args": {
+                                  "description": "Arguments for the condition tool",
+                                  "type": "object"
+                                },
+                                "expect": {
+                                  "description": "Expected results for condition evaluation",
+                                  "properties": {
+                                    "jsonPath": {
+                                      "additionalProperties": {
+                                        "description": "Expected value for the JSON path"
+                                      },
+                                      "description": "JSON path expressions to evaluate against tool result",
+                                      "type": "object"
+                                    },
+                                    "success": {
+                                      "description": "Whether the tool call should succeed",
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "expectNot": {
+                                  "description": "Negated expected results for condition evaluation",
+                                  "type": "object"
+                                },
+                                "fromStep": {
+                                  "description": "Reference a previous step's result for condition evaluation",
+                                  "type": "string"
+                                },
+                                "template": {
+                                  "description": "Boolean Go-template gate, e.g. \"{{ eq .input.env \\\"production\\\" }}\"",
+                                  "type": "string"
+                                },
+                                "tool": {
+                                  "description": "Tool to call for condition evaluation",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "description": {
+                              "description": "Human-readable documentation for this step's purpose",
+                              "type": "string"
+                            },
+                            "dryRun": {
+                              "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                            },
+                            "end": {
+                              "description": "End the run here as completed when the step's condition holds; the workflow's output renders",
+                              "type": "boolean"
+                            },
+                            "id": {
+                              "description": "Unique identifier for this step within the workflow",
+                              "type": "string"
+                            },
+                            "jq": {
+                              "description": "jq program reshaping the step's result (a loop's: its records) before it is stored; $input, $vars in scope; one value, e.g. '[.items[].metadata.name]'",
+                              "type": "string"
+                            },
+                            "output": {
+                              "description": "Include this step's result in the workflow's answer; later steps read every result via {{.results.stepId.field}} either way.",
+                              "type": "boolean"
+                            },
+                            "paginate": {
+                              "additionalProperties": false,
+                              "description": "Tool steps only: follow the next-page token and store every page's items as one list, with pagination.pages and pagination.truncated.",
+                              "properties": {
+                                "itemsField": {
+                                  "description": "Where a page's list is, a dotted path (default \"items\")",
+                                  "type": "string"
+                                },
+                                "maxPages": {
+                                  "description": "Most pages fetched, 1 to 1000 (default 10)",
+                                  "maximum": 1000,
+                                  "minimum": 1,
+                                  "type": "integer"
+                                },
+                                "tokenArg": {
+                                  "description": "The tool argument the token is passed in (default \"continue\")",
+                                  "type": "string"
+                                },
+                                "tokenField": {
+                                  "description": "Where a page's next-page token is, a dotted path (default \"continue\")",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "store": {
+                              "description": "Deprecated alias for output; kept for backwards compatibility",
+                              "type": "boolean"
+                            },
+                            "subject": {
+                              "description": "What the child run of a workflow step is about (templated)",
+                              "type": "string"
+                            },
+                            "tool": {
+                              "description": "Name of the tool to execute for this step (mutually exclusive with forEach/parallel)",
+                              "type": "string"
+                            },
+                            "wait": {
+                              "additionalProperties": false,
+                              "description": "Wait, holding nothing, until until holds or signal arrives; checked at once, every interval, on a signal and at the deadline, then it times out",
+                              "properties": {
+                                "event": {
+                                  "additionalProperties": false,
+                                  "description": "Wait for an MCP event, subscribed as the run's starter: over when an occurrence holds until (any without until). Excludes steps, every, signal",
+                                  "properties": {
+                                    "arguments": {
+                                      "description": "The subscription's arguments (templated, rendered when the wait starts)",
+                                      "type": "object"
+                                    },
+                                    "name": {
+                                      "description": "The event type, as events/list names it",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "name"
+                                  ],
+                                  "type": "object"
+                                },
+                                "every": {
+                                  "description": "How often to check, a Go duration of at least 10s (default 1m with steps)",
+                                  "type": "string"
+                                },
+                                "signal": {
+                                  "description": "A signal name (core_workflow_run_signal): a check happens at once when it arrives; without until the wait is over once it arrives",
+                                  "type": "string"
+                                },
+                                "steps": {
+                                  "description": "Read steps run on every check; their results are .results.\u003cid\u003e",
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "description": "A tool-call sub-step",
+                                    "properties": {
+                                      "allowFailure": {
+                                        "description": "Whether this sub-step is allowed to fail",
+                                        "type": "boolean"
+                                      },
+                                      "args": {
+                                        "description": "Arguments to pass to the tool (supports templating)",
+                                        "type": "object"
+                                      },
+                                      "condition": {
+                                        "additionalProperties": false,
+                                        "description": "Run the step only if this holds: exactly one of template, tool or fromStep; a tool or fromStep condition needs expect or expectNot.",
+                                        "properties": {
+                                          "args": {
+                                            "description": "Arguments for the condition tool",
+                                            "type": "object"
+                                          },
+                                          "expect": {
+                                            "description": "Expected results for condition evaluation",
+                                            "properties": {
+                                              "jsonPath": {
+                                                "additionalProperties": {
+                                                  "description": "Expected value for the JSON path"
+                                                },
+                                                "description": "JSON path expressions to evaluate against tool result",
+                                                "type": "object"
+                                              },
+                                              "success": {
+                                                "description": "Whether the tool call should succeed",
+                                                "type": "boolean"
+                                              }
+                                            },
+                                            "type": "object"
+                                          },
+                                          "expectNot": {
+                                            "description": "Negated expected results for condition evaluation",
+                                            "type": "object"
+                                          },
+                                          "fromStep": {
+                                            "description": "Reference a previous step's result for condition evaluation",
+                                            "type": "string"
+                                          },
+                                          "template": {
+                                            "description": "Boolean Go-template gate, e.g. \"{{ eq .input.env \\\"production\\\" }}\"",
+                                            "type": "string"
+                                          },
+                                          "tool": {
+                                            "description": "Tool to call for condition evaluation",
+                                            "type": "string"
+                                          }
+                                        },
+                                        "type": "object"
+                                      },
+                                      "description": {
+                                        "description": "Human-readable documentation for this sub-step",
+                                        "type": "string"
+                                      },
+                                      "dryRun": {
+                                        "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                                      },
+                                      "id": {
+                                        "description": "Unique identifier for this sub-step",
+                                        "type": "string"
+                                      },
+                                      "jq": {
+                                        "description": "jq program reshaping the step's result (a loop's: its records) before it is stored; $input, $vars in scope; one value, e.g. '[.items[].metadata.name]'",
+                                        "type": "string"
+                                      },
+                                      "output": {
+                                        "description": "Whether this sub-step's result is included in the returned document. Results are always referenceable by later steps regardless of this flag.",
+                                        "type": "boolean"
+                                      },
+                                      "paginate": {
+                                        "additionalProperties": false,
+                                        "description": "Tool steps only: follow the next-page token and store every page's items as one list, with pagination.pages and pagination.truncated.",
+                                        "properties": {
+                                          "itemsField": {
+                                            "description": "Where a page's list is, a dotted path (default \"items\")",
+                                            "type": "string"
+                                          },
+                                          "maxPages": {
+                                            "description": "Most pages fetched, 1 to 1000 (default 10)",
+                                            "maximum": 1000,
+                                            "minimum": 1,
+                                            "type": "integer"
+                                          },
+                                          "tokenArg": {
+                                            "description": "The tool argument the token is passed in (default \"continue\")",
+                                            "type": "string"
+                                          },
+                                          "tokenField": {
+                                            "description": "Where a page's next-page token is, a dotted path (default \"continue\")",
+                                            "type": "string"
+                                          }
+                                        },
+                                        "type": "object"
+                                      },
+                                      "store": {
+                                        "description": "Deprecated alias for output; kept for backwards compatibility",
+                                        "type": "boolean"
+                                      },
+                                      "tool": {
+                                        "description": "Name of the tool to execute",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "timeout": {
+                                  "description": "Deadline of the wait, a Go duration such as 30m or 720h",
+                                  "type": "string"
+                                },
+                                "until": {
+                                  "description": "Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat, and .event on an event",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "timeout"
+                              ],
+                              "type": "object"
+                            },
+                            "workflow": {
+                              "description": "Start a child run of this workflow as the same starter, args as its input, and wait until it ends. Result: {runId, status, output, error}",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id"
+                          ],
+                          "type": "object"
+                        },
+                        "minItems": 1,
+                        "type": "array"
+                      },
+                      "until": {
+                        "description": "Go template that renders true when the repeat is over",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "steps",
+                      "until",
+                      "max"
+                    ],
+                    "type": "object"
+                  },
                   "store": {
                     "description": "Deprecated alias for output; kept for backwards compatibility",
                     "type": "boolean"
                   },
+                  "subject": {
+                    "description": "What the child run of a workflow step is about (templated)",
+                    "type": "string"
+                  },
                   "tool": {
-                    "description": "Name of the tool to execute for this step (mutually exclusive with forEach/parallel)",
+                    "description": "Name of the tool to execute for this step (exclusive with the other kinds of step)",
+                    "type": "string"
+                  },
+                  "wait": {
+                    "additionalProperties": false,
+                    "description": "Wait, holding nothing, until until holds or signal arrives; checked at once, every interval, on a signal and at the deadline, then it times out",
+                    "properties": {
+                      "event": {
+                        "additionalProperties": false,
+                        "description": "Wait for an MCP event, subscribed as the run's starter: over when an occurrence holds until (any without until). Excludes steps, every, signal",
+                        "properties": {
+                          "arguments": {
+                            "description": "The subscription's arguments (templated, rendered when the wait starts)",
+                            "type": "object"
+                          },
+                          "name": {
+                            "description": "The event type, as events/list names it",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      "every": {
+                        "description": "How often to check, a Go duration of at least 10s (default 1m with steps)",
+                        "type": "string"
+                      },
+                      "signal": {
+                        "description": "A signal name (core_workflow_run_signal): a check happens at once when it arrives; without until the wait is over once it arrives",
+                        "type": "string"
+                      },
+                      "steps": {
+                        "description": "Read steps run on every check; their results are .results.\u003cid\u003e",
+                        "items": {
+                          "additionalProperties": false,
+                          "description": "A tool-call sub-step",
+                          "properties": {
+                            "allowFailure": {
+                              "description": "Whether this sub-step is allowed to fail",
+                              "type": "boolean"
+                            },
+                            "args": {
+                              "description": "Arguments to pass to the tool (supports templating)",
+                              "type": "object"
+                            },
+                            "condition": {
+                              "additionalProperties": false,
+                              "description": "Run the step only if this holds: exactly one of template, tool or fromStep; a tool or fromStep condition needs expect or expectNot.",
+                              "properties": {
+                                "args": {
+                                  "description": "Arguments for the condition tool",
+                                  "type": "object"
+                                },
+                                "expect": {
+                                  "description": "Expected results for condition evaluation",
+                                  "properties": {
+                                    "jsonPath": {
+                                      "additionalProperties": {
+                                        "description": "Expected value for the JSON path"
+                                      },
+                                      "description": "JSON path expressions to evaluate against tool result",
+                                      "type": "object"
+                                    },
+                                    "success": {
+                                      "description": "Whether the tool call should succeed",
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "expectNot": {
+                                  "description": "Negated expected results for condition evaluation",
+                                  "type": "object"
+                                },
+                                "fromStep": {
+                                  "description": "Reference a previous step's result for condition evaluation",
+                                  "type": "string"
+                                },
+                                "template": {
+                                  "description": "Boolean Go-template gate, e.g. \"{{ eq .input.env \\\"production\\\" }}\"",
+                                  "type": "string"
+                                },
+                                "tool": {
+                                  "description": "Tool to call for condition evaluation",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "description": {
+                              "description": "Human-readable documentation for this sub-step",
+                              "type": "string"
+                            },
+                            "dryRun": {
+                              "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                            },
+                            "id": {
+                              "description": "Unique identifier for this sub-step",
+                              "type": "string"
+                            },
+                            "jq": {
+                              "description": "jq program reshaping the step's result (a loop's: its records) before it is stored; $input, $vars in scope; one value, e.g. '[.items[].metadata.name]'",
+                              "type": "string"
+                            },
+                            "output": {
+                              "description": "Whether this sub-step's result is included in the returned document. Results are always referenceable by later steps regardless of this flag.",
+                              "type": "boolean"
+                            },
+                            "paginate": {
+                              "additionalProperties": false,
+                              "description": "Tool steps only: follow the next-page token and store every page's items as one list, with pagination.pages and pagination.truncated.",
+                              "properties": {
+                                "itemsField": {
+                                  "description": "Where a page's list is, a dotted path (default \"items\")",
+                                  "type": "string"
+                                },
+                                "maxPages": {
+                                  "description": "Most pages fetched, 1 to 1000 (default 10)",
+                                  "maximum": 1000,
+                                  "minimum": 1,
+                                  "type": "integer"
+                                },
+                                "tokenArg": {
+                                  "description": "The tool argument the token is passed in (default \"continue\")",
+                                  "type": "string"
+                                },
+                                "tokenField": {
+                                  "description": "Where a page's next-page token is, a dotted path (default \"continue\")",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "store": {
+                              "description": "Deprecated alias for output; kept for backwards compatibility",
+                              "type": "boolean"
+                            },
+                            "tool": {
+                              "description": "Name of the tool to execute",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "timeout": {
+                        "description": "Deadline of the wait, a Go duration such as 30m or 720h",
+                        "type": "string"
+                      },
+                      "until": {
+                        "description": "Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat, and .event on an event",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "timeout"
+                    ],
+                    "type": "object"
+                  },
+                  "workflow": {
+                    "description": "Start a child run of this workflow as the same starter, args as its input, and wait until it ends. Result: {runId, status, output, error}",
                     "type": "string"
                   }
                 },
@@ -2913,13 +4584,315 @@
               "description": "Workflow arguments definition",
               "type": "object"
             },
+            "cancelWhen": {
+              "additionalProperties": false,
+              "description": "Optional condition that cancels a run",
+              "properties": {
+                "event": {
+                  "additionalProperties": false,
+                  "description": "Check until for each occurrence of an MCP event, subscribed as the run's starter, seen as .event. Excludes steps and every",
+                  "properties": {
+                    "arguments": {
+                      "description": "The subscription's arguments (templated, rendered when the wait starts)",
+                      "type": "object"
+                    },
+                    "name": {
+                      "description": "The event type, as events/list names it",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "every": {
+                  "description": "How often to check, a Go duration of at least 10s (default 1m with steps); also bounds how long a waiting run sleeps",
+                  "type": "string"
+                },
+                "steps": {
+                  "description": "Read steps run on every check",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "A tool-call sub-step",
+                    "properties": {
+                      "allowFailure": {
+                        "description": "Whether this sub-step is allowed to fail",
+                        "type": "boolean"
+                      },
+                      "args": {
+                        "description": "Arguments to pass to the tool (supports templating)",
+                        "type": "object"
+                      },
+                      "condition": {
+                        "additionalProperties": false,
+                        "description": "Run the step only if this holds: exactly one of template, tool or fromStep; a tool or fromStep condition needs expect or expectNot.",
+                        "properties": {
+                          "args": {
+                            "description": "Arguments for the condition tool",
+                            "type": "object"
+                          },
+                          "expect": {
+                            "description": "Expected results for condition evaluation",
+                            "properties": {
+                              "jsonPath": {
+                                "additionalProperties": {
+                                  "description": "Expected value for the JSON path"
+                                },
+                                "description": "JSON path expressions to evaluate against tool result",
+                                "type": "object"
+                              },
+                              "success": {
+                                "description": "Whether the tool call should succeed",
+                                "type": "boolean"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "expectNot": {
+                            "description": "Negated expected results for condition evaluation",
+                            "type": "object"
+                          },
+                          "fromStep": {
+                            "description": "Reference a previous step's result for condition evaluation",
+                            "type": "string"
+                          },
+                          "template": {
+                            "description": "Boolean Go-template gate, e.g. \"{{ eq .input.env \\\"production\\\" }}\"",
+                            "type": "string"
+                          },
+                          "tool": {
+                            "description": "Tool to call for condition evaluation",
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "description": {
+                        "description": "Human-readable documentation for this sub-step",
+                        "type": "string"
+                      },
+                      "dryRun": {
+                        "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                      },
+                      "id": {
+                        "description": "Unique identifier for this sub-step",
+                        "type": "string"
+                      },
+                      "jq": {
+                        "description": "jq program reshaping the step's result (a loop's: its records) before it is stored; $input, $vars in scope; one value, e.g. '[.items[].metadata.name]'",
+                        "type": "string"
+                      },
+                      "output": {
+                        "description": "Whether this sub-step's result is included in the returned document. Results are always referenceable by later steps regardless of this flag.",
+                        "type": "boolean"
+                      },
+                      "paginate": {
+                        "additionalProperties": false,
+                        "description": "Tool steps only: follow the next-page token and store every page's items as one list, with pagination.pages and pagination.truncated.",
+                        "properties": {
+                          "itemsField": {
+                            "description": "Where a page's list is, a dotted path (default \"items\")",
+                            "type": "string"
+                          },
+                          "maxPages": {
+                            "description": "Most pages fetched, 1 to 1000 (default 10)",
+                            "maximum": 1000,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "tokenArg": {
+                            "description": "The tool argument the token is passed in (default \"continue\")",
+                            "type": "string"
+                          },
+                          "tokenField": {
+                            "description": "Where a page's next-page token is, a dotted path (default \"continue\")",
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "store": {
+                        "description": "Deprecated alias for output; kept for backwards compatibility",
+                        "type": "boolean"
+                      },
+                      "tool": {
+                        "description": "Name of the tool to execute",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "until": {
+                  "description": "Go template that renders true when the run is to be cancelled",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "until"
+              ],
+              "type": "object"
+            },
+            "concurrency": {
+              "description": "Optional concurrency limits of the workflow's runs",
+              "items": {
+                "additionalProperties": false,
+                "description": "A concurrency limit",
+                "properties": {
+                  "key": {
+                    "description": "Go template over .input, rendered when a run is created; an empty key does not limit",
+                    "type": "string"
+                  },
+                  "max": {
+                    "description": "Runs admitted at once per key",
+                    "maximum": 10000,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "key",
+                  "max"
+                ],
+                "type": "object"
+              },
+              "maxItems": 10,
+              "type": "array"
+            },
             "description": {
               "description": "Description of the workflow",
               "type": "string"
             },
+            "dryRun": {
+              "description": "Make every run of the workflow dry: reads run for real, every write (a tool whose readOnlyHint is not true) is held and recorded instead of made",
+              "type": "boolean"
+            },
             "name": {
               "description": "Name of the workflow",
               "type": "string"
+            },
+            "onCancel": {
+              "description": "Optional cleanup steps run when a run is cancelled",
+              "items": {
+                "additionalProperties": false,
+                "description": "A tool-call sub-step",
+                "properties": {
+                  "allowFailure": {
+                    "description": "Whether this sub-step is allowed to fail",
+                    "type": "boolean"
+                  },
+                  "args": {
+                    "description": "Arguments to pass to the tool (supports templating)",
+                    "type": "object"
+                  },
+                  "condition": {
+                    "additionalProperties": false,
+                    "description": "Run the step only if this holds: exactly one of template, tool or fromStep; a tool or fromStep condition needs expect or expectNot.",
+                    "properties": {
+                      "args": {
+                        "description": "Arguments for the condition tool",
+                        "type": "object"
+                      },
+                      "expect": {
+                        "description": "Expected results for condition evaluation",
+                        "properties": {
+                          "jsonPath": {
+                            "additionalProperties": {
+                              "description": "Expected value for the JSON path"
+                            },
+                            "description": "JSON path expressions to evaluate against tool result",
+                            "type": "object"
+                          },
+                          "success": {
+                            "description": "Whether the tool call should succeed",
+                            "type": "boolean"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "expectNot": {
+                        "description": "Negated expected results for condition evaluation",
+                        "type": "object"
+                      },
+                      "fromStep": {
+                        "description": "Reference a previous step's result for condition evaluation",
+                        "type": "string"
+                      },
+                      "template": {
+                        "description": "Boolean Go-template gate, e.g. \"{{ eq .input.env \\\"production\\\" }}\"",
+                        "type": "string"
+                      },
+                      "tool": {
+                        "description": "Tool to call for condition evaluation",
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "description": {
+                    "description": "Human-readable documentation for this sub-step",
+                    "type": "string"
+                  },
+                  "dryRun": {
+                    "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                  },
+                  "id": {
+                    "description": "Unique identifier for this sub-step",
+                    "type": "string"
+                  },
+                  "jq": {
+                    "description": "jq program reshaping the step's result (a loop's: its records) before it is stored; $input, $vars in scope; one value, e.g. '[.items[].metadata.name]'",
+                    "type": "string"
+                  },
+                  "output": {
+                    "description": "Whether this sub-step's result is included in the returned document. Results are always referenceable by later steps regardless of this flag.",
+                    "type": "boolean"
+                  },
+                  "paginate": {
+                    "additionalProperties": false,
+                    "description": "Tool steps only: follow the next-page token and store every page's items as one list, with pagination.pages and pagination.truncated.",
+                    "properties": {
+                      "itemsField": {
+                        "description": "Where a page's list is, a dotted path (default \"items\")",
+                        "type": "string"
+                      },
+                      "maxPages": {
+                        "description": "Most pages fetched, 1 to 1000 (default 10)",
+                        "maximum": 1000,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "tokenArg": {
+                        "description": "The tool argument the token is passed in (default \"continue\")",
+                        "type": "string"
+                      },
+                      "tokenField": {
+                        "description": "Where a page's next-page token is, a dotted path (default \"continue\")",
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "store": {
+                    "description": "Deprecated alias for output; kept for backwards compatibility",
+                    "type": "boolean"
+                  },
+                  "tool": {
+                    "description": "Name of the tool to execute",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
             },
             "onFailure": {
               "description": "Cleanup/rollback steps run when the workflow fails",
@@ -2982,6 +4955,9 @@
                   "description": {
                     "description": "Human-readable documentation for this sub-step",
                     "type": "string"
+                  },
+                  "dryRun": {
+                    "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                   },
                   "id": {
                     "description": "Unique identifier for this sub-step",
@@ -3103,6 +5079,13 @@
                     "description": "Human-readable documentation for this step's purpose",
                     "type": "string"
                   },
+                  "dryRun": {
+                    "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                  },
+                  "end": {
+                    "description": "End the run here as completed when the step's condition holds; the workflow's output renders",
+                    "type": "boolean"
+                  },
                   "forEach": {
                     "additionalProperties": false,
                     "description": "Run a body of sub-steps once per item of a list; a body sub-step may itself be a forEach, one level deep",
@@ -3183,6 +5166,9 @@
                               "description": "Human-readable documentation for this sub-step",
                               "type": "string"
                             },
+                            "dryRun": {
+                              "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                            },
                             "forEach": {
                               "additionalProperties": false,
                               "description": "A nested loop, one level deep, only in a forEach body; its sub-steps are tool calls, its `as` differs from the outer loop's. Exclusive with tool.",
@@ -3262,6 +5248,9 @@
                                       "description": {
                                         "description": "Human-readable documentation for this sub-step",
                                         "type": "string"
+                                      },
+                                      "dryRun": {
+                                        "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
                                       },
                                       "id": {
                                         "description": "Unique identifier for this sub-step",
@@ -3484,6 +5473,9 @@
                           "description": "Human-readable documentation for this sub-step",
                           "type": "string"
                         },
+                        "dryRun": {
+                          "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                        },
                         "id": {
                           "description": "Unique identifier for this sub-step",
                           "type": "string"
@@ -3538,12 +5530,497 @@
                     "minItems": 1,
                     "type": "array"
                   },
+                  "repeat": {
+                    "additionalProperties": false,
+                    "description": "Run the body, then until, round after round until it holds, at most max rounds; .repeat.round is the round. Result: {rounds, satisfied}",
+                    "properties": {
+                      "max": {
+                        "description": "Most rounds, 1-1000; the step fails when until does not hold after the last",
+                        "maximum": 1000,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "steps": {
+                        "description": "The body: tool, wait, workflow and end steps",
+                        "items": {
+                          "additionalProperties": false,
+                          "description": "A step of a repeat body: a tool call, a wait, a child workflow or an end",
+                          "properties": {
+                            "allowFailure": {
+                              "description": "Whether this step is allowed to fail without failing the workflow. On a forEach or parallel step this tolerates a failure of the whole group.",
+                              "type": "boolean"
+                            },
+                            "args": {
+                              "description": "Arguments to pass to the tool, supporting templating with {{.input.argName}} for workflow args and {{.results.stepId.field}} for stored step results",
+                              "type": "object"
+                            },
+                            "condition": {
+                              "additionalProperties": false,
+                              "description": "Run the step only if this holds: exactly one of template, tool or fromStep; a tool or fromStep condition needs expect or expectNot.",
+                              "properties": {
+                                "args": {
+                                  "description": "Arguments for the condition tool",
+                                  "type": "object"
+                                },
+                                "expect": {
+                                  "description": "Expected results for condition evaluation",
+                                  "properties": {
+                                    "jsonPath": {
+                                      "additionalProperties": {
+                                        "description": "Expected value for the JSON path"
+                                      },
+                                      "description": "JSON path expressions to evaluate against tool result",
+                                      "type": "object"
+                                    },
+                                    "success": {
+                                      "description": "Whether the tool call should succeed",
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "expectNot": {
+                                  "description": "Negated expected results for condition evaluation",
+                                  "type": "object"
+                                },
+                                "fromStep": {
+                                  "description": "Reference a previous step's result for condition evaluation",
+                                  "type": "string"
+                                },
+                                "template": {
+                                  "description": "Boolean Go-template gate, e.g. \"{{ eq .input.env \\\"production\\\" }}\"",
+                                  "type": "string"
+                                },
+                                "tool": {
+                                  "description": "Tool to call for condition evaluation",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "description": {
+                              "description": "Human-readable documentation for this step's purpose",
+                              "type": "string"
+                            },
+                            "dryRun": {
+                              "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                            },
+                            "end": {
+                              "description": "End the run here as completed when the step's condition holds; the workflow's output renders",
+                              "type": "boolean"
+                            },
+                            "id": {
+                              "description": "Unique identifier for this step within the workflow",
+                              "type": "string"
+                            },
+                            "jq": {
+                              "description": "jq program reshaping the step's result (a loop's: its records) before it is stored; $input, $vars in scope; one value, e.g. '[.items[].metadata.name]'",
+                              "type": "string"
+                            },
+                            "output": {
+                              "description": "Include this step's result in the workflow's answer; later steps read every result via {{.results.stepId.field}} either way.",
+                              "type": "boolean"
+                            },
+                            "paginate": {
+                              "additionalProperties": false,
+                              "description": "Tool steps only: follow the next-page token and store every page's items as one list, with pagination.pages and pagination.truncated.",
+                              "properties": {
+                                "itemsField": {
+                                  "description": "Where a page's list is, a dotted path (default \"items\")",
+                                  "type": "string"
+                                },
+                                "maxPages": {
+                                  "description": "Most pages fetched, 1 to 1000 (default 10)",
+                                  "maximum": 1000,
+                                  "minimum": 1,
+                                  "type": "integer"
+                                },
+                                "tokenArg": {
+                                  "description": "The tool argument the token is passed in (default \"continue\")",
+                                  "type": "string"
+                                },
+                                "tokenField": {
+                                  "description": "Where a page's next-page token is, a dotted path (default \"continue\")",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "store": {
+                              "description": "Deprecated alias for output; kept for backwards compatibility",
+                              "type": "boolean"
+                            },
+                            "subject": {
+                              "description": "What the child run of a workflow step is about (templated)",
+                              "type": "string"
+                            },
+                            "tool": {
+                              "description": "Name of the tool to execute for this step (mutually exclusive with forEach/parallel)",
+                              "type": "string"
+                            },
+                            "wait": {
+                              "additionalProperties": false,
+                              "description": "Wait, holding nothing, until until holds or signal arrives; checked at once, every interval, on a signal and at the deadline, then it times out",
+                              "properties": {
+                                "event": {
+                                  "additionalProperties": false,
+                                  "description": "Wait for an MCP event, subscribed as the run's starter: over when an occurrence holds until (any without until). Excludes steps, every, signal",
+                                  "properties": {
+                                    "arguments": {
+                                      "description": "The subscription's arguments (templated, rendered when the wait starts)",
+                                      "type": "object"
+                                    },
+                                    "name": {
+                                      "description": "The event type, as events/list names it",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "name"
+                                  ],
+                                  "type": "object"
+                                },
+                                "every": {
+                                  "description": "How often to check, a Go duration of at least 10s (default 1m with steps)",
+                                  "type": "string"
+                                },
+                                "signal": {
+                                  "description": "A signal name (core_workflow_run_signal): a check happens at once when it arrives; without until the wait is over once it arrives",
+                                  "type": "string"
+                                },
+                                "steps": {
+                                  "description": "Read steps run on every check; their results are .results.\u003cid\u003e",
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "description": "A tool-call sub-step",
+                                    "properties": {
+                                      "allowFailure": {
+                                        "description": "Whether this sub-step is allowed to fail",
+                                        "type": "boolean"
+                                      },
+                                      "args": {
+                                        "description": "Arguments to pass to the tool (supports templating)",
+                                        "type": "object"
+                                      },
+                                      "condition": {
+                                        "additionalProperties": false,
+                                        "description": "Run the step only if this holds: exactly one of template, tool or fromStep; a tool or fromStep condition needs expect or expectNot.",
+                                        "properties": {
+                                          "args": {
+                                            "description": "Arguments for the condition tool",
+                                            "type": "object"
+                                          },
+                                          "expect": {
+                                            "description": "Expected results for condition evaluation",
+                                            "properties": {
+                                              "jsonPath": {
+                                                "additionalProperties": {
+                                                  "description": "Expected value for the JSON path"
+                                                },
+                                                "description": "JSON path expressions to evaluate against tool result",
+                                                "type": "object"
+                                              },
+                                              "success": {
+                                                "description": "Whether the tool call should succeed",
+                                                "type": "boolean"
+                                              }
+                                            },
+                                            "type": "object"
+                                          },
+                                          "expectNot": {
+                                            "description": "Negated expected results for condition evaluation",
+                                            "type": "object"
+                                          },
+                                          "fromStep": {
+                                            "description": "Reference a previous step's result for condition evaluation",
+                                            "type": "string"
+                                          },
+                                          "template": {
+                                            "description": "Boolean Go-template gate, e.g. \"{{ eq .input.env \\\"production\\\" }}\"",
+                                            "type": "string"
+                                          },
+                                          "tool": {
+                                            "description": "Tool to call for condition evaluation",
+                                            "type": "string"
+                                          }
+                                        },
+                                        "type": "object"
+                                      },
+                                      "description": {
+                                        "description": "Human-readable documentation for this sub-step",
+                                        "type": "string"
+                                      },
+                                      "dryRun": {
+                                        "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                                      },
+                                      "id": {
+                                        "description": "Unique identifier for this sub-step",
+                                        "type": "string"
+                                      },
+                                      "jq": {
+                                        "description": "jq program reshaping the step's result (a loop's: its records) before it is stored; $input, $vars in scope; one value, e.g. '[.items[].metadata.name]'",
+                                        "type": "string"
+                                      },
+                                      "output": {
+                                        "description": "Whether this sub-step's result is included in the returned document. Results are always referenceable by later steps regardless of this flag.",
+                                        "type": "boolean"
+                                      },
+                                      "paginate": {
+                                        "additionalProperties": false,
+                                        "description": "Tool steps only: follow the next-page token and store every page's items as one list, with pagination.pages and pagination.truncated.",
+                                        "properties": {
+                                          "itemsField": {
+                                            "description": "Where a page's list is, a dotted path (default \"items\")",
+                                            "type": "string"
+                                          },
+                                          "maxPages": {
+                                            "description": "Most pages fetched, 1 to 1000 (default 10)",
+                                            "maximum": 1000,
+                                            "minimum": 1,
+                                            "type": "integer"
+                                          },
+                                          "tokenArg": {
+                                            "description": "The tool argument the token is passed in (default \"continue\")",
+                                            "type": "string"
+                                          },
+                                          "tokenField": {
+                                            "description": "Where a page's next-page token is, a dotted path (default \"continue\")",
+                                            "type": "string"
+                                          }
+                                        },
+                                        "type": "object"
+                                      },
+                                      "store": {
+                                        "description": "Deprecated alias for output; kept for backwards compatibility",
+                                        "type": "boolean"
+                                      },
+                                      "tool": {
+                                        "description": "Name of the tool to execute",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "timeout": {
+                                  "description": "Deadline of the wait, a Go duration such as 30m or 720h",
+                                  "type": "string"
+                                },
+                                "until": {
+                                  "description": "Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat, and .event on an event",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "timeout"
+                              ],
+                              "type": "object"
+                            },
+                            "workflow": {
+                              "description": "Start a child run of this workflow as the same starter, args as its input, and wait until it ends. Result: {runId, status, output, error}",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id"
+                          ],
+                          "type": "object"
+                        },
+                        "minItems": 1,
+                        "type": "array"
+                      },
+                      "until": {
+                        "description": "Go template that renders true when the repeat is over",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "steps",
+                      "until",
+                      "max"
+                    ],
+                    "type": "object"
+                  },
                   "store": {
                     "description": "Deprecated alias for output; kept for backwards compatibility",
                     "type": "boolean"
                   },
+                  "subject": {
+                    "description": "What the child run of a workflow step is about (templated)",
+                    "type": "string"
+                  },
                   "tool": {
-                    "description": "Name of the tool to execute for this step (mutually exclusive with forEach/parallel)",
+                    "description": "Name of the tool to execute for this step (exclusive with the other kinds of step)",
+                    "type": "string"
+                  },
+                  "wait": {
+                    "additionalProperties": false,
+                    "description": "Wait, holding nothing, until until holds or signal arrives; checked at once, every interval, on a signal and at the deadline, then it times out",
+                    "properties": {
+                      "event": {
+                        "additionalProperties": false,
+                        "description": "Wait for an MCP event, subscribed as the run's starter: over when an occurrence holds until (any without until). Excludes steps, every, signal",
+                        "properties": {
+                          "arguments": {
+                            "description": "The subscription's arguments (templated, rendered when the wait starts)",
+                            "type": "object"
+                          },
+                          "name": {
+                            "description": "The event type, as events/list names it",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      "every": {
+                        "description": "How often to check, a Go duration of at least 10s (default 1m with steps)",
+                        "type": "string"
+                      },
+                      "signal": {
+                        "description": "A signal name (core_workflow_run_signal): a check happens at once when it arrives; without until the wait is over once it arrives",
+                        "type": "string"
+                      },
+                      "steps": {
+                        "description": "Read steps run on every check; their results are .results.\u003cid\u003e",
+                        "items": {
+                          "additionalProperties": false,
+                          "description": "A tool-call sub-step",
+                          "properties": {
+                            "allowFailure": {
+                              "description": "Whether this sub-step is allowed to fail",
+                              "type": "boolean"
+                            },
+                            "args": {
+                              "description": "Arguments to pass to the tool (supports templating)",
+                              "type": "object"
+                            },
+                            "condition": {
+                              "additionalProperties": false,
+                              "description": "Run the step only if this holds: exactly one of template, tool or fromStep; a tool or fromStep condition needs expect or expectNot.",
+                              "properties": {
+                                "args": {
+                                  "description": "Arguments for the condition tool",
+                                  "type": "object"
+                                },
+                                "expect": {
+                                  "description": "Expected results for condition evaluation",
+                                  "properties": {
+                                    "jsonPath": {
+                                      "additionalProperties": {
+                                        "description": "Expected value for the JSON path"
+                                      },
+                                      "description": "JSON path expressions to evaluate against tool result",
+                                      "type": "object"
+                                    },
+                                    "success": {
+                                      "description": "Whether the tool call should succeed",
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "expectNot": {
+                                  "description": "Negated expected results for condition evaluation",
+                                  "type": "object"
+                                },
+                                "fromStep": {
+                                  "description": "Reference a previous step's result for condition evaluation",
+                                  "type": "string"
+                                },
+                                "template": {
+                                  "description": "Boolean Go-template gate, e.g. \"{{ eq .input.env \\\"production\\\" }}\"",
+                                  "type": "string"
+                                },
+                                "tool": {
+                                  "description": "Tool to call for condition evaluation",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "description": {
+                              "description": "Human-readable documentation for this sub-step",
+                              "type": "string"
+                            },
+                            "dryRun": {
+                              "description": "What a dry run takes as this tool step's result when it holds the step's write (any JSON, templated like args); without it a dry run stops at the step"
+                            },
+                            "id": {
+                              "description": "Unique identifier for this sub-step",
+                              "type": "string"
+                            },
+                            "jq": {
+                              "description": "jq program reshaping the step's result (a loop's: its records) before it is stored; $input, $vars in scope; one value, e.g. '[.items[].metadata.name]'",
+                              "type": "string"
+                            },
+                            "output": {
+                              "description": "Whether this sub-step's result is included in the returned document. Results are always referenceable by later steps regardless of this flag.",
+                              "type": "boolean"
+                            },
+                            "paginate": {
+                              "additionalProperties": false,
+                              "description": "Tool steps only: follow the next-page token and store every page's items as one list, with pagination.pages and pagination.truncated.",
+                              "properties": {
+                                "itemsField": {
+                                  "description": "Where a page's list is, a dotted path (default \"items\")",
+                                  "type": "string"
+                                },
+                                "maxPages": {
+                                  "description": "Most pages fetched, 1 to 1000 (default 10)",
+                                  "maximum": 1000,
+                                  "minimum": 1,
+                                  "type": "integer"
+                                },
+                                "tokenArg": {
+                                  "description": "The tool argument the token is passed in (default \"continue\")",
+                                  "type": "string"
+                                },
+                                "tokenField": {
+                                  "description": "Where a page's next-page token is, a dotted path (default \"continue\")",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "store": {
+                              "description": "Deprecated alias for output; kept for backwards compatibility",
+                              "type": "boolean"
+                            },
+                            "tool": {
+                              "description": "Name of the tool to execute",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "timeout": {
+                        "description": "Deadline of the wait, a Go duration such as 30m or 720h",
+                        "type": "string"
+                      },
+                      "until": {
+                        "description": "Go template that renders true when the wait is over; sees .input, .results, .vars, .signals and .repeat, and .event on an event",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "timeout"
+                    ],
+                    "type": "object"
+                  },
+                  "workflow": {
+                    "description": "Start a child run of this workflow as the same starter, args as its input, and wait until it ends. Result: {runId, status, output, error}",
                     "type": "string"
                   }
                 },

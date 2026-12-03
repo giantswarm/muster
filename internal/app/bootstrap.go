@@ -106,5 +106,7 @@ func NewApplication(cfg *Config) (*Application, error) {
 // Returns an error if the selected execution mode fails to start or encounters
 // a runtime error during execution.
 func (a *Application) Run(ctx context.Context) error {
+	// The proxy self-test reports; it never holds the start.
+	go checkOutboundProxy(ctx)
 	return runOrchestrator(ctx, a.services)
 }

@@ -181,24 +181,22 @@ otherwise: a password in the OAuth Secret is covered by checksum/oauth-secret.
 {{- end -}}
 
 {{/*
-Name of the Secret holding the Postgres DSNs of the durable runs' history
-(muster.procedures.postgres.existingSecret), while durable runs are enabled.
-Empty otherwise: muster then keeps the history in memory.
+Name of the Secret holding muster's Postgres DSNs
+(muster.postgres.existingSecret). Empty without a database: muster then keeps
+its workflow runs in memory.
 */}}
 {{- define "muster.postgresSecret" -}}
-{{- if .Values.muster.procedures.enabled -}}
-{{- .Values.muster.procedures.postgres.existingSecret -}}
-{{- end -}}
+{{- .Values.muster.postgres.existingSecret -}}
 {{- end -}}
 
 {{/*
 Value of the pod template's checksum/postgres-secret annotation:
-muster.procedures.postgres.existingSecretChecksum verbatim, for the Postgres
-DSNs in a Secret the chart cannot read. Empty without that Secret.
+muster.postgres.existingSecretChecksum verbatim, for the Postgres DSNs in a
+Secret the chart cannot read. Empty without that Secret.
 */}}
 {{- define "muster.postgresSecretChecksum" -}}
 {{- if include "muster.postgresSecret" . -}}
-{{- .Values.muster.procedures.postgres.existingSecretChecksum -}}
+{{- .Values.muster.postgres.existingSecretChecksum -}}
 {{- end -}}
 {{- end -}}
 
@@ -277,6 +275,40 @@ binding. muster's configuration names the binding
 {{- end }}
 
 {{/*
+Name of the ValidatingAdmissionPolicy and its bindings for the MCPServer rules
+that depend on this installation.
+*/}}
+{{/*
+A label selector (matchLabels, matchExpressions) as a CEL expression on the
+admitted object's labels, for a ValidatingAdmissionPolicy match condition.
+*/}}
+{{- define "muster.labelSelectorCEL" -}}
+{{- $terms := list -}}
+{{- range $key, $value := (.matchLabels | default dict) -}}
+{{- $terms = append $terms (printf "(has(object.metadata.labels) && %s in object.metadata.labels && object.metadata.labels[%s] == %s)" ($key | toJson) ($key | toJson) ($value | toString | toJson)) -}}
+{{- end -}}
+{{- range (.matchExpressions | default list) -}}
+{{- $present := printf "(has(object.metadata.labels) && %s in object.metadata.labels)" (.key | toJson) -}}
+{{- if eq .operator "In" -}}
+{{- $terms = append $terms (printf "(%s && object.metadata.labels[%s] in %s)" $present (.key | toJson) (.values | default list | toJson)) -}}
+{{- else if eq .operator "NotIn" -}}
+{{- $terms = append $terms (printf "!(%s && object.metadata.labels[%s] in %s)" $present (.key | toJson) (.values | default list | toJson)) -}}
+{{- else if eq .operator "Exists" -}}
+{{- $terms = append $terms $present -}}
+{{- else if eq .operator "DoesNotExist" -}}
+{{- $terms = append $terms (printf "!%s" $present) -}}
+{{- else -}}
+{{- fail (printf "muster.mcpServerSelector: unsupported operator %q" .operator) -}}
+{{- end -}}
+{{- end -}}
+{{- if $terms -}}{{- join " && " $terms -}}{{- else -}}true{{- end -}}
+{{- end }}
+
+{{- define "muster.mcpServerInstallationRulesName" -}}
+{{- printf "%s-mcpserver-installation-rules" (include "muster.fullname" .) -}}
+{{- end }}
+
+{{/*
 Name of the ValidatingAdmissionPolicy on Secret creates in muster's namespace
 (a writer who may not get a Secret creates only a connector's client) and of
 its binding.
@@ -335,14 +367,6 @@ any role on any safe list. Prints nothing.
 {{- end -}}
 {{- end -}}
 
-{{/*
-Name of the ValidatingAdmissionPolicy on Procedures and ProcedureRuns and of
-its binding.
-*/}}
-{{- define "muster.proceduresAdmissionName" -}}
-{{- printf "%s-procedures" (include "muster.fullname" .) -}}
-{{- end }}
-
 {{/* The same destinations and feature gates feed both network policy flavors. */}}
 {{- define "muster.runEgressPeers" -}}
 {{- $policy := .Values.networkPolicy -}}
@@ -354,5 +378,29 @@ its binding.
 {{- if and $oauth.enabled (eq ($oauth.provider | default "dex") "dex") $policy.principalDex.enabled -}}
 {{- $peers = append $peers $policy.principalDex -}}
 {{- end -}}
+{{- if $policy.outboundProxy.enabled -}}
+{{- $peers = append $peers (include "muster.outboundProxyPeer" . | fromJson) -}}
+{{- end -}}
 {{- $peers | toJson -}}
+{{- end -}}
+
+{{/*
+The outbound proxy as an egress peer, for networkPolicy.outboundProxy: the
+policy then reaches the internet through the proxy only, so the proxy must be
+configured and named.
+*/}}
+{{- define "muster.outboundProxyPeer" -}}
+{{- $peer := .Values.networkPolicy.outboundProxy -}}
+{{- $proxy := .Values.muster.outbound.proxy -}}
+{{- if not $proxy.httpsProxy -}}
+{{- fail "networkPolicy.outboundProxy.enabled needs muster.outbound.proxy.httpsProxy: without it muster's https calls go direct, and the policy cuts them" -}}
+{{- end -}}
+{{- $k8s := .Values.networkPolicy.kubernetes -}}
+{{- if and (eq .Values.networkPolicy.flavor "kubernetes") (has $k8s.apiServerCIDR (list "0.0.0.0/0" "::/0")) -}}
+{{- fail "networkPolicy.outboundProxy.enabled with the kubernetes flavor needs networkPolicy.kubernetes.apiServerCIDR set to the API server's address range: 0.0.0.0/0 lets muster reach every address" -}}
+{{- end -}}
+{{- if and (not $peer.cidr) (not $peer.podLabels) -}}
+{{- fail "networkPolicy.outboundProxy needs the proxy's cidr, or its namespace and podLabels" -}}
+{{- end -}}
+{{- omit $peer "enabled" | toJson -}}
 {{- end -}}

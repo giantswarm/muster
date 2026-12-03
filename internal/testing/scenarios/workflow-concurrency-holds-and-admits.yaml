@@ -1,0 +1,128 @@
+name: "workflow-concurrency-holds-and-admits"
+description: "A Workflow's concurrency limits hold a run whose key has no room: the call answers queued with the limit it waits for, no replica claims the run, and it is admitted, oldest first, as soon as a run of its key ends; a run of another key, or with an empty key, is not held."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "concurrency", "admission", "queued"]
+timeout: "3m"
+
+# Given: a Workflow "change" limited to two open runs per owner and one per
+#        repository; each run waits for its signal "done", then works.
+# When:  alice starts runs for repositories r1, r2 and r3; bob starts one
+#        for r4; carol one for r2; a run without an owner for r5.
+# Then:  alice's first two run, her third is held at "concurrency alice
+#        2/2", carol's at "concurrency r2 1/1"; bob's and the ownerless run
+#        run.
+# When:  alice's first run (r1) is signalled and ends.
+# Then:  her third run is admitted and runs; carol's, which shares no key
+#        with the run that ended, is still held.
+
+pre_configuration:
+  mcp_servers:
+    - name: "repo"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "work"
+            description: "Works on a repository"
+            responses: [ { response: { worked: true } } ]
+
+steps:
+  - id: "create"
+    tool: "core_workflow_create"
+    args:
+      name: "change"
+      args:
+        owner: { type: "string", default: "" }
+        repo: { type: "string", required: true }
+      concurrency:
+        - { key: "{{ .input.owner }}", max: 2 }
+        - { key: "{{ .input.repo }}", max: 1 }
+      steps:
+        - id: "done"
+          wait: { signal: "done", timeout: "24h" }
+        - id: "work"
+          tool: "x_repo_work"
+    expected: { success: true }
+
+  - id: "alice-first"
+    tool: "workflow_change"
+    args: { owner: "alice", repo: "r1" }
+    expected: { success: true, wait_for_state: "30s", json_path: { status: "waiting" } }
+
+  - id: "alice-second"
+    tool: "workflow_change"
+    args: { owner: "alice", repo: "r2" }
+    expected: { success: true, json_path: { status: "waiting" } }
+
+  - id: "alice-third-held"
+    tool: "workflow_change"
+    args: { owner: "alice", repo: "r3" }
+    expected:
+      success: true
+      json_path:
+        status: "queued"
+        waiting.for: "concurrency alice 2/2"
+
+  - id: "bob-runs"
+    tool: "workflow_change"
+    args: { owner: "bob", repo: "r4" }
+    expected: { success: true, json_path: { status: "waiting" } }
+
+  - id: "carol-held-by-the-repository"
+    tool: "workflow_change"
+    args: { owner: "carol", repo: "r2" }
+    expected:
+      success: true
+      json_path:
+        status: "queued"
+        waiting.for: "concurrency r2 1/1"
+
+  - id: "empty-owner-not-limited"
+    tool: "workflow_change"
+    args: { repo: "r5" }
+    expected: { success: true, json_path: { status: "waiting" } }
+
+  - id: "held-run-says-why"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ alice-third-held.run_id }}" }
+    expected:
+      success: true
+      json_path:
+        status: "queued"
+        held: "concurrency alice 2/2"
+        waiting.for: "concurrency alice 2/2"
+
+  - id: "alice-first-done"
+    tool: "core_workflow_run_signal"
+    args: { run_id: "{{ alice-first.run_id }}", name: "done" }
+    expected: { success: true }
+
+  - id: "alice-first-ended"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ alice-first.run_id }}" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path: { status: "completed" }
+
+  - id: "alice-third-admitted"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ alice-third-held.run_id }}" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path: { status: "waiting", waiting.signal: "done" }
+      not_contains: ["\"held\""]
+
+  - id: "carol-still-held"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ carol-held-by-the-repository.run_id }}" }
+    expected:
+      success: true
+      json_path: { status: "queued", held: "concurrency r2 1/1" }
+
+cleanup:
+  - id: "delete"
+    tool: "core_workflow_delete"
+    args: { name: "change" }
+    expected: { success: true }

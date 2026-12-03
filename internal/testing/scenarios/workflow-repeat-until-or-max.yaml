@@ -1,0 +1,107 @@
+name: "workflow-repeat-until-or-max"
+description: "A repeat runs its body round after round until its until holds, with .repeat.round in the body: one that holds in its third round completes after three calls, one that never holds fails after max rounds and its onFailure steps run."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "repeat"]
+timeout: "2m"
+
+pre_configuration:
+  mcp_servers:
+    - name: "agent"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "attempt"
+            description: "Attempts a change; the third attempt passes"
+            input_schema:
+              type: "object"
+              properties: { round: { type: "number" } }
+            responses:
+              - { condition: { round: 3 }, response: { passed: true } }
+              - { response: { passed: false } }
+          - name: "give_up"
+            description: "Records that the change was given up"
+            responses: [ { response: { given_up: true } } ]
+
+steps:
+  - id: "create-retrying"
+    tool: "core_workflow_create"
+    args:
+      name: "attempt-until-passed"
+      steps:
+        - id: "implementing"
+          repeat:
+            steps:
+              - { id: "attempt", tool: "x_agent_attempt", args: { round: "{{ .repeat.round }}" } }
+            until: "{{ .results.attempt.passed }}"
+            max: 3
+      output:
+        rounds: "{{ .results.implementing.rounds }}"
+        passed: "{{ .results.attempt.passed }}"
+    expected: { success: true }
+
+  - id: "create-hopeless"
+    tool: "core_workflow_create"
+    args:
+      name: "attempt-twice"
+      steps:
+        - id: "implementing"
+          repeat:
+            steps:
+              - { id: "attempt", tool: "x_agent_attempt", args: { round: "{{ .repeat.round }}" } }
+            until: "{{ .results.attempt.passed }}"
+            max: 2
+      onFailure: [ { id: "give-up", tool: "x_agent_give_up" } ]
+    expected: { success: true }
+
+  - id: "third-round-passes"
+    tool: "workflow_attempt-until-passed"
+    args: {}
+    expected:
+      success: true
+      json_path: { rounds: 3, passed: true }
+
+  - id: "every-round-is-kept"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ third-round-passes.run_id }}" }
+    expected:
+      success: true
+      json_path:
+        status: "completed"
+        steps.0.step_id: "attempt"
+        steps.0.result.passed: false
+        steps.2.step_id: "attempt"
+        steps.2.result.passed: true
+        steps.3.step_id: "implementing"
+        steps.3.result.satisfied: true
+
+  - id: "max-rounds-fail"
+    tool: "workflow_attempt-twice"
+    args: {}
+    expected:
+      success: false
+      error_contains: ["until did not hold after 2 rounds"]
+
+  - id: "given-up"
+    tool: "test_get_mock_calls"
+    args: { server: "agent", tool: "give_up" }
+    expected:
+      success: true
+      json_path: { count: 1 }
+
+  - id: "five-attempts"
+    tool: "test_get_mock_calls"
+    args: { server: "agent", tool: "attempt" }
+    expected:
+      success: true
+      json_path: { count: 5 }
+
+cleanup:
+  - id: "delete-retrying"
+    tool: "core_workflow_delete"
+    args: { name: "attempt-until-passed" }
+    expected: { success: true }
+  - id: "delete-hopeless"
+    tool: "core_workflow_delete"
+    args: { name: "attempt-twice" }
+    expected: { success: true }

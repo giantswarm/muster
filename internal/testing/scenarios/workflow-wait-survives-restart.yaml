@@ -1,0 +1,104 @@
+name: "workflow-wait-survives-restart"
+description: "With Postgres, a waiting run is a row and nothing else: it outlives a crash of muster, the new process keeps its wake time and what it waits for, and its worker goes on with the run when its next check is due. A signal sent to it after the restart is kept too."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "wait", "signal", "postgres", "restart", "clock"]
+timeout: "4m"
+
+pre_configuration:
+  postgres: true
+  clock: { start: "2026-12-01T09:00:00Z" }
+  mcp_servers:
+    - name: "ci"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "status"
+            description: "Reads the status of a pull request's checks"
+            responses: [ { response: { green: false } } ]
+
+steps:
+  - id: "create"
+    tool: "core_workflow_create"
+    args:
+      name: "await-ci-and-proof"
+      steps:
+        - id: "ci"
+          wait:
+            steps: [ { id: "status", tool: "x_ci_status" } ]
+            until: "{{ .results.status.green }}"
+            every: "10m"
+            timeout: "24h"
+        - id: "proof"
+          wait: { signal: "proof", timeout: "24h" }
+      output:
+        proof: "{{ .signals.proof.data.url }}"
+    expected: { success: true }
+
+  - id: "run-waits"
+    tool: "workflow_await-ci-and-proof"
+    args: {}
+    expected:
+      success: true
+      json_path: { status: "waiting", waiting.step: "ci" }
+
+  - id: "crash"
+    tool: "test_restart_instance"
+    args: { crash: true }
+    expected: { success: true }
+
+  - id: "still-waiting-after-the-restart"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-waits.run_id }}", include_steps: false }
+    expected:
+      success: true
+      json_path:
+        status: "waiting"
+        wake_at: "2026-12-01T09:10:00Z"
+        waiting.step: "ci"
+        waiting.next_check: "2026-12-01T09:10:00Z"
+
+  - id: "ci-turns-green"
+    tool: "test_set_mock_tool_responses"
+    args: { server: "ci", tool: "status", responses: [ { response: { green: true } } ] }
+    expected: { success: true }
+
+  - id: "next-check-is-due"
+    tool: "test_advance_clock"
+    args: { duration: "10m" }
+    expected: { success: true }
+
+  - id: "waits-for-its-proof"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-waits.run_id }}", include_steps: false }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status: "waiting", waiting.step: "proof", waiting.signal: "proof" }
+
+  - id: "proof"
+    tool: "core_workflow_run_signal"
+    args: { run_id: "{{ run-waits.run_id }}", name: "proof", data: { url: "https://example.com/proof/1" } }
+    expected: { success: true }
+
+  - id: "completed"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-waits.run_id }}", include_steps: false }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path: { status: "completed", result.proof: "https://example.com/proof/1" }
+
+  - id: "signal-kept-as-a-run-event"
+    tool: "test_query_postgres"
+    args:
+      sql: "SELECT count(*) AS signals FROM workflow_run_events WHERE type = 'signalled'"
+    expected:
+      success: true
+      json_path: { rows.0.signals: 1 }
+
+cleanup:
+  - id: "delete"
+    tool: "core_workflow_delete"
+    args: { name: "await-ci-and-proof" }
+    expected: { success: true }

@@ -10,9 +10,9 @@
 // After, NewTimer, Sleep, Tick, NewTicker and AfterFunc. It plugs into
 // client-go's delaying and rate-limiting work queues (their Clock option),
 // and through them into controller-runtime's RequeueAfter, which such a queue
-// schedules. The controllers of durable runs (giantswarm/muster#1934) take a
-// Clock in their constructors and build their queue with it: production
-// passes Process(), unit tests k8s.io/utils/clock/testing's FakeClock.
+// schedules. A controller takes a Clock in its constructor and builds its
+// queue with it: production passes Process(), unit tests
+// k8s.io/utils/clock/testing's FakeClock.
 //
 // Process returns the process clock. In production it is the system time
 // (k8s.io/utils/clock.RealClock) and nothing can move it. The package-level
@@ -63,10 +63,7 @@
 //
 // # Wall time on purpose
 //
-// Leader election must stay on the system time, not on this clock: a large
-// advance would expire every Lease at once and hand it to a follower. A
-// scenario that needs a leader change soon shortens the lease durations
-// through the environment instead. The timeouts of single requests and the
-// filesystem detector's debounce stay on the system time too: they bound how
-// long something takes rather than when it is due.
+// The timeouts of single requests and the filesystem detector's debounce stay
+// on the system time, not on this clock: they bound how long something takes
+// rather than when it is due.
 package clock

@@ -111,11 +111,11 @@ steps:
     expected:
       success: true
       json_path:
-        total: 32
+        total: 35
         tools.0.kind: "core"
-      # 32 = the 17 read-only tools the next step lists + the 15 writes it excludes:
+      # 35 = the 17 read-only tools the next step lists + the 18 writes it excludes:
       # every core tool is classified one way or the other.
-      contains: ["core_auth_login", "core_auth_logout", "core_config_get", "core_config_save", "core_events", "core_mcpserver_detect", "core_service_restart", "core_workflow_execution_get"]
+      contains: ["core_auth_login", "core_auth_logout", "core_config_get", "core_config_save", "core_events", "core_mcpserver_detect", "core_service_restart", "core_workflow_run_get", "core_workflow_run_cancel", "core_workflow_run_signal"]
 
   - id: "read-only-preset-includes-read-only-core-tools"
     description: "preset:read-only selects the 17 read-only core tools by their annotation, no tool: selector needed"
@@ -131,8 +131,8 @@ steps:
         - "core_workflow_get"
         - "core_workflow_validate"
         - "core_workflow_available"
-        - "core_workflow_execution_list"
-        - "core_workflow_execution_get"
+        - "core_workflow_run_list"
+        - "core_workflow_run_get"
         - "core_service_list"
         - "core_service_status"
         - "core_config_get"
@@ -158,6 +158,8 @@ steps:
         - "core_mcpserver_update"
         - "core_mcpserver_delete"
         - "core_auth_logout"
+        - "core_workflow_run_cancel"
+        - "core_workflow_run_retry"
         - "toolset_unmatched"
 
   - id: "read-only-preset-allows-core-read"

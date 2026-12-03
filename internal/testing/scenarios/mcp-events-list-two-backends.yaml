@@ -1,0 +1,103 @@
+name: "mcp-events-list-two-backends"
+protocol_version: "2026-07-28"
+description: "muster serves events/list (MCP events extension, SEP-3415) with the event types of every server behind it that declares the extension, each named the way muster names that server's tools -- by its toolPrefix, not its name -- and delivered by poll and push only; a server without the extension contributes nothing"
+category: "behavioral"
+concept: "mcpserver"
+tags: ["mcp-events", "sep-3415", "streamable-http", "aggregator", "toolPrefix"]
+timeout: "2m"
+
+# Given: three streamable-http servers on MCP 2026-07-28: "mail" declares the
+#        events extension with email.received; "pager-backend" (toolPrefix
+#        pager) declares it with incident.created, which it also offers by
+#        webhook; "plain" does not declare it.
+# When:  the client asks muster for events/list.
+# Then:  muster lists its own event types first, then x_mail_email.received
+#        and x_pager_incident.created, with their schemas, by poll and push;
+#        webhook is not offered, and nothing of plain is listed.
+
+pre_configuration:
+  mcp_servers:
+    - name: "mail"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "read_email"
+            description: "Reads an email"
+            responses: [{ response: { ok: true } }]
+        events:
+          - name: "email.received"
+            description: "Fires when an email arrives"
+            input_schema:
+              type: "object"
+              properties:
+                from: { type: "string" }
+            payload_schema:
+              type: "object"
+              properties:
+                subject: { type: "string" }
+    - name: "pager-backend"
+      config:
+        type: "streamable-http"
+        toolPrefix: "pager"
+        tools:
+          - name: "ack"
+            description: "Acknowledges an incident"
+            responses: [{ response: { ok: true } }]
+        events:
+          - name: "incident.created"
+            description: "Fires when an incident is created"
+            delivery: ["webhook", "push", "poll"]
+    - name: "plain"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "noop"
+            description: "Does nothing"
+            responses: [{ response: { ok: true } }]
+
+steps:
+  - id: "backends-connected"
+    tool: "x_plain_noop"
+    args: {}
+    expected:
+      success: true
+      wait_for_state: "30s"
+
+  - id: "muster-declares-the-extension"
+    tool: "test_get_server_info"
+    args: {}
+    expected:
+      success: true
+      contains: ["io.modelcontextprotocol/events"]
+
+  - id: "event-types-of-both-backends-listed"
+    tool: "test_events"
+    args:
+      method: "events/list"
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        events.0.name: "core_schedule"
+        events.1.name: "core_tool_changed"
+        events.2.name: "core_workflow_run"
+        events.3.name: "x_mail_email.received"
+        events.3.description: "Fires when an email arrives"
+        events.3.delivery.0: "poll"
+        events.3.delivery.1: "push"
+        events.3.inputSchema.properties.from.type: "string"
+        events.3.payloadSchema.properties.subject.type: "string"
+        events.4.name: "x_pager_incident.created"
+        events.4.delivery.0: "push"
+        events.4.delivery.1: "poll"
+      not_contains: ["webhook", "x_plain", "pager-backend"]
+
+  - id: "server-without-extension-has-no-events"
+    description: "A name in the namespace of a server that does not declare the extension is unknown"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "x_plain_noop", arguments: {}, cursor: null }
+    expected:
+      success: false
+      error_contains: ["code -32023"]

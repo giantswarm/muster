@@ -1,0 +1,139 @@
+name: "workflow-wait-on-an-event"
+protocol_version: "2026-07-28"
+description: "A wait on an MCP event subscribes, as whoever started the run, to the event type with arguments rendered from the run's input; each occurrence polled is delivered to the run and wakes it, until one for which until holds, seen as .event and kept in the wait's result; an occurrence for which until does not hold, or of other arguments, leaves the run waiting."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "wait", "mcp-events", "sep-3415", "subscription", "clock"]
+timeout: "3m"
+
+# Given: a server "ci" whose event "finished" occurs per pull request, polled
+#        every second; a Workflow that waits for pull request {{ .input.pr }}
+#        to finish green, then merges the commit the occurrence names.
+# When:  a run for pull request 7 starts; pull request 7 finishes red and
+#        8 finishes green; the clock moves 2s; pull request 7 finishes green
+#        at abc; the clock moves 2s.
+# Then:  the run waits on x_ci_finished; it is still waiting after the
+#        first occurrences; it completes after the third and merges abc.
+
+pre_configuration:
+  clock: { start: "2026-12-01T09:00:00Z" }
+  mcp_servers:
+    - name: "ci"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "merge"
+            description: "Merges a commit"
+            input_schema: { type: "object", properties: { sha: { type: "string" } } }
+            responses: [ { response: { merged: true } } ]
+        events:
+          - name: "finished"
+            description: "A pull request's checks finished"
+            next_poll_ms: 1000
+            occurrences: []
+
+steps:
+  - id: "create"
+    tool: "core_workflow_create"
+    args:
+      name: "merge-when-green"
+      args:
+        pr: { type: "string", required: true }
+      steps:
+        - id: "ci"
+          wait:
+            event: { name: "x_ci_finished", arguments: { pr: "{{ .input.pr }}" } }
+            until: "{{ .event.data.green }}"
+            timeout: "1h"
+        - id: "merge"
+          tool: "x_ci_merge"
+          args: { sha: "{{ .results.ci.event.data.sha }}" }
+      output:
+        sha: "{{ .results.ci.event.data.sha }}"
+        checks: "{{ .results.ci.checks }}"
+    expected: { success: true }
+
+  - id: "run-waits"
+    tool: "workflow_merge-when-green"
+    args: { pr: "7" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        status: "waiting"
+        waiting.event: "x_ci_finished"
+        waiting.deadline: "2026-12-01T10:00:00Z"
+
+  - id: "subscribed"
+    tool: "test_wait_idle"
+    args: { timeout: "20s" }
+    expected: { success: true }
+
+  - id: "red-and-another-pull-request"
+    tool: "test_emit_mock_events"
+    args:
+      server: "ci"
+      event: "finished"
+      occurrences:
+        - { id: "e1", data: { pr: "7", green: false } }
+        - { id: "e2", data: { pr: "8", green: true, sha: "zzz" } }
+    expected: { success: true }
+
+  - id: "polled"
+    tool: "test_advance_clock"
+    args: { duration: "2s" }
+    expected: { success: true }
+
+  # The occurrences wake the run to check its until; once nothing is in
+  # flight, it waits again.
+  - id: "checked"
+    tool: "test_wait_idle"
+    args: { timeout: "20s" }
+    expected: { success: true }
+
+  - id: "still-waiting"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-waits.run_id }}" }
+    expected:
+      success: true
+      json_path: { status: "waiting", waiting.event: "x_ci_finished" }
+
+  - id: "green"
+    tool: "test_emit_mock_events"
+    args:
+      server: "ci"
+      event: "finished"
+      occurrences:
+        - { id: "e3", data: { pr: "7", green: true, sha: "abc" } }
+    expected: { success: true }
+
+  - id: "polled-again"
+    tool: "test_advance_clock"
+    args: { duration: "2s" }
+    expected: { success: true }
+
+  - id: "run-completed"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-waits.run_id }}" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        status: "completed"
+        result.sha: "abc"
+        result.checks: 2
+
+  - id: "merged-abc"
+    tool: "test_get_mock_calls"
+    args: { server: "ci", tool: "merge" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+        calls.0.arguments.sha: "abc"
+
+cleanup:
+  - id: "delete"
+    tool: "core_workflow_delete"
+    args: { name: "merge-when-green" }
+    expected: { success: true }

@@ -74,6 +74,11 @@ func (a *AggregatorServer) createMetaToolsFromProvider(provider api.ToolProvider
 			Handler: a.createMetaToolHandler(provider, toolMeta.Name),
 		}
 		applyToolAnnotations(&tool.Tool, toolMeta.Annotations)
+		if toolName == "call_tool" {
+			// A call of a workflow tool may be a task: its run goes on
+			// without the caller (workflow_tasks.go).
+			tool.Tool.Execution = &mcp.ToolExecution{TaskSupport: mcp.TaskSupportOptional}
+		}
 
 		tools = append(tools, tool)
 	}
@@ -223,6 +228,8 @@ func (a *AggregatorServer) buildCoreTools() ([]mcp.Tool, map[string][]string) {
 				toolset.SetToolOrigin(&tool, toolset.ToolOrigin{Kind: kind})
 				if kind == toolset.OriginKindWorkflow {
 					steps[name] = append([]string(nil), toolMeta.StepTools...)
+					// call_tool runs a workflow as a task when asked to.
+					tool.Execution = &mcp.ToolExecution{TaskSupport: mcp.TaskSupportOptional}
 				}
 				tools = append(tools, tool)
 			}
@@ -241,7 +248,7 @@ func (a *AggregatorServer) buildCoreTools() ([]mcp.Tool, map[string][]string) {
 		api.GetConfigHandler(),
 		api.GetMCPServerManager(),
 		api.GetEventManager(),
-		api.GetProcedureRunTools(),
+		api.GetApprovalTools(),
 	}
 
 	for _, provider := range otherProviders {

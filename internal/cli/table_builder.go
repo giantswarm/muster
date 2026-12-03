@@ -43,7 +43,7 @@ func (b *TableBuilder) FormatCellValuePlain(column string, value interface{}, ro
 	colLower := strings.ToLower(column)
 
 	switch colLower {
-	case api.FieldName, "label", "id", api.ResourceTypeWorkflow, "execution_id", "workflow_name", "resource_name":
+	case api.FieldName, "label", "id", api.ResourceTypeWorkflow, api.FieldRunID, "workflow_name", "resource_name":
 		return strValue
 	case api.FieldHealth, api.FieldStatus:
 		// Return "-" for empty health/status values

@@ -1,9 +1,6 @@
 package api
 
 import (
-	"context"
-	"fmt"
-	"strings"
 	"time"
 )
 
@@ -19,6 +16,10 @@ type Workflow struct {
 
 	// Name is the unique identifier for this workflow
 	Name string `yaml:"name" json:"name"`
+
+	// Namespace is the namespace the workflow is in: muster's, or an
+	// organization's. Its runs are in it.
+	Namespace string `yaml:"namespace,omitempty" json:"namespace,omitempty"`
 
 	// Description provides human-readable documentation for the workflow's purpose
 	Description string `yaml:"description" json:"description"`
@@ -53,6 +54,27 @@ type Workflow struct {
 	// is returned.
 	Output map[string]interface{} `yaml:"output,omitempty" json:"output,omitempty"`
 
+	// CancelWhen cancels a run when its condition holds: it is checked
+	// between steps and whenever a waiting or queued run wakes.
+	CancelWhen *WorkflowCancelWhen `yaml:"cancelWhen,omitempty" json:"cancelWhen,omitempty"`
+
+	// OnCancel defines best-effort cleanup steps run when a run is
+	// cancelled, before it ends as cancelled. Their own failures are
+	// tolerated.
+	OnCancel []WorkflowSubStep `yaml:"onCancel,omitempty" json:"onCancel,omitempty"`
+
+	// Subscriptions start a run for each new occurrence of an MCP event
+	// type; valid only in an organization's namespace.
+	Subscriptions []WorkflowSubscription `yaml:"subscriptions,omitempty" json:"subscriptions,omitempty"`
+
+	// Concurrency limits how many runs run at once, per key.
+	Concurrency []WorkflowConcurrency `yaml:"concurrency,omitempty" json:"concurrency,omitempty"`
+
+	// DryRun makes every run of the workflow dry, whoever starts it: its
+	// reads run for real, and each write is held and recorded instead of
+	// made. Going live is removing it.
+	DryRun bool `yaml:"dryRun,omitempty" json:"dryRun,omitempty"`
+
 	// Runtime state fields (for API responses only) - Dynamic runtime information
 
 	// Available indicates whether this workflow is currently available for execution
@@ -75,105 +97,6 @@ func OutputEnabled(output *bool, store bool) bool {
 		return *output
 	}
 	return store
-}
-
-// AuthoringWarnings returns non-fatal authoring lint messages for a workflow.
-// Each string is a complete, log-ready sentence describing the workflow itself
-// (the caller prefixes it with the workflow name). It is the single source of
-// truth shared by the structured create/validate path and the CRD reconciler so
-// the same nudge is emitted regardless of how a workflow is authored. Returns an
-// empty slice when there is nothing to warn about.
-func AuthoringWarnings(wf *Workflow) []string {
-	if wf == nil {
-		return nil
-	}
-	var warnings []string
-	if ids := deprecatedStoreIDs(wf); len(ids) > 0 {
-		warnings = append(warnings, fmt.Sprintf("uses the deprecated 'store' flag on: %s. 'store' is a backwards-compatible alias for 'output' and now only controls result visibility; referencing a step result no longer requires it. Prefer 'output'.", strings.Join(ids, ", ")))
-	}
-	if len(wf.Output) > 0 {
-		if ids := outputFlaggedIDs(wf); len(ids) > 0 {
-			warnings = append(warnings, fmt.Sprintf("declares a workflow-level 'output' template, which replaces the default response, so the per-step 'output'/'store' flags on these steps have no effect on the returned document: %s. Remove them or drop the output template.", strings.Join(ids, ", ")))
-		}
-	}
-	return warnings
-}
-
-// deprecatedStoreIDs returns the IDs of every step and sub-step that still uses
-// the deprecated `store` flag, i.e. store is set while the superseding `output`
-// flag is not. Sub-steps are qualified by their parent step and group.
-func deprecatedStoreIDs(wf *Workflow) []string {
-	usesStore := func(output *bool, store bool) bool { return store && output == nil }
-	return collectStepIDs(wf, func(output *bool, store bool) bool { return usesStore(output, store) })
-}
-
-// outputFlaggedIDs returns the IDs of every step and sub-step that sets an
-// effective output/store flag. It is used to flag flags rendered inert by a
-// workflow-level output template.
-func outputFlaggedIDs(wf *Workflow) []string {
-	return collectStepIDs(wf, OutputEnabled)
-}
-
-// collectStepIDs walks every step, forEach/parallel sub-step, and onFailure
-// handler, returning the (qualified) IDs for which match reports true.
-func collectStepIDs(wf *Workflow, match func(output *bool, store bool) bool) []string {
-	var ids []string
-	var collect func(label string, subs []WorkflowSubStep)
-	collect = func(label string, subs []WorkflowSubStep) {
-		for _, sub := range subs {
-			if match(sub.Output, sub.Store) {
-				ids = append(ids, label+sub.ID)
-			}
-			if sub.ForEach != nil {
-				collect(label+sub.ID+".forEach.", sub.ForEach.Steps)
-			}
-		}
-	}
-	for _, step := range wf.Steps {
-		if match(step.Output, step.Store) {
-			ids = append(ids, step.ID)
-		}
-		if step.ForEach != nil {
-			collect(step.ID+".forEach.", step.ForEach.Steps)
-		}
-		collect(step.ID+".parallel.", step.Parallel)
-	}
-	collect("onFailure.", wf.OnFailure)
-	return ids
-}
-
-// Arg defines an argument for operations and workflows.
-// This provides a standardized way to define input validation and documentation
-// for both workflow inputs and operation arguments.
-type Arg struct {
-	// Type specifies the expected data type (string, number, boolean, object, array)
-	Type string `yaml:"type" json:"type"`
-
-	// Required indicates whether this argument must be provided
-	Required bool `yaml:"required" json:"required"`
-
-	// Description provides human-readable documentation for the argument
-	Description string `yaml:"description" json:"description"`
-
-	// Default specifies the default value used when the argument is not provided.
-	// Only applicable when Required is false.
-	Default interface{} `yaml:"default,omitempty" json:"default,omitempty"`
-}
-
-// OperationDefinition defines an operation that can be performed within a workflow.
-// Operations represent discrete actions that can be invoked, with their own
-// argument requirements and execution logic (either direct workflow calls or references).
-type OperationDefinition struct {
-	// Description provides human-readable documentation for the operation's purpose
-	Description string `yaml:"description" json:"description"`
-
-	// Args defines the input arguments accepted by this operation.
-	// Used for validation and documentation generation.
-	Args map[string]Arg `yaml:"args" json:"args"`
-
-	// Requires lists the tools or capabilities that must be available for this operation.
-	// This is used for availability checking and dependency validation.
-	Requires []string `yaml:"requires" json:"requires"`
 }
 
 // WorkflowCondition defines a condition that determines whether a workflow step should execute.
@@ -266,6 +189,34 @@ type WorkflowStep struct {
 	// Parallel executes a group of sub-steps concurrently.
 	// Mutually exclusive with Tool and ForEach.
 	Parallel []WorkflowSubStep `yaml:"parallel,omitempty" json:"parallel,omitempty"`
+
+	// Wait makes the run wait until a condition holds or a signal arrives,
+	// holding nothing while it waits. Mutually exclusive with the other
+	// kinds.
+	Wait *WorkflowWait `yaml:"wait,omitempty" json:"wait,omitempty"`
+
+	// Repeat runs a body of steps until a condition holds. Mutually
+	// exclusive with the other kinds.
+	Repeat *WorkflowRepeat `yaml:"repeat,omitempty" json:"repeat,omitempty"`
+
+	// Workflow starts a run of the named workflow as a child of this run,
+	// with Args (templated) as its input, and waits until it ends.
+	// Mutually exclusive with the other kinds.
+	Workflow string `yaml:"workflow,omitempty" json:"workflow,omitempty"`
+
+	// Subject is what the child run of a workflow step is about
+	// (templated); only with Workflow.
+	Subject string `yaml:"subject,omitempty" json:"subject,omitempty"`
+
+	// End ends the run here as completed when the step's condition holds;
+	// the workflow's output renders. Mutually exclusive with the other
+	// kinds.
+	End bool `yaml:"end,omitempty" json:"end,omitempty"`
+
+	// DryRun is what a dry run takes as the result of this tool step when
+	// it holds the step's write (any JSON, templated). Without it a dry run
+	// that holds the step stops there.
+	DryRun interface{} `yaml:"dryRun,omitempty" json:"dryRun,omitempty"`
 
 	// AllowFailure indicates whether this step is allowed to fail without failing the workflow.
 	// When true, step failures are recorded but the workflow continues execution.
@@ -364,6 +315,10 @@ type WorkflowSubStep struct {
 	// WorkflowStep.JQ).
 	JQ string `yaml:"jq,omitempty" json:"jq,omitempty"`
 
+	// DryRun is what a dry run takes as the result of this tool sub-step
+	// when it holds its write (see WorkflowStep.DryRun).
+	DryRun interface{} `yaml:"dryRun,omitempty" json:"dryRun,omitempty"`
+
 	// AllowFailure indicates whether this sub-step is allowed to fail without failing execution.
 	AllowFailure bool `yaml:"allowFailure,omitempty" json:"allowFailure,omitempty"`
 
@@ -379,138 +334,4 @@ type WorkflowSubStep struct {
 
 	// Description provides human-readable documentation for this sub-step's purpose.
 	Description string `yaml:"description,omitempty" json:"description,omitempty"`
-}
-
-// WorkflowInputSchema defines the input argument schema for a workflow.
-// This provides structured validation and documentation for workflow inputs,
-// following JSON Schema conventions for argument definition.
-//
-// DEPRECATED: Use Args map[string]ArgDefinition instead
-type WorkflowInputSchema struct {
-	// Type specifies the overall schema type (typically "object" for workflow inputs)
-	Type string `yaml:"type" json:"type"`
-
-	// Args defines the individual input arguments and their schemas.
-	// Each property corresponds to a workflow input argument.
-	Args map[string]SchemaProperty `yaml:"args" json:"args"`
-
-	// Required lists the argument names that must be provided for workflow execution
-	Required []string `yaml:"required,omitempty" json:"required,omitempty"`
-}
-
-// WorkflowHandler defines the interface for workflow operations within the Service Locator Pattern.
-// This handler provides the primary interface for workflow management, execution, and discovery.
-//
-// The handler abstracts workflow complexity behind a simple interface, allowing components
-// to execute multi-step processes without knowing the underlying orchestration details.
-// It integrates with the ToolProvider interface to expose workflows as discoverable MCP tools.
-type WorkflowHandler interface {
-	// Workflow execution
-
-	// ExecuteWorkflow executes a workflow with the provided arguments.
-	// This is the primary method for invoking workflow functionality.
-	//
-	// Args:
-	//   - ctx: Context for the operation, including cancellation and timeout
-	//   - workflowName: The name of the workflow to execute
-	//   - args: Arguments for the workflow execution, validated against input schema
-	//
-	// Returns:
-	//   - *CallToolResult: The result of the workflow execution
-	//   - error: Error if the workflow doesn't exist or execution fails
-	//
-	// Example:
-	//
-	//	result, err := handler.ExecuteWorkflow(ctx, "deploy-service", map[string]interface{}{
-	//	    "service_name": "my-api",
-	//	    "environment": "production",
-	//	    "replicas": 3,
-	//	})
-	ExecuteWorkflow(ctx context.Context, workflowName string, args map[string]interface{}) (*CallToolResult, error)
-
-	// Workflow execution tracking
-
-	// ListWorkflowExecutions returns paginated list of workflow executions with optional filtering.
-	// This enables users to view execution history and track workflow usage patterns.
-	//
-	// Args:
-	//   - ctx: Context for the operation, including cancellation and timeout
-	//   - req: Request args for filtering, pagination, and sorting
-	//
-	// Returns:
-	//   - *ListWorkflowExecutionsResponse: Paginated list of execution records
-	//   - error: Error if the request is invalid or operation fails
-	ListWorkflowExecutions(ctx context.Context, req *ListWorkflowExecutionsRequest) (*ListWorkflowExecutionsResponse, error)
-
-	// GetWorkflowExecution returns detailed information about a specific workflow execution.
-	// This enables users to examine execution results, step details, and debug failed executions.
-	//
-	// Args:
-	//   - ctx: Context for the operation, including cancellation and timeout
-	//   - req: Request args specifying execution ID and optional filtering
-	//
-	// Returns:
-	//   - *WorkflowExecution: Complete execution record with step details
-	//   - error: Error if the execution doesn't exist or operation fails
-	GetWorkflowExecution(ctx context.Context, req *GetWorkflowExecutionRequest) (*WorkflowExecution, error)
-
-	// Workflow information and discovery
-
-	// GetWorkflows returns information about all available workflows in the system.
-	// This includes both static workflow definitions and runtime availability status.
-	//
-	// Returns:
-	//   - []Workflow: List of all workflow definitions with runtime information
-	GetWorkflows() []Workflow
-
-	// GetWorkflow returns detailed information about a specific workflow.
-	// This provides comprehensive information including steps, input schema, and metadata.
-	//
-	// Args:
-	//   - name: The name of the workflow to retrieve
-	//
-	// Returns:
-	//   - *Workflow: Detailed workflow information including definition and runtime state
-	//   - error: Error if the workflow doesn't exist
-	GetWorkflow(name string) (*Workflow, error)
-
-	// Workflow lifecycle management
-	//
-	// Workflow spec mutations (create/update/delete) are deliberately NOT part
-	// of this interface: they must carry the calling session's identity so the
-	// write happens with the caller's own credentials in Kubernetes mode
-	// (issue #1069). They are reachable only through the ToolProvider's
-	// ExecuteTool (workflow_create / workflow_update / workflow_delete), which
-	// threads the request context into the caller-identity write gate.
-
-	// ValidateWorkflowFromStructured validates a workflow definition without creating it.
-	// This is useful for validation during workflow development and testing.
-	//
-	// Args:
-	//   - args: Workflow definition args to validate
-	//
-	// Returns:
-	//   - error: Error if the workflow definition is invalid
-	ValidateWorkflowFromStructured(args map[string]interface{}) error
-
-	// ToolProvider integration for exposing workflows as discoverable MCP tools.
-	// This allows workflows to be discovered and executed through the standard
-	// tool discovery and execution mechanisms.
-	ToolProvider
-}
-
-// CreateWorkflowRequest represents a request to create a new workflow.
-// This is used for API-based workflow creation with validation and structured input.
-type CreateWorkflowRequest struct {
-	// Name is the unique identifier for the new workflow
-	Name string `yaml:"name" json:"name"`
-
-	// Description provides human-readable documentation for the workflow
-	Description string `yaml:"description,omitempty" json:"description,omitempty"`
-
-	// Args defines the expected input arguments for workflow execution
-	Args map[string]ArgDefinition `yaml:"args,omitempty" json:"args,omitempty"`
-
-	// Steps defines the sequence of operations to be performed during workflow execution
-	Steps []WorkflowStep `yaml:"steps" json:"steps"`
 }

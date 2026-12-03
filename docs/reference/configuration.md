@@ -71,7 +71,8 @@ namespace: "default"            # Kubernetes namespace for CR discovery (default
 | `secretBinding` | `SecretBindingConfig` | `{}` | The admission policy muster requires before it reads a Secret for an MCPServer, and the Secrets it never reads for one. See [Protected Secrets](#protected-secrets). |
 | `approval` | `ApprovalConfig` | `{}` | The round trip of calls that ask ([Tool approval](../how-to/mcp-server-management.md#when-a-call-asks)): `ttl` (pending approval lifetime, default `5m`, max `30m`), `lastObservedMaxAge` (how old a server's last observed settings may be to decide a call during an API server outage, default `30m`, max `1h`; older: refused as `approval settings unavailable`), `installation` (name shown on the approval page) and `trustedClients` (OAuth client ids trusted with a person's approvals: [deciding inline](../how-to/mcp-server-management.md#deciding-inline-from-a-trusted-client) and [sign-in handoff](../how-to/mcp-server-management.md#sign-in-handoff-from-a-trusted-client); default none, list only the portal's own client). `handoffClients` is the earlier name, still read. muster refuses to start on an invalid duration. Read once at start, outside `aggregator`. Helm: `muster.approval`. |
 | `governance` | `GovernanceConfig` | unset | `mode` (`trusted` or `governed`), `governedServers` (`server` key, optional `role`, `safe` tool names agents call unasked) and `roleFloors` (role to tool names added to the built-in floors) of [governance](../how-to/mcp-server-management.md#governance-and-floors). Invalid roles, duplicate servers, floors on a safe list and the removed `servers` shape fail startup. Read once at start, outside `aggregator`. Unset or another `mode`: the governed default. Helm: `muster.governance`. |
-| `procedures` | `ProceduresConfig` | enabled, no database | Durable runs and the Postgres database of their history. See [Durable runs](#durable-runs). |
+| `postgres` | `DatabaseConfig` | no database | muster's Postgres database, which keeps every Workflow run. See [Workflow runs](#workflow-runs). |
+| `workflowRuns` | `WorkflowRunsConfig` | `retention: 720h` | How muster keeps Workflow runs. See [Workflow runs](#workflow-runs). |
 | `outbound` | `OutboundConfig` | `{}` | The guarded transport of the destinations organizations choose (servers outside `namespace`, their authorization servers, and every server's icon): internal addresses refused after name resolution, https only. `privateHosts` lists the hostnames that may resolve to RFC 1918 or RFC 4193 addresses and be reached over plain http (exact, no port, no wildcard; loopback and link-local stay refused). `interceptingProxyCAFile` is the PEM CA of a TLS-intercepting proxy, an explicit opt-in: such a proxy sees every credential sent through it. The proxy itself comes from `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`. Read once at start; a CA file that cannot be read stops muster. See [Outbound calls](../operations/outbound.md). Helm: `muster.outbound`. |
 
 ### Protected Secrets
@@ -129,64 +130,32 @@ gets no new right.
   appears later in a namespace of the same name starts with none of the old
   namespace's tokens, grants, client registrations or flows.
 
-### Durable runs
+### Workflow runs
 
-`observations.interval.min` and `observations.interval.max` bound shared source polling.
-The Helm values are `muster.observations.interval.min` (default `1s`) and
-`muster.observations.interval.max` (default `10m`). An earlier wait deadline triggers a fresh
-read even inside the minimum interval.
-
-In Kubernetes mode muster drives the [durable runs](../explanation/components/durable-runs.md)
-of its own namespace and of every namespace configured in
-[`aggregator.oauth.server.organizationPrincipals`](#organization-principals-organizationprincipals):
-`Procedure`, `ProcedureRun`, `Trigger` and `Queue` objects, on the one replica that holds the
-Lease `muster` in muster's namespace. Runs in an organization namespace act as that
-organization's principal; runs in muster's own namespace act as muster itself when no principal is
-configured for it; muster watches no other namespace, so a run in a namespace without a principal
-is left to whoever drives it (another muster on the same API server, for example). Their history and every accepted revision of a
-Procedure are kept in Postgres.
+Every run of a Workflow is kept in muster's run store ([Workflow runs](../explanation/components/workflows.md#workflow-runs)):
+in Postgres when `postgres` names a database, else in memory. With Postgres, runs survive a
+restart and move between replicas; in memory, one replica keeps its own runs and loses them when
+it restarts.
 
 ```yaml
-procedures:
-  enabled: true
-  dryRun:
-    trustedServers: [pro, devctl, beekeeper, klaus]
-  postgres:
-    dsnFile: /etc/muster/secrets/postgres-dsn
-    migrateDsnFile: /etc/muster/secrets/postgres-migrate-dsn
+postgres:
+  dsnFile: /etc/muster/secrets/postgres-dsn
+  migrateDsnFile: /etc/muster/secrets/postgres-migrate-dsn
+workflowRuns:
+  retention: 720h
 ```
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `enabled` | `bool` | `true` | Drive durable runs. It takes effect in Kubernetes mode only; in filesystem mode there are none. Helm: `muster.procedures.enabled`, `false` by default, which the chart renders here explicitly. |
-| `dryRun.trustedServers` | `[]string` | `[]` | Platform MCP server names whose `readOnlyHint: true` annotations a dry run trusts, by name in the run's namespace (muster's own `muster.list_runs` is always trusted; an MCPServer named `muster` is not). Every tool on any other server is held as a write during dry runs (`hint-not-trusted`), and observation sources on untrusted servers are refused (`SourceRefused`, reason `HintNotTrusted`). Helm: `muster.procedures.dryRun.trustedServers`. |
-| `postgres.dsn` | `string` | `""` | The DSN of muster's runtime role, which inserts and selects history rows. Prefer `dsnFile`. Without `dsn` and `dsnFile`, `MUSTER_POSTGRES_DSN`. |
-| `postgres.dsnFile` | `string` | `""` | A file holding that DSN, such as a mounted Secret key; read at start. A missing or empty file stops the start. Helm: `muster.procedures.postgres.existingSecret` and `secretKey`. |
-| `postgres.migrateDsn` | `string` | `""` | The DSN of the role that owns the history schema and applies its migrations at start; the runtime role then creates nothing. Without it, the runtime role applies them and owns the table. Without `migrateDsn` and `migrateDsnFile`, `MUSTER_POSTGRES_MIGRATE_DSN`. Needs a runtime DSN. |
-| `postgres.migrateDsnFile` | `string` | `""` | A file holding that DSN. A file that does not exist means no migrate DSN (the chart mounts the Secret key optionally); an empty one stops the start. Helm: `muster.procedures.postgres.migrateSecretKey`. |
+| `postgres.dsn` | `string` | `""` | The DSN of muster's runtime role, which reads and writes runs. Prefer `dsnFile`. Without `dsn` and `dsnFile`, `MUSTER_POSTGRES_DSN`. |
+| `postgres.dsnFile` | `string` | `""` | A file holding that DSN, such as a mounted Secret key; read at start. A missing or empty file stops the start. Helm: `muster.postgres.existingSecret` and `secretKey`. |
+| `postgres.migrateDsn` | `string` | `""` | The DSN of the role that owns the schema: it applies the migrations at start and creates and drops the monthly partitions of the runs' steps and events; the runtime role then creates nothing and is granted what it does. Without it, the runtime role does both. Without `migrateDsn` and `migrateDsnFile`, `MUSTER_POSTGRES_MIGRATE_DSN`. Needs a runtime DSN. |
+| `postgres.migrateDsnFile` | `string` | `""` | A file holding that DSN. A file that does not exist means no migrate DSN (the chart mounts the Secret key optionally); an empty one stops the start. Helm: `muster.postgres.migrateSecretKey`. |
+| `workflowRuns.retention` | duration | `720h` | How long ended runs and their history are kept. Open runs are never deleted. Helm: `muster.workflowRuns.retention`. |
 
-The migrate DSN is recommended: a runtime role that owns the table could grant itself the
-`UPDATE` and `DELETE` the schema revokes, and one that owns nothing cannot rewrite the history.
-
-Without a DSN, muster keeps the history and the revisions in memory, logs a warning, and loses
-them on restart: enough for a trial. A configured database is never replaced by memory: muster
-serves its other traffic meanwhile and retries the first connection (1 s doubling to 8 s,
-logging each failure) until the database answers, and no replica takes the Lease before its
-database answered. A database whose history schema is newer than this build stops muster.
-
-The replica's identity as the Lease's holder is `K8S_POD_NAME` (the chart sets it), else
-`MUSTER_REPLICA_ID`, else `<hostname>-<pid>`. The election's timing comes from the environment,
-each a Go duration; a follower takes over a Lease not renewed for the lease duration, and the
-leader stops making calls once its renewals have failed for the renew deadline:
-
-| Variable | Default |
-|----------|---------|
-| `MUSTER_LEADER_LEASE_DURATION` | `15s` |
-| `MUSTER_LEADER_RENEW_DEADLINE` | `10s` |
-| `MUSTER_LEADER_RETRY_PERIOD` | `2s` |
-
-The lease duration is whole seconds, and the renew deadline plus the retry period must stay
-below it; muster refuses to start otherwise.
+A configured database is never replaced by memory: muster retries its first connection (1 s
+doubling to 30 s) and fails its start after eight attempts. A database whose run store schema is
+newer than this build stops muster at once.
 
 ### Toolset Presets
 
@@ -582,7 +551,7 @@ With MCPServer visibility on, a delegated caller's servers are listed with a tok
 
 #### Organization principals (`organizationPrincipals`)
 
-An organization principal is the identity an organization's triggers and runs act as when no person calls them. Each organization that opts in has a confidential client of muster's Dex with the `client_credentials` grant, and muster accepts that client's own ID token for the organization only. The principal is a machine subject: muster never signs it in, never files its token as a login, and never forwards or exchanges a token for it.
+An organization principal is the machine identity of an organization: what its automation calls muster as when no person calls. Each organization that opts in has a confidential client of muster's Dex with the `client_credentials` grant, and muster accepts that client's own ID token for the organization only. The principal is a machine subject: muster never signs it in, never files its token as a login, and never forwards or exchanges a token for it.
 
 ```yaml
 aggregator:
@@ -1149,7 +1118,7 @@ In workflow templates, these context roots are available:
 | `service` | ✅ | ✅ | ✅ | ❌ | ✅ |
 | `mcpserver` | ❌ | ✅ | ✅ | ✅ | ❌ |
 | `workflow` | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `workflow-execution` | ❌ | ✅ | ✅ | ❌ | ❌ |
+| `workflow-run` | ❌ | ✅ | ✅ | ❌ | ❌ |
 
 ## See Also
 

@@ -1,0 +1,125 @@
+name: "mcp-events-poll-cursor-resume"
+protocol_version: "2026-07-28"
+description: "events/poll through muster is the backend's poll made as the client: the subscription's arguments, cursor and maxEvents reach the backend, the answer comes back with the events named as muster exposes them and the backend's cursor, hasMore and nextPollMs, so a client resumes from the cursor it kept; a cursor older than the backend's retention comes back truncated"
+category: "behavioral"
+concept: "mcpserver"
+tags: ["mcp-events", "sep-3415", "streamable-http", "aggregator", "poll"]
+timeout: "2m"
+
+# Given: a streamable-http server "mail" on MCP 2026-07-28 whose
+#        email.received holds three occurrences (cursors c1..c3 after them),
+#        of which the first is past its retention (retained from c1), and
+#        recommends polling every 30s.
+# When:  the client polls x_mail_email.received through muster: from now,
+#        from c1 with maxEvents 1, from the cursor that returned, from c0
+#        (past retention), and filtered by an argument.
+# Then:  from now returns no events and the head cursor; from c1 returns
+#        one event, hasMore and its cursor; resuming from it returns the
+#        rest; from c0 is truncated; the filter reaches the backend.
+
+pre_configuration:
+  mcp_servers:
+    - name: "mail"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "read_email"
+            description: "Reads an email"
+            responses: [{ response: { ok: true } }]
+        events:
+          - name: "email.received"
+            description: "Fires when an email arrives"
+            next_poll_ms: 30000
+            retained_from: 1
+            occurrences:
+              - { id: "evt-0", data: { from: "ops@example.com", subject: "expired" } }
+              - { id: "evt-1", data: { from: "ops@example.com", subject: "first" } }
+              - { id: "evt-2", data: { from: "dev@example.com", subject: "second" } }
+
+steps:
+  - id: "backend-connected"
+    tool: "x_mail_read_email"
+    args: {}
+    expected:
+      success: true
+      wait_for_state: "30s"
+
+  - id: "poll-from-now"
+    description: "A null cursor starts from now: no events, the head cursor"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "x_mail_email.received", arguments: {}, cursor: null }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        cursor: "c3"
+        truncated: false
+        hasMore: false
+        nextPollMs: 30000
+      not_contains: ["evt-"]
+
+  - id: "poll-one-from-c1"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "x_mail_email.received", arguments: {}, cursor: "c1", maxEvents: 1 }
+    expected:
+      success: true
+      json_path:
+        events.0.eventId: "evt-1"
+        events.0.name: "x_mail_email.received"
+        events.0.data.subject: "first"
+        cursor: "c2"
+        hasMore: true
+        truncated: false
+      not_contains: ["evt-2"]
+
+  - id: "resume-from-the-kept-cursor"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "x_mail_email.received", arguments: {}, cursor: "c2" }
+    expected:
+      success: true
+      json_path:
+        events.0.eventId: "evt-2"
+        cursor: "c3"
+        hasMore: false
+        nextPollMs: 30000
+      not_contains: ["evt-1"]
+
+  - id: "cursor-past-retention-truncated"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "x_mail_email.received", arguments: {}, cursor: "c0" }
+    expected:
+      success: true
+      json_path:
+        truncated: true
+        events.0.eventId: "evt-1"
+        cursor: "c3"
+      not_contains: ["evt-0", "expired"]
+
+  - id: "arguments-reach-the-backend"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "x_mail_email.received", arguments: { from: "dev@example.com" }, cursor: "c1" }
+    expected:
+      success: true
+      json_path:
+        events.0.eventId: "evt-2"
+        cursor: "c3"
+      not_contains: ["evt-1"]
+
+  - id: "unknown-event-not-found"
+    tool: "test_events"
+    args:
+      method: "events/poll"
+      params: { name: "x_mail_email.deleted", arguments: {}, cursor: null }
+    expected:
+      success: false
+      error_contains: ["code -32023", "\"kind\":\"event\""]

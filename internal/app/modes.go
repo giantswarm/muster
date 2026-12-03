@@ -52,8 +52,7 @@ func runOrchestrator(ctx context.Context, services *Services) error {
 	// Startup order:
 	// 1. StateChangeBridge - subscribes to event channel (events buffered until processed)
 	// 2. ReconcileManager - starts workers to process reconcile requests
-	// 3. DurableRuns - opens the history and campaigns for the Lease in the background
-	// 4. Orchestrator - starts services, fires state change events
+	// 3. Orchestrator - starts services, fires state change events
 
 	// Start the state change bridge first to capture all state change events
 	// The bridge subscribes to the orchestrator's event channel (which is already created)
@@ -83,15 +82,16 @@ func runOrchestrator(ctx context.Context, services *Services) error {
 		}
 	}
 
-	// Durable runs call tools through the aggregator once this replica
-	// leads; until the aggregator serves them, a call is retried.
-	services.DurableRuns.Start(ctx)
-
 	// Start all configured services last - state change events will now be captured
 	if err := services.Orchestrator.Start(ctx); err != nil {
 		logging.Error("CLI", err, "Failed to start orchestrator")
-		services.DurableRuns.Stop()
 		return err
+	}
+
+	// Workflow runs due on this replica -- queued, waking, or left by a
+	// replica that stopped -- are resumed once the aggregator serves tools.
+	if services.Workflows != nil {
+		services.Workflows.StartRuns()
 	}
 
 	logging.Info("CLI", "Services started. Press Ctrl+C to stop all services and exit.")
@@ -106,16 +106,16 @@ func runOrchestrator(ctx context.Context, services *Services) error {
 	case <-sigChan:
 	case <-aggregatorFailed:
 		runErr = errors.New("mcp-aggregator service failed")
-	case <-services.DurableRuns.Failed():
-		runErr = services.DurableRuns.Err()
 	}
 
 	// Graceful shutdown sequence
 	logging.Info("CLI", "\n--- Shutting down services ---")
 
-	// Stop durable runs first: the controller stops, then the Lease is
-	// released, while the aggregator its calls go through still serves.
-	services.DurableRuns.Stop()
+	// Stop resuming workflow runs while the aggregator still serves their
+	// calls; a run still going is left to its lease.
+	if services.Workflows != nil {
+		services.Workflows.StopRuns()
+	}
 
 	// Stop state change bridge first to prevent new reconciliation triggers during shutdown
 	if services.StateChangeBridge != nil {

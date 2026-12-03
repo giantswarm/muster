@@ -235,6 +235,15 @@
                 }
             }
         },
+        "mcpServerInstallationRules": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                }
+            }
+        },
         "mcpServerSecretReferences": {
             "type": "object",
             "additionalProperties": false,
@@ -933,24 +942,6 @@
                         }
                     }
                 },
-                "observations": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                        "interval": {
-                            "type": "object",
-                            "additionalProperties": false,
-                            "properties": {
-                                "max": {
-                                    "type": "string"
-                                },
-                                "min": {
-                                    "type": "string"
-                                }
-                            }
-                        }
-                    }
-                },
                 "outbound": {
                     "type": "object",
                     "additionalProperties": false,
@@ -999,42 +990,21 @@
                         }
                     }
                 },
-                "procedures": {
+                "postgres": {
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
-                        "dryRun": {
-                            "type": "object",
-                            "additionalProperties": false,
-                            "properties": {
-                                "trustedServers": {
-                                    "type": "array",
-                                    "items": {
-                                        "type": "string"
-                                    }
-                                }
-                            }
+                        "existingSecret": {
+                            "type": "string"
                         },
-                        "enabled": {
-                            "type": "boolean"
+                        "existingSecretChecksum": {
+                            "type": "string"
                         },
-                        "postgres": {
-                            "type": "object",
-                            "additionalProperties": false,
-                            "properties": {
-                                "existingSecret": {
-                                    "type": "string"
-                                },
-                                "existingSecretChecksum": {
-                                    "type": "string"
-                                },
-                                "migrateSecretKey": {
-                                    "type": "string"
-                                },
-                                "secretKey": {
-                                    "type": "string"
-                                }
-                            }
+                        "migrateSecretKey": {
+                            "type": "string"
+                        },
+                        "secretKey": {
+                            "type": "string"
                         }
                     }
                 },
@@ -1065,6 +1035,16 @@
                                 "maxLength": 65536,
                                 "pattern": "^data:"
                             }
+                        }
+                    }
+                },
+                "workflowRuns": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "retention": {
+                            "type": "string",
+                            "pattern": "^([0-9]+(\\.[0-9]+)?(h|m|s))+$"
                         }
                     }
                 },
@@ -1217,9 +1197,36 @@
                         "type": "integer"
                     }
                 },
+                "outboundProxy": {
+                    "type": "object",
+                    "description": "Egress to the internet through the outbound proxy (muster.outbound.proxy) only. When enabled, the rule that lets muster reach any public address on 80 and 443 is replaced by a rule to the proxy below: muster then reaches the proxy, DNS, the Kubernetes API and the in-cluster destinations of the rules above, and no other address. Needs networkPolicy.enabled and muster.outbound.proxy.httpsProxy; the kubernetes flavor also needs kubernetes.apiServerCIDR narrower than 0.0.0.0/0. A host listed in muster.outbound.proxy.noProxy is dialled directly: allow it with additionalEgress, or it is cut off. Name the proxy by cidr, or by namespace (empty: the release namespace) and podLabels, with its TCP port. See docs/operations/outbound.md.",
+                    "additionalProperties": false,
+                    "properties": {
+                        "cidr": {
+                            "type": "string"
+                        },
+                        "enabled": {
+                            "type": "boolean"
+                        },
+                        "namespace": {
+                            "type": "string"
+                        },
+                        "podLabels": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        },
+                        "port": {
+                            "type": "integer",
+                            "maximum": 65535,
+                            "minimum": 1
+                        }
+                    }
+                },
                 "postgres": {
                     "type": "object",
-                    "description": "Destination for run history, used only with durable runs and a Postgres Secret.",
+                    "description": "Destination of muster's Postgres database (muster.postgres), used only with a Postgres Secret.",
                     "required": [
                         "podLabels",
                         "port"
@@ -1372,33 +1379,6 @@
                 },
                 "runAsUser": {
                     "type": "integer"
-                }
-            }
-        },
-        "procedures": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "admissionPolicy": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                        "definitionWriters": {
-                            "type": "array",
-                            "items": {
-                                "type": "string"
-                            }
-                        },
-                        "enabled": {
-                            "type": "boolean"
-                        },
-                        "runWriters": {
-                            "type": "array",
-                            "items": {
-                                "type": "string"
-                            }
-                        }
-                    }
                 }
             }
         },

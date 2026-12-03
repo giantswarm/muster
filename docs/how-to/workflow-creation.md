@@ -11,8 +11,13 @@ one of:
 
 - a **tool call** (`tool`),
 - a **loop** (`forEach`), one item after another or a bounded number at once,
-  optionally with one loop nested in its body, or
-- a **concurrent group** (`parallel`).
+  optionally with one loop nested in its body,
+- a **concurrent group** (`parallel`), or
+- one of the steps for long work: a **wait** (`wait`), a **loop until a
+  condition holds** (`repeat`), a **child run** (`workflow`) or the run's
+  **end** (`end`). A run that reaches one waits without holding anything, for
+  minutes or weeks, and goes on when it is due; see
+  [Steps that wait](../explanation/components/workflows.md#steps-that-wait).
 
 A tool step can also follow the tool's pages (`paginate`) and reshape its
 result before it is stored (`jq`); together with nested loops and
@@ -126,7 +131,7 @@ steps:
 
 Without an [`output` template](#shaping-the-returned-result-output-template),
 a workflow returns the default response
-(`{execution_id, workflow, status, input, steps[], ...}`), and the exact shape
+(`{run_id, workflow, status, input, steps[], ...}`), and the exact shape
 depends on the last step:
 
 - each step marked `output: true` contributes its result under `steps[]`; and
@@ -141,7 +146,7 @@ replaces the response entirely (see below).
 ## Shaping the returned result (output template)
 
 By default a workflow returns a fixed response
-(`{execution_id, workflow, status, input, steps[], ...}`) where each `output`
+(`{run_id, workflow, status, input, steps[], ...}`) where each `output`
 step contributes its whole result. To return a small, shaped document instead,
 declare a workflow-level `output` template. It is rendered once after all
 steps complete, against `.input` / `.results` / `.vars`, and replaces the
@@ -609,6 +614,44 @@ spec:
         message: "Deployment of {{ .input.app_name }} failed and was rolled back"
 ```
 
+## Waiting, looping and child runs
+
+A workflow that waits for something outside it -- CI turning green, a
+person's decision, another workflow's run -- uses `wait`, `repeat` and
+`workflow` steps, and guards itself with `cancelWhen` and `onCancel`:
+
+```yaml
+spec:
+  args:
+    pr: { type: string, required: true }
+  cancelWhen:
+    steps: [ { id: pr_state, tool: x_github_pr, args: { pr: "{{ .input.pr }}" } } ]
+    until: "{{ eq .results.pr_state.state \"closed\" }}"
+    every: 15m
+  onCancel:
+    - { id: unclaim, tool: x_board_unclaim, args: { pr: "{{ .input.pr }}" } }
+  steps:
+    - id: ci
+      wait:
+        steps: [ { id: checks, tool: x_github_pr_checks, args: { pr: "{{ .input.pr }}" } } ]
+        until: "{{ eq .results.checks.state \"success\" }}"
+        every: 5m
+        timeout: 72h
+    - id: decision
+      wait: { signal: decision, timeout: 168h }
+    - id: merge
+      condition: { template: "{{ eq .signals.decision.data.verdict \"merge\" }}" }
+      tool: x_github_merge
+      args: { pr: "{{ .input.pr }}" }
+```
+
+Calling `workflow_<name>` returns `{run_id, status: waiting, waiting}` once
+the run waits; `core_workflow_run_signal` sends the `decision`, and
+`core_workflow_run_get` shows the run as it goes on. An MCP client that
+supports tasks can call the workflow as a task and follow it with
+`tasks/get` and `tasks/result`. Each step and its result are described in
+[Steps that wait](../explanation/components/workflows.md#steps-that-wait).
+
 ## Managing and inspecting workflows
 
 Workflows are namespaced CRDs and can be managed with `kubectl` or the muster
@@ -624,9 +667,11 @@ kubectl apply -f workflow.yaml
 ```
 
 Each workflow is exposed as an `action_<name>` tool once its referenced tools
-are available in the session. Execution history is available through the
-`workflow_execution_list` and `workflow_execution_get` tools, which include
-per-step status (`completed`, `skipped`, `failed`).
+are available in the session. Every run is kept, with its steps: the
+`core_workflow_run_list` and `core_workflow_run_get` tools return them with
+per-step status (`completed`, `skipped`, `failed`), and `core_workflow_run_retry`
+runs a failed run again from the step that failed
+([Workflow runs](../explanation/components/workflows.md#workflow-runs)).
 
 ## Best practices
 
@@ -641,7 +686,10 @@ per-step status (`completed`, `skipped`, `failed`).
   `output: true` (or an `output` template) for what the caller actually needs.
 - Add `onFailure` rollback steps for workflows that mutate external state.
 - Keep workflows focused; compose larger flows by calling one workflow's
-  `action_<name>` tool from another.
+  `action_<name>` tool from another, or with a `workflow` step when the other
+  workflow's run may wait.
+- Give every `wait` a `timeout` you would act on, and `allowFailure` when the
+  run has something better to do than fail.
 
 ## Related documentation
 

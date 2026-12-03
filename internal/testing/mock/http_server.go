@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/mark3labs/mcp-go/server"
+
+	"github.com/giantswarm/muster/v5/internal/mcpevents"
 )
 
 // HTTPTransportType represents the type of HTTP transport for mock servers
@@ -139,11 +141,27 @@ func (s *HTTPServer) createHandler() http.Handler {
 		// The request headers ride on the handler context for echo_headers
 		// tools; the OAuth middleware runs before this handler, so a
 		// protected mock sees them too.
-		return server.NewStreamableHTTPServer(s.mockServer.mcp(),
+		var h http.Handler = server.NewStreamableHTTPServer(s.mockServer.mcp(),
 			server.WithStateful(true),
 			server.WithAllowedHosts(OrganizationHost),
 			server.WithHTTPContextFunc(withRequestHeaders))
+		if events := s.mockServer.events; events != nil {
+			// The MCP events extension, which mcp-go does not know, is
+			// served in front of it; its history outlives a redeploy, as
+			// an upstream's does.
+			h = mcpevents.Handler(h, events, mcpevents.Options{})
+		}
+		return h
 	}
+}
+
+// EmitEvents appends occurrences to one of the server's event types and
+// wakes the streams of it: the upstream events happening.
+func (s *HTTPServer) EmitEvents(name string, occurrences []EventOccurrenceConfig) error {
+	if s.mockServer.events == nil {
+		return fmt.Errorf("mock server on port %d declares no event types", s.Port())
+	}
+	return s.mockServer.events.Emit(name, occurrences)
 }
 
 // startServing starts the HTTP server with the given listener.

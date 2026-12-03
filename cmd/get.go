@@ -22,7 +22,7 @@ var getResourceTypes = []string{
 	api.ResourceTypeService,
 	api.ResourceTypeMCPServer,
 	api.ResourceTypeWorkflow,
-	api.ResourceTypeWorkflowExecution,
+	api.ResourceTypeWorkflowRun,
 	api.MCPPrimitiveTool,
 	api.MCPPrimitiveResource,
 	api.MCPPrimitivePrompt,
@@ -32,10 +32,10 @@ var getMCPResourceTypes = mcpPrimitiveTypes
 
 // Resource type mappings for get operations
 var getResourceMappings = map[string]string{
-	api.ResourceTypeService:           "core_service_status",
-	api.ResourceTypeMCPServer:         "core_mcpserver_get",
-	api.ResourceTypeWorkflow:          "core_workflow_get",
-	api.ResourceTypeWorkflowExecution: "core_workflow_execution_get",
+	api.ResourceTypeService:     "core_service_status",
+	api.ResourceTypeMCPServer:   "core_mcpserver_get",
+	api.ResourceTypeWorkflow:    "core_workflow_get",
+	api.ResourceTypeWorkflowRun: "core_workflow_run_get",
 }
 
 // availableGetResourceTypes returns a comma-separated list of available resource types
@@ -81,10 +81,10 @@ func getResourceNameCompletion(cmd *cobra.Command, args []string, toComplete str
 
 	// Map resource types to tools
 	toolMap := map[string]string{
-		"service":            "core_service_list",
-		"mcpserver":          "core_mcpserver_list",
-		"workflow":           "core_workflow_list",
-		"workflow-execution": "core_workflow_execution_list",
+		"service":      "core_service_list",
+		"mcpserver":    "core_mcpserver_list",
+		"workflow":     "core_workflow_list",
+		"workflow-run": "core_workflow_run_list",
 	}
 
 	toolName, exists := toolMap[resourceType]
@@ -189,7 +189,11 @@ func extractNamesFromArray(arr []interface{}, resourceType string) []string {
 
 	for _, item := range arr {
 		if itemMap, ok := item.(map[string]interface{}); ok {
-			if name, exists := itemMap["name"]; exists {
+			key := "name"
+			if resourceType == api.ResourceTypeWorkflowRun {
+				key = api.FieldRunID
+			}
+			if name, exists := itemMap[key]; exists {
 				if nameStr, ok := name.(string); ok && nameStr != "" {
 					names = append(names, nameStr)
 				}
@@ -210,7 +214,7 @@ Available resource types:
   service             - Get detailed status of a service (by name)
   mcpserver           - Get MCP server details and configuration (by name)
   workflow            - Get workflow definition and details (by name)
-  workflow-execution  - Get workflow execution details and results (by execution ID)
+  workflow-run        - Get a workflow run with its steps (by run ID)
   tool                - Get MCP tool details including input schema (by name)
   resource            - Get MCP resource metadata (by URI)
   prompt              - Get MCP prompt details including arguments (by name)
@@ -218,7 +222,7 @@ Available resource types:
 Examples:
   muster get service prometheus
   muster get workflow auth-flow
-  muster get workflow-execution abc123-def456-789
+  muster get workflow-run 0b5c3c4e-8d0a-4f43-9a52-3f1d3e5b7c21
   muster get mcpserver kubernetes --output yaml
   muster get tool core_service_list
   muster get resource auth://status
@@ -286,10 +290,10 @@ func runGet(cmd *cobra.Command, args []string) error {
 
 	// Prepare arguments based on resource type
 	var toolArgs map[string]interface{}
-	if resourceType == api.ResourceTypeWorkflowExecution {
-		// workflow-execution uses execution_id instead of name
+	if resourceType == api.ResourceTypeWorkflowRun {
+		// workflow-run takes the run's ID instead of a name
 		toolArgs = map[string]interface{}{
-			"execution_id": resourceName,
+			api.FieldRunID: resourceName,
 		}
 	} else {
 		toolArgs = map[string]interface{}{

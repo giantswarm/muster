@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -12,11 +13,10 @@ import (
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/callerwrite"
 	"github.com/giantswarm/muster/v5/internal/client"
-	"github.com/giantswarm/muster/v5/internal/clock"
 	"github.com/giantswarm/muster/v5/internal/config"
-	"github.com/giantswarm/muster/v5/internal/durable/runs"
 	"github.com/giantswarm/muster/v5/internal/events"
 	"github.com/giantswarm/muster/v5/internal/metatools"
+	"github.com/giantswarm/muster/v5/internal/musterevents"
 	"github.com/giantswarm/muster/v5/internal/orchestrator"
 	"github.com/giantswarm/muster/v5/internal/reconciler"
 	"github.com/giantswarm/muster/v5/internal/services"
@@ -79,9 +79,9 @@ type Services struct {
 	// state at runtime (e.g., crash, health check failure, restart).
 	StateChangeBridge *reconciler.StateChangeBridge
 
-	// DurableRuns drives Procedures and their ProcedureRuns on the replica
-	// that holds the Lease; nil outside Kubernetes mode or when disabled.
-	DurableRuns *DurableRuns
+	// Workflows drives every Workflow run; its worker resumes the runs due
+	// on this replica.
+	Workflows *workflow.Adapter
 }
 
 // InitializeServices creates and registers all required services for the application.
@@ -216,7 +216,22 @@ func InitializeServices(cfg *Config) (*Services, error) {
 	if musterClient.IsKubernetesMode() {
 		workflowAdapter.EnableWritesAsCaller(callerFactory, cfg.MusterConfig.WritesAsCaller.KubernetesAudience)
 	}
+	runStore, err := openWorkflowRunStore(context.Background(), cfg.MusterConfig.Postgres)
+	if err != nil {
+		return nil, err
+	}
+	retention, err := cfg.MusterConfig.WorkflowRuns.RetentionDuration()
+	if err != nil {
+		runStore.Close()
+		return nil, err
+	}
+	workflowAdapter.UseRunStore(runStore, retention)
 	workflowAdapter.Register()
+
+	// muster's own MCP event types besides the run events the workflow
+	// adapter serves: cron schedules and the bridge for tools without
+	// events.
+	musterevents.Register(musterevents.Options{})
 
 	// Initialize and register MCPServer adapter using the muster client
 	mcpServerAdapter := mcpserverPkg.NewAdapterWithClient(musterClient, namespace)
@@ -400,8 +415,9 @@ func InitializeServices(cfg *Config) (*Services, error) {
 			FilesystemPath: cfg.ConfigPath,
 			Namespace:      namespace,
 			// MCPServer objects in all namespaces when the setting is on;
-			// Workflow objects stay in muster's namespace.
+			// Workflow objects in muster's namespace and the organizations'.
 			MCPServerNamespaceSelector: scope.Namespaces,
+			WorkflowNamespaces:         organizationNamespaces(),
 			MCPServerSelector:          scope.Servers,
 			Synced:                     mcpServersListed,
 			WorkerCount:                2,
@@ -455,19 +471,6 @@ func InitializeServices(cfg *Config) (*Services, error) {
 		logging.Info("Services", "Initialized state change bridge for runtime status sync")
 	}
 
-	// Step 7: Durable runs are custom resources: Kubernetes mode only.
-	var durableRuns *DurableRuns
-	if musterClient.IsKubernetesMode() && cfg.MusterConfig.Procedures.IsEnabled() {
-		if durableRuns, err = NewDurableRuns(*cfg.MusterConfig, musterClient, namespace); err != nil {
-			return nil, err
-		}
-		gate := callerwrite.NewGate("procedure runs")
-		gate.Enable(callerFactory, cfg.MusterConfig.WritesAsCaller.KubernetesAudience)
-		api.RegisterProcedureRunTools(runs.NewRunTools(musterClient, namespace, gate.Resolve, clock.Process()))
-	} else {
-		api.RegisterProcedureRunTools(nil)
-	}
-
 	return &Services{
 		Orchestrator:      orch,
 		OrchestratorAPI:   orchestratorAPI,
@@ -475,7 +478,7 @@ func InitializeServices(cfg *Config) (*Services, error) {
 		AggregatorPort:    cfg.MusterConfig.Aggregator.Port,
 		ReconcileManager:  reconcileManager,
 		StateChangeBridge: stateChangeBridge,
-		DurableRuns:       durableRuns,
+		Workflows:         workflowAdapter,
 	}, nil
 }
 

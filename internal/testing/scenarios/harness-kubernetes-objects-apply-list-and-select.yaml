@@ -2,7 +2,7 @@ name: "harness-kubernetes-objects-apply-list-and-select"
 description: "A Kubernetes-mode scenario applies objects of any kind: pre_configuration.resources before muster starts, test_apply from a manifest and from a multi-document file, test_list_crs by label, test_get_cr, test_patch_cr and test_delete_cr on ConfigMaps (#1933)"
 category: "behavioral"
 concept: "service"
-tags: ["kubernetes", "harness", "durable-runs", "issue-1933"]
+tags: ["kubernetes", "harness", "issue-1933"]
 timeout: "3m"
 
 # Given: a ConfigMap applied before muster serve starts.
@@ -13,10 +13,10 @@ timeout: "3m"
 #        reads any of them, data included; the patch kept the other fields;
 #        the deleted one is gone from the list.
 #
-# Durable runs are objects of muster's own kinds (Procedure, ProcedureRun,
-# Trigger) next to ConfigMaps and Leases; their scenarios apply definitions
-# in steps, because the controllers are level-triggered, and read the runs
-# muster creates. The tools take any kind the API server serves.
+# Scenarios apply muster's own kinds (MCPServer, Workflow) next to
+# ConfigMaps and Secrets in steps, because the controllers are
+# level-triggered, and read what muster writes back. The tools take any kind
+# the API server serves.
 
 pre_configuration:
   mode: kubernetes

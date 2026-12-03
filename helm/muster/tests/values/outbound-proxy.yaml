@@ -1,0 +1,11 @@
+muster:
+  outbound:
+    proxy:
+      httpsProxy: http://squid.proxy.svc:3128
+networkPolicy:
+  enabled: true
+  outboundProxy:
+    enabled: true
+    namespace: proxy
+    podLabels:
+      app: squid

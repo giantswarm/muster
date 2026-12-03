@@ -49,28 +49,17 @@ func TestReplicaViewsCarryEachReplicasProcessAndTheInstancesConfiguration(t *tes
 	require.Equal(t, "replica-1-upgraded", inst.Replicas[0].ID)
 	storeReplicaView(inst, 0, inst) // a no-op for the instance itself
 
-	index, ok := replicaIndexOf(inst, "replica-2")
-	require.True(t, ok)
-	require.Equal(t, 2, index)
-	_, ok = replicaIndexOf(inst, "someone")
-	require.False(t, ok)
-
 	require.Equal(t, []string{"replica-0"}, replicaNames(replicaViews(&MusterInstance{ID: "fs"})), "filesystem mode names replica 0 by its index")
 }
 
-func TestLeaderEnvAndProcessKeys(t *testing.T) {
-	require.Nil(t, leaderEnv(""))
-	require.Equal(t, []string{
-		"MUSTER_REPLICA_ID=replica-1",
-		"MUSTER_LEADER_LEASE_DURATION=5s",
-		"MUSTER_LEADER_RENEW_DEADLINE=3s",
-		"MUSTER_LEADER_RETRY_PERIOD=1s",
-	}, leaderEnv("replica-1"))
+func TestReplicaEnvAndProcessKeys(t *testing.T) {
+	require.Nil(t, replicaEnv(""))
+	require.Equal(t, []string{"MUSTER_REPLICA_ID=replica-1"}, replicaEnv("replica-1"))
 	require.Equal(t, "inst", processKey("inst", 0))
 	require.Equal(t, "inst/replica-3", processKey("inst", 3))
 	require.Equal(t, 1, instanceReplicaCount(nil))
 	require.Equal(t, 1, instanceReplicaCount(&MusterPreConfiguration{}))
-	require.Equal(t, 3, instanceReplicaCount(&MusterPreConfiguration{DurableEnvironment: DurableEnvironment{Replicas: 3}}))
+	require.Equal(t, 3, instanceReplicaCount(&MusterPreConfiguration{InstanceEnvironment: InstanceEnvironment{Replicas: 3}}))
 }
 
 func TestMergeReplicaLogsKeepsEveryReplicaUnderItsName(t *testing.T) {
@@ -233,7 +222,6 @@ func TestParseProcNetAddr(t *testing.T) {
 	}
 }
 
-func TestLeaseHoldGraceIsShorterThanItsTimeout(t *testing.T) {
-	require.Less(t, leaseAppearGrace, leaseHoldTimeout)
+func TestReplicaNamesStartWithReplica(t *testing.T) {
 	require.True(t, strings.HasPrefix(replicaName(0), "replica-"))
 }

@@ -2,7 +2,7 @@ name: "harness-postgres-history-survives-cut-and-restart"
 description: "A scenario with pre_configuration.postgres gets a database of its own: its owner role creates a history table and grants muster's runtime role SELECT and INSERT only, the runtime role appends rows but may not update or delete them, and the rows stay readable while muster is cut off its database and after muster serve restarts (#1933)"
 category: "behavioral"
 concept: "service"
-tags: ["postgres", "harness", "restart", "durable-runs", "issue-1933"]
+tags: ["postgres", "harness", "restart", "issue-1933"]
 timeout: "3m"
 
 # Given: the scenario's database on the run's Postgres server, with an owner
@@ -16,10 +16,10 @@ timeout: "3m"
 #        "permission denied", the rows read back in order while muster is
 #        cut off, and both rows are still there after the restart.
 #
-# Durable runs keep their history in Postgres and prove it append-only by the
+# A store that keeps what a run did in Postgres proves it append-only by the
 # grants of muster's runtime role, not by muster's good behaviour: a role that
 # may UPDATE history can rewrite what a run did. This scenario holds the
-# harness to the shape those scenarios rely on -- two roles, a database that
+# harness to the shape such scenarios rely on -- two roles, a database that
 # outlives the process, a cut that touches muster's connections only.
 
 pre_configuration:

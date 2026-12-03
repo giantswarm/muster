@@ -91,13 +91,6 @@ func TestGovernance_CoreEntry(t *testing.T) {
 		_, ok = trusted.CoreEntry(tool)
 		assert.False(t, ok, "%s runs on Trusted", tool)
 	}
-	for _, tool := range []string{"core_procedure_run_start", "core_procedure_run_cancel", "core_procedure_run_signal"} {
-		got, ok := governed.CoreEntry(tool)
-		assert.True(t, ok, tool)
-		assert.Equal(t, askGovernance, got, tool)
-	}
-	assert.Contains(t, CoreSafeTools(), "core_procedure_run_get", "a durable run's reads are muster's reads")
-	assert.Contains(t, CoreSafeTools(), "core_procedure_run_list", "a durable run's reads are muster's reads")
 	for _, tool := range CoreSafeTools() {
 		_, ok := governed.CoreEntry(tool)
 		assert.False(t, ok, tool)

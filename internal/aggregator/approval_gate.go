@@ -149,6 +149,13 @@ func connectorInfo(ctx context.Context, serverKey string) (*api.MCPServerInfo, e
 // tool runs.
 func coreToolApproval(ctx context.Context, name string, _ map[string]any) api.ToolApproval {
 	ctx = api.WithoutReportingApproval(ctx)
+	if name == "core_"+api.ApprovalGet || name == "core_"+api.ApprovalDecide {
+		setting := api.ApprovalSettingAllow
+		if api.IsAgentCaller(api.CallerKind(ctx, getSessionIDFromContext(ctx))) {
+			setting = api.ApprovalSettingBlock
+		}
+		return api.ToolApproval{Setting: setting, Source: api.ApprovalSourceBuiltin}
+	}
 	if builtin, ok := api.BuiltinApproval(name); ok {
 		return withAgentCoreSetting(ctx, builtin, name)
 	}
@@ -309,12 +316,6 @@ func (a *AggregatorServer) ask(ctx context.Context, target api.ApprovalTarget, e
 		// link nobody may open.
 		a.auditApproval(ctx, "approval_refused", target, "", "", "the caller is an organization principal", effective)
 		return nil, nil, principalCannotBeAsked(p, name, effective)
-	}
-	if api.IsMusterCaller(ctx) {
-		// muster calling as itself (a durable run in its own namespace) is
-		// no person either. A tool error is a refusal the run does not retry.
-		a.auditApproval(ctx, "approval_refused", target, "", "", "the caller is muster itself", effective)
-		return nil, mcp.NewToolResultError(fmt.Sprintf("%s asks before it runs (%s from %s), which needs a person to approve it: muster calling as itself is no person. It did not run.", name, effective.Setting, effective.Source)), nil
 	}
 	if reason := a.approvalUnavailable(ctx); reason != "" {
 		a.auditApproval(ctx, "approval_refused", target, "", "", reason, effective)
@@ -521,6 +522,7 @@ func (a *AggregatorServer) auditApproval(ctx context.Context, action string, tar
 // the in-memory stores none is registered and every call that asks is
 // refused.
 func newApprovalSettings(cfg AggregatorConfig, stores storeBundle) approvalSettings {
+	api.RegisterApprovalTools(nil)
 	lastObservedMaxAge.Store(int64(cfg.ApprovalLastObservedMaxAge))
 	settings := approvalSettings{ttl: cfg.ApprovalTTL, reach: &storeReachability{}}
 	if settings.ttl <= 0 {
@@ -540,6 +542,8 @@ func newApprovalSettings(cfg AggregatorConfig, stores storeBundle) approvalSetti
 // (the OAuth server's bearer and subject check), the sign-in handoff endpoint
 // and the decision API for the trusted clients (approval.trustedClients).
 func (a *AggregatorServer) registerApprovalPage(mux *http.ServeMux, baseURL string, authenticate func(http.Handler) http.Handler) {
+	api.RegisterApprovalTools(nil)
+	a.core.invalidate()
 	publicURL := a.config.OAuth.PublicURL
 	if publicURL == "" {
 		publicURL = baseURL
@@ -575,6 +579,8 @@ func (a *AggregatorServer) registerApprovalPage(mux *http.ServeMux, baseURL stri
 		Workload:        workload,
 		OnDecided:       a.completeApprovalElicitations,
 	}
+	api.RegisterApprovalTools(decisions)
+	a.core.invalidate()
 	page := &approval.Page{
 		PublicURL:       publicURL,
 		Installation:    a.config.ApprovalInstallation,

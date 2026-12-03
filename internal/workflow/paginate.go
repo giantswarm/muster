@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/giantswarm/muster/v5/internal/api"
@@ -27,7 +28,7 @@ func (we *WorkflowExecutor) callTool(ctx context.Context, s subStepView, args ma
 	if s.Paginate != nil {
 		return we.callPaginated(ctx, s, args)
 	}
-	result, err := we.toolCaller.CallToolInternal(ctx, s.Tool, args)
+	result, err := we.toolCaller.CallToolInternal(keyed(ctx, s.ID), s.Tool, args)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -52,7 +53,7 @@ func (we *WorkflowExecutor) callPaginated(ctx context.Context, s subStepView, ar
 	var items []interface{}
 	pageArgs := args
 	for pages := 1; ; pages++ {
-		result, err := we.toolCaller.CallToolInternal(ctx, s.Tool, pageArgs)
+		result, err := we.toolCaller.CallToolInternal(keyed(ctx, pageCall(s.ID, pages)), s.Tool, pageArgs)
 		if err != nil {
 			if pages > 1 {
 				return nil, nil, fmt.Errorf("page %d: %w", pages, err)
@@ -91,6 +92,15 @@ func (we *WorkflowExecutor) callPaginated(ctx context.Context, s subStepView, ar
 		}
 		pageArgs[tokenArg] = token
 	}
+}
+
+// pageCall names the call of a paginated step's page in its idempotency
+// key: the step's own name for the first page.
+func pageCall(stepID string, page int) string {
+	if page == 1 {
+		return stepID
+	}
+	return stepID + ".page" + strconv.Itoa(page)
 }
 
 // parseResultContent returns a tool result's first text content parsed as

@@ -93,7 +93,10 @@ func (we *WorkflowExecutor) runLoop(ctx context.Context, workflowName string, l 
 
 	written := make(map[string]interface{})
 	records := make([]interface{}, 0, len(items))
-	var stop *stepOutcome
+	// stop is the first failure that stops the loop, held the first write
+	// a dry run held without an answer, which stops it whatever
+	// allowFailure says.
+	var stop, held *stepOutcome
 	merge := func(it *iteration) {
 		offset := len(execCtx.stepMetadata)
 		execCtx.stepMetadata = append(execCtx.stepMetadata, it.local.stepMetadata...)
@@ -107,7 +110,13 @@ func (we *WorkflowExecutor) runLoop(ctx context.Context, workflowName string, l 
 			written[k] = v
 		}
 		records = append(records, it.record)
-		if it.outcome.stop && stop == nil {
+		switch {
+		case it.outcome.dry != nil:
+			if held == nil {
+				oc := it.outcome
+				held = &oc
+			}
+		case it.outcome.stop && stop == nil:
 			oc := it.outcome
 			if oc.failedRecord >= 0 {
 				oc.failedRecord += offset
@@ -158,12 +167,13 @@ func (we *WorkflowExecutor) runLoop(ctx context.Context, workflowName string, l 
 	execCtx.results[l.ID] = collected
 	written[l.ID] = collected
 
-	if stop != nil {
-		if l.AllowFailure {
-			logging.Debug("WorkflowExecutor", "forEach step %s stopped on a failure but allow_failure is true", l.ID)
-			return stepOutcome{}, written, nil
-		}
+	switch {
+	case stop != nil && !l.AllowFailure:
 		return *stop, written, nil
+	case held != nil:
+		return *held, written, nil
+	case stop != nil:
+		logging.Debug("WorkflowExecutor", "forEach step %s stopped on a failure but allow_failure is true", l.ID)
 	}
 	return stepOutcome{}, written, nil
 }
@@ -214,6 +224,9 @@ func (we *WorkflowExecutor) runIterationsConcurrently(ctx context.Context, workf
 // runIteration runs the loop's body for one item against its own copy of the
 // loop's context. It only reads execCtx, so iterations may run concurrently.
 func (we *WorkflowExecutor) runIteration(ctx context.Context, workflowName string, l loop, execCtx *executionContext, scope loopScope, idx int, item interface{}) *iteration {
+	// The calls of this iteration carry its index in their idempotency
+	// keys, as its results carry it in their keys.
+	ctx = withCallSuffix(ctx, "_"+strconv.Itoa(idx))
 	as := l.ForEach.LoopVariable()
 	variables := make(map[string]interface{}, len(execCtx.variables)+2)
 	for k, v := range execCtx.variables {
@@ -285,7 +298,7 @@ func (we *WorkflowExecutor) runIteration(ctx context.Context, workflowName strin
 		}
 		if outcome.stop {
 			it.outcome = outcome
-			if failure == "" {
+			if failure == "" && outcome.dry == nil {
 				failure = failureMessage(ss.ID, local.results[ss.ID], outcome)
 			}
 			break
@@ -298,9 +311,12 @@ func (we *WorkflowExecutor) runIteration(ctx context.Context, workflowName strin
 		api.FieldStatus:       statusCompleted,
 		iterationFieldResults: ran,
 	}
-	if failure != "" {
+	switch {
+	case failure != "":
 		it.record[api.FieldStatus] = statusFailed
 		it.record[api.FieldError] = failure
+	case it.outcome.dry != nil:
+		it.record[api.FieldStatus] = statusHeld
 	}
 	return it
 }

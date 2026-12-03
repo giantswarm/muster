@@ -23,6 +23,9 @@ spec:
     - jsonPath: .status.stepCount
       name: Steps
       type: integer
+    - jsonPath: .spec.dryRun
+      name: Dry Run
+      type: boolean
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -86,11 +89,398 @@ spec:
                 description: Args defines the argument schema for workflow execution
                   validation.
                 type: object
+              cancelWhen:
+                description: |-
+                  CancelWhen cancels a run when its condition holds (see
+                  WorkflowCancelWhen).
+                properties:
+                  event:
+                    description: |-
+                      Event makes cancelWhen subscribe to an MCP event type: until is
+                      checked for each occurrence, which it sees as .event. cancelWhen on
+                      an event has no steps or every.
+                    properties:
+                      arguments:
+                        additionalProperties:
+                          x-kubernetes-preserve-unknown-fields: true
+                        description: Arguments are the subscription's arguments (templated).
+                        type: object
+                      name:
+                        description: |-
+                          Name is the event type, as events/list names it for the run's
+                          starter.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  every:
+                    description: |-
+                      Every is how often to check, a Go duration of at least 10s. Defaults
+                      to 1m when steps are set.
+                    pattern: ^([0-9]+(\.[0-9]+)?(ns|us|ms|s|m|h))+$
+                    type: string
+                  steps:
+                    description: Steps are read steps (tool calls) run on every check.
+                    items:
+                      description: |-
+                        WorkflowNestedStep is a tool-call step: in the body of a nested forEach,
+                        among the read steps of a wait or of cancelWhen, and in onCancel.
+                      properties:
+                        allowFailure:
+                          default: false
+                          description: AllowFailure defines if in case of an error
+                            execution continues.
+                          type: boolean
+                        args:
+                          additionalProperties:
+                            x-kubernetes-preserve-unknown-fields: true
+                          description: Args provides arguments for the tool execution
+                            (supports templating).
+                          type: object
+                        condition:
+                          description: Condition defines an optional condition that
+                            determines whether this sub-step should execute.
+                          properties:
+                            args:
+                              additionalProperties:
+                                x-kubernetes-preserve-unknown-fields: true
+                              description: |-
+                                Args provides the arguments to pass to the condition tool.
+                                Values may be any JSON type.
+                              type: object
+                            expect:
+                              description: Expect defines positive health check expectations.
+                              properties:
+                                jsonPath:
+                                  additionalProperties:
+                                    x-kubernetes-preserve-unknown-fields: true
+                                  description: |-
+                                    JsonPath defines JSON path conditions to check in the result.
+                                    Values may be any JSON type (typically scalars compared to a result field).
+                                  type: object
+                                success:
+                                  description: Success indicates whether the tool
+                                    call should succeed.
+                                  type: boolean
+                              type: object
+                            expectNot:
+                              description: ExpectNot defines negative health check
+                                expectations.
+                              properties:
+                                jsonPath:
+                                  additionalProperties:
+                                    x-kubernetes-preserve-unknown-fields: true
+                                  description: |-
+                                    JsonPath defines JSON path conditions to check in the result.
+                                    Values may be any JSON type (typically scalars compared to a result field).
+                                  type: object
+                                success:
+                                  description: Success indicates whether the tool
+                                    call should succeed.
+                                  type: boolean
+                              type: object
+                            fromStep:
+                              description: FromStep specifies the step ID to reference
+                                for condition evaluation.
+                              type: string
+                            template:
+                              description: |-
+                                Template is a boolean Go-template gate. When set, the step executes only
+                                if the template renders to "true" (e.g. "{{ eq .input.env \"production\" }}").
+                                Mutually exclusive with Tool/FromStep; when present, Expect/ExpectNot are ignored.
+                              type: string
+                            tool:
+                              description: |-
+                                Tool specifies the name of the tool to execute for condition evaluation.
+                                Optional when FromStep or Template is used.
+                              type: string
+                          type: object
+                          x-kubernetes-validations:
+                          - message: exactly one of template, tool, or fromStep must
+                              be set
+                            rule: '(has(self.template) ? 1 : 0) + (has(self.tool)
+                              ? 1 : 0) + (has(self.fromStep) ? 1 : 0) == 1'
+                          - message: a tool or fromStep condition requires expect
+                              or expectNot
+                            rule: has(self.template) || has(self.expect) || has(self.expectNot)
+                        description:
+                          description: Description provides human-readable documentation
+                            for this sub-step's purpose.
+                          maxLength: 500
+                          type: string
+                        dryRun:
+                          description: |-
+                            DryRun is the result a dry run takes for this step when it holds its
+                            write (see WorkflowStep.dryRun).
+                          x-kubernetes-preserve-unknown-fields: true
+                        id:
+                          description: ID is the unique identifier for this sub-step.
+                          maxLength: 63
+                          pattern: ^[a-zA-Z0-9_-]+$
+                          type: string
+                        jq:
+                          description: |-
+                            JQ reshapes the sub-step's result before it is stored (see
+                            WorkflowStep.jq).
+                          type: string
+                        output:
+                          description: |-
+                            Output indicates whether this sub-step's result is included in the
+                            workflow's returned document. The result is always referenceable by
+                            later steps regardless of this flag.
+                          type: boolean
+                        paginate:
+                          description: |-
+                            Paginate makes the sub-step follow the tool's pages (see
+                            WorkflowStep.paginate).
+                          properties:
+                            itemsField:
+                              description: ItemsField is where a page's list is. Defaults
+                                to "items".
+                              minLength: 1
+                              type: string
+                            maxPages:
+                              description: MaxPages bounds the pages fetched. Defaults
+                                to 10.
+                              maximum: 1000
+                              minimum: 1
+                              type: integer
+                            tokenArg:
+                              description: |-
+                                TokenArg is the tool argument the token is passed in. Defaults to
+                                "continue".
+                              minLength: 1
+                              type: string
+                            tokenField:
+                              description: TokenField is where a page's next-page
+                                token is. Defaults to "continue".
+                              minLength: 1
+                              type: string
+                          type: object
+                        store:
+                          default: false
+                          description: |-
+                            Store is a deprecated alias for Output, kept for backwards compatibility.
+                            Prefer Output.
+                          type: boolean
+                        tool:
+                          description: Tool specifies the name of the tool to execute.
+                          minLength: 1
+                          type: string
+                      required:
+                      - id
+                      - tool
+                      type: object
+                    maxItems: 20
+                    type: array
+                  until:
+                    description: |-
+                      Until is a Go template that renders true when the run is to be
+                      cancelled.
+                    minLength: 1
+                    type: string
+                required:
+                - until
+                type: object
+              concurrency:
+                description: |-
+                  Concurrency limits how many runs of the Workflow run at once, per
+                  key (see WorkflowConcurrency).
+                items:
+                  description: |-
+                    WorkflowConcurrency is a concurrency limit of the Workflow's runs: at most
+                    Max of them that share Key run at once. Key renders from a run's input
+                    when the run is created; an empty key does not limit. A run a limit holds
+                    waits as queued and is admitted, oldest first, when an admitted run ends.
+                  properties:
+                    key:
+                      description: Key is a Go template over .input.
+                      maxLength: 1000
+                      minLength: 1
+                      type: string
+                    max:
+                      description: Max is how many runs that share a key are admitted
+                        at once.
+                      maximum: 10000
+                      minimum: 1
+                      type: integer
+                  required:
+                  - key
+                  - max
+                  type: object
+                maxItems: 10
+                type: array
               description:
                 description: Description provides a human-readable description of
                   the workflow's purpose.
                 maxLength: 1000
                 type: string
+              dryRun:
+                description: |-
+                  DryRun makes every run of the Workflow dry, whoever or whatever
+                  starts it: reads run for real, and every write -- a call of a tool
+                  whose readOnlyHint is not true -- is held and recorded instead of
+                  made. A dry run's children are dry too. Going live is removing it:
+                  the Workflow's subscriptions then subscribe afresh.
+                type: boolean
+              onCancel:
+                description: |-
+                  OnCancel defines best-effort cleanup steps that run when a run is
+                  cancelled, by cancelWhen or core_workflow_run_cancel, before it ends
+                  as cancelled. The steps are tool calls; they execute sequentially and
+                  their own failures are tolerated.
+                items:
+                  description: |-
+                    WorkflowNestedStep is a tool-call step: in the body of a nested forEach,
+                    among the read steps of a wait or of cancelWhen, and in onCancel.
+                  properties:
+                    allowFailure:
+                      default: false
+                      description: AllowFailure defines if in case of an error execution
+                        continues.
+                      type: boolean
+                    args:
+                      additionalProperties:
+                        x-kubernetes-preserve-unknown-fields: true
+                      description: Args provides arguments for the tool execution
+                        (supports templating).
+                      type: object
+                    condition:
+                      description: Condition defines an optional condition that determines
+                        whether this sub-step should execute.
+                      properties:
+                        args:
+                          additionalProperties:
+                            x-kubernetes-preserve-unknown-fields: true
+                          description: |-
+                            Args provides the arguments to pass to the condition tool.
+                            Values may be any JSON type.
+                          type: object
+                        expect:
+                          description: Expect defines positive health check expectations.
+                          properties:
+                            jsonPath:
+                              additionalProperties:
+                                x-kubernetes-preserve-unknown-fields: true
+                              description: |-
+                                JsonPath defines JSON path conditions to check in the result.
+                                Values may be any JSON type (typically scalars compared to a result field).
+                              type: object
+                            success:
+                              description: Success indicates whether the tool call
+                                should succeed.
+                              type: boolean
+                          type: object
+                        expectNot:
+                          description: ExpectNot defines negative health check expectations.
+                          properties:
+                            jsonPath:
+                              additionalProperties:
+                                x-kubernetes-preserve-unknown-fields: true
+                              description: |-
+                                JsonPath defines JSON path conditions to check in the result.
+                                Values may be any JSON type (typically scalars compared to a result field).
+                              type: object
+                            success:
+                              description: Success indicates whether the tool call
+                                should succeed.
+                              type: boolean
+                          type: object
+                        fromStep:
+                          description: FromStep specifies the step ID to reference
+                            for condition evaluation.
+                          type: string
+                        template:
+                          description: |-
+                            Template is a boolean Go-template gate. When set, the step executes only
+                            if the template renders to "true" (e.g. "{{ eq .input.env \"production\" }}").
+                            Mutually exclusive with Tool/FromStep; when present, Expect/ExpectNot are ignored.
+                          type: string
+                        tool:
+                          description: |-
+                            Tool specifies the name of the tool to execute for condition evaluation.
+                            Optional when FromStep or Template is used.
+                          type: string
+                      type: object
+                      x-kubernetes-validations:
+                      - message: exactly one of template, tool, or fromStep must be
+                          set
+                        rule: '(has(self.template) ? 1 : 0) + (has(self.tool) ? 1
+                          : 0) + (has(self.fromStep) ? 1 : 0) == 1'
+                      - message: a tool or fromStep condition requires expect or expectNot
+                        rule: has(self.template) || has(self.expect) || has(self.expectNot)
+                    description:
+                      description: Description provides human-readable documentation
+                        for this sub-step's purpose.
+                      maxLength: 500
+                      type: string
+                    dryRun:
+                      description: |-
+                        DryRun is the result a dry run takes for this step when it holds its
+                        write (see WorkflowStep.dryRun).
+                      x-kubernetes-preserve-unknown-fields: true
+                    id:
+                      description: ID is the unique identifier for this sub-step.
+                      maxLength: 63
+                      pattern: ^[a-zA-Z0-9_-]+$
+                      type: string
+                    jq:
+                      description: |-
+                        JQ reshapes the sub-step's result before it is stored (see
+                        WorkflowStep.jq).
+                      type: string
+                    output:
+                      description: |-
+                        Output indicates whether this sub-step's result is included in the
+                        workflow's returned document. The result is always referenceable by
+                        later steps regardless of this flag.
+                      type: boolean
+                    paginate:
+                      description: |-
+                        Paginate makes the sub-step follow the tool's pages (see
+                        WorkflowStep.paginate).
+                      properties:
+                        itemsField:
+                          description: ItemsField is where a page's list is. Defaults
+                            to "items".
+                          minLength: 1
+                          type: string
+                        maxPages:
+                          description: MaxPages bounds the pages fetched. Defaults
+                            to 10.
+                          maximum: 1000
+                          minimum: 1
+                          type: integer
+                        tokenArg:
+                          description: |-
+                            TokenArg is the tool argument the token is passed in. Defaults to
+                            "continue".
+                          minLength: 1
+                          type: string
+                        tokenField:
+                          description: TokenField is where a page's next-page token
+                            is. Defaults to "continue".
+                          minLength: 1
+                          type: string
+                      type: object
+                    store:
+                      default: false
+                      description: |-
+                        Store is a deprecated alias for Output, kept for backwards compatibility.
+                        Prefer Output.
+                      type: boolean
+                    tool:
+                      description: Tool specifies the name of the tool to execute.
+                      minLength: 1
+                      type: string
+                  required:
+                  - id
+                  - tool
+                  type: object
+                maxItems: 20
+                type: array
               onFailure:
                 description: |-
                   OnFailure defines best-effort cleanup/rollback steps that run when the
@@ -184,6 +574,11 @@ spec:
                         for this sub-step's purpose.
                       maxLength: 500
                       type: string
+                    dryRun:
+                      description: |-
+                        DryRun is the result a dry run takes for this tool sub-step when it
+                        holds its write (see WorkflowStep.dryRun). Only valid with tool.
+                      x-kubernetes-preserve-unknown-fields: true
                     forEach:
                       description: |-
                         ForEach makes this sub-step a nested loop, one level deep. Only valid in
@@ -215,8 +610,9 @@ spec:
                         steps:
                           description: Steps is the body executed for each item.
                           items:
-                            description: WorkflowNestedStep is a tool-call step in
-                              the body of a nested forEach.
+                            description: |-
+                              WorkflowNestedStep is a tool-call step: in the body of a nested forEach,
+                              among the read steps of a wait or of cancelWhen, and in onCancel.
                             properties:
                               allowFailure:
                                 default: false
@@ -302,6 +698,11 @@ spec:
                                   for this sub-step's purpose.
                                 maxLength: 500
                                 type: string
+                              dryRun:
+                                description: |-
+                                  DryRun is the result a dry run takes for this step when it holds its
+                                  write (see WorkflowStep.dryRun).
+                                x-kubernetes-preserve-unknown-fields: true
                               id:
                                 description: ID is the unique identifier for this
                                   sub-step.
@@ -443,7 +844,7 @@ spec:
                   Output is an optional output template that shapes the workflow's
                   returned document. It is rendered once after all steps complete, against
                   .input / .results / .vars, and replaces the default
-                  {execution_id, workflow, status, input, steps[], ...} response. Each leaf
+                  {run_id, workflow, status, input, steps[], ...} response. Each leaf
                   is a Go-template/sprig expression; JSON structure is preserved so numbers
                   stay numbers and arrays stay arrays (e.g. "{{ .results.pods.items }}" or
                   "{{ len .results.events.items }}"). A leaf's type comes from the value it
@@ -462,8 +863,9 @@ spec:
                 items:
                   description: |-
                     WorkflowStep defines a single step in the workflow execution.
-                    A step is exactly one of: a tool call (tool), a loop (forEach), or a
-                    concurrent group (parallel).
+                    A step is exactly one of: a tool call (tool), a loop (forEach), a
+                    concurrent group (parallel), a wait (wait), a loop until a condition
+                    holds (repeat), a child run (workflow) or the run's end (end).
                   properties:
                     allowFailure:
                       default: false
@@ -549,6 +951,17 @@ spec:
                         for this step's purpose.
                       maxLength: 500
                       type: string
+                    dryRun:
+                      description: |-
+                        DryRun is the result a dry run takes for this tool step when it holds
+                        the step's write (any JSON, templated like args). Without it a dry
+                        run stops at the step, as completed. Only valid with tool.
+                      x-kubernetes-preserve-unknown-fields: true
+                    end:
+                      description: |-
+                        End ends the run here as completed, when its condition holds; the
+                        workflow's output renders. Mutually exclusive with the other kinds.
+                      type: boolean
                     forEach:
                       description: |-
                         ForEach executes a body of sub-steps once per item of a list. Mutually
@@ -669,6 +1082,11 @@ spec:
                                   for this sub-step's purpose.
                                 maxLength: 500
                                 type: string
+                              dryRun:
+                                description: |-
+                                  DryRun is the result a dry run takes for this tool sub-step when it
+                                  holds its write (see WorkflowStep.dryRun). Only valid with tool.
+                                x-kubernetes-preserve-unknown-fields: true
                               forEach:
                                 description: |-
                                   ForEach makes this sub-step a nested loop, one level deep. Only valid in
@@ -701,8 +1119,9 @@ spec:
                                     description: Steps is the body executed for each
                                       item.
                                     items:
-                                      description: WorkflowNestedStep is a tool-call
-                                        step in the body of a nested forEach.
+                                      description: |-
+                                        WorkflowNestedStep is a tool-call step: in the body of a nested forEach,
+                                        among the read steps of a wait or of cancelWhen, and in onCancel.
                                       properties:
                                         allowFailure:
                                           default: false
@@ -791,6 +1210,11 @@ spec:
                                             documentation for this sub-step's purpose.
                                           maxLength: 500
                                           type: string
+                                        dryRun:
+                                          description: |-
+                                            DryRun is the result a dry run takes for this step when it holds its
+                                            write (see WorkflowStep.dryRun).
+                                          x-kubernetes-preserve-unknown-fields: true
                                         id:
                                           description: ID is the unique identifier
                                             for this sub-step.
@@ -1077,6 +1501,11 @@ spec:
                               for this sub-step's purpose.
                             maxLength: 500
                             type: string
+                          dryRun:
+                            description: |-
+                              DryRun is the result a dry run takes for this tool sub-step when it
+                              holds its write (see WorkflowStep.dryRun). Only valid with tool.
+                            x-kubernetes-preserve-unknown-fields: true
                           forEach:
                             description: |-
                               ForEach makes this sub-step a nested loop, one level deep. Only valid in
@@ -1108,8 +1537,9 @@ spec:
                               steps:
                                 description: Steps is the body executed for each item.
                                 items:
-                                  description: WorkflowNestedStep is a tool-call step
-                                    in the body of a nested forEach.
+                                  description: |-
+                                    WorkflowNestedStep is a tool-call step: in the body of a nested forEach,
+                                    among the read steps of a wait or of cancelWhen, and in onCancel.
                                   properties:
                                     allowFailure:
                                       default: false
@@ -1197,6 +1627,11 @@ spec:
                                         documentation for this sub-step's purpose.
                                       maxLength: 500
                                       type: string
+                                    dryRun:
+                                      description: |-
+                                        DryRun is the result a dry run takes for this step when it holds its
+                                        write (see WorkflowStep.dryRun).
+                                      x-kubernetes-preserve-unknown-fields: true
                                     id:
                                       description: ID is the unique identifier for
                                         this sub-step.
@@ -1332,6 +1767,424 @@ spec:
                           rule: '!has(self.paginate) || has(self.tool)'
                       minItems: 1
                       type: array
+                    repeat:
+                      description: |-
+                        Repeat runs a body of steps until a condition holds (see
+                        WorkflowRepeat). Mutually exclusive with the other kinds.
+                      properties:
+                        max:
+                          description: Max bounds the rounds.
+                          maximum: 1000
+                          minimum: 1
+                          type: integer
+                        steps:
+                          description: Steps is the body.
+                          items:
+                            description: |-
+                              WorkflowRepeatStep is a step in a repeat body: a tool call, a wait, a
+                              child workflow or an end. It holds no repeat, forEach or parallel step,
+                              which keeps the CRD schema structural (non-recursive).
+                            properties:
+                              allowFailure:
+                                default: false
+                                description: AllowFailure defines if in case of an
+                                  error the run goes on.
+                                type: boolean
+                              args:
+                                additionalProperties:
+                                  x-kubernetes-preserve-unknown-fields: true
+                                description: |-
+                                  Args provides the tool's arguments, or the child workflow's input
+                                  (supports templating).
+                                type: object
+                              condition:
+                                description: |-
+                                  Condition defines an optional condition that determines whether this
+                                  step runs.
+                                properties:
+                                  args:
+                                    additionalProperties:
+                                      x-kubernetes-preserve-unknown-fields: true
+                                    description: |-
+                                      Args provides the arguments to pass to the condition tool.
+                                      Values may be any JSON type.
+                                    type: object
+                                  expect:
+                                    description: Expect defines positive health check
+                                      expectations.
+                                    properties:
+                                      jsonPath:
+                                        additionalProperties:
+                                          x-kubernetes-preserve-unknown-fields: true
+                                        description: |-
+                                          JsonPath defines JSON path conditions to check in the result.
+                                          Values may be any JSON type (typically scalars compared to a result field).
+                                        type: object
+                                      success:
+                                        description: Success indicates whether the
+                                          tool call should succeed.
+                                        type: boolean
+                                    type: object
+                                  expectNot:
+                                    description: ExpectNot defines negative health
+                                      check expectations.
+                                    properties:
+                                      jsonPath:
+                                        additionalProperties:
+                                          x-kubernetes-preserve-unknown-fields: true
+                                        description: |-
+                                          JsonPath defines JSON path conditions to check in the result.
+                                          Values may be any JSON type (typically scalars compared to a result field).
+                                        type: object
+                                      success:
+                                        description: Success indicates whether the
+                                          tool call should succeed.
+                                        type: boolean
+                                    type: object
+                                  fromStep:
+                                    description: FromStep specifies the step ID to
+                                      reference for condition evaluation.
+                                    type: string
+                                  template:
+                                    description: |-
+                                      Template is a boolean Go-template gate. When set, the step executes only
+                                      if the template renders to "true" (e.g. "{{ eq .input.env \"production\" }}").
+                                      Mutually exclusive with Tool/FromStep; when present, Expect/ExpectNot are ignored.
+                                    type: string
+                                  tool:
+                                    description: |-
+                                      Tool specifies the name of the tool to execute for condition evaluation.
+                                      Optional when FromStep or Template is used.
+                                    type: string
+                                type: object
+                                x-kubernetes-validations:
+                                - message: exactly one of template, tool, or fromStep
+                                    must be set
+                                  rule: '(has(self.template) ? 1 : 0) + (has(self.tool)
+                                    ? 1 : 0) + (has(self.fromStep) ? 1 : 0) == 1'
+                                - message: a tool or fromStep condition requires expect
+                                    or expectNot
+                                  rule: has(self.template) || has(self.expect) ||
+                                    has(self.expectNot)
+                              description:
+                                description: |-
+                                  Description provides human-readable documentation for this step's
+                                  purpose.
+                                maxLength: 500
+                                type: string
+                              dryRun:
+                                description: |-
+                                  DryRun is the result a dry run takes for a tool step when it holds its
+                                  write (see WorkflowStep.dryRun). Only valid with tool.
+                                x-kubernetes-preserve-unknown-fields: true
+                              end:
+                                description: End ends the run here as completed (see
+                                  WorkflowStep.end).
+                                type: boolean
+                              id:
+                                description: ID is the unique identifier for this
+                                  step within the workflow.
+                                maxLength: 63
+                                pattern: ^[a-zA-Z0-9_-]+$
+                                type: string
+                              jq:
+                                description: |-
+                                  JQ reshapes a tool step's result before it is stored (see
+                                  WorkflowStep.jq).
+                                type: string
+                              output:
+                                description: |-
+                                  Output indicates whether this step's result is included in the
+                                  workflow's returned document.
+                                type: boolean
+                              paginate:
+                                description: |-
+                                  Paginate makes a tool step follow the tool's pages (see
+                                  WorkflowStep.paginate).
+                                properties:
+                                  itemsField:
+                                    description: ItemsField is where a page's list
+                                      is. Defaults to "items".
+                                    minLength: 1
+                                    type: string
+                                  maxPages:
+                                    description: MaxPages bounds the pages fetched.
+                                      Defaults to 10.
+                                    maximum: 1000
+                                    minimum: 1
+                                    type: integer
+                                  tokenArg:
+                                    description: |-
+                                      TokenArg is the tool argument the token is passed in. Defaults to
+                                      "continue".
+                                    minLength: 1
+                                    type: string
+                                  tokenField:
+                                    description: TokenField is where a page's next-page
+                                      token is. Defaults to "continue".
+                                    minLength: 1
+                                    type: string
+                                type: object
+                              store:
+                                default: false
+                                description: |-
+                                  Store is a deprecated alias for Output, kept for backwards
+                                  compatibility. Prefer Output.
+                                type: boolean
+                              subject:
+                                description: Subject is what the child run is about
+                                  (templated).
+                                type: string
+                              tool:
+                                description: Tool specifies the name of the tool to
+                                  execute.
+                                type: string
+                              wait:
+                                description: Wait makes the run wait (see WorkflowStep.wait).
+                                properties:
+                                  event:
+                                    description: |-
+                                      Event makes the wait subscribe to an MCP event type: it is over
+                                      when an occurrence arrives for which until holds (any occurrence
+                                      without until), its templates seeing it as .event. A wait on an
+                                      event has no steps, every or signal.
+                                    properties:
+                                      arguments:
+                                        additionalProperties:
+                                          x-kubernetes-preserve-unknown-fields: true
+                                        description: Arguments are the subscription's
+                                          arguments (templated).
+                                        type: object
+                                      name:
+                                        description: |-
+                                          Name is the event type, as events/list names it for the run's
+                                          starter.
+                                        maxLength: 253
+                                        minLength: 1
+                                        type: string
+                                    required:
+                                    - name
+                                    type: object
+                                  every:
+                                    description: |-
+                                      Every is how often to check, a Go duration of at least 10s. Defaults
+                                      to 1m when steps are set; without steps the wait checks when its
+                                      signal arrives and at its deadline.
+                                    pattern: ^([0-9]+(\.[0-9]+)?(ns|us|ms|s|m|h))+$
+                                    type: string
+                                  signal:
+                                    description: |-
+                                      Signal names a signal (core_workflow_run_signal): a check happens at
+                                      once when it arrives. Without until, the wait is over once a signal
+                                      of this name arrives that no earlier wait took.
+                                    maxLength: 63
+                                    pattern: ^[a-zA-Z0-9_]+$
+                                    type: string
+                                  steps:
+                                    description: |-
+                                      Steps are read steps (tool calls) run on every check; their results
+                                      are visible as .results.<id> like other steps'.
+                                    items:
+                                      description: |-
+                                        WorkflowNestedStep is a tool-call step: in the body of a nested forEach,
+                                        among the read steps of a wait or of cancelWhen, and in onCancel.
+                                      properties:
+                                        allowFailure:
+                                          default: false
+                                          description: AllowFailure defines if in
+                                            case of an error execution continues.
+                                          type: boolean
+                                        args:
+                                          additionalProperties:
+                                            x-kubernetes-preserve-unknown-fields: true
+                                          description: Args provides arguments for
+                                            the tool execution (supports templating).
+                                          type: object
+                                        condition:
+                                          description: Condition defines an optional
+                                            condition that determines whether this
+                                            sub-step should execute.
+                                          properties:
+                                            args:
+                                              additionalProperties:
+                                                x-kubernetes-preserve-unknown-fields: true
+                                              description: |-
+                                                Args provides the arguments to pass to the condition tool.
+                                                Values may be any JSON type.
+                                              type: object
+                                            expect:
+                                              description: Expect defines positive
+                                                health check expectations.
+                                              properties:
+                                                jsonPath:
+                                                  additionalProperties:
+                                                    x-kubernetes-preserve-unknown-fields: true
+                                                  description: |-
+                                                    JsonPath defines JSON path conditions to check in the result.
+                                                    Values may be any JSON type (typically scalars compared to a result field).
+                                                  type: object
+                                                success:
+                                                  description: Success indicates whether
+                                                    the tool call should succeed.
+                                                  type: boolean
+                                              type: object
+                                            expectNot:
+                                              description: ExpectNot defines negative
+                                                health check expectations.
+                                              properties:
+                                                jsonPath:
+                                                  additionalProperties:
+                                                    x-kubernetes-preserve-unknown-fields: true
+                                                  description: |-
+                                                    JsonPath defines JSON path conditions to check in the result.
+                                                    Values may be any JSON type (typically scalars compared to a result field).
+                                                  type: object
+                                                success:
+                                                  description: Success indicates whether
+                                                    the tool call should succeed.
+                                                  type: boolean
+                                              type: object
+                                            fromStep:
+                                              description: FromStep specifies the
+                                                step ID to reference for condition
+                                                evaluation.
+                                              type: string
+                                            template:
+                                              description: |-
+                                                Template is a boolean Go-template gate. When set, the step executes only
+                                                if the template renders to "true" (e.g. "{{ eq .input.env \"production\" }}").
+                                                Mutually exclusive with Tool/FromStep; when present, Expect/ExpectNot are ignored.
+                                              type: string
+                                            tool:
+                                              description: |-
+                                                Tool specifies the name of the tool to execute for condition evaluation.
+                                                Optional when FromStep or Template is used.
+                                              type: string
+                                          type: object
+                                          x-kubernetes-validations:
+                                          - message: exactly one of template, tool,
+                                              or fromStep must be set
+                                            rule: '(has(self.template) ? 1 : 0) +
+                                              (has(self.tool) ? 1 : 0) + (has(self.fromStep)
+                                              ? 1 : 0) == 1'
+                                          - message: a tool or fromStep condition
+                                              requires expect or expectNot
+                                            rule: has(self.template) || has(self.expect)
+                                              || has(self.expectNot)
+                                        description:
+                                          description: Description provides human-readable
+                                            documentation for this sub-step's purpose.
+                                          maxLength: 500
+                                          type: string
+                                        dryRun:
+                                          description: |-
+                                            DryRun is the result a dry run takes for this step when it holds its
+                                            write (see WorkflowStep.dryRun).
+                                          x-kubernetes-preserve-unknown-fields: true
+                                        id:
+                                          description: ID is the unique identifier
+                                            for this sub-step.
+                                          maxLength: 63
+                                          pattern: ^[a-zA-Z0-9_-]+$
+                                          type: string
+                                        jq:
+                                          description: |-
+                                            JQ reshapes the sub-step's result before it is stored (see
+                                            WorkflowStep.jq).
+                                          type: string
+                                        output:
+                                          description: |-
+                                            Output indicates whether this sub-step's result is included in the
+                                            workflow's returned document. The result is always referenceable by
+                                            later steps regardless of this flag.
+                                          type: boolean
+                                        paginate:
+                                          description: |-
+                                            Paginate makes the sub-step follow the tool's pages (see
+                                            WorkflowStep.paginate).
+                                          properties:
+                                            itemsField:
+                                              description: ItemsField is where a page's
+                                                list is. Defaults to "items".
+                                              minLength: 1
+                                              type: string
+                                            maxPages:
+                                              description: MaxPages bounds the pages
+                                                fetched. Defaults to 10.
+                                              maximum: 1000
+                                              minimum: 1
+                                              type: integer
+                                            tokenArg:
+                                              description: |-
+                                                TokenArg is the tool argument the token is passed in. Defaults to
+                                                "continue".
+                                              minLength: 1
+                                              type: string
+                                            tokenField:
+                                              description: TokenField is where a page's
+                                                next-page token is. Defaults to "continue".
+                                              minLength: 1
+                                              type: string
+                                          type: object
+                                        store:
+                                          default: false
+                                          description: |-
+                                            Store is a deprecated alias for Output, kept for backwards compatibility.
+                                            Prefer Output.
+                                          type: boolean
+                                        tool:
+                                          description: Tool specifies the name of
+                                            the tool to execute.
+                                          minLength: 1
+                                          type: string
+                                      required:
+                                      - id
+                                      - tool
+                                      type: object
+                                    maxItems: 20
+                                    type: array
+                                  timeout:
+                                    description: Timeout bounds the wait, a Go duration
+                                      (such as 30m or 720h).
+                                    pattern: ^([0-9]+(\.[0-9]+)?(ns|us|ms|s|m|h))+$
+                                    type: string
+                                  until:
+                                    description: |-
+                                      Until is a Go template that renders true when the wait is over. It
+                                      sees .input, .results, .vars, .signals and, in a repeat body,
+                                      .repeat.
+                                    type: string
+                                required:
+                                - timeout
+                                type: object
+                              workflow:
+                                description: |-
+                                  Workflow starts a child run of the named workflow and waits until it
+                                  ends (see WorkflowStep.workflow).
+                                minLength: 1
+                                type: string
+                            required:
+                            - id
+                            type: object
+                            x-kubernetes-validations:
+                            - message: exactly one of tool, wait, workflow or end
+                                must be set
+                              rule: '(has(self.tool) ? 1 : 0) + (has(self.wait) ?
+                                1 : 0) + (has(self.workflow) ? 1 : 0) + (has(self.end)
+                                && self.end ? 1 : 0) == 1'
+                          maxItems: 50
+                          minItems: 1
+                          type: array
+                        until:
+                          description: Until is a Go template that renders true when
+                            the repeat is over.
+                          minLength: 1
+                          type: string
+                      required:
+                      - max
+                      - steps
+                      - until
+                      type: object
                     store:
                       default: false
                       description: |-
@@ -1340,21 +2193,307 @@ spec:
                         is now always available; Store now only affects result visibility and is
                         kept for backwards compatibility. Prefer Output.
                       type: boolean
+                    subject:
+                      description: |-
+                        Subject is what the child run of a workflow step is about
+                        (templated).
+                      type: string
                     tool:
                       description: |-
                         Tool specifies the name of the tool to execute for this step.
                         Mutually exclusive with forEach and parallel.
                       type: string
+                    wait:
+                      description: |-
+                        Wait makes the run wait until a condition holds or a signal arrives,
+                        holding nothing while it waits (see WorkflowWait). Mutually exclusive
+                        with the other kinds.
+                      properties:
+                        event:
+                          description: |-
+                            Event makes the wait subscribe to an MCP event type: it is over
+                            when an occurrence arrives for which until holds (any occurrence
+                            without until), its templates seeing it as .event. A wait on an
+                            event has no steps, every or signal.
+                          properties:
+                            arguments:
+                              additionalProperties:
+                                x-kubernetes-preserve-unknown-fields: true
+                              description: Arguments are the subscription's arguments
+                                (templated).
+                              type: object
+                            name:
+                              description: |-
+                                Name is the event type, as events/list names it for the run's
+                                starter.
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        every:
+                          description: |-
+                            Every is how often to check, a Go duration of at least 10s. Defaults
+                            to 1m when steps are set; without steps the wait checks when its
+                            signal arrives and at its deadline.
+                          pattern: ^([0-9]+(\.[0-9]+)?(ns|us|ms|s|m|h))+$
+                          type: string
+                        signal:
+                          description: |-
+                            Signal names a signal (core_workflow_run_signal): a check happens at
+                            once when it arrives. Without until, the wait is over once a signal
+                            of this name arrives that no earlier wait took.
+                          maxLength: 63
+                          pattern: ^[a-zA-Z0-9_]+$
+                          type: string
+                        steps:
+                          description: |-
+                            Steps are read steps (tool calls) run on every check; their results
+                            are visible as .results.<id> like other steps'.
+                          items:
+                            description: |-
+                              WorkflowNestedStep is a tool-call step: in the body of a nested forEach,
+                              among the read steps of a wait or of cancelWhen, and in onCancel.
+                            properties:
+                              allowFailure:
+                                default: false
+                                description: AllowFailure defines if in case of an
+                                  error execution continues.
+                                type: boolean
+                              args:
+                                additionalProperties:
+                                  x-kubernetes-preserve-unknown-fields: true
+                                description: Args provides arguments for the tool
+                                  execution (supports templating).
+                                type: object
+                              condition:
+                                description: Condition defines an optional condition
+                                  that determines whether this sub-step should execute.
+                                properties:
+                                  args:
+                                    additionalProperties:
+                                      x-kubernetes-preserve-unknown-fields: true
+                                    description: |-
+                                      Args provides the arguments to pass to the condition tool.
+                                      Values may be any JSON type.
+                                    type: object
+                                  expect:
+                                    description: Expect defines positive health check
+                                      expectations.
+                                    properties:
+                                      jsonPath:
+                                        additionalProperties:
+                                          x-kubernetes-preserve-unknown-fields: true
+                                        description: |-
+                                          JsonPath defines JSON path conditions to check in the result.
+                                          Values may be any JSON type (typically scalars compared to a result field).
+                                        type: object
+                                      success:
+                                        description: Success indicates whether the
+                                          tool call should succeed.
+                                        type: boolean
+                                    type: object
+                                  expectNot:
+                                    description: ExpectNot defines negative health
+                                      check expectations.
+                                    properties:
+                                      jsonPath:
+                                        additionalProperties:
+                                          x-kubernetes-preserve-unknown-fields: true
+                                        description: |-
+                                          JsonPath defines JSON path conditions to check in the result.
+                                          Values may be any JSON type (typically scalars compared to a result field).
+                                        type: object
+                                      success:
+                                        description: Success indicates whether the
+                                          tool call should succeed.
+                                        type: boolean
+                                    type: object
+                                  fromStep:
+                                    description: FromStep specifies the step ID to
+                                      reference for condition evaluation.
+                                    type: string
+                                  template:
+                                    description: |-
+                                      Template is a boolean Go-template gate. When set, the step executes only
+                                      if the template renders to "true" (e.g. "{{ eq .input.env \"production\" }}").
+                                      Mutually exclusive with Tool/FromStep; when present, Expect/ExpectNot are ignored.
+                                    type: string
+                                  tool:
+                                    description: |-
+                                      Tool specifies the name of the tool to execute for condition evaluation.
+                                      Optional when FromStep or Template is used.
+                                    type: string
+                                type: object
+                                x-kubernetes-validations:
+                                - message: exactly one of template, tool, or fromStep
+                                    must be set
+                                  rule: '(has(self.template) ? 1 : 0) + (has(self.tool)
+                                    ? 1 : 0) + (has(self.fromStep) ? 1 : 0) == 1'
+                                - message: a tool or fromStep condition requires expect
+                                    or expectNot
+                                  rule: has(self.template) || has(self.expect) ||
+                                    has(self.expectNot)
+                              description:
+                                description: Description provides human-readable documentation
+                                  for this sub-step's purpose.
+                                maxLength: 500
+                                type: string
+                              dryRun:
+                                description: |-
+                                  DryRun is the result a dry run takes for this step when it holds its
+                                  write (see WorkflowStep.dryRun).
+                                x-kubernetes-preserve-unknown-fields: true
+                              id:
+                                description: ID is the unique identifier for this
+                                  sub-step.
+                                maxLength: 63
+                                pattern: ^[a-zA-Z0-9_-]+$
+                                type: string
+                              jq:
+                                description: |-
+                                  JQ reshapes the sub-step's result before it is stored (see
+                                  WorkflowStep.jq).
+                                type: string
+                              output:
+                                description: |-
+                                  Output indicates whether this sub-step's result is included in the
+                                  workflow's returned document. The result is always referenceable by
+                                  later steps regardless of this flag.
+                                type: boolean
+                              paginate:
+                                description: |-
+                                  Paginate makes the sub-step follow the tool's pages (see
+                                  WorkflowStep.paginate).
+                                properties:
+                                  itemsField:
+                                    description: ItemsField is where a page's list
+                                      is. Defaults to "items".
+                                    minLength: 1
+                                    type: string
+                                  maxPages:
+                                    description: MaxPages bounds the pages fetched.
+                                      Defaults to 10.
+                                    maximum: 1000
+                                    minimum: 1
+                                    type: integer
+                                  tokenArg:
+                                    description: |-
+                                      TokenArg is the tool argument the token is passed in. Defaults to
+                                      "continue".
+                                    minLength: 1
+                                    type: string
+                                  tokenField:
+                                    description: TokenField is where a page's next-page
+                                      token is. Defaults to "continue".
+                                    minLength: 1
+                                    type: string
+                                type: object
+                              store:
+                                default: false
+                                description: |-
+                                  Store is a deprecated alias for Output, kept for backwards compatibility.
+                                  Prefer Output.
+                                type: boolean
+                              tool:
+                                description: Tool specifies the name of the tool to
+                                  execute.
+                                minLength: 1
+                                type: string
+                            required:
+                            - id
+                            - tool
+                            type: object
+                          maxItems: 20
+                          type: array
+                        timeout:
+                          description: Timeout bounds the wait, a Go duration (such
+                            as 30m or 720h).
+                          pattern: ^([0-9]+(\.[0-9]+)?(ns|us|ms|s|m|h))+$
+                          type: string
+                        until:
+                          description: |-
+                            Until is a Go template that renders true when the wait is over. It
+                            sees .input, .results, .vars, .signals and, in a repeat body,
+                            .repeat.
+                          type: string
+                      required:
+                      - timeout
+                      type: object
+                    workflow:
+                      description: |-
+                        Workflow starts a run of the named workflow as a child of this run --
+                        in the same namespace, acting as the same starter, with args
+                        (templated) as its input -- and waits until it ends. The step's
+                        result is {runId, status, output, error}; a failed or cancelled
+                        child fails the step. Cancelling the run cancels the child.
+                        Mutually exclusive with the other kinds.
+                      minLength: 1
+                      type: string
                   required:
                   - id
                   type: object
                   x-kubernetes-validations:
-                  - message: exactly one of tool, forEach, or parallel must be set
+                  - message: exactly one of tool, forEach, parallel, wait, repeat,
+                      workflow or end must be set
                     rule: '(has(self.tool) ? 1 : 0) + (has(self.forEach) ? 1 : 0)
-                      + (has(self.parallel) ? 1 : 0) == 1'
+                      + (has(self.parallel) ? 1 : 0) + (has(self.wait) ? 1 : 0) +
+                      (has(self.repeat) ? 1 : 0) + (has(self.workflow) ? 1 : 0) +
+                      (has(self.end) && self.end ? 1 : 0) == 1'
                   - message: paginate applies to a tool step only
                     rule: '!has(self.paginate) || has(self.tool)'
+                maxItems: 1000
                 minItems: 1
+                type: array
+              subscriptions:
+                description: |-
+                  Subscriptions start a run for each new occurrence of an MCP event
+                  type (see WorkflowSubscription). Valid only in a namespace with an
+                  organization principal.
+                items:
+                  description: |-
+                    WorkflowSubscription starts a run of the Workflow for each new occurrence
+                    of an MCP event type (an entry of spec.subscriptions). It is valid only in
+                    a namespace with an organization principal: muster subscribes as that
+                    principal, and the runs act as it. Its templates see the occurrence as
+                    .event (eventId, name, timestamp, data).
+                  properties:
+                    args:
+                      additionalProperties:
+                        x-kubernetes-preserve-unknown-fields: true
+                      description: Args are the run's input (templated).
+                      type: object
+                    arguments:
+                      additionalProperties:
+                        x-kubernetes-preserve-unknown-fields: true
+                      description: |-
+                        Arguments are the subscription's arguments: everyone who names the
+                        same event type with the same arguments shares one subscription.
+                      type: object
+                    event:
+                      description: |-
+                        Event is the event type, as events/list names it for the namespace's
+                        organization principal.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    subject:
+                      description: |-
+                        Subject is a Go template naming what the run is about. An
+                        occurrence whose subject an open run of the Workflow has is
+                        delivered to that run and starts none.
+                      maxLength: 1000
+                      type: string
+                    when:
+                      description: |-
+                        When is a Go template that renders true for an occurrence that
+                        starts a run; every occurrence does without it.
+                      type: string
+                  required:
+                  - event
+                  type: object
+                maxItems: 20
                 type: array
             required:
             - steps

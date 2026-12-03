@@ -54,7 +54,6 @@ type MusterClient interface {
 	UpdateWorkflowStatus(ctx context.Context, workflow *musterv1alpha1.Workflow) error
 
 	// Service operations (to be implemented in future)
-	// WorkflowExecution operations (to be implemented in future)
 
 	// Event operations
 	CreateEvent(ctx context.Context, obj client.Object, reason, message, eventType string) error

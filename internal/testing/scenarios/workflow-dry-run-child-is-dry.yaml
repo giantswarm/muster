@@ -1,0 +1,106 @@
+name: "workflow-dry-run-child-is-dry"
+description: "A child of a dry run is dry: a dry parent's workflow step starts a dry child, which reads for real and holds its write; when the child stops at a write without an answer, its parent ends the same way, naming its own step."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "dry-run", "child"]
+timeout: "3m"
+
+# Given: a live Workflow "change" that reads a repository and opens a pull
+#        request (no dryRun answer); a dry Workflow "item" whose workflow
+#        step starts "change".
+# When:  "item" runs.
+# Then:  the child is dry: the read runs, open_pr is held and the child
+#        stops there; the parent completes stopped at its step "change".
+
+pre_configuration:
+  mcp_servers:
+    - name: "forge"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "get_repo"
+            description: "Reads a repository"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: { repo: { type: "string" } } }
+            responses: [ { response: { default_branch: "main" } } ]
+          - name: "open_pr"
+            description: "Opens a pull request"
+            input_schema: { type: "object", properties: { repo: { type: "string" } } }
+            responses: [ { response: { number: 42 } } ]
+
+steps:
+  - id: "create-child"
+    tool: "core_workflow_create"
+    args:
+      name: "change"
+      args: { repo: { type: "string", required: true } }
+      steps:
+        - { id: "repo", tool: "x_forge_get_repo", args: { repo: "{{ .input.repo }}" } }
+        - { id: "pr", tool: "x_forge_open_pr", args: { repo: "{{ .input.repo }}" } }
+    expected: { success: true }
+
+  - id: "create-parent"
+    tool: "core_workflow_create"
+    args:
+      name: "item"
+      dryRun: true
+      args: { repo: { type: "string", required: true } }
+      steps:
+        - id: "change"
+          workflow: "change"
+          subject: "{{ .input.repo }}"
+          args: { repo: "{{ .input.repo }}" }
+    expected: { success: true }
+
+  - id: "parent-waits"
+    tool: "workflow_item"
+    args: { repo: "muster" }
+    expected:
+      success: true
+      json_path: { status: "waiting", waiting.step: "change", dry_run: true }
+
+  - id: "parent-stopped"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ parent-waits.run_id }}", include_steps: false }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        status: "completed"
+        dry_run: true
+        result.dry_run_stopped_at: "change"
+      contains: ["stopped at pr"]
+
+  - id: "child-is-dry"
+    tool: "core_workflow_run_list"
+    args: { workflow_name: "change", subject: "muster" }
+    expected:
+      success: true
+      json_path:
+        runs.0.dry_run: true
+        runs.0.status: "completed"
+        runs.0.parent_run_id: "{{ parent-waits.run_id }}"
+
+  - id: "child-read-for-real"
+    tool: "test_get_mock_calls"
+    args: { server: "forge", tool: "get_repo" }
+    expected:
+      success: true
+      json_path: { count: 1 }
+
+  - id: "child-wrote-nothing"
+    tool: "test_get_mock_calls"
+    args: { server: "forge", tool: "open_pr" }
+    expected:
+      success: true
+      json_path: { count: 0 }
+
+cleanup:
+  - id: "delete-parent"
+    tool: "core_workflow_delete"
+    args: { name: "item" }
+    expected: { success: true }
+  - id: "delete-child"
+    tool: "core_workflow_delete"
+    args: { name: "change" }
+    expected: { success: true }

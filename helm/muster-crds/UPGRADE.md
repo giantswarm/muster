@@ -1,6 +1,6 @@
 # Upgrading muster-crds
 
-`muster-crds` ships the `MCPServer`, `Workflow`, `WorkflowExecution`, `Procedure`, `ProcedureRun`, `Trigger`, `Queue` and `Observation` CustomResourceDefinitions.
+`muster-crds` ships the `MCPServer` and `Workflow` CustomResourceDefinitions.
 It is a regular Helm chart (the CRDs live in `files/crds/` and are rendered by
 `templates/crds.yaml`), so CRD changes are applied on `helm upgrade` like any
 other templated resource — unlike CRDs placed in the Helm 3 `crds/` directory,
@@ -29,6 +29,20 @@ HelmRelease.
 In an umbrella chart, encode the ordering with an
 explicit dependency ordering or a sync wave so the CRD chart always lands first.
 
+## WorkflowExecution is gone
+
+muster no longer writes `WorkflowExecution` records: every Workflow run is kept
+in muster's run store (Postgres, or memory without a database) and read with
+`core_workflow_run_list` and `core_workflow_run_get`. Neither chart ships the
+`workflowexecutions.muster.giantswarm.io` CRD any more, and because it carries
+`helm.sh/resource-policy: keep`, an upgrade leaves the CRD and the records muster
+wrote before in the cluster. Nothing reads them; delete them once you no longer
+need the old records:
+
+```bash
+kubectl delete crd workflowexecutions.muster.giantswarm.io
+```
+
 ## CRD schema-deprecation ratchet
 
 CustomResourceDefinition schema changes are a one-way ratchet at the Kubernetes
@@ -39,9 +53,8 @@ convertible. Practical consequences for upgrades:
 - **Additive changes are safe.** New optional fields, new served versions, and
   widened validation apply cleanly on `helm upgrade`.
 - **Removing or narrowing fields can reject existing stored objects.** Before
-  tightening validation, ensure no stored `MCPServer`, `Workflow`, `WorkflowExecution`,
-  `Procedure` or `ProcedureRun` violates the new schema, or the API server will refuse to serve /
-  convert them.
+  tightening validation, ensure no stored `MCPServer` or `Workflow`
+  violates the new schema, or the API server will refuse to serve / convert them.
 - **Never drop the storage version in a single step.** Add the new version as
   served, migrate stored objects, then remove the old version in a later
   release. Removing the only `storage: true` version is rejected.
@@ -52,12 +65,25 @@ convertible. Practical consequences for upgrades:
 ## Uninstall / removal
 
 The CRDs carry `helm.sh/resource-policy: keep`, so `helm uninstall muster-crds`
-leaves them — and every `MCPServer`, `Workflow`, `WorkflowExecution`, `Procedure`, `ProcedureRun` and `Trigger` resource — untouched. Removing
+leaves them — and every `MCPServer` and `Workflow` resource — untouched. Removing
 the CRDs is a deliberate, destructive operation that also deletes all dependent
 custom resources:
 
 ```bash
-kubectl delete crd mcpservers.muster.giantswarm.io workflows.muster.giantswarm.io \
-  workflowexecutions.muster.giantswarm.io procedures.muster.giantswarm.io \
-  procedureruns.muster.giantswarm.io triggers.muster.giantswarm.io
+kubectl delete crd mcpservers.muster.giantswarm.io workflows.muster.giantswarm.io
+```
+
+## CRDs removed in 6.0.0
+
+muster 5.67.0 (and its release candidates) shipped five more CRDs for a
+separate run engine that 6.0.0 removes (ADR 013): `procedures`,
+`procedureruns`, `triggers`, `queues` and `observations`. Neither chart ships
+them any more, and their `helm.sh/resource-policy: keep` leaves them on a
+cluster that ran such a release. muster no longer reads them. Delete
+them, and every object of theirs with them, once nothing depends on those
+objects:
+
+```bash
+kubectl delete crd procedures.muster.giantswarm.io procedureruns.muster.giantswarm.io \
+  triggers.muster.giantswarm.io queues.muster.giantswarm.io observations.muster.giantswarm.io
 ```

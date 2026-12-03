@@ -14,6 +14,7 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/egress"
+	"github.com/giantswarm/muster/v5/internal/mcpevents"
 )
 
 // MCPClient defines the interface for MCP client implementations.
@@ -158,6 +159,13 @@ type baseMCPClient struct {
 	// the tool calls in flight (see progress.go).
 	progress progressRouter
 
+	// eventStreams routes the server's notifications/events/* to the event
+	// streams in flight, and eventTypes keeps the connection's event type
+	// listing for their headers (events.go).
+	eventStreams mcpevents.Router
+	eventTypesMu sync.Mutex
+	eventTypes   eventTypeCache
+
 	// listenMode makes a streamable-http client negotiate protocol revision
 	// 2026-07-28 for subscriptions/listen (client_listen.go).
 	listenMode bool
@@ -287,6 +295,7 @@ func (b *baseMCPClient) recordHandshake(result *mcp.InitializeResult) {
 func (b *baseMCPClient) clearHandshake() {
 	b.stopListChangedStream()
 	b.invalidateToolDefinitions()
+	b.forgetEventTypes()
 	b.legacyBackend = false
 	b.negotiatedProtocolVersion = ""
 	b.serverCapabilities = mcp.ServerCapabilities{}
@@ -515,7 +524,8 @@ func (b *baseMCPClient) wireNotificationHandler() {
 	}
 }
 
-// dispatchNotification routes progress to the call it belongs to, re-reads
+// dispatchNotification routes progress to the call it belongs to and the
+// notifications of an event stream to that stream, re-reads
 // the server's discover result and tells the OnSessionRecovered handler when
 // a reopened list-changes stream is acknowledged (rediscover), and passes
 // every other notification to the stored handler.
@@ -525,6 +535,9 @@ func (b *baseMCPClient) dispatchNotification(notification mcp.JSONRPCNotificatio
 	}
 	if notification.Method == string(mcp.MethodNotificationProgress) {
 		b.progress.route(notification)
+		return
+	}
+	if b.eventStreams.Route(notification) {
 		return
 	}
 

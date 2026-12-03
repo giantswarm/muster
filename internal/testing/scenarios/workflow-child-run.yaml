@@ -1,0 +1,120 @@
+name: "workflow-child-run"
+description: "A workflow step starts a child run of another workflow, about a subject and with templated input, and its run waits until the child ends: the child's output becomes the step's result. A child that fails fails its step and the parent; with allowFailure the parent goes on and sees the child's status."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "child", "subject"]
+timeout: "3m"
+
+pre_configuration:
+  mcp_servers:
+    - name: "forge"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "open_pr"
+            description: "Opens a pull request; refuses the repository 'broken'"
+            input_schema:
+              type: "object"
+              properties: { repo: { type: "string" } }
+            responses:
+              - { condition: { repo: "broken" }, error: "repository is archived" }
+              - { response: { number: 42 } }
+
+steps:
+  - id: "create-child"
+    tool: "core_workflow_create"
+    args:
+      name: "change"
+      args: { repo: { type: "string", required: true } }
+      steps: [ { id: "pr", tool: "x_forge_open_pr", args: { repo: "{{ .input.repo }}" } } ]
+      output: { pr: "{{ .results.pr.number }}" }
+    expected: { success: true }
+
+  - id: "create-parent"
+    tool: "core_workflow_create"
+    args:
+      name: "item"
+      args:
+        repo: { type: "string", required: true }
+        lenient: { type: "boolean", default: false }
+      steps:
+        - id: "change"
+          workflow: "change"
+          subject: "https://example.com/{{ .input.repo }}"
+          args: { repo: "{{ .input.repo }}" }
+          allowFailure: true
+        - id: "strict"
+          condition: { template: "{{ not .input.lenient }}" }
+          workflow: "change"
+          args: { repo: "{{ .input.repo }}" }
+      output:
+        child: "{{ .results.change.status }}"
+    expected: { success: true }
+
+  - id: "parent-waits"
+    tool: "workflow_item"
+    args: { repo: "muster" }
+    expected:
+      success: true
+      json_path: { status: "waiting", waiting.step: "change" }
+      contains: ["child_run_id"]
+
+  - id: "parent-completed"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ parent-waits.run_id }}" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        status: "completed"
+        result.child: "completed"
+        steps.0.step_id: "change"
+        steps.0.tool: "workflow_change"
+        steps.0.result.status: "completed"
+        steps.0.result.output.pr: 42
+
+  - id: "children-name-their-parent"
+    tool: "core_workflow_run_list"
+    args: { workflow_name: "change", subject: "https://example.com/muster" }
+    expected:
+      success: true
+      json_path:
+        runs.0.status: "completed"
+        runs.0.parent_run_id: "{{ parent-waits.run_id }}"
+
+  - id: "lenient-parent"
+    tool: "workflow_item"
+    args: { repo: "broken", lenient: true }
+    expected: { success: true }
+
+  - id: "lenient-parent-went-on"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ lenient-parent.run_id }}", include_steps: false }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path: { status: "completed", result.child: "failed" }
+
+  - id: "strict-parent"
+    tool: "workflow_item"
+    args: { repo: "broken" }
+    expected: { success: true }
+
+  - id: "strict-parent-failed"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ strict-parent.run_id }}", include_steps: false }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path: { status: "failed" }
+      contains: ["of workflow change failed", "repository is archived"]
+
+cleanup:
+  - id: "delete-parent"
+    tool: "core_workflow_delete"
+    args: { name: "item" }
+    expected: { success: true }
+  - id: "delete-child"
+    tool: "core_workflow_delete"
+    args: { name: "change" }
+    expected: { success: true }

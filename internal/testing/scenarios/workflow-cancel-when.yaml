@@ -1,0 +1,105 @@
+name: "workflow-cancel-when"
+description: "cancelWhen guards a waiting run: it is checked when the run starts and on every wake, its interval bounds how long the run sleeps, and once its read step shows the issue closed the run is cancelled with its onCancel steps run, before its own wait timed out."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "cancel", "cancelWhen", "onCancel", "clock"]
+timeout: "3m"
+
+pre_configuration:
+  clock: { start: "2026-12-01T09:00:00Z" }
+  mcp_servers:
+    - name: "tracker"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "issue"
+            description: "Reads an issue"
+            responses: [ { response: { closed: false } } ]
+          - name: "unclaim"
+            description: "Unclaims an issue"
+            responses: [ { response: { unclaimed: true } } ]
+
+steps:
+  - id: "create"
+    tool: "core_workflow_create"
+    args:
+      name: "guarded-item"
+      cancelWhen:
+        steps: [ { id: "issue", tool: "x_tracker_issue" } ]
+        until: "{{ .results.issue.closed }}"
+        every: "15m"
+      onCancel: [ { id: "unclaim", tool: "x_tracker_unclaim" } ]
+      steps:
+        - id: "decision"
+          wait: { signal: "decision", timeout: "24h" }
+    expected: { success: true }
+
+  - id: "run-waits"
+    tool: "workflow_guarded-item"
+    args: {}
+    expected:
+      success: true
+      json_path: { status: "waiting" }
+
+  - id: "woken-by-its-guard"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-waits.run_id }}", include_steps: false }
+    expected:
+      success: true
+      json_path: { status: "waiting", wake_at: "2026-12-01T09:15:00Z" }
+
+  - id: "a-check-that-does-not-hold"
+    tool: "test_advance_clock"
+    args: { duration: "15m" }
+    expected: { success: true }
+
+  - id: "still-waiting"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-waits.run_id }}", include_steps: false }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path: { status: "waiting", wake_at: "2026-12-01T09:30:00Z" }
+
+  - id: "issue-closed"
+    tool: "test_set_mock_tool_responses"
+    args: { server: "tracker", tool: "issue", responses: [ { response: { closed: true } } ] }
+    expected: { success: true }
+
+  - id: "next-guard-check"
+    tool: "test_advance_clock"
+    args: { duration: "15m" }
+    expected: { success: true }
+
+  - id: "cancelled"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-waits.run_id }}" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        status: "cancelled"
+        steps.0.step_id: "issue"
+        steps.0.result.closed: true
+        steps.1.step_id: "unclaim"
+      contains: ["its cancelWhen held"]
+
+  - id: "guard-read-three-times"
+    tool: "test_get_mock_calls"
+    args: { server: "tracker", tool: "issue" }
+    expected:
+      success: true
+      json_path: { count: 3 }
+
+  - id: "unclaimed-once"
+    tool: "test_get_mock_calls"
+    args: { server: "tracker", tool: "unclaim" }
+    expected:
+      success: true
+      json_path: { count: 1 }
+
+cleanup:
+  - id: "delete"
+    tool: "core_workflow_delete"
+    args: { name: "guarded-item" }
+    expected: { success: true }

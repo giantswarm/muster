@@ -101,21 +101,14 @@ func TestVisibility_CachesOnlyCompleteAnswers(t *testing.T) {
 	}
 }
 
-// muster calling as itself (the durable-run controller) carries no ID token:
-// it sees the servers of its own namespace and no other, without asking the
-// API server, and a person's tokenless session still sees nothing.
-func TestVisibility_MusterItselfSeesItsOwnNamespace(t *testing.T) {
+// A session without an ID token sees no server, not even those of muster's
+// namespace, without asking the API server.
+func TestVisibility_TokenlessSessionSeesNoServer(t *testing.T) {
 	v := NewVisibility(nil, nil, "", "muster")
 	api.RegisterMCPServerVisibility(v)
 	t.Cleanup(func() { api.RegisterMCPServerVisibility(nil) })
 
-	view := api.CallerVisibility(api.WithMusterCaller(context.Background()))
-	for key, want := range map[string]bool{"github": true, "muster/github": true, "org-a/github": false} {
-		if got := view.Sees(key); got != want {
-			t.Errorf("muster: Sees(%q) = %t, want %t", key, got, want)
-		}
-	}
-	if person := api.CallerVisibility(context.Background()); person.Sees("github") {
+	if person := api.CallerVisibility(context.Background()); person.Sees("github") || person.Sees("muster/github") {
 		t.Error("a session without an ID token sees muster's servers")
 	}
 }

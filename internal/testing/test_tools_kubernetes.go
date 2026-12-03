@@ -12,7 +12,7 @@ import (
 // watches end, its next request is refused) or gives it back (reachable:
 // true). Neither touches the control plane itself, nor the other instances
 // sharing it. With replica, only that replica's relay: its process keeps
-// running cut off (a partitioned leader) while the others keep theirs.
+// running cut off (a partitioned replica) while the others keep theirs.
 // args: reachable (bool, required), replica (optional; every replica when
 // omitted).
 func (h *TestToolsHandler) handleSetAPIServerReachable(_ context.Context, args map[string]interface{}) (interface{}, error) {
@@ -92,9 +92,8 @@ func (h *TestToolsHandler) handlePatchCR(ctx context.Context, args map[string]in
 // handleGetCR reads an object as the API server stores it -- metadata, spec
 // or data, and the status muster wrote -- so a scenario can assert with
 // json_path on status.state, labels or a spec field. args: name (required),
-// kind (any kind the API server serves: MCPServer when omitted, ConfigMap,
-// Lease, ProcedureRun, ...), namespace (optional; the instance's when
-// omitted).
+// kind (any kind the API server serves: MCPServer when omitted, Workflow,
+// ConfigMap, ...), namespace (optional; the instance's when omitted).
 func (h *TestToolsHandler) handleGetCR(ctx context.Context, args map[string]interface{}) (interface{}, error) {
 	if h.instanceManager == nil || h.currentInstance == nil {
 		return nil, fmt.Errorf("instance manager or current instance not available")

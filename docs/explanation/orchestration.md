@@ -284,12 +284,12 @@ point at a collector, and workflow executions are traced as spans (per workflow
 and per step). Consume that data in your observability backend — there is no
 muster-specific metrics CLI.
 
-Per-execution detail is also recorded on the workflow execution object itself
-(step status, inputs, results, and timing) and retrievable with:
+Every run is also kept with its steps (status, attempt, inputs, results and
+timing) and retrievable with:
 
 ```bash
-muster get workflow-execution <id> -o yaml
-muster list workflow-execution
+muster get workflow-run <id> -o yaml
+muster list workflow-run
 ```
 
 ## Best Practices

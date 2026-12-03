@@ -1,0 +1,134 @@
+name: "workflow-run-retry"
+description: "A failed run is retried from the step that failed, as that step's next attempt: the step before it is not repeated, each attempt's call carries an idempotency key of its own, and a run that ended can be neither retried nor cancelled."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "retry", "cancel", "idempotency"]
+timeout: "3m"
+
+pre_configuration:
+  mcp_servers:
+    - name: "fixture"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "read"
+            description: "Reads something"
+            responses: [ { response: { read: true } } ]
+          - name: "write"
+            description: "Writes something"
+            responses: [ { response: { written: true } } ]
+
+steps:
+  - id: "write-fails-once"
+    tool: "test_set_mock_tool_fault"
+    args: { server: "fixture", tool: "write", fault: "bug", times: 1 }
+    expected:
+      success: true
+
+  - id: "create-workflow"
+    tool: "core_workflow_create"
+    args:
+      name: "retry-flaky"
+      steps:
+        - { id: "read", tool: "x_fixture_read" }
+        - { id: "write", tool: "x_fixture_write" }
+    expected:
+      success: true
+    cleanup:
+      - tool: "core_workflow_delete"
+        args: { name: "retry-flaky" }
+
+  - id: "run-fails"
+    description: "The write's error fails the run"
+    tool: "workflow_retry-flaky"
+    args: {}
+    expected:
+      success: false
+
+  - id: "failed-run"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-fails.run_id }}" }
+    expected:
+      success: true
+      json_path:
+        status: "failed"
+        steps.0.step_id: "read"
+        steps.0.status: "completed"
+        steps.1.step_id: "write"
+        steps.1.status: "failed"
+        steps.1.attempt: 1
+      contains: ["step write failed"]
+
+  - id: "retry"
+    tool: "core_workflow_run_retry"
+    args: { run_id: "{{ run-fails.run_id }}" }
+    expected:
+      success: true
+      json_path:
+        status: "queued"
+
+  - id: "retried-run-completes"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ run-fails.run_id }}" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        status: "completed"
+        steps.2.step_id: "write"
+        steps.2.status: "completed"
+        steps.2.attempt: 2
+        steps.2.seq: 3
+
+  - id: "write-reached-twice-with-two-keys"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "write" }
+    expected:
+      success: true
+      json_path:
+        count: 2
+        max_per_key: 1
+
+  - id: "read-not-repeated"
+    tool: "test_get_mock_calls"
+    args: { server: "fixture", tool: "read" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+
+  - id: "completed-run-is-not-retried"
+    tool: "core_workflow_run_retry"
+    args: { run_id: "{{ run-fails.run_id }}" }
+    expected:
+      success: false
+      error_contains: ["only a failed workflow run can be retried"]
+
+  - id: "completed-run-is-not-cancelled"
+    tool: "core_workflow_run_cancel"
+    args: { run_id: "{{ run-fails.run_id }}" }
+    expected:
+      success: false
+      error_contains: ["already ended"]
+
+  - id: "unknown-run-is-not-found"
+    tool: "core_workflow_run_cancel"
+    args: { run_id: "00000000-0000-0000-0000-000000000000" }
+    expected:
+      success: false
+      error_contains: ["not found"]
+
+  - id: "listed-by-status"
+    tool: "core_workflow_run_list"
+    args: { workflow_name: "retry-flaky", status: "completed" }
+    expected:
+      success: true
+      json_path:
+        runs.0.run_id: "{{ run-fails.run_id }}"
+
+cleanup:
+  - id: "delete-workflow"
+    tool: "core_workflow_delete"
+    args: { name: "retry-flaky" }
+    expected:
+      success: true

@@ -67,6 +67,12 @@ func (v ServerVisibility) Sees(serverKey string) bool {
 	return v.namespaces[namespace]
 }
 
+// SeesNamespace reports whether the caller may see the servers of a
+// namespace, and with them its Workflows.
+func (v ServerVisibility) SeesNamespace(namespace string) bool {
+	return !v.restricted || v.namespaces[namespace]
+}
+
 // SeesEvent reports whether the caller may see an event: an event about an
 // MCPServer only when the caller sees the servers of its namespace.
 func (v ServerVisibility) SeesEvent(event EventResult) bool {
@@ -135,8 +141,7 @@ func GetMCPServerVisibility() MCPServerVisibilityHandler {
 
 // CallerVisibility returns the view of the caller of ctx: every server when
 // no visibility handler is registered. An organization principal sees the
-// servers of its namespace, whether or not a handler is registered; muster
-// calling as itself (WithMusterCaller) sees the servers of its own namespace.
+// servers of its namespace, whether or not a handler is registered.
 func CallerVisibility(ctx context.Context) ServerVisibility {
 	if p, ok := OrganizationPrincipalFromContext(ctx); ok {
 		return p.Visibility()
@@ -144,12 +149,6 @@ func CallerVisibility(ctx context.Context) ServerVisibility {
 	h := GetMCPServerVisibility()
 	if h == nil {
 		return AllServersVisible()
-	}
-	if IsMusterCaller(ctx) {
-		if m, ok := h.(MusterVisibilityHandler); ok {
-			return m.MusterVisibility()
-		}
-		return NoServerVisible("the visibility handler cannot tell which MCP servers muster itself may see")
 	}
 	return h.CallerVisibility(ctx)
 }

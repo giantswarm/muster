@@ -1,0 +1,119 @@
+name: "workflow-dry-run-argument"
+description: "The reserved _dryRun argument makes one run of a live Workflow dry: that run holds the write and keeps no _dryRun in its input, the next call without it writes. _dryRun false cannot make a run of a dry Workflow live."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "dry-run"]
+timeout: "3m"
+
+# Given: a live Workflow whose only step labels an issue, a write answered
+#        with {labelled: true}.
+# When:  it runs with _dryRun true, then without it.
+# Then:  the first run is dry and holds the write; the second writes.
+# When:  the Workflow is made dry and runs with _dryRun false.
+# Then:  the run is dry all the same.
+
+pre_configuration:
+  mcp_servers:
+    - name: "tracker"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "label"
+            description: "Labels an issue"
+            annotations: { read_only_hint: false, idempotent_hint: true, destructive_hint: false }
+            input_schema: { type: "object", properties: { issue: { type: "string" } } }
+            responses: [ { response: { labelled: true } } ]
+
+steps:
+  - id: "create"
+    tool: "core_workflow_create"
+    args:
+      name: "label-issue"
+      args: { issue: { type: "string", required: true } }
+      steps:
+        - id: "label"
+          tool: "x_tracker_label"
+          args: { issue: "{{ .input.issue }}" }
+          dryRun: { labelled: "{{ .input.issue }}" }
+    expected: { success: true }
+
+  - id: "dry-run"
+    tool: "workflow_label-issue"
+    args: { issue: "7", _dryRun: true }
+    expected:
+      success: true
+      json_path:
+        dry_run: true
+        status: "completed"
+
+  - id: "dry-run-kept"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ dry-run.run_id }}" }
+    expected:
+      success: true
+      json_path:
+        dry_run: true
+        held_writes: 1
+        input: { issue: "7" }
+        steps.0.status: "held"
+        steps.0.result.labelled: "7"
+        steps.0.held.idempotent_hint: true
+        steps.0.held.destructive_hint: false
+
+  - id: "nothing-written"
+    tool: "test_get_mock_calls"
+    args: { server: "tracker", tool: "label" }
+    expected:
+      success: true
+      json_path: { count: 0 }
+
+  - id: "live-run"
+    tool: "workflow_label-issue"
+    args: { issue: "8" }
+    expected:
+      success: true
+      json_path: { status: "completed" }
+      not_contains: ["dry_run"]
+
+  - id: "written"
+    tool: "test_get_mock_calls"
+    args: { server: "tracker", tool: "label" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+        calls.0.arguments.issue: "8"
+
+  - id: "make-it-dry"
+    tool: "core_workflow_update"
+    args:
+      name: "label-issue"
+      dryRun: true
+      args: { issue: { type: "string", required: true } }
+      steps:
+        - id: "label"
+          tool: "x_tracker_label"
+          args: { issue: "{{ .input.issue }}" }
+    expected: { success: true }
+
+  - id: "no-argument-makes-it-live"
+    tool: "workflow_label-issue"
+    args: { issue: "9", _dryRun: false }
+    expected:
+      success: true
+      json_path:
+        dry_run: true
+        dry_run_stopped_at: "label"
+
+  - id: "still-one-write"
+    tool: "test_get_mock_calls"
+    args: { server: "tracker", tool: "label" }
+    expected:
+      success: true
+      json_path: { count: 1 }
+
+cleanup:
+  - id: "delete"
+    tool: "core_workflow_delete"
+    args: { name: "label-issue" }
+    expected: { success: true }

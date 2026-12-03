@@ -1,0 +1,141 @@
+name: "workflow-dry-run-tool-changed-subscription-goes-live"
+description: "A dry Workflow in an organization's namespace subscribes to core_tool_changed over a board and starts a dry run per item, which reads the board for real and holds its claim. Going live -- spec.dryRun removed -- subscribes afresh, so the board's items fire again and start live runs that claim them as the principal; the dry runs stay dry."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "dry-run", "subscription", "mcp-events", "tool-bridge", "organizations", "principal", "kubernetes"]
+timeout: "5m"
+
+# Given: organization "pro" with a board whose read-only list_items answers
+#        items 1 and 2 up next and whose claim declares no hints; in its
+#        namespace a dry Workflow "sdlc" subscribed to core_tool_changed
+#        over list_items that claims each item (answer {claimed: true}).
+# When:  the subscription observes.
+# Then:  a dry run per item, each holding its claim; the board saw no claim.
+# When:  the Workflow goes live.
+# Then:  a fresh subscription fires for both items again: two live runs
+#        claim them as the principal; the dry runs stay dry.
+
+pre_configuration:
+  mode: kubernetes
+  organizations:
+    - name: "pro"
+  mcp_servers:
+    - name: "board"
+      namespace: "pro"
+      config:
+        type: "streamable-http"
+        oauth:
+          principal_audience: "board"
+        tools:
+          - name: "list_items"
+            description: "Lists the items of the board"
+            annotations: { read_only_hint: true }
+            input_schema: { type: "object", properties: {} }
+            responses:
+              - response: { items: [ { id: "1", status: "Up Next" }, { id: "2", status: "Up Next" } ] }
+          - name: "claim"
+            description: "Claims an item"
+            input_schema: { type: "object", properties: { item: { type: "string" } } }
+            responses: [ { response: { claimed: true } } ]
+  resources:
+    - namespace: "org-pro"
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Workflow"
+        metadata: { name: "sdlc" }
+        spec:
+          dryRun: true
+          args:
+            item: { type: "string", required: true }
+          subscriptions:
+            - event: "core_tool_changed"
+              arguments: { tool: "x_org-pro_board_list_items", items: ".items", key: ".id", version: ".status", interval: "10s" }
+              when: "{{ eq .event.data.item.status \"Up Next\" }}"
+              subject: "{{ .event.data.key }}"
+              args: { item: "{{ .event.data.key }}" }
+          steps:
+            - id: "claim"
+              tool: "x_org-pro_board_claim"
+              args: { item: "{{ .input.item }}" }
+              dryRun: { claimed: true, item: "{{ .input.item }}" }
+
+steps:
+  - id: "dry-runs"
+    as_principal: "pro"
+    tool: "core_workflow_run_list"
+    args: { workflow_name: "sdlc", status: "completed" }
+    expected:
+      success: true
+      wait_for_state: "90s"
+      json_path:
+        runs.0.dry_run: true
+        runs.1.dry_run: true
+        runs.0.started_by: "client:pro-principal"
+
+  - id: "a-dry-run"
+    as_principal: "pro"
+    tool: "core_workflow_run_list"
+    args: { workflow_name: "sdlc", subject: "1", dry_run: true }
+    expected:
+      success: true
+      json_path:
+        runs.0.dry_run: true
+        runs.0.namespace: "org-pro"
+
+  - id: "nothing-claimed"
+    tool: "test_get_mock_calls"
+    args: { server: "board", tool: "claim" }
+    expected:
+      success: true
+      json_path: { count: 0 }
+
+  - id: "go-live"
+    tool: "test_patch_cr"
+    args:
+      kind: "Workflow"
+      name: "sdlc"
+      namespace: "org-pro"
+      patch: { spec: { dryRun: null } }
+    expected: { success: true }
+
+  - id: "live-runs-claim"
+    tool: "test_get_mock_calls"
+    args: { server: "board", tool: "claim" }
+    expected:
+      success: true
+      wait_for_state: "90s"
+      json_path:
+        count: 2
+        calls.0.principal: "pro-principal"
+        calls.1.principal: "pro-principal"
+
+  - id: "live-runs"
+    as_principal: "pro"
+    tool: "core_workflow_run_list"
+    args: { workflow_name: "sdlc", dry_run: false, status: "completed" }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        runs.0.status: "completed"
+        runs.1.status: "completed"
+
+  - id: "dry-runs-stay-dry"
+    as_principal: "pro"
+    tool: "core_workflow_run_list"
+    args: { workflow_name: "sdlc", dry_run: true }
+    expected:
+      success: true
+      json_path:
+        runs.0.dry_run: true
+        runs.1.dry_run: true
+
+  - id: "live-subscription-observes"
+    as_principal: "pro"
+    tool: "core_workflow_get"
+    args: { name: "sdlc", namespace: "org-pro" }
+    expected:
+      success: true
+      json_path:
+        subscriptions.0.event: "core_tool_changed"
+        subscriptions.0.condition: "observing"

@@ -206,7 +206,7 @@ func (l *scenarioLoader) validateScenario(scenario TestScenario, filePath string
 	if err := validatePendingMarker(scenario.Pending); err != nil {
 		return err
 	}
-	if err := validateDurableEnvironment(scenario); err != nil {
+	if err := validateInstanceEnvironment(scenario); err != nil {
 		return err
 	}
 	if err := validateStorageConfig(scenario.PreConfiguration); err != nil {

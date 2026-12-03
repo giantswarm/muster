@@ -89,13 +89,13 @@ unclear message.
 
 #### Diagnostic Steps
 ```bash
-# List recent executions, then inspect one in full
-muster list workflow-execution
-muster get workflow-execution <execution-id> -o yaml
+# List recent runs, then inspect one in full
+muster list workflow-run
+muster get workflow-run <run-id> -o yaml
 
 # Pull out only the failed steps
-muster get workflow-execution <execution-id> -o json \
-  | jq '.status.steps[] | select(.status == "failed")'
+muster get workflow-run <run-id> -o json \
+  | jq '.steps[] | select(.status == "failed")'
 ```
 
 The execution object records each step's status, inputs, and result — that is
@@ -274,8 +274,8 @@ Exit codes: `0` success, `1` error, `2` auth required, `3` auth failed.
 
 ### Issue: Slow workflow execution
 ```bash
-# Per-step status and timing are recorded on the execution object
-muster get workflow-execution <id> -o yaml
+# Per-step status and timing are kept with the run
+muster get workflow-run <id> -o yaml
 
 # System view while a workflow runs
 htop

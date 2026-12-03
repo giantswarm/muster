@@ -1108,6 +1108,9 @@ func (a *AggregatorServer) Start(ctx context.Context) error {
 	api.RegisterMetaToolsDataProvider(a)
 	logging.Info("Aggregator", "Registered as MetaToolsDataProvider")
 
+	// Workflow runs that resume on this replica act as their starters again.
+	api.RegisterWorkflowRunIdentity(a)
+
 	// Perform initial capability discovery and registration
 	a.updateCapabilities()
 
@@ -1217,8 +1220,12 @@ func (a *AggregatorServer) Start(ctx context.Context) error {
 			mcpserver.WithHTTPContextFunc(httpRequestContext),
 			mcpserver.WithMaxRequestBodyBytes(maxRequestBodyBytes))
 
-		// Create a mux that routes to both MCP and OAuth handlers
-		handler, err := a.createHTTPMux(a.streamableHTTPServer)
+		// Create a mux that routes to both MCP and OAuth handlers. The MCP
+		// events extension, which mcp-go does not know, is served in front
+		// of it (events_service.go), and so are the MCP tasks of workflow
+		// runs, which mcp-go would keep in its own process: those come from
+		// the run store (workflow_tasks.go).
+		handler, err := a.createHTTPMux(a.eventsHandler(a.workflowTasks(a.streamableHTTPServer)))
 		if err != nil {
 			return fmt.Errorf("failed to create HTTP mux with OAuth protection: %w", err)
 		}
@@ -2361,7 +2368,7 @@ func (a *AggregatorServer) isCoreToolByName(toolName string) bool {
 		"core_service_",
 		"core_config_",
 		"core_mcpserver_",
-		"core_procedure_run_",
+		"core_approval_",
 		"core_events",
 		"core_auth_", // Authentication tools (core_auth_login, core_auth_logout)
 		"workflow_",  // Direct workflow execution tools
@@ -2425,10 +2432,10 @@ func (a *AggregatorServer) callCoreToolDirectly(ctx context.Context, toolName st
 
 	// Route to the appropriate provider based on tool name prefix
 	switch {
-	case strings.HasPrefix(originalToolName, "procedure_run_"):
-		provider := api.GetProcedureRunTools()
+	case strings.HasPrefix(originalToolName, "approval_"):
+		provider := api.GetApprovalTools()
 		if provider == nil {
-			return nil, fmt.Errorf("procedure run tools are unavailable")
+			return nil, fmt.Errorf("approval tools are unavailable")
 		}
 		result, err := provider.ExecuteTool(ctx, originalToolName, args)
 		if err != nil {
@@ -2443,7 +2450,7 @@ func (a *AggregatorServer) callCoreToolDirectly(ctx context.Context, toolName st
 		}
 		if provider, ok := handler.(api.ToolProvider); ok {
 			// Check if this is a workflow management tool or a workflow execution tool
-			isManagementTool := slices.Contains(workflowManagementTools, originalToolName)
+			isManagementTool := api.IsWorkflowManagementTool(originalToolName)
 
 			if isManagementTool {
 				// Use the original tool name for workflow management tools
@@ -2963,12 +2970,12 @@ func discoverProtectedResourceMetadata(ctx context.Context, serverKey, serverURL
 // through to well-known probing. Each abandoned branch logs at debug so
 // failures on this path remain diagnosable.
 func tryWWWAuthenticate(ctx context.Context, httpClient *http.Client, serverURL string) *ProtectedResourceMetadata {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, serverURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, serverURL, nil) //nolint:gosec // G704: the MCPServer's own URL, fetched through its egress-guarded client
 	if err != nil {
 		logging.Debug("AuthTools", "WWW-Authenticate probe: build request for %s failed: %v", serverURL, err)
 		return nil
 	}
-	resp, err := httpClient.Do(req)
+	resp, err := httpClient.Do(req) //nolint:gosec // G704: egress-guarded client
 	if err != nil {
 		logging.Debug("AuthTools", "WWW-Authenticate probe: %s unreachable: %v", serverURL, err)
 		return nil
@@ -3013,12 +3020,12 @@ func tryWWWAuthenticate(ctx context.Context, httpClient *http.Client, serverURL 
 
 // fetchProtectedResourceMetadata fetches and parses an RFC 9728 PRM document.
 func fetchProtectedResourceMetadata(ctx context.Context, httpClient *http.Client, metadataURL string) (*ProtectedResourceMetadata, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, metadataURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, metadataURL, nil) //nolint:gosec // G704: RFC 9728 discovery through the MCPServer's egress-guarded client
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := httpClient.Do(req)
+	resp, err := httpClient.Do(req) //nolint:gosec // G704: egress-guarded client
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch resource metadata: %w", err)
 	}

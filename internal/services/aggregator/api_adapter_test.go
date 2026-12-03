@@ -26,8 +26,8 @@ func TestAPIAdapterRegistersTheServerToolResolver(t *testing.T) {
 	_, ok = NewAPIAdapter(nil).ResolveServerTool("", "fixture", "check")
 	assert.False(t, ok)
 
-	// The durable engine resolves a principal-served server's tools through
-	// the registered resolver: it must list them as the principal does.
+	// A principal-served server's tools resolve through the registered
+	// resolver: it must list them as the principal does.
 	principals, ok := api.GetServerToolResolver().(api.PrincipalServerToolResolver)
 	require.True(t, ok, "the registered resolver resolves tools as the organization principal lists them")
 	asPrincipal := api.WithOrganizationPrincipal(t.Context(), api.OrganizationPrincipal{Namespace: "org-a", ClientID: "org-a-principal"})

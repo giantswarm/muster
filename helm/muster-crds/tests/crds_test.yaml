@@ -6,10 +6,10 @@ release:
 tests:
   # Every file in files/crds/ renders as one CRD. A new CRD changes the count
   # here and belongs in NOTES.txt and UPGRADE.md as well.
-  - it: renders the MCPServer, Workflow, WorkflowExecution, Procedure, ProcedureRun, Trigger, Queue and Observation CRDs
+  - it: renders the MCPServer and Workflow CRDs
     asserts:
       - hasDocuments:
-          count: 8
+          count: 2
       - isKind:
           of: CustomResourceDefinition
       - equal:
@@ -24,42 +24,6 @@ tests:
         documentSelector:
           path: metadata.name
           value: workflows.muster.giantswarm.io
-      - equal:
-          path: spec.names.kind
-          value: WorkflowExecution
-        documentSelector:
-          path: metadata.name
-          value: workflowexecutions.muster.giantswarm.io
-      - equal:
-          path: spec.names.kind
-          value: Procedure
-        documentSelector:
-          path: metadata.name
-          value: procedures.muster.giantswarm.io
-      - equal:
-          path: spec.names.kind
-          value: ProcedureRun
-        documentSelector:
-          path: metadata.name
-          value: procedureruns.muster.giantswarm.io
-      - equal:
-          path: spec.names.kind
-          value: Trigger
-        documentSelector:
-          path: metadata.name
-          value: triggers.muster.giantswarm.io
-      - equal:
-          path: spec.names.kind
-          value: Queue
-        documentSelector:
-          path: metadata.name
-          value: queues.muster.giantswarm.io
-      - equal:
-          path: spec.names.kind
-          value: Observation
-        documentSelector:
-          path: metadata.name
-          value: observations.muster.giantswarm.io
 
   # Annotations are checked key by key: the controller-gen version annotation
   # follows CONTROLLER_GEN_VERSION, and the merge only has to keep it.
@@ -98,8 +62,9 @@ tests:
           errorPattern: "at '/crds/annotations/example.com~1replicas': got number, want string"
 
   # Backs the apply-time guard for workflow control flow: the API server itself
-  # must reject a step that is not exactly one of tool/forEach/parallel, and an
-  # empty parallel group, independently of the structured create/validate path.
+  # must reject a step that is not exactly one kind, a repeat body step that is
+  # not exactly one of its kinds, and an empty parallel group, independently of
+  # the structured create/validate path.
   - it: workflows CRD enforces step mutual-exclusivity and non-empty parallel
     documentSelector:
       path: metadata.name
@@ -108,8 +73,13 @@ tests:
       - contains:
           path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.steps.items.x-kubernetes-validations
           content:
-            message: exactly one of tool, forEach, or parallel must be set
-            rule: "(has(self.tool) ? 1 : 0) + (has(self.forEach) ? 1 : 0) + (has(self.parallel) ? 1 : 0) == 1"
+            message: exactly one of tool, forEach, parallel, wait, repeat, workflow or end must be set
+            rule: "(has(self.tool) ? 1 : 0) + (has(self.forEach) ? 1 : 0) + (has(self.parallel) ? 1 : 0) + (has(self.wait) ? 1 : 0) + (has(self.repeat) ? 1 : 0) + (has(self.workflow) ? 1 : 0) + (has(self.end) && self.end ? 1 : 0) == 1"
+      - contains:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.steps.items.properties.repeat.properties.steps.items.x-kubernetes-validations
+          content:
+            message: exactly one of tool, wait, workflow or end must be set
+            rule: "(has(self.tool) ? 1 : 0) + (has(self.wait) ? 1 : 0) + (has(self.workflow) ? 1 : 0) + (has(self.end) && self.end ? 1 : 0) == 1"
       - equal:
           path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.steps.items.properties.parallel.minItems
           value: 1

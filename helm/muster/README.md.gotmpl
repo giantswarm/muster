@@ -97,28 +97,6 @@ Every subject bound to the binder is trusted to send grant marks, and every subj
 bound to the decider can approve for any person whose token it holds. Never bind a
 group "to make it work".
 
-## Durable runs RBAC
-
-When `muster.procedures.enabled` is true (the default) and `rbac.create` is true,
-the chart grants muster's ServiceAccount:
-
-* Through the `ClusterRole`: `get`, `list`, `watch` on `procedures`,
-  `procedureruns`, `triggers` and `queues`; `get` and `list` on `observations`
-  (a new term reads back the Observations it published); `update` and `patch`
-  on `procedures` and `procedureruns` (for finalizers, child cancellation and
-  the run cancel tool); `get`, `update`, `patch` on `procedures/status`,
-  `procedureruns/status` (also the run signal tool), `triggers/status` and
-  `queues/status`; and the writes it makes in the namespaces it drives:
-  `create` on `procedureruns` for triggered, child and tool-started runs,
-  `create` and `delete` on `observations` and `update` on `observations/status`.
-  muster drives its own namespace and each organization namespace configured in
-  `muster.oauth.server.organizationPrincipals`, and no other: the engine scopes
-  these writes by principal. The chart binds nothing in an organization's
-  namespace, since a platform may refuse a RoleBinding there to another
-  namespace's ServiceAccount.
-* Through the `<fullname>-leader-election` `Role` and `RoleBinding` in
-  `muster.namespace`: `get`, `create`, `update` on `leases` (`coordination.k8s.io`).
-
 ## Rolling on credential rotation
 
 Token encryption and a shared requestState sealing key are enabled by default, even with inbound OAuth
@@ -148,7 +126,7 @@ Use Helm install/upgrade or Flux helm-controller to preserve it; for render-and-
 an externally managed key. Restore the encryption key with any backup of encrypted token storage.
 
 muster reads its OAuth credentials (the Dex or Google client secret, the registration token, the token
-encryption key), the Valkey password and the Postgres DSNs of durable runs from Secrets projected into the
+encryption key), the Valkey password and the Postgres DSNs from Secrets projected into the
 pod at start and never again. The pod template carries a checksum over them beside `checksum/config`, so a
 rotated credential restarts muster:
 
@@ -159,12 +137,22 @@ rotated credential restarts muster:
   `muster.oauth.server.existingSecretChecksum` verbatim. A Valkey password in a Secret of its own
   (`muster.oauth.server.storage.valkey.existingSecret`) is marked the same way by
   `muster.oauth.server.storage.valkey.existingSecretChecksum`, rendered as `checksum/valkey-secret`, and the
-  Postgres DSNs (`muster.procedures.postgres.existingSecret`) by
-  `muster.procedures.postgres.existingSecretChecksum`, rendered as `checksum/postgres-secret`. Change the
+  Postgres DSNs (`muster.postgres.existingSecret`) by
+  `muster.postgres.existingSecretChecksum`, rendered as `checksum/postgres-secret`. Change the
   mark in the same change that rotates the Secret (a hash over the new data, a counter, a date); a Flux
   `HelmRelease` can feed it from a Secret or ConfigMap key through a `valuesFrom` entry with `targetPath`, so it
   changes with the rotation on its own. While a mark is empty, a rotation of that Secret alone leaves the
   running muster on the old values.
+
+## Workflow runs and Postgres
+
+muster keeps every Workflow run -- its steps, its events and what it needs to go on -- in a run store. With
+`muster.postgres.existingSecret` set it is that Postgres database: runs survive a restart and move between
+replicas, any replica resuming a run whose replica stopped. Without it, muster keeps runs in memory, by the one
+replica that runs them, and loses them when it restarts; the chart does not refuse several replicas without a
+database, but their runs do not move between them. `muster.workflowRuns.retention` (default `720h`) bounds how
+long ended runs and their history are kept; open runs are never deleted. Set `networkPolicy.postgres` to the
+database the DSNs address.
 
 ## CRD lifecycle
 

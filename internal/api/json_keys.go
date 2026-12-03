@@ -35,7 +35,8 @@ const (
 	FieldMessage      = "message"
 	FieldServer       = "server"
 	FieldMimeType     = "mimeType"
-	FieldExecutionID  = "execution_id"
+	FieldRunID        = "run_id"
+	FieldDryRun       = "dry_run"
 	FieldInput        = "input"
 	FieldInputSchema  = "inputSchema"
 	FieldOutputSchema = "outputSchema"
@@ -43,6 +44,7 @@ const (
 	FieldURI          = "uri"
 	FieldLabel        = "label"
 	FieldID           = "id"
+	FieldNamespace    = "namespace"
 )
 
 // MetaKeyLabels is the mcp.Tool._meta.AdditionalFields key under which muster

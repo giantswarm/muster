@@ -39,7 +39,7 @@ Left to an agent, the sequence is rediscovered on every run, differently each ti
 token cost.
 
 A muster workflow turns the sequence into one tool with declared arguments, templated steps,
-conditions, loops and a durable execution record. The agent calls `workflow_<name>`; the steps
+conditions, loops and a kept record of every run. The agent calls `workflow_<name>`; the steps
 run the same way every time and the result is one structured answer.
 
 ## Servers need running

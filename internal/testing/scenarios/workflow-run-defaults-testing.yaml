@@ -1,0 +1,149 @@
+name: "workflow-run-defaults-testing"
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "defaults", "args"]
+timeout: "3m"
+
+steps:
+- id: "create-defaults-workflow"
+  tool: "core_workflow_create"
+  args:
+    name: "defaults-workflow"
+    args: {}
+    steps:
+      - id: "defaults_step"
+        tool: "core_service_list"
+        store: true
+  expected:
+    success: true
+  cleanup:
+    - id: "cleanup-workflow-after-create"
+      tool: "core_workflow_delete"
+      args: { name: "defaults-workflow" }
+
+# Create multiple runs to test default limit behavior
+- id: "execute-workflow-1"
+  tool: "workflow_defaults-workflow"
+  args: {}
+  expected:
+    success: true
+
+- id: "execute-workflow-2"
+  tool: "workflow_defaults-workflow"
+  args: {}
+  expected:
+    success: true
+
+- id: "execute-workflow-3"
+  tool: "workflow_defaults-workflow"
+  args: {}
+  expected:
+    success: true
+
+# Test default limit (should be 50 according to issue #16)
+- id: "test-default-limit-no-params"
+  tool: "core_workflow_run_list"
+  args:
+    workflow_name: "defaults-workflow"
+  expected:
+    success: true
+    contains: ["defaults-workflow"]
+
+- id: "test-default-limit-explicit-50"
+  tool: "core_workflow_run_list"
+  args:
+    workflow_name: "defaults-workflow"
+    limit: 50
+  expected:
+    success: true
+    contains: ["defaults-workflow"]
+
+# Test the first page of one
+- id: "test-first-page-of-one"
+  tool: "core_workflow_run_list"
+  args:
+    workflow_name: "defaults-workflow"
+    limit: 1
+  expected:
+    success: true
+    contains: ["defaults-workflow"]
+
+# Test default include_steps (should be true according to issue #16)
+- id: "test-default-include-steps-no-param"
+  tool: "core_workflow_run_get"
+  args:
+    run_id: "{{ execute-workflow-1.run_id }}"
+  expected:
+    success: true
+    contains: ["steps", "defaults_step"]
+
+- id: "test-default-include-steps-explicit-true"
+  tool: "core_workflow_run_get"
+  args:
+    run_id: "{{ execute-workflow-1.run_id }}"
+    include_steps: true
+  expected:
+    success: true
+    contains: ["steps", "defaults_step"]
+
+# Compare behavior: default vs explicit args
+- id: "compare-default-vs-explicit-limit"
+  tool: "core_workflow_run_list"
+  args:
+    workflow_name: "defaults-workflow"
+    # No limit specified - should use default of 50
+  expected:
+    success: true
+    contains: ["defaults-workflow"]
+
+- id: "compare-default-vs-explicit-cursor"
+  tool: "core_workflow_run_list"
+  args:
+    workflow_name: "defaults-workflow"
+    limit: 10
+    # No cursor specified - the first page
+  expected:
+    success: true
+    contains: ["defaults-workflow"]
+
+# Verify defaults work with all args omitted
+- id: "test-all-defaults-list"
+  tool: "core_workflow_run_list"
+  args: {}
+  expected:
+    success: true
+    # Should succeed with all default values
+
+- id: "test-all-defaults-get"
+  tool: "core_workflow_run_get"
+  args:
+    run_id: "{{ execute-workflow-1.run_id }}"
+    # Only required arg, others should use defaults
+  expected:
+    success: true
+    contains: ["run_id", "workflow_name", "status", "steps"]
+
+# Test that omitting optional args works correctly
+- id: "test-omit-workflow-name"
+  tool: "core_workflow_run_list"
+  args:
+    limit: 5
+    # workflow_name omitted - should list all workflows
+  expected:
+    success: true
+
+- id: "test-omit-status"
+  tool: "core_workflow_run_list"
+  args:
+    workflow_name: "defaults-workflow"
+    # status omitted - should list all statuses
+  expected:
+    success: true
+    contains: ["defaults-workflow"]
+
+cleanup:
+- id: "final-cleanup-workflow"
+  tool: "core_workflow_delete"
+  args: { name: "defaults-workflow" }
+  expected:
+    success: true

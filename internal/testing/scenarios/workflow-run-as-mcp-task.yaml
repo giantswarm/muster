@@ -1,0 +1,103 @@
+name: "workflow-run-as-mcp-task"
+description: "A task-augmented call_tool of a workflow tool is answered at once with an MCP task whose taskId is the run's ID; tasks/get follows the run from the run store, tasks/list lists the caller's runs, tasks/result answers once the run ended with what the call would have returned, and tasks/cancel cancels the run."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "task", "mcp-tasks", "signal"]
+timeout: "3m"
+
+steps:
+  - id: "create"
+    tool: "core_workflow_create"
+    args:
+      name: "await-go"
+      steps:
+        - id: "go"
+          wait: { signal: "go", timeout: "24h" }
+      output:
+        by: "{{ .signals.go.data.by }}"
+    expected: { success: true }
+
+  - id: "described-as-task-capable"
+    tool: "test_call_meta_tool"
+    args: { tool: "describe_tool", arguments: { name: "workflow_await-go" } }
+    expected:
+      success: true
+      json_path: { execution.taskSupport: "optional" }
+
+  - id: "call"
+    tool: "test_mcp_task"
+    args: { method: "call", tool: "workflow_await-go", arguments: {} }
+    expected:
+      success: true
+      json_path: { task.status: "working" }
+
+  - id: "the-task-is-the-run"
+    tool: "core_workflow_run_get"
+    args: { run_id: "{{ call.task.taskId }}", include_steps: false }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path: { status: "waiting", waiting.signal: "go" }
+
+  - id: "get"
+    tool: "test_mcp_task"
+    args: { method: "get", task_id: "{{ call.task.taskId }}" }
+    expected:
+      success: true
+      json_path:
+        taskId: "{{ call.task.taskId }}"
+        status: "working"
+        statusMessage: "waiting for signal go"
+
+  - id: "list"
+    tool: "test_mcp_task"
+    args: { method: "list" }
+    expected:
+      success: true
+      json_path: { tasks.0.taskId: "{{ call.task.taskId }}" }
+
+  - id: "go"
+    tool: "core_workflow_run_signal"
+    args: { run_id: "{{ call.task.taskId }}", name: "go", data: { by: "ana" } }
+    expected: { success: true }
+
+  - id: "result"
+    tool: "test_mcp_task"
+    args: { method: "result", task_id: "{{ call.task.taskId }}" }
+    expected:
+      success: true
+      json_path: { content.0.type: "text" }
+      contains: ["ana", "run_id"]
+      not_contains: ["isError"]
+
+  - id: "completed"
+    tool: "test_mcp_task"
+    args: { method: "get", task_id: "{{ call.task.taskId }}" }
+    expected:
+      success: true
+      json_path: { status: "completed" }
+
+  - id: "second-call"
+    tool: "test_mcp_task"
+    args: { method: "call", tool: "workflow_await-go", arguments: {} }
+    expected: { success: true }
+
+  - id: "cancel"
+    tool: "test_mcp_task"
+    args: { method: "cancel", task_id: "{{ second-call.task.taskId }}" }
+    expected:
+      success: true
+      json_path: { status: "cancelled" }
+
+  - id: "cancel-again"
+    tool: "test_mcp_task"
+    args: { method: "cancel", task_id: "{{ second-call.task.taskId }}" }
+    expected:
+      success: false
+      error_contains: ["Cannot cancel task", "already ended"]
+
+cleanup:
+  - id: "delete"
+    tool: "core_workflow_delete"
+    args: { name: "await-go" }
+    expected: { success: true }
