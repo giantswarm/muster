@@ -46,7 +46,7 @@ func (a *AggregatorServer) addExtensionHooks(hooks *server.Hooks) {
 
 func (a *AggregatorServer) advertiseExtensions(ctx context.Context, capabilities *mcp.ServerCapabilities, clientExtensions map[string]any) {
 	if len(api.RelayedExtensions(clientExtensions)) > 0 {
-		a.awaitSessionBootstrap(ctx, getSessionIDFromContext(ctx))
+		a.awaitSessionBootstrap(ctx, getSessionIDFromContext(ctx), a.startReadyWait())
 	}
 	merged := a.backendExtensions(ctx)
 	if len(merged) == 0 {

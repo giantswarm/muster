@@ -106,6 +106,7 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | affinity | object | `{}` |  |
 | muster.aggregator.port | int | `8090` |  |
 | muster.aggregator.transport | string | `"streamable-http"` |  |
+| muster.aggregator.serverReadyWait | string | `"3s"` | How long a request waits for the session's MCP servers to be ready (connected, the person's grant adopted, the tool list fresh) before it answers with what is ready, as a Go duration. It bounds the listings (list_tools, filter_tools, describe_tool, resources, prompts, call_tool with a toolset) and a call's tool resolution; what is still running finishes in the background. "0" waits without a bound. |
 | muster.namespace | string | `""` |  |
 | muster.debug | bool | `false` |  |
 | muster.writesAsCaller.kubernetesAudience | string | `""` |  |

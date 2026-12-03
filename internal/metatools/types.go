@@ -207,6 +207,11 @@ type FilterToolsResponse struct {
 	// would unlock — nor by the other filters, which have no text to match
 	// before the sign-in.
 	ServersRequiringAuth []api.ServerAuthInfo `json:"servers_requiring_auth,omitempty"`
+	// Connecting names the servers the caller's session is still connecting
+	// to: their tools are missing from this listing. A client lists again
+	// until it is empty. Neither paged nor narrowed by the filters or the
+	// toolset.
+	Connecting []string `json:"connecting,omitempty"`
 	// Notice says why the caller sees no MCP server at all and that the
 	// person must sign in again (a session whose token the Kubernetes API
 	// does not accept, when muster lists servers as the caller).

@@ -222,6 +222,11 @@ type AggregatorConfig struct {
 	Transport    string `yaml:"transport,omitempty"`    // Transport to use (default: streamable-http)
 	MusterPrefix string `yaml:"musterPrefix,omitempty"` // Pre-prefix for all tools (default: "x")
 
+	// ServerReadyWait bounds how long a request waits for the session's MCP
+	// servers to be ready before it answers with what is ready, as a Go
+	// duration. Empty is DefaultServerReadyWait; "0" waits without a bound.
+	ServerReadyWait string `yaml:"serverReadyWait,omitempty"`
+
 	// OAuth contains all OAuth-related configuration with explicit mcpClient/server roles.
 	// - oauth.mcpClient: muster as OAuth client/proxy for authenticating TO remote MCP servers
 	// - oauth.server: muster as OAuth resource server for protecting ITSELF

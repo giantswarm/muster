@@ -304,7 +304,7 @@ func (a *AggregatorServer) determineSessionAuthStatus(sub, sessionID, serverName
 		// Servers it connects with the person's grant were waited for by the
 		// caller (handleAuthStatusResource).
 		if isSSO {
-			if b := a.sessionBootstrap(sessionID); b != nil && b.connecting(serverName) {
+			if a.connects.connecting(sessionServer{sessionID: sessionID, server: serverName}) {
 				return pkgoauth.SessionServerStatusSSOPending
 			}
 		}

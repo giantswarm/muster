@@ -1,5 +1,7 @@
 package config
 
+import "time"
+
 const (
 	// DefaultOAuthCallbackPath is the default path for OAuth server callbacks (Cursor -> Muster auth)
 	DefaultOAuthCallbackPath = "/oauth/callback"
@@ -31,6 +33,10 @@ const (
 	// DefaultOAuthStorageType is the default storage type for OAuth tokens.
 	DefaultOAuthStorageType = "memory"
 )
+
+// DefaultServerReadyWait is how long a request waits for the session's MCP
+// servers to be ready when aggregator.serverReadyWait is unset.
+const DefaultServerReadyWait = 3 * time.Second
 
 // GetDefaultConfigWithRoles returns default configuration
 func GetDefaultConfigWithRoles() MusterConfig {

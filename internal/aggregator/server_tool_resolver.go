@@ -117,7 +117,7 @@ func (a *AggregatorServer) principalCatalogue(ctx context.Context, p api.Organiz
 		return nil
 	}
 	view := map[string]*oauthstore.Capabilities{key: cached}
-	a.freshenSessionView(ctx, sessionID, view)
+	a.freshenSessionView(ctx, sessionID, view, readyWait{})
 	return view[key]
 }
 
