@@ -316,7 +316,7 @@ strategy:
 resources:
   limits:
     cpu: 500m
-    memory: 512Mi
+    memory: 1Gi
     # `/tmp` is an emptyDir on the muster container. Kyverno's
     # require-resource-limits policy on GS workload clusters warns
     # (audit) or rejects (enforce) pods without an explicit
