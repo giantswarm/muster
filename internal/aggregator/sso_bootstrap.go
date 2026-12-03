@@ -3,6 +3,7 @@ package aggregator
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -58,9 +59,13 @@ const ssoBootstrapGrace = 5 * time.Second
 //   - handleAuthLogin (core_auth_login): awaitServerBootstrap
 //   - handleAuthStatusResource (auth://status): awaitGrantAdoptions for the
 //     servers connected with the person's grant; an SSO server still
-//     connecting reads sso_pending (connecting), without a wait
+//     connecting reads sso_pending (sessionConnects), without a wait
 //
 // A new reader of that state joins this list.
+//
+// Each server's connect is registered in the aggregator's sessionConnects from
+// the fan-out's creation until the connect finished: that tracker, not the
+// fan-out, says which servers the session is still connecting to.
 type ssoBootstrap struct {
 	sessionID string
 	started   time.Time
@@ -68,19 +73,36 @@ type ssoBootstrap struct {
 
 	mu      sync.Mutex
 	servers map[string]chan struct{} // closed when the server's connect finished, whatever the outcome
+	ended   map[string]func()        // records the end of the server's connect in sessionConnects
+	// readyDeadline is when the first bounded listing's wait for this fan-out
+	// ended: later listings wait no longer than it.
+	readyDeadline time.Time
 }
 
-func newSSOBootstrap(sessionID string, servers []string) *ssoBootstrap {
+func newSSOBootstrap(sessionID string, servers []string, connects *sessionConnects) *ssoBootstrap {
 	b := &ssoBootstrap{
 		sessionID: sessionID,
 		started:   time.Now(),
 		done:      make(chan struct{}),
 		servers:   make(map[string]chan struct{}, len(servers)),
+		ended:     make(map[string]func(), len(servers)),
 	}
 	for _, name := range servers {
 		b.servers[name] = make(chan struct{})
+		b.ended[name] = connects.begin(sessionServer{sessionID: sessionID, server: name})
 	}
 	return b
+}
+
+// finishServerLocked closes the server's channel and records the end of its
+// connect, once. b.mu must be held.
+func (b *ssoBootstrap) finishServerLocked(name string, ch chan struct{}) {
+	select {
+	case <-ch:
+	default:
+		close(ch)
+		b.ended[name]()
+	}
 }
 
 // serverFinished marks the server's connect as finished. Safe to call more
@@ -92,22 +114,14 @@ func (b *ssoBootstrap) serverFinished(name string) {
 	if !ok {
 		return
 	}
-	select {
-	case <-ch:
-	default:
-		close(ch)
-	}
+	b.finishServerLocked(name, ch)
 }
 
 // finish marks the whole fan-out as finished, its servers included.
 func (b *ssoBootstrap) finish() {
 	b.mu.Lock()
-	for _, ch := range b.servers {
-		select {
-		case <-ch:
-		default:
-			close(ch)
-		}
+	for name, ch := range b.servers {
+		b.finishServerLocked(name, ch)
 	}
 	b.mu.Unlock()
 	select {
@@ -125,21 +139,32 @@ func (b *ssoBootstrap) covers(name string) bool {
 	return ok
 }
 
-// connecting reports whether the fan-out covers the server and its connect
-// has not finished yet.
-func (b *ssoBootstrap) connecting(name string) bool {
+// serverNames names, sorted, the servers the fan-out connects.
+func (b *ssoBootstrap) serverNames() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	ch, ok := b.servers[name]
-	if !ok {
-		return false
+	names := make([]string, 0, len(b.servers))
+	for name := range b.servers {
+		names = append(names, name)
 	}
-	select {
-	case <-ch:
-		return false
-	default:
-		return true
+	slices.Sort(names)
+	return names
+}
+
+// sharedReadyDeadline returns when a listing whose Server ready wait ends at
+// deadline stops waiting for the fan-out: at the first bounded listing's
+// deadline, so the fan-out holds the session's listings for one Server ready
+// wait in all.
+func (b *ssoBootstrap) sharedReadyDeadline(deadline time.Time) time.Time {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.readyDeadline.IsZero() {
+		b.readyDeadline = deadline
 	}
+	if deadline.Before(b.readyDeadline) {
+		return deadline
+	}
+	return b.readyDeadline
 }
 
 // waitServer blocks until the server's connect finished or ctx is done, and
@@ -338,7 +363,7 @@ func (a *AggregatorServer) beginSessionBootstrap(sso ssoSession) *ssoBootstrap {
 		a.ssoBootstrapsMu.Unlock()
 		return b
 	}
-	b := newSSOBootstrap(sso.sessionID, plan.serverNames())
+	b := newSSOBootstrap(sso.sessionID, plan.serverNames(), &a.connects)
 	if a.ssoBootstraps == nil {
 		a.ssoBootstraps = make(map[string]*ssoBootstrap)
 	}
@@ -492,7 +517,7 @@ func (a *AggregatorServer) scheduleSSORetry(ctx context.Context, serverName, mus
 				serverName, logging.TruncateIdentifier(sessionID))
 			return
 		}
-		if b := a.sessionBootstrap(sessionID); b != nil && b.connecting(serverName) {
+		if a.connects.connecting(sessionServer{sessionID: sessionID, server: serverName}) {
 			return
 		}
 		info, ok := a.registry.GetServerInfo(serverName)
@@ -639,18 +664,28 @@ func (a *AggregatorServer) sessionBootstrap(sessionID string) *ssoBootstrap {
 // awaitSessionBootstrap blocks until the session's fan-out, if one is in
 // flight, has finished or ctx is done, and reports how long it waited. It is
 // what a listing pays so that a session's first list_tools shows the servers
-// its start connects instead of whichever had finished by then.
-func (a *AggregatorServer) awaitSessionBootstrap(ctx context.Context, sessionID string) time.Duration {
+// its start connects instead of whichever had finished by then. Within a
+// bounded Server ready wait it waits only for the servers the session's
+// capability store holds no entry of, and the fan-out's listings together
+// wait no longer than one Server ready wait (sharedReadyDeadline).
+func (a *AggregatorServer) awaitSessionBootstrap(ctx context.Context, sessionID string, wait readyWait) time.Duration {
 	b := a.sessionBootstrap(sessionID)
 	if b == nil {
 		return 0
 	}
-	waited := b.wait(ctx)
+	var waited time.Duration
+	var finished bool
+	if wait.bounded() {
+		waited, finished = a.awaitUnseenServers(ctx, b, b.sharedReadyDeadline(wait.deadline))
+	} else {
+		waited = b.wait(ctx)
+		finished = ctx.Err() == nil
+	}
 	if waited > 0 {
 		logging.InfoWithAttrs("Aggregator", "SSO: request waited for the session's fan-out",
 			slog.String("sessionID", logging.TruncateIdentifier(sessionID)),
 			slog.Float64("waited_s", waited.Seconds()),
-			slog.Bool("finished", ctx.Err() == nil))
+			slog.Bool("finished", finished))
 	}
 	return waited
 }
@@ -684,20 +719,22 @@ func (a *AggregatorServer) awaitServerBootstrap(ctx context.Context, sessionID, 
 // without this the call would fail with "tool not found" while the connect it
 // needs is a few hundred milliseconds from done. Servers the fan-out does not
 // cover, and names no server could own (core tools, unknown names), wait for
-// nothing.
-func (a *AggregatorServer) awaitToolOwnersBootstrap(ctx context.Context, sessionID, exposedName string, args map[string]any) time.Duration {
+// nothing. The wait ends with the call's Server ready wait.
+func (a *AggregatorServer) awaitToolOwnersBootstrap(ctx context.Context, sessionID, exposedName string, args map[string]any, wait readyWait) time.Duration {
 	b := a.sessionBootstrap(sessionID)
 	if b == nil {
 		return 0
 	}
+	waitCtx, cancel := wait.within(ctx)
+	defer cancel()
 	owners := a.registry.ServersInNameSpaceOf(exposedName, args)
 	var waited time.Duration
 	for _, owner := range owners {
 		if !b.covers(owner) {
 			continue
 		}
-		waited += b.waitServer(ctx, owner)
-		if ctx.Err() != nil {
+		waited += b.waitServer(waitCtx, owner)
+		if waitCtx.Err() != nil {
 			break
 		}
 	}
@@ -707,7 +744,7 @@ func (a *AggregatorServer) awaitToolOwnersBootstrap(ctx context.Context, session
 			slog.Any("servers", owners),
 			slog.String("sessionID", logging.TruncateIdentifier(sessionID)),
 			slog.Float64("waited_s", waited.Seconds()),
-			slog.Bool("finished", ctx.Err() == nil))
+			slog.Bool("finished", waitCtx.Err() == nil))
 	}
 	return waited
 }
@@ -737,6 +774,11 @@ func (a *AggregatorServer) connectToolOwnersOnCall(ctx context.Context, sessionI
 				continue
 			}
 			if _, pooled := a.connPool.Get(sessionID, owner); pooled {
+				continue
+			}
+			// A connect still in flight past the Server ready wait is not
+			// started twice.
+			if a.connects.connecting(sessionServer{sessionID: sessionID, server: owner}) {
 				continue
 			}
 			if a.ssoTracker != nil {

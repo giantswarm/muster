@@ -239,6 +239,10 @@ type AggregatorServer struct {
 	// sessionID/serverName.
 	subjectGrantGroup singleflight.Group
 
+	// connects is the one record of the servers each session is still
+	// connecting to (sessionConnects).
+	connects sessionConnects
+
 	// discovered remembers the issuer muster learned for each server that
 	// discovers a subject-scoped issuer, and its failed lookups
 	// (subject_grant_discovered.go).
@@ -2077,6 +2081,7 @@ func (a *AggregatorServer) CallToolInternal(ctx context.Context, toolName string
 	logging.DebugWithAttrs("Aggregator", "CallToolInternal called",
 		slog.String("tool", toolName))
 
+	wait := a.startReadyWait()
 	sub := getUserSubjectFromContext(ctx)
 	sessionID := getSessionIDFromContext(ctx)
 
@@ -2091,7 +2096,7 @@ func (a *AggregatorServer) CallToolInternal(ctx context.Context, toolName string
 	// A session whose servers are still connecting (its fan-out runs in the
 	// background) cannot resolve a tool of theirs yet: hold the call for the
 	// servers that could own the name, and only those.
-	a.awaitToolOwnersBootstrap(ctx, sessionID, toolName, args)
+	a.awaitToolOwnersBootstrap(ctx, sessionID, toolName, args, wait)
 
 	// Family-grouped tools carry a required routing parameter selecting which
 	// instance handles the call. When the target is family-grouped, strip the
@@ -2638,6 +2643,7 @@ func (a *AggregatorServer) IsToolAvailable(toolName string) bool {
 // The session tool set is resolved at most once per call (lazily, on the first
 // non-core tool), so checking many tools does not rebuild it repeatedly.
 func (a *AggregatorServer) MissingToolsForSession(ctx context.Context, toolNames []string) []string {
+	wait := a.startReadyWait()
 	sessionID := getSessionIDFromContext(ctx)
 	hasSession := sessionID != ""
 
@@ -2654,7 +2660,7 @@ func (a *AggregatorServer) MissingToolsForSession(ctx context.Context, toolNames
 		// Like a listing, availability counts the servers the session's start
 		// connects: a workflow run right after a sign-in must not find its
 		// tools missing while their servers are still connecting.
-		a.awaitSessionBootstrap(ctx, sessionID)
+		a.awaitSessionBootstrap(ctx, sessionID, wait)
 		tools := a.GetToolsForSession(ctx, sessionID)
 		set := make(map[string]struct{}, len(tools))
 		for _, tool := range tools {
@@ -3699,12 +3705,13 @@ func (a *AggregatorServer) ListToolsForContext(ctx context.Context) []mcp.Tool {
 		return a.applyApprovals(ctx, coreTools)
 	}
 	start := time.Now()
+	wait := a.startReadyWait()
 
 	// A listing shows what the session's start connects, so it waits for the
 	// fan-out when one is still running; a person's subject-scoped grants make
 	// their servers' tools visible to every session of that person, not only
 	// to the one that logged in.
-	a.awaitSessionBootstrap(ctx, sessionID)
+	a.awaitSessionBootstrap(ctx, sessionID, wait)
 	principal, isPrincipal := api.OrganizationPrincipalFromContext(ctx)
 	if isPrincipal {
 		// An organization principal holds no person's grant; the servers
@@ -3746,7 +3753,8 @@ func (a *AggregatorServer) ListResourcesForContext(ctx context.Context) []api.Re
 		logging.Warn("Aggregator", "ListResourcesForContext: no session ID in context — returning empty")
 		return nil
 	}
-	a.awaitSessionBootstrap(ctx, sessionID)
+	wait := a.startReadyWait()
+	a.awaitSessionBootstrap(ctx, sessionID, wait)
 	a.adoptSubjectGrants(ctx, sessionID, getUserSubjectFromContext(ctx))
 	return a.GetResourcesForSession(ctx, sessionID)
 }
@@ -3758,7 +3766,8 @@ func (a *AggregatorServer) ListPromptsForContext(ctx context.Context) []api.Prom
 		logging.Warn("Aggregator", "ListPromptsForContext: no session ID in context — returning empty")
 		return nil
 	}
-	a.awaitSessionBootstrap(ctx, sessionID)
+	wait := a.startReadyWait()
+	a.awaitSessionBootstrap(ctx, sessionID, wait)
 	a.adoptSubjectGrants(ctx, sessionID, getUserSubjectFromContext(ctx))
 	return a.GetPromptsForSession(ctx, sessionID)
 }
