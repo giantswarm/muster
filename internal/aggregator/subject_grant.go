@@ -136,6 +136,8 @@ func (a *AggregatorServer) adoptSubjectGrant(ctx context.Context, info *ServerIn
 
 	// Concurrent first calls from one session -- a front-end fans several
 	// tool calls out at once -- share one connect.
+	ended := a.connects.begin(sessionServer{sessionID: sessionID, server: serverName})
+	defer ended()
 	result, err, _ := a.subjectGrantGroup.Do(sessionID+"/"+serverName, func() (any, error) {
 		if authenticated, _ := a.authStore.IsAuthenticated(ctx, sessionID, serverName); authenticated {
 			return true, nil

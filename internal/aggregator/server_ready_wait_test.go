@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/clock"
 	oauthstore "github.com/giantswarm/muster/v5/internal/oauth/store"
 )
 
@@ -189,6 +191,83 @@ func TestListToolsForContext_ListsStoredServersWithoutWaiting(t *testing.T) {
 	})
 }
 
+func TestListToolsForContext_ReturnsWithinTheServerReadyWaitWhileAGrantConnectHangs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := newBootstrapTestAggregator(t, newConnectGates())
+		store := oauthstore.NewInMemoryCapabilityStore(time.Hour)
+		t.Cleanup(store.Stop)
+		a.capabilityStore = store
+		a.config.ServerReadyWait = 3 * time.Second
+		registerSubjectGrantServer(t, a, "https://github.invalid", api.GrantScopeSubject)
+		handler := newSubjectGrantMockHandler()
+		handler.grant("alice", subjectGrantIssuerURL, subjectGrantToken)
+		api.RegisterOAuthHandler(handler)
+		t.Cleanup(func() { api.RegisterOAuthHandler(nil) })
+
+		// A connect with the grant that does not answer, in flight for the
+		// session.
+		hung := make(chan struct{})
+		go func() {
+			_, _, _ = a.subjectGrantGroup.Do(readyWaitSession+"/github", func() (any, error) {
+				<-hung
+				return false, nil
+			})
+		}()
+		synctest.Wait()
+
+		ctx := sessionContext(readyWaitSession, "alice")
+		start := time.Now()
+		a.ListToolsForContext(ctx)
+		assert.Equal(t, 3*time.Second, time.Since(start), "the grant adoption is not awaited past the Server ready wait")
+		assert.Equal(t, []string{"github"}, a.connects.servers(readyWaitSession), "the adoption's connect is registered while it runs")
+
+		close(hung)
+		synctest.Wait()
+		assert.Empty(t, a.connects.servers(readyWaitSession))
+	})
+}
+
+func TestListToolsForContext_ServesAStaleEntryWhileItIsRelisted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := oauthstore.NewInMemoryCapabilityStore(time.Hour)
+		t.Cleanup(store.Stop)
+		pool := NewSessionConnectionPool(time.Hour)
+		t.Cleanup(pool.Stop)
+		registry := NewServerRegistry("x")
+		a := &AggregatorServer{
+			registry:        registry,
+			capabilityStore: store,
+			connPool:        pool,
+			config:          AggregatorConfig{MusterPrefix: "x", ServerReadyWait: 3 * time.Second},
+		}
+		perSessionServer(t, registry, "pro")
+		info, ok := registry.GetServerInfo("pro")
+		require.True(t, ok)
+		require.NoError(t, store.Set(t.Context(), readyWaitSession, "pro", &oauthstore.Capabilities{
+			Tools:    []mcp.Tool{oldListIssues},
+			ListedAt: clock.Now().Add(-time.Minute),
+		}))
+		client := &notifMockClient{tools: []mcp.Tool{newListIssues}, listToolsGate: make(chan struct{})}
+		pool.Put(readyWaitSession, "pro", client)
+		require.True(t, info.MarkRolled())
+
+		ctx := sessionContext(readyWaitSession, "alice")
+		start := time.Now()
+		tools := a.ListToolsForContext(ctx)
+		assert.Equal(t, 3*time.Second, time.Since(start), "the re-listing is not awaited past the Server ready wait")
+		listIssues := listedTool(t, tools, "x_pro_list_issues")
+		assert.Contains(t, listIssues.InputSchema.Properties, "Team", "the stale entry is served")
+
+		close(client.listToolsGate)
+		synctest.Wait()
+		start = time.Now()
+		tools = a.ListToolsForContext(ctx)
+		assert.Zero(t, time.Since(start))
+		listIssues = listedTool(t, tools, "x_pro_list_issues")
+		assert.Contains(t, listIssues.InputSchema.Properties, "filters", "the background re-listing stored the new schema")
+	})
+}
+
 func TestMissingToolsForSession_ReturnsWithinTheServerReadyWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newReadyWaitFixture(t, 3*time.Second, "alpha", "beta")
@@ -248,4 +327,15 @@ func TestListToolsForContext_UnboundedServerReadyWaitWaitsForTheFanOut(t *testin
 		assert.Contains(t, tools, "x_beta_ping")
 		synctest.Wait()
 	})
+}
+
+func listedTool(t *testing.T, tools []mcp.Tool, name string) mcp.Tool {
+	t.Helper()
+	for _, tool := range tools {
+		if tool.Name == name {
+			return tool
+		}
+	}
+	require.Failf(t, "tool not listed", "%s not in %v", name, namesOf(tools))
+	return mcp.Tool{}
 }

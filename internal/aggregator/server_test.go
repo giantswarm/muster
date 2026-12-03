@@ -1382,7 +1382,7 @@ func TestAggregatorServer_MissingToolsForSession(t *testing.T) {
 		// A session that DID list tools unions the family providers into the
 		// process-global familyMappings, flipping IsToolAvailable true
 		// process-wide (the #764 false-positive source).
-		a.GetToolsForSession(context.Background(), sessionID)
+		a.GetToolsForSession(context.Background(), sessionID, readyWait{})
 		require.True(t, a.IsToolAvailable("x_kubernetes_list"),
 			"precondition: a prior list_tools seeds the global family index process-wide")
 

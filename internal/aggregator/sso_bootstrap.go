@@ -759,7 +759,7 @@ func (a *AggregatorServer) awaitToolOwnersBootstrap(ctx context.Context, session
 // session's) -- and without this the call would answer "tool not found" for a
 // tool the session's identity reaches. An SSO server in failure backoff for
 // the person is left to its retry schedule.
-func (a *AggregatorServer) connectToolOwnersOnCall(ctx context.Context, sessionID, sub, exposedName string, args map[string]any) int {
+func (a *AggregatorServer) connectToolOwnersOnCall(ctx context.Context, sessionID, sub, exposedName string, args map[string]any, wait readyWait) int {
 	if sessionID == "" || sub == "" {
 		return 0
 	}
@@ -795,7 +795,7 @@ func (a *AggregatorServer) connectToolOwnersOnCall(ctx context.Context, sessionI
 			}
 		}
 	}
-	return connected + a.adoptSubjectGrants(ctx, sessionID, sub)
+	return connected + a.adoptSubjectGrantsWithin(ctx, sessionID, sub, wait)
 }
 
 // onRequestAuthenticated runs on every authenticated request. It extends the

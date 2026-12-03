@@ -2,9 +2,12 @@ package aggregator
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/giantswarm/muster/v5/pkg/logging"
 )
 
 // The Server ready wait (AggregatorConfig.ServerReadyWait) bounds how long a
@@ -127,4 +130,34 @@ func (a *AggregatorServer) awaitUnseenServers(ctx context.Context, b *ssoBootstr
 		}
 	}
 	return waited, true
+}
+
+// adoptSubjectGrantsWithin is adoptSubjectGrants awaited no longer than the
+// request's Server ready wait. Past it the adoption goes on in the
+// background, on a context the request's end does not cancel, its servers
+// stay registered in sessionConnects, and 0 is returned. Concurrent requests
+// of the session and person share one run (subjectGrantRuns).
+func (a *AggregatorServer) adoptSubjectGrantsWithin(ctx context.Context, sessionID, sub string, wait readyWait) int {
+	if !wait.bounded() {
+		return a.adoptSubjectGrants(ctx, sessionID, sub)
+	}
+	if sessionID == "" || sub == "" || a.authStore == nil {
+		return 0
+	}
+	background := context.WithoutCancel(ctx)
+	run := a.subjectGrantRuns.DoChan(sessionID+"\x00"+sub, func() (any, error) {
+		return a.adoptSubjectGrants(background, sessionID, sub), nil
+	})
+	waitCtx, cancel := wait.within(ctx)
+	defer cancel()
+	select {
+	case result := <-run:
+		adopted, _ := result.Val.(int)
+		return adopted
+	case <-waitCtx.Done():
+		logging.InfoWithAttrs("Aggregator", "Grant adoption goes on past the Server ready wait",
+			slog.String("sessionID", logging.TruncateIdentifier(sessionID)),
+			slog.Any("connecting", a.connects.servers(sessionID)))
+		return 0
+	}
 }
