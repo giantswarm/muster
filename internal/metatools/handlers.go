@@ -205,7 +205,6 @@ func (p *Provider) handleCallTool(ctx context.Context, args map[string]any) (*ap
 		}
 		maps.Copy(resultMeta, result.Meta.AdditionalFields)
 	}
-	delete(resultMeta, legacyMetaKeyDispatchedTool)
 	delete(resultMeta, mcp.MetaKeyServerInfo)
 	resultMeta[MetaKeyDispatchedTool] = tool
 
