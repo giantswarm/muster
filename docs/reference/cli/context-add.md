@@ -23,15 +23,15 @@ muster context add <name> --endpoint <url> [flags]
 ## Options
 
 ```
-      --endpoint string   Endpoint URL for the context (required)
-  -h, --help              help for add
-      --use               Set as current context after adding
+      --endpoint string     Endpoint URL for the context (required)
+  -h, --help[=true|false]   help for add
+      --use[=true|false]    Set as current context after adding
 ```
 
 ## Options inherited from parent commands
 
 ```
-  -q, --quiet   Suppress non-essential output
+  -q, --quiet[=true|false]   Suppress non-essential output
 ```
 
 ## SEE ALSO

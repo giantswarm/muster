@@ -21,7 +21,7 @@ Documentation: https://giantswarm.github.io/muster/
 ## Options
 
 ```
-  -h, --help   help for muster
+  -h, --help[=true|false]   help for muster
 ```
 
 ## SEE ALSO

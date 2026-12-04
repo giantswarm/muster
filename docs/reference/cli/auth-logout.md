@@ -29,10 +29,10 @@ muster auth logout [flags]
 ## Options
 
 ```
-      --all             Clear all stored tokens
-  -h, --help            help for logout
-  -s, --server string   MCP server to sign out of for this session (the aggregator session stays)
-  -y, --yes             Skip confirmation prompt for --all
+      --all[=true|false]    Clear all stored tokens
+  -h, --help[=true|false]   help for logout
+  -s, --server string       MCP server to sign out of for this session (the aggregator session stays)
+  -y, --yes[=true|false]    Skip confirmation prompt for --all
 ```
 
 ## Options inherited from parent commands
@@ -41,7 +41,7 @@ muster auth logout [flags]
       --config-path string   Configuration directory (default "~/.config/muster")
       --context string       Use a specific context (env: MUSTER_CONTEXT)
       --endpoint string      Specific endpoint URL to authenticate to
-  -q, --quiet                Suppress non-essential output
+  -q, --quiet[=true|false]   Suppress non-essential output
 ```
 
 ## SEE ALSO
