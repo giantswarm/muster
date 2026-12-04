@@ -92,11 +92,8 @@ func TestDispatchedToolFromMeta(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, tool, got, "decoded from the wire")
 
-	got, ok = DispatchedToolFromMeta(&mcp.Meta{AdditionalFields: map[string]any{legacyMetaKeyDispatchedTool: wire}})
-	require.True(t, ok)
-	assert.Equal(t, tool, got)
 	got, ok = DispatchedToolFromMeta(&mcp.Meta{AdditionalFields: map[string]any{
-		MetaKeyDispatchedTool: tool, legacyMetaKeyDispatchedTool: DispatchedTool{Name: "legacy"},
+		MetaKeyDispatchedTool: tool, "muster.giantswarm.io/tool": DispatchedTool{Name: "legacy"},
 	}})
 	require.True(t, ok)
 	assert.Equal(t, tool, got)
@@ -104,6 +101,7 @@ func TestDispatchedToolFromMeta(t *testing.T) {
 	for name, meta := range map[string]*mcp.Meta{
 		"nil _meta":   nil,
 		"absent key":  {AdditionalFields: map[string]any{"traceId": "abc"}},
+		"legacy key":  {AdditionalFields: map[string]any{"muster.giantswarm.io/tool": wire}},
 		"no name":     {AdditionalFields: map[string]any{MetaKeyDispatchedTool: map[string]any{"server": "kubernetes"}}},
 		"wrong shape": {AdditionalFields: map[string]any{MetaKeyDispatchedTool: "kubernetes"}},
 	} {
