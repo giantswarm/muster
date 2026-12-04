@@ -55,7 +55,7 @@ func NewBrokerExchanger(configuration config.TokenExchangeBrokerConfig, defaultS
 		configuration:        configuration,
 		defaultSubjectIssuer: defaultSubjectIssuer,
 		exchanger: NewTokenExchangerWithOptions(TokenExchangerOptions{
-			AllowPrivateIP: configuration.AllowPrivateIP, //nolint:staticcheck // SA1019: accepted until no installation sets it
+			AllowPrivateIP: configuration.AllowPrivateIP, //nolint:staticcheck // SA1019: compatibility with configured private endpoints
 			HTTPClient:     processClient(),
 		}),
 	}
@@ -66,11 +66,8 @@ func NewBrokerExchanger(configuration config.TokenExchangeBrokerConfig, defaultS
 // token verbatim. Unknown audiences return errors wrapping
 // server.ErrInvalidTarget so the client receives invalid_target.
 //
-// Cache keying: request.Subject.Subject (the impersonated identity) is used as
-// TokenExchanger's UserID. Do NOT substitute the actor subject here: if two
-// different impersonated subjects were keyed on the same actor, the cache
-// would serve the first subject's token to the second caller. Authorization
-// is enforced upstream by mcp-oauth before Exchange is called.
+// Cache entries include the impersonated subject so people sharing an actor
+// cannot receive each other's exchanged tokens.
 func (b *BrokerExchanger) Exchange(ctx context.Context, request *server.ExchangerRequest) (*server.ExchangerResult, error) {
 	target, ok := b.configuration.Targets[request.Audience]
 	if !ok {
