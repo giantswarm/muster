@@ -81,7 +81,8 @@ func TestClientTracing_PostConstruction(t *testing.T) {
 
 	attrs := clientSpan(t, rec, toolsCallClientSpan)
 	require.Equal(t, "tools/call", attrs["mcp.method"])
-	require.NotContains(t, attrs, observability.AttrGenAIToolName)
+	require.Equal(t, "tools/call", attrs["mcp.method.name"])
+	require.Equal(t, "echo", attrs[observability.AttrGenAIToolName])
 	require.NotContains(t, attrs, observability.AttrMCPServerName)
 }
 

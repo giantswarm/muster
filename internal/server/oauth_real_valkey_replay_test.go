@@ -42,7 +42,7 @@ func TestPrivateKeyJWTReplayAcrossRealValkeyReplicas(t *testing.T) {
 	require.Contains(t, response.Body.String(), "invalid_client")
 
 	dpop := first.oauthServer.DPoPReplayCache()
-	assertions := valkeystore.NewClientAssertionReplayStore(second.replayValkeyClient, prefix+"client-assertion:")
+	assertions := valkeystore.NewAssertionReplayStore(second.replayValkeyClient, prefix+"client-assertion:")
 	seen, err := dpop.Seen(t.Context(), "namespace-check", time.Minute)
 	require.NoError(t, err)
 	require.False(t, seen)
