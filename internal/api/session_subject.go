@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"sync"
+
+	"github.com/giantswarm/mcp-oauth/providers"
 )
 
 // SessionSubjectResolver names the subject an MCP request presenting a
@@ -11,9 +13,8 @@ import (
 // releases a grant by it, so a grant is released by the same identity it was
 // filed under.
 type SessionSubjectResolver interface {
-	// SessionSubject validates bearer as muster's MCP endpoint does for an
-	// externally issued token and returns the session subject it yields.
-	SessionSubject(ctx context.Context, bearer string) (string, error)
+	// SessionSubject returns the session subject of an already validated identity.
+	SessionSubject(ctx context.Context, userInfo *providers.UserInfo) (string, error)
 }
 
 var (
