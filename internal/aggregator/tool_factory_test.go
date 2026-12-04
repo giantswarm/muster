@@ -87,7 +87,7 @@ func TestConvertToMCPResult_NativeContent(t *testing.T) {
 func TestConvertToMCPResult_Meta(t *testing.T) {
 	assert.Nil(t, convertToMCPResult(&api.CallToolResult{Content: []any{"text"}}).Meta, "no _meta without entries")
 
-	result := convertToMCPResult(&api.CallToolResult{Content: []any{"text"}, Meta: map[string]any{"muster.giantswarm.io/tool": "x"}})
+	result := convertToMCPResult(&api.CallToolResult{Content: []any{"text"}, Meta: map[string]any{"io.giantswarm.muster/tool": "x"}})
 	require.NotNil(t, result.Meta)
-	assert.Equal(t, map[string]any{"muster.giantswarm.io/tool": "x"}, result.Meta.AdditionalFields)
+	assert.Equal(t, map[string]any{"io.giantswarm.muster/tool": "x"}, result.Meta.AdditionalFields)
 }

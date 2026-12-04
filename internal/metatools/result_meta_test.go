@@ -20,6 +20,8 @@ func TestProvider_HandleCallTool_ResultMeta(t *testing.T) {
 		{name: "error result", meta: mcp.NewMetaFromMap(map[string]any{"nextPollMs": 1500}), isError: true},
 		{name: "progress token", meta: &mcp.Meta{ProgressToken: "backend-progress"}},
 		{name: "dispatch collision", meta: mcp.NewMetaFromMap(map[string]any{MetaKeyDispatchedTool: "backend-value", "com.example/quota": 7})},
+		{name: "legacy dispatch collision", meta: mcp.NewMetaFromMap(map[string]any{legacyMetaKeyDispatchedTool: "backend-value"})},
+		{name: "backend server identity", meta: mcp.NewMetaFromMap(map[string]any{mcp.MetaKeyServerInfo: map[string]any{"name": "backend", "version": "test"}})},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			backend := mcp.NewToolResultText("pending")
@@ -37,6 +39,8 @@ func TestProvider_HandleCallTool_ResultMeta(t *testing.T) {
 			if expected == nil {
 				expected = make(map[string]any)
 			}
+			delete(expected, legacyMetaKeyDispatchedTool)
+			delete(expected, mcp.MetaKeyServerInfo)
 			expected[MetaKeyDispatchedTool] = DispatchedTool{Name: "x_backend_poll"}
 			actual, err := json.Marshal(result.Meta)
 			require.NoError(t, err)

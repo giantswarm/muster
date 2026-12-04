@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 	"github.com/stretchr/testify/require"
@@ -19,7 +18,11 @@ func TestCallToolRelaysResultMetaOverHTTP(t *testing.T) {
 	backend := server.NewMCPServer("backend", "test")
 	backend.AddTool(mcp.NewTool("poll"), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		result := mcp.NewToolResultText("pending")
-		result.Meta = mcp.NewMetaFromMap(map[string]any{"nextPollMs": 1500, metatools.MetaKeyDispatchedTool: "backend-value"})
+		result.Meta = mcp.NewMetaFromMap(map[string]any{
+			"com.example/pollAfterMs":       1500,
+			metatools.MetaKeyDispatchedTool: "backend-value",
+			mcp.MetaKeyServerInfo:           map[string]any{"name": "backend", "version": "test"},
+		})
 		return result, nil
 	})
 	backendHTTP := httptest.NewServer(server.NewStreamableHTTPServer(backend))
@@ -34,26 +37,32 @@ func TestCallToolRelaysResultMetaOverHTTP(t *testing.T) {
 	musterHTTP := httptest.NewServer(server.NewStreamableHTTPServer(publicPrincipalTestServer(t, aggregator)))
 	t.Cleanup(musterHTTP.Close)
 
-	caller, err := client.NewStreamableHttpClient(musterHTTP.URL)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = caller.Close() })
-	require.NoError(t, caller.Start(t.Context()))
-	_, err = caller.Initialize(t.Context(), mcp.InitializeRequest{})
-	require.NoError(t, err)
-	result, err := caller.CallTool(t.Context(), mcp.CallToolRequest{Params: mcp.CallToolParams{
-		Name: "call_tool", Arguments: map[string]any{"name": "x_backend_poll"},
-	}})
-	require.NoError(t, err)
-	require.False(t, result.IsError, "%v", result.Content)
-	require.NotNil(t, result.Meta)
-	require.Equal(t, float64(1500), result.Meta.AdditionalFields["nextPollMs"])
-	dispatched, ok := metatools.DispatchedToolFromMeta(result.Meta)
-	require.True(t, ok)
-	require.Equal(t, metatools.DispatchedTool{Name: "x_backend_poll", Server: "backend", ServerTool: "poll"}, dispatched)
-	var envelope struct {
-		Meta map[string]any `json:"_meta"`
+	for _, version := range []string{mcp.LATEST_LEGACY_PROTOCOL_VERSION, mcp.ProtocolVersion20260728} {
+		t.Run(version, func(t *testing.T) {
+			caller := connectToMuster(t, musterHTTP.URL, version, mcp.ClientCapabilities{}, nil)
+			result, err := caller.CallTool(t.Context(), mcp.CallToolRequest{Params: mcp.CallToolParams{
+				Name: "call_tool", Arguments: map[string]any{"name": "x_backend_poll"},
+			}})
+			require.NoError(t, err)
+			require.False(t, result.IsError, "%v", result.Content)
+			require.NotNil(t, result.Meta)
+			require.Equal(t, float64(1500), result.Meta.AdditionalFields["com.example/pollAfterMs"])
+			dispatched, ok := metatools.DispatchedToolFromMeta(result.Meta)
+			require.True(t, ok)
+			require.Equal(t, metatools.DispatchedTool{Name: "x_backend_poll", Server: "backend", ServerTool: "poll"}, dispatched)
+			if mcp.IsModernProtocol(version) {
+				require.NotNil(t, result.Meta.ServerInfo())
+				require.Equal(t, "muster", result.Meta.ServerInfo().Name)
+			} else {
+				require.Nil(t, result.Meta.ServerInfo())
+			}
+			var envelope struct {
+				Meta map[string]any `json:"_meta"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(result.Content[0].(mcp.TextContent).Text), &envelope))
+			require.Equal(t, float64(1500), envelope.Meta["com.example/pollAfterMs"])
+			require.Equal(t, "backend-value", envelope.Meta[metatools.MetaKeyDispatchedTool])
+			require.Equal(t, "backend", envelope.Meta[mcp.MetaKeyServerInfo].(map[string]any)["name"])
+		})
 	}
-	require.NoError(t, json.Unmarshal([]byte(result.Content[0].(mcp.TextContent).Text), &envelope))
-	require.Equal(t, float64(1500), envelope.Meta["nextPollMs"])
-	require.Equal(t, "backend-value", envelope.Meta[metatools.MetaKeyDispatchedTool])
 }

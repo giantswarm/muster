@@ -267,7 +267,7 @@ func TestPublicCallToolPrincipalRefusals(t *testing.T) {
 			assert.Equal(t, 1, strings.Count(audit.String(), "[AUDIT] action=organization_principal_call"))
 			assert.Contains(t, audit.String(), "outcome=failure subject=client:bumblebee-principal target="+tc.tool+" details=organization=bumblebee namespace=org-bumblebee")
 			require.NotNil(t, reply.Result.Meta)
-			assert.Equal(t, tc.kind, reply.Result.Meta.AdditionalFields["muster.giantswarm.io/refusal-kind"])
+			assert.Equal(t, tc.kind, reply.Result.Meta.AdditionalFields["io.giantswarm.muster/refusalKind"])
 		})
 	}
 }
