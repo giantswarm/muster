@@ -7,7 +7,7 @@
 // A call's key names the call, not the request: by default the run's UID,
 // the state, the attempt of that state and the step, for example
 // "3f6c…/STARTING/1/start". Every request for that call carries the same key
-// in its _meta as giantswarm.io/idempotency-key: the retries after a
+// in its _meta as io.giantswarm.muster/idempotencyKey: the retries after a
 // transient failure, and the repeat after a crash between the call and the
 // checkpoint that records its answer. A tool that honours the key does the
 // effect once. Entering the state again starts a new attempt, so a run that

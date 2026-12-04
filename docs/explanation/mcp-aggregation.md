@@ -272,7 +272,7 @@ before it stops its backends:
   error result naming the interruption, never the backend's own answer to the
   cancellation (a wait's `timeout` verdict): the text starts with
   `interrupted:` and `_meta` carries
-  `"giantswarm.io/interrupted": {"reason": "...", "retryable": true}`.
+  `"io.giantswarm.muster/interrupted": {"reason": "...", "retryable": true}`.
 
 Its outcome is unknown, so the caller decides: a read-only call (a wait, a
 list, a status) is called again and another replica serves it; a write tool's
