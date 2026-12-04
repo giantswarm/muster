@@ -29,8 +29,8 @@ muster auth token [flags]
 ## Options
 
 ```
-  -h, --help   help for token
-      --id     Print the OIDC ID token instead of the access token
+  -h, --help[=true|false]   help for token
+      --id[=true|false]     Print the OIDC ID token instead of the access token
 ```
 
 ## Options inherited from parent commands
@@ -39,7 +39,7 @@ muster auth token [flags]
       --config-path string   Configuration directory (default "~/.config/muster")
       --context string       Use a specific context (env: MUSTER_CONTEXT)
       --endpoint string      Specific endpoint URL to authenticate to
-  -q, --quiet                Suppress non-essential output
+  -q, --quiet[=true|false]   Suppress non-essential output
 ```
 
 ## SEE ALSO

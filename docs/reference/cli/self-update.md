@@ -27,8 +27,8 @@ muster self-update [flags]
 ## Options
 
 ```
-      --check   report the running and the latest release without installing anything; exit status 125 when a newer one exists
-  -h, --help    help for self-update
+      --check[=true|false]   report the running and the latest release without installing anything; exit status 125 when a newer one exists
+  -h, --help[=true|false]    help for self-update
 ```
 
 ## SEE ALSO
