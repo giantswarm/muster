@@ -31,7 +31,7 @@ const interruptedText = "interrupted: the muster replica serving this call is sh
 
 // interruptedMetaKey marks an interrupted answer in its _meta for clients
 // that act on it without reading the text.
-const interruptedMetaKey = "giantswarm.io/interrupted"
+const interruptedMetaKey = "io.giantswarm.muster/interrupted"
 
 // inFlightCalls tracks the tool calls an aggregator is serving, so a stop
 // drains them: it refuses new calls, lets the in-flight ones finish within
