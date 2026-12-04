@@ -225,6 +225,7 @@ The aggregator manages the unified MCP interface and tool aggregation.
 | `port` | `int` | `8090` | Port for the aggregator HTTP/WebSocket server |
 | `host` | `string` | `"localhost"` | Host address to bind the server to |
 | `transport` | `string` | `"streamable-http"` | MCP transport protocol |
+| `serverReadyWait` | `string` | `"3s"` | How long a request waits for the session's MCP servers to be ready (connected, the person's grant adopted, the tool list fresh) before it answers with what is ready, as a Go duration. It bounds the listings (`list_tools`, `filter_tools`, `describe_tool`, resources, prompts, `call_tool` with a toolset, a workflow's availability check) and a call's tool resolution. A server the session's capability store already holds is listed from it without a wait, and the session's start holds its listings for one wait in all. What is still running past it finishes in the background. `"0"` waits without a bound. Helm: `muster.aggregator.serverReadyWait`. |
 | `enabled` | `bool` | `true` | Whether to enable the aggregator service |
 
 #### Transport Options

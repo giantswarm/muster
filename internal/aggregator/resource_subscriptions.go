@@ -176,7 +176,7 @@ func (a *AggregatorServer) resolveSubscribedResource(ctx context.Context, sessio
 	}
 	scheme := uri[:i+3]
 	candidates := map[string]bool{}
-	for _, r := range a.GetResourcesForSession(ctx, sessionID) {
+	for _, r := range a.GetResourcesForSession(ctx, sessionID, readyWait{}) {
 		if strings.HasPrefix(r.Resource.URI, scheme) {
 			candidates[r.Server] = true
 		}

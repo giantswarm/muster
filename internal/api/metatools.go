@@ -92,6 +92,15 @@ type MetaToolsDataProvider interface {
 	//   - []ServerAuthInfo: List of servers requiring authentication
 	ListServersRequiringAuth(ctx context.Context) []ServerAuthInfo
 
+	// ListServersConnecting names the servers the caller may see that its
+	// session is still connecting to: a tool listing that names one is
+	// incomplete, and listing again once it is gone shows its tools.
+	ListServersConnecting(ctx context.Context) []string
+
+	// ConnectingOwnerOf returns the server the session is still connecting
+	// to that could own the exposed tool name. ok is false when none is.
+	ConnectingOwnerOf(ctx context.Context, name string, args map[string]any) (server string, ok bool)
+
 	// SignedOutOwnerOf returns the server awaiting the session's sign-in
 	// that a call to the exposed tool name with args would be routed to: the
 	// member a family call's instance argument selects, else the server whose
@@ -264,6 +273,15 @@ type MetaToolsHandler interface {
 	// Returns:
 	//   - []ServerAuthInfo: List of servers requiring authentication
 	ListServersRequiringAuth(ctx context.Context) []ServerAuthInfo
+
+	// ListServersConnecting names the servers the caller may see that its
+	// session is still connecting to: a tool listing that names one is
+	// incomplete, and listing again once it is gone shows its tools.
+	ListServersConnecting(ctx context.Context) []string
+
+	// ConnectingOwnerOf returns the server the session is still connecting
+	// to that could own the exposed tool name. ok is false when none is.
+	ConnectingOwnerOf(ctx context.Context, name string, args map[string]any) (server string, ok bool)
 
 	// SignedOutOwnerOf returns the server awaiting the session's sign-in
 	// that a call to the exposed tool name with args would be routed to.

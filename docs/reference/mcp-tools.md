@@ -37,7 +37,10 @@ them with `offset` + `limit`), `filtered_count` (entries in this page), `filters
 and `offset` applied), `toolset` (the request's `X-muster-Toolset` selectors when it declared
 one) and `servers_requiring_auth` (the servers a `core_auth_login` would unlock; neither paged
 nor narrowed by a toolset). An entry with no `auth_tool` and an `error` is a sign-in that cannot
-pass for this session (see `core_auth_status`): show the `error`, do not call `core_auth_login`. A client that wants every tool — the `muster`
+pass for this session (see `core_auth_status`): show the `error`, do not call `core_auth_login`. With
+`aggregator.serverReadyWait` bounded (the default), `connecting` names the servers the session is still connecting to when
+the listing returned: their tools are missing from it. List again until `connecting` is empty or
+absent; `notifications/tools/list_changed` is only a hint. A client that wants every tool — the `muster`
 CLI and REPL listings do — pages until `truncated` is `false`, or asks for a large `limit`.
 
 Use `list_tools` for a bounded look at what is there; use `filter_tools` to *find* a tool and
@@ -226,6 +229,10 @@ The wrapped tool's application `_meta` entries also appear in the outer result's
 The Go agent client (`muster agent`, `internal/agent`) unwraps the envelope back into the wrapped tool's result and puts `tool` into its `_meta` under the same key; `metatools.DispatchedToolFromMeta` reads it.
 
 A `call_tool` refused because the caller's token cannot authenticate at the Kubernetes API returns `isError: true` and `structuredContent: {"status": "unauthenticated"}`. The existing text explains the refusal and how to sign in again; clients can classify it without parsing that text. No tool ran, so this answer has no wrapped tool envelope or dispatched `tool`. The status is muster's application data in MCP's `structuredContent`, distinct from a backend server asking the person to sign in.
+
+#### A call to a server still connecting
+
+With `aggregator.serverReadyWait` bounded (the default), a call to a tool of a server the session is still connecting to waits for that connect up to the Server ready wait, then answers `isError: true` with `server <name> is still connecting for this session: retry the call in a few seconds`, instead of `tool not found`. Retry the call.
 
 #### A call that needs a sign-in
 

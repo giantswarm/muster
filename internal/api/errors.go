@@ -222,3 +222,15 @@ func HandleErrorWithPrefix(err error, prefix string) *CallToolResult {
 		IsError: true, // All failures are treated as errors for test framework compatibility
 	}
 }
+
+// ServerConnectingError answers a call to a tool of a server the session is
+// still connecting to past the call's Server ready wait: the call can be
+// retried once the connect finished.
+type ServerConnectingError struct {
+	// Server is the server the session is still connecting to.
+	Server string
+}
+
+func (e *ServerConnectingError) Error() string {
+	return fmt.Sprintf("server %s is still connecting for this session: retry the call in a few seconds", e.Server)
+}
