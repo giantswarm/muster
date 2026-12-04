@@ -2,7 +2,7 @@ package mcpserver
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"regexp"
 	"sync"
 	"time"
@@ -29,22 +29,23 @@ func sigV4SourceIdentity(subject string) (string, error) {
 	if subject == "" {
 		return sigV4MachineSourceIdentity, nil
 	}
+	if subject == sigV4MachineSourceIdentity {
+		return "", errors.New("the caller's subject is reserved for machine source identity")
+	}
 	if !sigV4SourceIdentityPattern.MatchString(subject) {
-		return "", fmt.Errorf("the caller's subject cannot be an AWS source identity: it must be 2 to 256 characters of letters, digits and _+=,.@-")
+		return "", errors.New("the caller's subject cannot be an AWS source identity: it must be 2 to 256 characters of letters, digits and _+=,.@-")
 	}
 	return subject, nil
 }
 
-// sourceIdentityCredentials assumes the role once per source identity, so each
+// sourceIdentityCredentials keeps a credential provider per source identity, so each
 // caller's requests sign with a session that carries their subject. STS fixes
 // a session's source identity when the role is assumed, which is why the
 // callers cannot share one session.
 type sourceIdentityCredentials struct {
-	// newProvider returns the credential provider for one source identity.
 	newProvider func(sourceIdentity string) aws.CredentialsProvider
 	// idle is how long an unused source identity's provider is kept.
 	idle time.Duration
-	now  func() time.Time
 
 	mu        sync.Mutex
 	providers map[string]*sourceIdentityProvider
@@ -59,7 +60,6 @@ func newSourceIdentityCredentials(newProvider func(sourceIdentity string) aws.Cr
 	return &sourceIdentityCredentials{
 		newProvider: newProvider,
 		idle:        idle,
-		now:         time.Now,
 		providers:   map[string]*sourceIdentityProvider{},
 	}
 }
@@ -76,7 +76,7 @@ func (c *sourceIdentityCredentials) providerFor(sourceIdentity string) aws.Crede
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	now := c.now()
+	now := time.Now()
 	if entry, ok := c.providers[sourceIdentity]; ok {
 		entry.lastUsed = now
 		return entry.provider

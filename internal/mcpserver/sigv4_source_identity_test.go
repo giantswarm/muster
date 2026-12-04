@@ -4,9 +4,11 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -22,8 +24,6 @@ import (
 // user ID and connector ID.
 const dexSubject = "CgcxMjM0NTY3EgZnaXRodWI"
 
-// recordingProviders hands out a static credential per source identity and
-// records which source identities it was asked for, in order.
 type recordingProviders struct {
 	mu        sync.Mutex
 	requested []string
@@ -41,7 +41,7 @@ func (r *recordingProviders) newProvider(sourceIdentity string) aws.CredentialsP
 func (r *recordingProviders) sourceIdentities() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]string(nil), r.requested...)
+	return slices.Clone(r.requested)
 }
 
 func TestSigV4SourceIdentity(t *testing.T) {
@@ -52,6 +52,7 @@ func TestSigV4SourceIdentity(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "no caller is muster itself", subject: "", want: "muster-aggregator"},
+		{name: "the machine identity is reserved", subject: "muster-aggregator", wantErr: true},
 		{name: "a Dex subject", subject: dexSubject, want: dexSubject},
 		{name: "an email", subject: "jane.doe@example.com", want: "jane.doe@example.com"},
 		{name: "the longest STS accepts", subject: strings.Repeat("a", 256), want: strings.Repeat("a", 256)},
@@ -73,12 +74,12 @@ func TestSigV4SourceIdentity(t *testing.T) {
 	}
 }
 
-func TestSourceIdentityCredentialsAssumesOncePerCaller(t *testing.T) {
+func TestSourceIdentityCredentialsCachesProviderPerSourceIdentity(t *testing.T) {
 	providers := &recordingProviders{}
-	creds := newSourceIdentityCredentials(providers.newProvider, time.Hour)
+	credentials := newSourceIdentityCredentials(providers.newProvider, time.Hour)
 
 	for _, subject := range []string{dexSubject, "", dexSubject, "jane.doe@example.com", ""} {
-		got, err := creds.Retrieve(api.WithSubject(t.Context(), subject))
+		got, err := credentials.Retrieve(api.WithSubject(t.Context(), subject))
 		require.NoError(t, err)
 		want, err := sigV4SourceIdentity(subject)
 		require.NoError(t, err)
@@ -90,36 +91,44 @@ func TestSourceIdentityCredentialsAssumesOncePerCaller(t *testing.T) {
 
 func TestSourceIdentityCredentialsRefusesASubjectSTSWouldRefuse(t *testing.T) {
 	providers := &recordingProviders{}
-	creds := newSourceIdentityCredentials(providers.newProvider, time.Hour)
+	credentials := newSourceIdentityCredentials(providers.newProvider, time.Hour)
 
-	_, err := creds.Retrieve(api.WithSubject(t.Context(), "jane doe"))
+	_, err := credentials.Retrieve(api.WithSubject(t.Context(), "jane doe"))
 	require.ErrorContains(t, err, "source identity")
 	require.Empty(t, providers.sourceIdentities())
 }
 
 func TestSourceIdentityCredentialsForgetsIdleCallers(t *testing.T) {
-	providers := &recordingProviders{}
-	creds := newSourceIdentityCredentials(providers.newProvider, time.Hour)
-	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
-	creds.now = func() time.Time { return now }
+	synctest.Test(t, func(t *testing.T) {
+		providers := &recordingProviders{}
+		credentials := newSourceIdentityCredentials(providers.newProvider, time.Hour)
 
-	_, err := creds.Retrieve(api.WithSubject(t.Context(), dexSubject))
-	require.NoError(t, err)
+		_, err := credentials.Retrieve(api.WithSubject(t.Context(), dexSubject))
+		require.NoError(t, err)
 
-	now = now.Add(2 * time.Hour)
-	_, err = creds.Retrieve(api.WithSubject(t.Context(), "jane.doe@example.com"))
-	require.NoError(t, err)
-	require.Len(t, creds.providers, 1)
+		synctest.Sleep(2 * time.Hour)
+		_, err = credentials.Retrieve(api.WithSubject(t.Context(), "jane.doe@example.com"))
+		require.NoError(t, err)
+		require.Len(t, credentials.providers, 1)
 
-	_, err = creds.Retrieve(api.WithSubject(t.Context(), dexSubject))
-	require.NoError(t, err)
-	require.Equal(t, []string{dexSubject, "jane.doe@example.com", dexSubject}, providers.sourceIdentities())
+		_, err = credentials.Retrieve(api.WithSubject(t.Context(), dexSubject))
+		require.NoError(t, err)
+		require.Equal(t, []string{dexSubject, "jane.doe@example.com", dexSubject}, providers.sourceIdentities())
+	})
 }
 
-// TestSigV4ClientSignsEachCallAsItsCaller drives a real MCP exchange through
-// the signing transport: the connect requests carry no caller and sign as
-// muster, and a tool call signs with the session of the subject on its
-// context.
+func TestSourceIdentityCredentialsRefusesReservedCaller(t *testing.T) {
+	providers := &recordingProviders{}
+	credentials := newSourceIdentityCredentials(providers.newProvider, time.Hour)
+
+	_, err := credentials.Retrieve(t.Context())
+	require.NoError(t, err)
+	_, err = credentials.Retrieve(api.WithSubject(t.Context(), sigV4MachineSourceIdentity))
+	require.ErrorContains(t, err, "reserved")
+	require.Equal(t, []string{sigV4MachineSourceIdentity}, providers.sourceIdentities())
+	require.Len(t, credentials.providers, 1)
+}
+
 func TestSigV4ClientSignsEachCallAsItsCaller(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -129,25 +138,25 @@ func TestSigV4ClientSignsEachCallAsItsCaller(t *testing.T) {
 		return mcp.NewToolResultText("ok"), nil
 	})
 	var (
-		mu       sync.Mutex
-		accessKs []string
+		mu         sync.Mutex
+		accessKeys []string
 	)
 	mcpHandler := server.NewStreamableHTTPServer(backend)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			auth := r.Header.Get("Authorization")
 			start := strings.Index(auth, "Credential=") + len("Credential=")
 			mu.Lock()
-			accessKs = append(accessKs, auth[start:start+strings.Index(auth[start:], "/")])
+			accessKeys = append(accessKeys, auth[start:start+strings.Index(auth[start:], "/")])
 			mu.Unlock()
 		}
 		mcpHandler.ServeHTTP(w, r)
 	}))
-	t.Cleanup(ts.Close)
+	t.Cleanup(testServer.Close)
 
 	providers := &recordingProviders{}
 	client := &StreamableHTTPClient{
-		url: ts.URL,
+		url: testServer.URL,
 		httpClientFunc: func(context.Context) (*http.Client, error) {
 			return &http.Client{Transport: &sigV4Transport{
 				base:    http.DefaultTransport,
@@ -166,7 +175,7 @@ func TestSigV4ClientSignsEachCallAsItsCaller(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	require.Contains(t, accessKs, "AKID-muster-aggregator")
-	require.Equal(t, "AKID-"+dexSubject, accessKs[len(accessKs)-1])
+	require.Contains(t, accessKeys, "AKID-muster-aggregator")
+	require.Equal(t, "AKID-"+dexSubject, accessKeys[len(accessKeys)-1])
 	require.Equal(t, []string{"muster-aggregator", dexSubject}, providers.sourceIdentities())
 }
