@@ -1,0 +1,45 @@
+package api
+
+import (
+	"fmt"
+	"net/url"
+)
+
+// IDJAGConfig identifies the authorization server and resource of one backend.
+type IDJAGConfig struct {
+	Issuer   string `yaml:"issuer" json:"issuer"`
+	Resource string `yaml:"resource" json:"resource"`
+	ClientID string `yaml:"clientId" json:"clientId"`
+}
+
+// IDJAGSource is the installation's Dex client, never selected by an MCPServer.
+type IDJAGSource struct {
+	Issuer        string
+	TokenEndpoint string
+	ClientID      string
+	ClientSecret  string
+}
+
+// ValidateIDJAG checks the explicit ID-JAG mode, including file-based definitions.
+func ValidateIDJAG(auth *MCPServerAuth) error {
+	if auth == nil || auth.TokenExchange == nil || auth.TokenExchange.IDJAG == nil {
+		return nil
+	}
+	configuration := auth.TokenExchange
+	if !configuration.Enabled || auth.Type != MCPServerAuthTypeOAuth || auth.ForwardToken || auth.ForwardIdentity || auth.AuthorizationServer != nil || len(auth.RequiredAudiences) != 0 || len(auth.ProviderApps) != 0 {
+		return fmt.Errorf("ID-JAG needs enabled tokenExchange and type oauth, without forwarding, authorizationServer, providerApps or requiredAudiences")
+	}
+	if configuration.DexTokenEndpoint != "" || configuration.ExpectedIssuer != "" || configuration.ClientCredentialsSecretRef != nil {
+		return fmt.Errorf("ID-JAG uses muster's own Dex client; per-server Dex endpoints and credentials are not allowed")
+	}
+	for _, value := range []string{configuration.IDJAG.Issuer, configuration.IDJAG.Resource} {
+		parsed, err := url.Parse(value)
+		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
+			return fmt.Errorf("ID-JAG issuer and resource must be absolute HTTPS URLs without userinfo or fragments")
+		}
+	}
+	if configuration.IDJAG.ClientID == "" || configuration.ConnectorID == "" {
+		return fmt.Errorf("ID-JAG requires the backend clientId and Dex connectorId")
+	}
+	return nil
+}

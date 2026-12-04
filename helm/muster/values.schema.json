@@ -416,6 +416,18 @@
                                 "enabled": {
                                     "type": "boolean"
                                 },
+                                "idJAGSigningKey": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "properties": {
+                                        "existingSecret": {
+                                            "type": "string"
+                                        },
+                                        "key": {
+                                            "type": "string"
+                                        }
+                                    }
+                                },
                                 "postLoginRedirectAllowlist": {
                                     "type": "array"
                                 },

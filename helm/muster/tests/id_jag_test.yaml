@@ -1,0 +1,34 @@
+suite: ID-JAG installation key
+templates:
+  - templates/configmap.yaml
+  - templates/deployment.yaml
+tests:
+  - it: reads the same external key on every replica
+    set:
+      muster.oauth.mcpClient.enabled: true
+      muster.oauth.mcpClient.publicUrl: https://muster.example.com
+      muster.oauth.mcpClient.idJAGSigningKey.existingSecret: muster-id-jag
+      muster.oauth.mcpClient.idJAGSigningKey.key: client.pem
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'idJAGSigningKeyFile: /etc/muster/id-jag/private-key.pem'
+        template: templates/configmap.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: id-jag-client-key
+            secret:
+              secretName: muster-id-jag
+              defaultMode: 0440
+              items:
+                - key: client.pem
+                  path: private-key.pem
+        template: templates/deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: id-jag-client-key
+            mountPath: /etc/muster/id-jag
+            readOnly: true
+        template: templates/deployment.yaml

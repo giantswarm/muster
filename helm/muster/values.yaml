@@ -651,6 +651,11 @@ muster:
       # Enable OAuth MCP client/proxy functionality
       enabled: false
 
+      # One ES256 PKCS8 PEM client key per installation, shared by every replica.
+      idJAGSigningKey:
+        existingSecret: ""
+        key: private-key.pem
+
       # Publicly accessible URL of the Muster Server
       # This is used to construct OAuth callback URLs and auto-generate the CIMD.
       # Example: "https://muster.example.com"

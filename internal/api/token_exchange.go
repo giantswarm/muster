@@ -36,7 +36,7 @@ type ResolvedTokenExchangeConfig struct {
 func (c TokenExchangeConfig) WithResolvedRuntime(clientID, clientSecret string, requiredAudiences []string) (ResolvedTokenExchangeConfig, error) {
 	c.ClientID = clientID
 	c.ClientSecret = clientSecret
-	if len(requiredAudiences) > 0 {
+	if len(requiredAudiences) > 0 && c.IDJAG == nil {
 		updatedScopes, err := dex.AppendAudienceScopes(c.Scopes, requiredAudiences)
 		if err != nil {
 			return ResolvedTokenExchangeConfig{c}, err
@@ -54,5 +54,7 @@ func (c TokenExchangeConfig) SpecOnly() TokenExchangeConfig {
 	c.ClientID = ""
 	c.ClientSecret = ""
 	c.Delegation = nil
+	c.ServerName = ""
+	c.IDJAGSource = nil
 	return c
 }

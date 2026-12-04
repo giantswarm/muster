@@ -17,6 +17,18 @@ func tokenExchangeCacheKey(request *ExchangeRequest) string {
 		"client_id": {request.Config.ClientID}, "client_secret": {request.Config.ClientSecret},
 		"expected_issuer": {GetExpectedIssuer(request.Config)},
 	}
+	if grant := request.Config.IDJAG; grant != nil {
+		values.Set("server", request.Config.ServerName)
+		values.Set("id_jag_issuer", grant.Issuer)
+		values.Set("resource", grant.Resource)
+		values.Set("backend_client", grant.ClientID)
+		if source := request.Config.IDJAGSource; source != nil {
+			values.Set("id_jag_source_issuer", source.Issuer)
+			values.Set("id_jag_source_endpoint", source.TokenEndpoint)
+			values.Set("id_jag_source_client", source.ClientID)
+			values.Set("id_jag_source_secret", source.ClientSecret)
+		}
+	}
 	if delegation := request.Config.Delegation; delegation != nil {
 		values.Set("scope", withoutCrossClientScopes(scopes))
 		values.Set("subject_token_type", oidc.TokenTypeAccessToken)

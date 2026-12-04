@@ -529,12 +529,42 @@ spec:
                           Example: https://dex.cluster-b.example.com
                         pattern: ^https://[^\s/$.?#].[^\s]*$
                         type: string
+                      idJAG:
+                        description: IDJAG obtains the backend's own access token
+                          with an identity assertion grant.
+                        properties:
+                          clientId:
+                            description: ClientID is muster's pre-registered private_key_jwt
+                              client at the backend.
+                            minLength: 1
+                            type: string
+                          issuer:
+                            description: Issuer is the exact backend issuer, including
+                              any trailing slash.
+                            pattern: ^https://
+                            type: string
+                          resource:
+                            description: Resource is the RFC 8707 identifier served
+                              by this backend.
+                            pattern: ^https://
+                            type: string
+                        required:
+                        - clientId
+                        - issuer
+                        - resource
+                        type: object
                       scopes:
                         default: openid profile email groups
                         description: Scopes are the scopes to request for the exchanged
                           token.
                         type: string
                     type: object
+                    x-kubernetes-validations:
+                    - message: ID-JAG requires enabled exchange and connectorId; it
+                        uses muster's own Dex endpoints and credentials
+                      rule: '!has(self.idJAG) || (self.enabled && has(self.connectorId)
+                        && size(self.connectorId) > 0 && !has(self.dexTokenEndpoint)
+                        && !has(self.expectedIssuer) && !has(self.clientCredentialsSecretRef))'
                   type:
                     default: none
                     description: |-
@@ -597,6 +627,13 @@ spec:
                     && !has(self.authorizationServer) && (!has(self.providerApps)
                     || size(self.providerApps) == 0) && (!has(self.requiredAudiences)
                     || size(self.requiredAudiences) == 0))'
+                - message: ID-JAG requires type oauth without forwarding, requiredAudiences
+                    or providerApps
+                  rule: '!has(self.tokenExchange) || !has(self.tokenExchange.idJAG)
+                    || (self.type == ''oauth'' && !(has(self.forwardToken) && self.forwardToken)
+                    && !(has(self.forwardIdentity) && self.forwardIdentity) && (!has(self.requiredAudiences)
+                    || size(self.requiredAudiences) == 0) && (!has(self.providerApps)
+                    || size(self.providerApps) == 0))'
               autoStart:
                 default: false
                 description: |-

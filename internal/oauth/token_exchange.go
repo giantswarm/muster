@@ -37,7 +37,9 @@ type TokenExchanger struct {
 
 	// allowPrivateIP allows token endpoints on private IP addresses.
 	// This is useful for internal/VPN deployments.
-	allowPrivateIP bool
+	allowPrivateIP      bool
+	idJAGSigningKeyFile string
+	idJAGHTTPClient     *http.Client
 }
 
 // DefaultOIDCScopes is the default set of scopes requested for OIDC token exchange.
@@ -47,6 +49,8 @@ const DefaultOIDCScopes = "openid profile email groups"
 
 // TokenExchangerOptions configures the TokenExchanger.
 type TokenExchangerOptions struct {
+	// IDJAGSigningKeyFile holds the installation's ES256 client-authentication key.
+	IDJAGSigningKeyFile string
 	// Logger for debug/info messages (nil uses default logger).
 	Logger *slog.Logger
 
@@ -87,15 +91,19 @@ func NewTokenExchangerWithOptions(opts TokenExchangerOptions) *TokenExchanger {
 	}
 
 	return &TokenExchanger{
-		client:         client,
-		cache:          cache,
-		logger:         logger,
-		allowPrivateIP: opts.AllowPrivateIP,
+		client:              client,
+		cache:               cache,
+		logger:              logger,
+		allowPrivateIP:      opts.AllowPrivateIP,
+		idJAGSigningKeyFile: opts.IDJAGSigningKeyFile,
+		idJAGHTTPClient:     opts.HTTPClient,
 	}
 }
 
 // ExchangeRequest contains the parameters for a token exchange operation.
 type ExchangeRequest struct {
+	// ForceRefresh bypasses the ID-JAG resource-token cache after a backend refusal.
+	ForceRefresh bool
 	// Config is the token exchange configuration for the target cluster.
 	// Uses the API type directly to avoid duplication (DRY principle).
 	Config *api.TokenExchangeConfig
@@ -148,6 +156,9 @@ func validateExchangeRequest(req *ExchangeRequest) error {
 	if req.SubjectToken == "" {
 		return fmt.Errorf("subject token is required")
 	}
+	if req.Config.IDJAG != nil {
+		return validateIDJAGRequest(req)
+	}
 	if req.Config.DexTokenEndpoint == "" {
 		return fmt.Errorf("dex token endpoint is required")
 	}
@@ -181,6 +192,9 @@ func validateExchangeRequest(req *ExchangeRequest) error {
 func (e *TokenExchanger) Exchange(ctx context.Context, req *ExchangeRequest) (*ExchangeResult, error) {
 	if err := validateExchangeRequest(req); err != nil {
 		return nil, err
+	}
+	if req.Config.IDJAG != nil {
+		return e.exchangeIDJAG(ctx, req)
 	}
 
 	tokenType, scopes := getExchangeDefaults(req)

@@ -118,6 +118,17 @@ func ClassifyTokenExchangeError(err error) TokenExchangeFailureClass {
 	if errors.As(err, &unavailableErr) {
 		return TokenExchangeFailureEndpoint
 	}
+	var idJAGFailure *oidc.IDJAGError
+	if errors.As(err, &idJAGFailure) {
+		switch {
+		case idJAGFailure.StatusCode >= 500, idJAGFailure.StatusCode == 0:
+			return TokenExchangeFailureEndpoint
+		case idJAGFailure.Code == "invalid_client":
+			return TokenExchangeFailureCredentials
+		default:
+			return TokenExchangeFailureNone
+		}
+	}
 
 	var refusal *oidc.TokenExchangeError
 	if errors.As(err, &refusal) {

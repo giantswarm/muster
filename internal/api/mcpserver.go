@@ -344,6 +344,15 @@ func (a *MCPServerAuthAuthorizationServer) SubjectScoped() bool {
 //	    getUserInfo: true
 //	    insecureEnableGroups: true
 type TokenExchangeConfig struct {
+	// IDJAG redeems a Dex identity assertion grant at the backend's issuer.
+	IDJAG *IDJAGConfig `yaml:"idJAG,omitempty" json:"idJAG,omitempty"`
+
+	// ServerName is the namespaced server key used to isolate cached tokens.
+	ServerName string `yaml:"-" json:"-"`
+
+	// IDJAGSource is resolved from muster's own sign-in configuration.
+	IDJAGSource *IDJAGSource `yaml:"-" json:"-"`
+
 	// Enabled determines whether token exchange should be attempted.
 	// Default: false
 	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`

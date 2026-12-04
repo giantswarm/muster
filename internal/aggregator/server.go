@@ -3345,11 +3345,18 @@ func (a *AggregatorServer) exchangeTokenAndCreateClient(
 	}
 
 	caller, delegated := api.DelegatedCallerFromContext(ctx)
+	if delegated && serverInfo.AuthConfig.TokenExchange.IDJAG != nil {
+		return nil, time.Time{}, "", fmt.Errorf("ID-JAG delegation requires Dex delegation support")
+	}
 	var idToken, userID string
 	if delegated {
 		idToken, userID = caller.Token, delegatedCacheKey(sessionID, serverName)
 	} else {
-		idToken = getIDTokenForForwarding(ctx, sessionID, musterIssuer, a.sessionRefresher())
+		if serverInfo.AuthConfig.TokenExchange.IDJAG != nil {
+			idToken = getIDTokenForIDJAG(ctx, sessionID, musterIssuer, a.sessionRefresher())
+		} else {
+			idToken = getIDTokenForForwarding(ctx, sessionID, musterIssuer, a.sessionRefresher())
+		}
 		if idToken == "" {
 			return nil, time.Time{}, "", fmt.Errorf("no ID token available for token exchange to %s", serverName)
 		}
@@ -3381,6 +3388,7 @@ func (a *AggregatorServer) exchangeTokenAndCreateClient(
 		clientSecret,
 		serverInfo.AuthConfig.RequiredAudiences,
 	)
+	exchangeConfig.ServerName = serverName
 	if err != nil {
 		logging.WarnWithAttrs("Aggregator", "Failed to format audience scopes (continuing without audiences)",
 			slog.String("server", serverName),
@@ -3393,8 +3401,8 @@ func (a *AggregatorServer) exchangeTokenAndCreateClient(
 		}
 	}
 
-	exchangedToken, err := oauthHandler.ExchangeTokenForRemoteCluster(
-		ctx, idToken, userID, &exchangeConfig.TokenExchangeConfig,
+	backendToken, err := api.ExchangeBackendToken(
+		ctx, oauthHandler, idToken, userID, &exchangeConfig.TokenExchangeConfig,
 	)
 	if delegated {
 		logDelegatedExchange(caller, sessionID, serverName, err)
@@ -3406,11 +3414,7 @@ func (a *AggregatorServer) exchangeTokenAndCreateClient(
 	if err != nil {
 		return nil, time.Time{}, "", fmt.Errorf("token exchange failed for %s: %w", serverName, err)
 	}
-
-	tokenExpiry, err := pkgoauth.Expiry(exchangedToken)
-	if err != nil {
-		logging.Debug("TokenExchange", "Could not extract expiry from exchanged token, proactive refresh disabled: %v", err)
-	}
+	exchangedToken, tokenExpiry := backendToken.AccessToken, backendToken.ExpiresAt
 
 	reexchange, onStaleToken := a.makeTokenExchangeRefreshClosures(
 		serverName, sessionID, userID, musterIssuer, oauthHandler, &exchangeConfig,
@@ -3421,7 +3425,7 @@ func (a *AggregatorServer) exchangeTokenAndCreateClient(
 	if err != nil {
 		return nil, time.Time{}, "", err
 	}
-	client := internalmcp.NewStreamableHTTPClientWithHeaderFunc(serverInfo.URL, headerFunc).WithHeaders(headers).WithMeta(serverInfo.RequestMeta).WithTimeout(serverInfo.Timeout).WithMaxCallDuration(serverInfo.MaxCallDuration).WithTransport(api.ServerTransport(serverInfo.Name))
+	client := internalmcp.NewStreamableHTTPClientWithHeaderFunc(serverInfo.URL, headerFunc).WithHeaders(headers).WithMeta(serverInfo.RequestMeta).WithTimeout(serverInfo.Timeout).WithMaxCallDuration(serverInfo.MaxCallDuration).WithTransport(a.backendTransport(serverInfo.Name))
 	return client, tokenExpiry, exchangedToken, nil
 }
 
@@ -3612,7 +3616,7 @@ func (a *AggregatorServer) callToolWithTokenExchangeRetry(
 			a.connPool.Evict(sessionID, serverName)
 		}
 
-		retryClient, retryCleanup, retryErr := a.getOrCreateClientForToolCall(ctx, serverName, sessionID, sub)
+		retryClient, retryCleanup, retryErr := a.getOrCreateClientForToolCall(api.WithTokenExchangeRefresh(ctx), serverName, sessionID, sub)
 		if retryErr != nil {
 			return nil, fmt.Errorf("retry after token re-exchange failed for %s: %w", serverName, retryErr)
 		}

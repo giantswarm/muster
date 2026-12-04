@@ -666,6 +666,9 @@ func (s *Service) ValidateConfiguration() error {
 	if s.definition.Name == "" {
 		return fmt.Errorf("MCP server name is required")
 	}
+	if err := api.ValidateIDJAG(s.definition.Auth); err != nil {
+		return err
+	}
 
 	if err := api.ValidateSigV4(string(s.definition.Type), s.definition.Auth); err != nil {
 		return err
