@@ -469,9 +469,10 @@ CloudTrail shows which server made a call.
 ### Source identity
 
 With `sourceIdentity: caller`, muster uses separate sessions of `roleArn` for each caller and
-sets the caller's subject, the `sub` of the token they signed in to muster
-with, as the session's
+sets the authenticated session subject as the session's
 [source identity](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_control-access_monitor.html).
+The configured subject mapping determines that identity, so it need not equal
+the original token's `sub` claim.
 CloudTrail records it on every call the session makes, and it stays on the
 session through any further role it assumes. A request no person is behind,
 such as the `initialize` muster sends on connect, carries `muster-aggregator`.
