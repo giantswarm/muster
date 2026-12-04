@@ -47,6 +47,9 @@ type scopedCatalogue struct {
 	// refusing the name as outside the toolset. It asks the auth store once
 	// per server, so it runs only when a name falls outside the resolution.
 	pending func() []api.ServerAuthInfo
+	// connectingOwner returns the server the session is still connecting to
+	// that could own a tool name the catalogue does not hold yet.
+	connectingOwner func(name string, args map[string]any) (string, bool)
 }
 
 // scopeLayer is one toolset bounding a request and its resolution.
@@ -75,7 +78,9 @@ func (p *Provider) catalogue(ctx context.Context, handler api.MetaToolsHandler) 
 	}
 	cat := &scopedCatalogue{all: tools, tools: tools, pending: sync.OnceValue(func() []api.ServerAuthInfo {
 		return handler.ListServersRequiringAuth(ctx)
-	})}
+	}), connectingOwner: func(name string, args map[string]any) (string, bool) {
+		return handler.ConnectingOwnerOf(ctx, name, args)
+	}}
 
 	bound, hasBound, err := toolset.BoundFromContext(ctx)
 	if err != nil {
@@ -291,6 +296,15 @@ func (c *scopedCatalogue) refuse(ctx context.Context, name string, args map[stri
 	}
 	if outside == nil {
 		return nil
+	}
+	if !listed(c.all, name) && c.connectingOwner != nil {
+		// The tool's server has not connected yet, so the toolset cannot
+		// have selected the tool: the call is retried, not refused.
+		if server, connecting := c.connectingOwner(name, args); connecting {
+			logging.InfoWithAttrs("metatools", fmt.Sprintf("call_tool answered retry: server %q of tool %q is still connecting", server, name),
+				append([]slog.Attr{slog.String("tool", name), slog.String("server", server)}, sessionAttrs(ctx)...)...)
+			return errorResult((&api.ServerConnectingError{Server: server}).Error())
+		}
 	}
 	if !listed(c.all, name) && namesTool(outside.ts, name) {
 		// The toolset names the tool, but the session's catalogue does not

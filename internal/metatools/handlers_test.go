@@ -20,6 +20,9 @@ type mockMetaToolsHandler struct {
 	resources            []api.ResourceOrigin
 	prompts              []api.PromptOrigin
 	serversRequiringAuth []api.ServerAuthInfo
+	// connecting names the servers the session is still connecting to; a
+	// tool name carrying "x_<server>_" belongs to one.
+	connecting []string
 	// authLookups counts ListServersRequiringAuth calls, each an auth-store
 	// round trip per server in the aggregator.
 	authLookups int
@@ -84,6 +87,19 @@ func (m *mockMetaToolsHandler) ListServersRequiringAuth(ctx context.Context) []a
 		return []api.ServerAuthInfo{}
 	}
 	return m.serversRequiringAuth
+}
+
+func (m *mockMetaToolsHandler) ListServersConnecting(ctx context.Context) []string {
+	return m.connecting
+}
+
+func (m *mockMetaToolsHandler) ConnectingOwnerOf(_ context.Context, name string, _ map[string]any) (string, bool) {
+	for _, server := range m.connecting {
+		if strings.HasPrefix(name, "x_"+server+"_") {
+			return server, true
+		}
+	}
+	return "", false
 }
 
 func (m *mockMetaToolsHandler) SignedOutOwnerOf(ctx context.Context, name string, args map[string]any) (api.ServerAuthInfo, bool) {
