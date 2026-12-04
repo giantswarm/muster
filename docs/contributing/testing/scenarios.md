@@ -166,6 +166,11 @@ steps:
 - **instance_logs**: Assertions on the muster serve instance's captured output; see [Instance log assertions](#instance-log-assertions)
 - **pending**: `"<slice>: <reason>"` marks the scenario as the specification of a feature that does not exist yet; see [Pending scenarios](#pending-scenarios)
 
+Settings under `pre_configuration.main_config.config.aggregator` override individual
+aggregator fields while preserving the generated port and OAuth configuration.
+For example, `serverReadyWait: "0"` lets a scenario wait until its backends connect;
+omitting it uses the production default of three seconds.
+
 #### Step Schema
 
 Each step must define:
