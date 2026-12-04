@@ -119,7 +119,7 @@ func mcpServerArgs(typeRequired bool) []api.ArgMetadata {
 						},
 						"sourceIdentity": map[string]interface{}{
 							api.SchemaKeyType:        string(api.ArgTypeString),
-							api.SchemaKeyDescription: "caller uses separate role sessions per caller, with the caller's subject as the STS source identity; needs roleArn and sts:SetSourceIdentity on both sides",
+							api.SchemaKeyDescription: "Uses separate role sessions per caller; STS source identity is the session subject. Needs roleArn and sts:SetSourceIdentity on both sides.",
 							api.SchemaKeyEnum:        []string{api.SigV4SourceIdentityCaller},
 						},
 					},
