@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	mcpserverPkg "github.com/giantswarm/muster/v5/internal/mcpserver"
 	aggregatorService "github.com/giantswarm/muster/v5/internal/services/aggregator"
@@ -302,6 +303,11 @@ func InitializeServices(cfg *Config) (*Services, error) {
 			return nil, err
 		}
 
+		readyWait, err := serverReadyWait(cfg.MusterConfig.Aggregator.ServerReadyWait)
+		if err != nil {
+			return nil, err
+		}
+
 		if len(cfg.MusterConfig.Approval.HandoffClients) > 0 { //nolint:staticcheck // SA1019: read to warn about the deprecated name
 			logging.Warn("Services", "approval.handoffClients is deprecated: name the clients in approval.trustedClients (both are read)")
 		}
@@ -316,6 +322,7 @@ func InitializeServices(cfg *Config) (*Services, error) {
 			Host:                       cfg.MusterConfig.Aggregator.Host,
 			Transport:                  cfg.MusterConfig.Aggregator.Transport,
 			MusterPrefix:               cfg.MusterConfig.Aggregator.MusterPrefix,
+			ServerReadyWait:            readyWait,
 			Version:                    cfg.Version,
 			ConfigDir:                  cfg.ConfigPath,
 			Debug:                      cfg.Debug,
@@ -560,4 +567,17 @@ func validateListsAsCaller(serverCfg config.OAuthServerConfig) error {
 		return fmt.Errorf("mcpServerNamespaceSelector needs muster's OAuth server with the dex provider (aggregator.oauth.server.enabled and provider: dex): muster lists MCP servers with the session's Dex ID token")
 	}
 	return nil
+}
+
+// serverReadyWait parses aggregator.serverReadyWait: empty is
+// config.DefaultServerReadyWait, "0" is no bound.
+func serverReadyWait(raw string) (time.Duration, error) {
+	if raw == "" {
+		return config.DefaultServerReadyWait, nil
+	}
+	wait, err := time.ParseDuration(raw)
+	if err != nil || wait < 0 {
+		return 0, fmt.Errorf("aggregator.serverReadyWait %q must be a duration of 0 or more", raw)
+	}
+	return wait, nil
 }

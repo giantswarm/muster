@@ -109,7 +109,7 @@ func (f *freshnessFixture) listedBefore(t *testing.T, sessionID string) {
 // the schema of the new process.
 func (f *freshnessFixture) servesNewSchema(t *testing.T, sessionID string) {
 	t.Helper()
-	tools := f.a.GetToolsForSession(context.Background(), sessionID)
+	tools := f.a.GetToolsForSession(context.Background(), sessionID, readyWait{})
 	require.Len(t, tools, 1)
 	assert.Equal(t, "x_pro_list_issues", tools[0].Name)
 	assert.Contains(t, tools[0].InputSchema.Properties, "filters")
@@ -166,7 +166,7 @@ func TestSessionView_ServesTheEntryWhenNoListingCanBeMade(t *testing.T) {
 	f.listedBefore(t, "sess-1")
 	require.True(t, f.info.MarkRolled())
 
-	tools := f.a.GetToolsForSession(context.Background(), "sess-1")
+	tools := f.a.GetToolsForSession(context.Background(), "sess-1", readyWait{})
 	require.Len(t, tools, 1)
 	assert.Contains(t, tools[0].InputSchema.Properties, "Team", "the stale entry is served rather than nothing")
 	assert.False(t, f.info.PredatesRoll(f.entry(t, "sess-1").ListedAt), "the entry is judged against the change")

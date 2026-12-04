@@ -120,17 +120,21 @@ func newBootstrapTestAggregator(t *testing.T, gates *connectGates, servers ...st
 }
 
 func TestSSOBootstrap_WaitServerReleasesOnThatServerAlone(t *testing.T) {
-	b := newSSOBootstrap("s", []string{"alpha", "beta"})
+	var connects sessionConnects
+	b := newSSOBootstrap("s", []string{"alpha", "beta"}, &connects)
+	connecting := func(server string) bool {
+		return connects.connecting(sessionServer{sessionID: "s", server: server})
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	assert.Zero(t, b.waitServer(ctx, "unknown"), "a server the fan-out does not cover needs no wait")
-	assert.False(t, b.connecting("unknown"), "a server the fan-out does not cover is not connecting")
-	assert.True(t, b.connecting("alpha"), "alpha's connect has not finished")
+	assert.False(t, connecting("unknown"), "a server the fan-out does not cover is not connecting")
+	assert.True(t, connecting("alpha"), "alpha's connect has not finished")
 
 	b.serverFinished("alpha")
 	b.serverFinished("alpha") // idempotent
-	assert.False(t, b.connecting("alpha"), "alpha's connect has finished")
+	assert.False(t, connecting("alpha"), "alpha's connect has finished")
 	assert.Zero(t, b.waitServer(ctx, "alpha"), "a finished server needs no wait")
 
 	waited := b.waitServer(ctx, "beta")
@@ -139,6 +143,7 @@ func TestSSOBootstrap_WaitServerReleasesOnThatServerAlone(t *testing.T) {
 
 	b.finish()
 	assert.Zero(t, b.waitServer(context.Background(), "beta"), "finish releases every server")
+	assert.Empty(t, connects.servers("s"), "finish ends every connect in the tracker")
 	assert.Zero(t, b.wait(context.Background()))
 }
 
@@ -170,7 +175,7 @@ func TestBeginSessionBootstrap_ReturnsBeforeTheConnectsFinish(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		gates.release("beta")
 	}()
-	waited := agg.awaitSessionBootstrap(ctx, sso.sessionID)
+	waited := agg.awaitSessionBootstrap(ctx, sso.sessionID, readyWait{})
 	assert.NoError(t, ctx.Err())
 	assert.GreaterOrEqual(t, waited, 40*time.Millisecond, "the listing waited for beta")
 
@@ -248,7 +253,7 @@ func TestOnSessionCreated_DoesNotHoldTheTokenForTheConnects(t *testing.T) {
 	}
 
 	gates.release("alpha")
-	agg.awaitSessionBootstrap(t.Context(), "family-login")
+	agg.awaitSessionBootstrap(t.Context(), "family-login", readyWait{})
 	assert.Equal(t, int32(1), gates.count("alpha"))
 }
 
@@ -263,20 +268,20 @@ func TestAwaitToolOwnersBootstrap_WaitsOnlyForTheOwners(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	assert.Zero(t, agg.awaitToolOwnersBootstrap(ctx, sso.sessionID, "x_alpha_do", nil),
+	assert.Zero(t, agg.awaitToolOwnersBootstrap(ctx, sso.sessionID, "x_alpha_do", nil, readyWait{}),
 		"alpha has connected: a call for its tool is not held for beta")
-	assert.Zero(t, agg.awaitToolOwnersBootstrap(ctx, sso.sessionID, "core_service_list", nil),
+	assert.Zero(t, agg.awaitToolOwnersBootstrap(ctx, sso.sessionID, "core_service_list", nil, readyWait{}),
 		"a name no server could own waits for nothing")
-	assert.Zero(t, agg.awaitToolOwnersBootstrap(ctx, "other-session", "x_beta_do", nil),
+	assert.Zero(t, agg.awaitToolOwnersBootstrap(ctx, "other-session", "x_beta_do", nil, readyWait{}),
 		"a session without a fan-out waits for nothing")
 
-	waited := agg.awaitToolOwnersBootstrap(ctx, sso.sessionID, "x_beta_do", nil)
+	waited := agg.awaitToolOwnersBootstrap(ctx, sso.sessionID, "x_beta_do", nil, readyWait{})
 	assert.GreaterOrEqual(t, waited, 90*time.Millisecond, "beta is still connecting: the call is held until the context ends")
 	assert.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
 
 	gates.release("beta")
 	b.wait(context.Background())
-	assert.Zero(t, agg.awaitToolOwnersBootstrap(context.Background(), sso.sessionID, "x_beta_do", nil))
+	assert.Zero(t, agg.awaitToolOwnersBootstrap(context.Background(), sso.sessionID, "x_beta_do", nil, readyWait{}))
 }
 
 func TestBeginSessionBootstrap_FanOutTimesOutWithConnectsStillRunning(t *testing.T) {
@@ -290,7 +295,7 @@ func TestBeginSessionBootstrap_FanOutTimesOutWithConnectsStillRunning(t *testing
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	agg.awaitSessionBootstrap(ctx, "ext-stuck")
+	agg.awaitSessionBootstrap(ctx, "ext-stuck", readyWait{})
 	assert.ErrorIs(t, ctx.Err(), context.DeadlineExceeded, "the caller's context bounds the wait")
 	gates.release("stuck")
 	b.wait(context.Background())
@@ -445,7 +450,7 @@ func TestOnRequestAuthenticated_StartsTheFanOutAgainAfterTheSessionsAuthStateEnd
 			outcome: ssoConnected,
 			authenticate: func(ctx context.Context, replica, _ *AggregatorServer) {
 				replica.onRequestAuthenticated(ctx, sessionID)
-				replica.awaitSessionBootstrap(ctx, sessionID)
+				replica.awaitSessionBootstrap(ctx, sessionID, readyWait{})
 			},
 		},
 		{
@@ -453,7 +458,7 @@ func TestOnRequestAuthenticated_StartsTheFanOutAgainAfterTheSessionsAuthStateEnd
 			outcome: ssoConnectFailed,
 			authenticate: func(ctx context.Context, replica, _ *AggregatorServer) {
 				replica.onRequestAuthenticated(ctx, sessionID)
-				replica.awaitSessionBootstrap(ctx, sessionID)
+				replica.awaitSessionBootstrap(ctx, sessionID, readyWait{})
 				// What a retry or a tool call's connect does when it succeeds.
 				replica.markSessionAuthenticatedTo(ctx, sessionID, "agent-manager")
 			},
@@ -463,11 +468,11 @@ func TestOnRequestAuthenticated_StartsTheFanOutAgainAfterTheSessionsAuthStateEnd
 			outcome: ssoConnectFailed,
 			authenticate: func(ctx context.Context, replica, other *AggregatorServer) {
 				other.onRequestAuthenticated(ctx, sessionID)
-				other.awaitSessionBootstrap(ctx, sessionID)
+				other.awaitSessionBootstrap(ctx, sessionID, readyWait{})
 				// This pod sees the shared auth state alive; its own
 				// pool-miss fan-out fails.
 				replica.onRequestAuthenticated(ctx, sessionID)
-				replica.awaitSessionBootstrap(ctx, sessionID)
+				replica.awaitSessionBootstrap(ctx, sessionID, readyWait{})
 			},
 		},
 	}
@@ -491,7 +496,7 @@ func TestOnRequestAuthenticated_StartsTheFanOutAgainAfterTheSessionsAuthStateEnd
 			replica.ssoConnect = countingConnect(replica, ssoConnected, &calls)
 
 			replica.onRequestAuthenticated(ctx, sessionID)
-			replica.awaitSessionBootstrap(ctx, sessionID)
+			replica.awaitSessionBootstrap(ctx, sessionID, readyWait{})
 
 			assert.Equal(t, before+1, calls.Load(), "the next request starts the fan-out again")
 			authed, _ = shared.IsAuthenticated(ctx, sessionID, "agent-manager")
@@ -513,12 +518,12 @@ func TestOnRequestAuthenticated_SessionWhoseEveryConnectFailedWaitsForTheBackoff
 	ctx := authenticatedRequest(t, "alice")
 
 	agg.onRequestAuthenticated(ctx, sessionID)
-	agg.awaitSessionBootstrap(ctx, sessionID)
+	agg.awaitSessionBootstrap(ctx, sessionID, readyWait{})
 	require.Equal(t, int32(1), calls.Load())
 
 	for range 3 {
 		agg.onRequestAuthenticated(ctx, sessionID)
-		agg.awaitSessionBootstrap(ctx, sessionID)
+		agg.awaitSessionBootstrap(ctx, sessionID, readyWait{})
 	}
 
 	assert.Equal(t, int32(1), calls.Load(), "later requests do not connect again")
@@ -542,8 +547,9 @@ func TestAuthStatus_SSOReadsPendingGrantIsWaitedFor(t *testing.T) {
 		AuthInfo:           &AuthInfo{Issuer: "https://dex.example.com"},
 		AuthConfig:         &api.MCPServerAuth{ForwardToken: true},
 	}))
-	b := newSSOBootstrap("family-login", []string{"granted", "sso"})
-	agg := &AggregatorServer{registry: registry, ssoBootstraps: map[string]*ssoBootstrap{"family-login": b}}
+	agg := &AggregatorServer{registry: registry}
+	b := newSSOBootstrap("family-login", []string{"granted", "sso"}, &agg.connects)
+	agg.ssoBootstraps = map[string]*ssoBootstrap{"family-login": b}
 	sso, ok := registry.GetServerInfo("sso")
 	require.True(t, ok)
 
@@ -562,7 +568,7 @@ func TestAuthStatus_SSOReadsPendingGrantIsWaitedFor(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the status must not wait for the SSO connect, still running")
 	}
-	assert.True(t, b.connecting("sso"), "the SSO connect is still running")
+	assert.True(t, agg.connects.connecting(sessionServer{sessionID: "family-login", server: "sso"}), "the SSO connect is still running")
 }
 
 func TestOnSessionCreated_RetriesServersHeldBackForThePerson(t *testing.T) {
@@ -578,6 +584,6 @@ func TestOnSessionCreated_RetriesServersHeldBackForThePerson(t *testing.T) {
 	require.NotNil(t, agg.sessionBootstrap("family-relogin"), "the sign-in's fan-out includes alpha")
 	assert.False(t, agg.ssoTracker.HasSSOFailed("alice", "alpha"))
 	gates.release("alpha")
-	agg.awaitSessionBootstrap(t.Context(), "family-relogin")
+	agg.awaitSessionBootstrap(t.Context(), "family-relogin", readyWait{})
 	assert.Equal(t, int32(1), gates.count("alpha"))
 }
