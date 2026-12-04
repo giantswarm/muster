@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -197,6 +198,14 @@ func (p *Provider) handleCallTool(ctx context.Context, args map[string]any) (*ap
 	if err != nil {
 		return errorResult(fmt.Sprintf("Failed to serialize result: %v", err)), nil
 	}
+	resultMeta := make(map[string]any)
+	if result.Meta != nil {
+		if result.Meta.ProgressToken != nil {
+			resultMeta["progressToken"] = result.Meta.ProgressToken
+		}
+		maps.Copy(resultMeta, result.Meta.AdditionalFields)
+	}
+	resultMeta[MetaKeyDispatchedTool] = tool
 
 	// Propagate the underlying tool's error status to the outer wrapper so that
 	// MCP clients inspecting only the top-level isError field get an accurate signal.
@@ -215,7 +224,7 @@ func (p *Provider) handleCallTool(ctx context.Context, args map[string]any) (*ap
 		Content:           append([]any{string(resultJSON)}, NativeContent(result.Content)...),
 		IsError:           result.IsError,
 		StructuredContent: result.StructuredContent,
-		Meta:              map[string]any{MetaKeyDispatchedTool: tool},
+		Meta:              resultMeta,
 	}, nil
 }
 
