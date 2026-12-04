@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	oauthserver "github.com/giantswarm/mcp-oauth/server"
+	"github.com/giantswarm/mcp-oauth/server"
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/config"
@@ -34,7 +34,7 @@ import (
 //
 // Thread-safe: Yes.
 type BrokerExchanger struct {
-	cfg                  config.TokenExchangeBrokerConfig
+	configuration        config.TokenExchangeBrokerConfig
 	defaultSubjectIssuer string
 	exchanger            *TokenExchanger
 }
@@ -43,7 +43,7 @@ type BrokerExchanger struct {
 // defaultSubjectIssuer is the issuer whose subject tokens a grant target
 // accepts when it lists no subjectIssuers: the Dex issuer of muster's own
 // sign-in.
-func NewBrokerExchanger(cfg config.TokenExchangeBrokerConfig, defaultSubjectIssuer string) *BrokerExchanger {
+func NewBrokerExchanger(configuration config.TokenExchangeBrokerConfig, defaultSubjectIssuer string) *BrokerExchanger {
 	// Targets are operator configuration, and a hub reaches a private
 	// installation's Dex through a ClusterIP Service, so the client dials on
 	// the process-wide transport (which carries --extra-ca-file) with no
@@ -52,10 +52,10 @@ func NewBrokerExchanger(cfg config.TokenExchangeBrokerConfig, defaultSubjectIssu
 	// as a private IP literal unless AllowPrivateIP is set. The timeout keeps
 	// a downstream call from blocking indefinitely.
 	return &BrokerExchanger{
-		cfg:                  cfg,
+		configuration:        configuration,
 		defaultSubjectIssuer: defaultSubjectIssuer,
 		exchanger: NewTokenExchangerWithOptions(TokenExchangerOptions{
-			AllowPrivateIP: cfg.AllowPrivateIP, //nolint:staticcheck // SA1019: accepted until no installation sets it
+			AllowPrivateIP: configuration.AllowPrivateIP, //nolint:staticcheck // SA1019: accepted until no installation sets it
 			HTTPClient:     processClient(),
 		}),
 	}
@@ -66,18 +66,18 @@ func NewBrokerExchanger(cfg config.TokenExchangeBrokerConfig, defaultSubjectIssu
 // token verbatim. Unknown audiences return errors wrapping
 // server.ErrInvalidTarget so the client receives invalid_target.
 //
-// Cache keying: req.Subject.Subject (the impersonated identity) is used as
+// Cache keying: request.Subject.Subject (the impersonated identity) is used as
 // TokenExchanger's UserID. Do NOT substitute the actor subject here: if two
 // different impersonated subjects were keyed on the same actor, the cache
 // would serve the first subject's token to the second caller. Authorization
 // is enforced upstream by mcp-oauth before Exchange is called.
-func (b *BrokerExchanger) Exchange(ctx context.Context, req *oauthserver.ExchangerRequest) (*oauthserver.ExchangerResult, error) {
-	target, ok := b.cfg.Targets[req.Audience]
+func (b *BrokerExchanger) Exchange(ctx context.Context, request *server.ExchangerRequest) (*server.ExchangerResult, error) {
+	target, ok := b.configuration.Targets[request.Audience]
 	if !ok {
-		return nil, fmt.Errorf("%w: no broker target configured for audience %q", oauthserver.ErrInvalidTarget, req.Audience)
+		return nil, fmt.Errorf("%w: no broker target configured for audience %q", server.ErrInvalidTarget, request.Audience)
 	}
 	if target.IsGrantTarget() {
-		return b.releaseGrant(ctx, req, target)
+		return b.releaseGrant(ctx, request, target)
 	}
 
 	specConfig := api.TokenExchangeConfig{
@@ -96,8 +96,8 @@ func (b *BrokerExchanger) Exchange(ctx context.Context, req *oauthserver.Exchang
 	if target.ClientCredentialsSecretRef != nil {
 		creds, err := b.loadCredentials(ctx, target.ClientCredentialsSecretRef)
 		if err != nil {
-			logging.Warn("TokenBroker", "Failed to load credentials for audience=%s: %v", req.Audience, err)
-			return nil, fmt.Errorf("load broker credentials for audience %q: %w", req.Audience, err)
+			logging.Warn("TokenBroker", "Failed to load credentials for audience=%s: %v", request.Audience, err)
+			return nil, fmt.Errorf("load broker credentials for audience %q: %w", request.Audience, err)
 		}
 		clientID, clientSecret = creds.ClientID, creds.ClientSecret
 	}
@@ -106,23 +106,23 @@ func (b *BrokerExchanger) Exchange(ctx context.Context, req *oauthserver.Exchang
 	// credentials; it cannot fail without audiences to format.
 	exchangeConfig, err := specConfig.WithResolvedRuntime(clientID, clientSecret, nil)
 	if err != nil {
-		return nil, fmt.Errorf("resolve broker exchange config for audience %q: %w", req.Audience, err)
+		return nil, fmt.Errorf("resolve broker exchange config for audience %q: %w", request.Audience, err)
 	}
 
 	result, err := b.exchanger.Exchange(ctx, &ExchangeRequest{
 		Config:           &exchangeConfig.TokenExchangeConfig,
-		SubjectToken:     req.SubjectToken,
-		SubjectTokenType: req.SubjectTokenType,
-		UserID:           req.Subject.Subject,
+		SubjectToken:     request.SubjectToken,
+		SubjectTokenType: request.SubjectTokenType,
+		UserID:           request.Subject.Subject,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("broker exchange for audience %q: %w", req.Audience, err)
+		return nil, fmt.Errorf("broker exchange for audience %q: %w", request.Audience, err)
 	}
 
 	logging.Debug("TokenBroker", "Brokered exchange for audience=%s user=%s (cached=%v)",
-		req.Audience, logging.TruncateIdentifier(req.Subject.Subject), result.FromCache)
+		request.Audience, logging.TruncateIdentifier(request.Subject.Subject), result.FromCache)
 
-	return &oauthserver.ExchangerResult{
+	return &server.ExchangerResult{
 		AccessToken:     result.AccessToken,
 		IssuedTokenType: result.IssuedTokenType,
 		Scope:           result.Scope,
@@ -142,64 +142,64 @@ func (b *BrokerExchanger) Exchange(ctx context.Context, req *oauthserver.Exchang
 // identity it was filed under whatever the trustedIssuers subjectClaim says.
 // The refresh token stays in muster: the relying party gets the access token
 // and its remaining lifetime and re-exchanges when that runs out.
-func (b *BrokerExchanger) releaseGrant(ctx context.Context, req *oauthserver.ExchangerRequest, target config.BrokerTargetConfig) (*oauthserver.ExchangerResult, error) {
+func (b *BrokerExchanger) releaseGrant(ctx context.Context, request *server.ExchangerRequest, target config.BrokerTargetConfig) (*server.ExchangerResult, error) {
 	issuer := strings.TrimSuffix(target.GrantIssuer, "/")
 
 	subjectIssuer := ""
-	if req.Subject != nil {
-		subjectIssuer = req.Subject.Issuer
+	if request.Subject != nil {
+		subjectIssuer = request.Subject.Issuer
 	}
 	if !b.subjectIssuerAllowed(target, subjectIssuer) {
 		logging.WarnWithAttrs("TokenBroker", "subject_grant_release_refused",
-			slog.String("audience", req.Audience),
-			slog.String("client", req.ClientID),
+			slog.String("audience", request.Audience),
+			slog.String("client", request.ClientID),
 			slog.String("issuer", issuer),
 			slog.String("subjectIssuer", subjectIssuer),
 			slog.String("reason", "subject_issuer_not_allowed"))
-		return nil, fmt.Errorf("%w: subject_issuer_not_allowed: subject tokens of %s do not release grants of %s", oauthserver.ErrInvalidTarget, subjectIssuer, issuer)
+		return nil, fmt.Errorf("%w: subject_issuer_not_allowed: subject tokens of %s do not release grants of %s", server.ErrInvalidTarget, subjectIssuer, issuer)
 	}
 
-	sub, err := grantSubject(ctx, req)
+	subject, err := grantSubject(ctx, request)
 	if err != nil {
 		logging.WarnWithAttrs("TokenBroker", "subject_grant_release_refused",
-			slog.String("audience", req.Audience),
-			slog.String("client", req.ClientID),
+			slog.String("audience", request.Audience),
+			slog.String("client", request.ClientID),
 			slog.String("issuer", issuer),
 			slog.String("reason", "no_subject"),
 			slog.String("error", err.Error()))
 		if serverFault(err) {
-			return nil, fmt.Errorf("grant target %q: %w", req.Audience, err)
+			return nil, fmt.Errorf("grant target %q: %w", request.Audience, err)
 		}
-		return nil, fmt.Errorf("%w: no_grant: %v", oauthserver.ErrInvalidTarget, err)
+		return nil, fmt.Errorf("%w: no_grant: %v", server.ErrInvalidTarget, err)
 	}
 
 	handler := api.GetOAuthHandler()
 	releaser, ok := handler.(api.GrantReleaser)
 	if handler == nil || !handler.IsEnabled() || !ok {
-		return nil, fmt.Errorf("grant target %q: the OAuth proxy is disabled, no grants are held", req.Audience)
+		return nil, fmt.Errorf("grant target %q: the OAuth proxy is disabled, no grants are held", request.Audience)
 	}
 
-	token := releaser.SubjectGrantForRelease(ctx, sub, issuer)
+	token := releaser.SubjectGrantForRelease(ctx, subject, issuer)
 	if token == nil || token.AccessToken == "" {
 		logging.InfoWithAttrs("TokenBroker", "subject_grant_release_refused",
-			slog.String("audience", req.Audience),
-			slog.String("client", req.ClientID),
+			slog.String("audience", request.Audience),
+			slog.String("client", request.ClientID),
 			slog.String("issuer", issuer),
-			slog.String("sub", logging.TruncateIdentifier(sub)),
+			slog.String("sub", logging.TruncateIdentifier(subject)),
 			slog.String("reason", "no_grant"))
-		return nil, fmt.Errorf("%w: no_grant: the person holds no grant for issuer %s", oauthserver.ErrInvalidTarget, issuer)
+		return nil, fmt.Errorf("%w: no_grant: the person holds no grant for issuer %s", server.ErrInvalidTarget, issuer)
 	}
 
 	logging.InfoWithAttrs("TokenBroker", "subject_grant_released",
-		slog.String("audience", req.Audience),
-		slog.String("client", req.ClientID),
+		slog.String("audience", request.Audience),
+		slog.String("client", request.ClientID),
 		slog.String("issuer", issuer),
-		slog.String("sub", logging.TruncateIdentifier(sub)),
+		slog.String("sub", logging.TruncateIdentifier(subject)),
 		slog.Time("expiresAt", token.ExpiresAt))
 
-	return &oauthserver.ExchangerResult{
+	return &server.ExchangerResult{
 		AccessToken:     token.AccessToken,
-		IssuedTokenType: oauthserver.SubjectTokenTypeAccessToken,
+		IssuedTokenType: server.SubjectTokenTypeAccessToken,
 		ExpiresAt:       token.ExpiresAt,
 		Scope:           token.Scope,
 	}, nil
@@ -222,26 +222,22 @@ func (b *BrokerExchanger) subjectIssuerAllowed(target config.BrokerTargetConfig,
 	})
 }
 
-// grantSubject returns the subject the person's grants are filed under: the
-// session subject of the request's subject token. A subject that differs from
-// the token's raw sub (a trustedIssuers subjectClaim mapping) is logged, as a
-// grant filed under one is never found under the other.
-func grantSubject(ctx context.Context, req *oauthserver.ExchangerRequest) (string, error) {
+func grantSubject(ctx context.Context, request *server.ExchangerRequest) (string, error) {
 	resolver := api.GetSessionSubjectResolver()
 	if resolver == nil {
 		return "", errNoSessionSubjectResolver
 	}
-	sub, err := resolver.SessionSubject(ctx, req.SubjectToken)
+	subject, err := resolver.SessionSubject(ctx, request.SubjectUserInfo)
 	if err != nil {
 		return "", fmt.Errorf("resolve the subject token's session subject: %w", err)
 	}
-	if raw := rawSubject(req.Subject); raw != "" && raw != sub {
+	if raw := rawSubject(request.Subject); raw != "" && raw != subject {
 		logging.WarnWithAttrs("TokenBroker", "subject_grant_subject_mapped",
-			slog.String("audience", req.Audience),
+			slog.String("audience", request.Audience),
 			slog.String("sub", logging.TruncateIdentifier(raw)),
-			slog.String("sessionSubject", logging.TruncateIdentifier(sub)))
+			slog.String("sessionSubject", logging.TruncateIdentifier(subject)))
 	}
-	return sub, nil
+	return subject, nil
 }
 
 var errNoSessionSubjectResolver = errors.New("muster runs no OAuth server to resolve the subject token's session subject")
@@ -253,13 +249,12 @@ var errNoSessionSubjectResolver = errors.New("muster runs no OAuth server to res
 // ErrProviderUnavailable and ErrStorageUnavailable as 503 with Retry-After and
 // any other error as 400 invalid_grant.
 func serverFault(err error) bool {
-	return errors.Is(err, oauthserver.ErrProviderUnavailable) ||
-		errors.Is(err, oauthserver.ErrStorageUnavailable) ||
+	return errors.Is(err, server.ErrProviderUnavailable) ||
+		errors.Is(err, server.ErrStorageUnavailable) ||
 		errors.Is(err, errNoSessionSubjectResolver)
 }
 
-// rawSubject returns the raw sub of the validated subject token.
-func rawSubject(identity *oauthserver.SubjectIdentity) string {
+func rawSubject(identity *server.SubjectIdentity) string {
 	if identity == nil {
 		return ""
 	}
@@ -279,5 +274,5 @@ func (b *BrokerExchanger) loadCredentials(ctx context.Context, ref *config.Broke
 		Namespace:       ref.Namespace,
 		ClientIDKey:     ref.ClientIDKey,
 		ClientSecretKey: ref.ClientSecretKey,
-	}, b.cfg.DefaultSecretNamespace)
+	}, b.configuration.DefaultSecretNamespace)
 }

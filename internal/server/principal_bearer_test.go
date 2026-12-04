@@ -10,7 +10,7 @@ import (
 	"os"
 	"testing"
 
-	oauth "github.com/giantswarm/mcp-oauth"
+	"github.com/giantswarm/mcp-oauth"
 	oauthhandler "github.com/giantswarm/mcp-oauth/handler"
 	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/stretchr/testify/require"
@@ -223,12 +223,7 @@ func TestClientOwnTokenNeverPassesAsAPerson(t *testing.T) {
 		require.False(t, served)
 	})
 	t.Run("the broker's subject", func(t *testing.T) {
-		previous := validateBearer
-		validateBearer = func(*oauth.Server, context.Context, string) (*providers.UserInfo, error) {
-			return clientOwnUserInfo(), nil
-		}
-		t.Cleanup(func() { validateBearer = previous })
-		_, err := s.SessionSubject(context.Background(), "client-token")
+		_, err := s.SessionSubject(t.Context(), clientOwnUserInfo())
 		require.ErrorContains(t, err, "names no person")
 	})
 	t.Run("a person's token of the same Dex is served", func(t *testing.T) {

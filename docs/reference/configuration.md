@@ -698,6 +698,11 @@ The broker reports the effective downstream scopes in its response. If Dex omits
 
 **BrokerTargetConfig fields (grant target):**
 
+Grant lookup uses the bearer identity supplied by mcp-oauth's broker validation,
+without validating the subject token again. A subject without bearer
+classification cannot release a grant. Forwarded and delegated tokens use their
+raw subject; other trusted-issuer tokens use their mapped username.
+
 | Field | Type | Description |
 |-------|------|-------------|
 | `grantIssuer` | `string` | HTTPS issuer of an authorization server an MCPServer pins with `spec.auth.authorizationServer` and `grantScope: subject`, or of a provider App (`aggregator.providerApps`), e.g. `https://github.com/login/oauth`. The exchange answers the person's own access token from that issuer -- the grant filed under the subject an MCP request presenting the subject token is served as -- refreshed first when it is due, with `expires_in` its remaining lifetime and never the refresh token. A person without a grant gets `invalid_target`. Mutually exclusive with `dexTokenEndpoint`; takes none of the exchange fields. See [Releasing a person's grant to a trusted relying party](../how-to/connecting-non-rfc9728-mcp-servers.md#releasing-a-persons-grant-to-a-trusted-relying-party). |
