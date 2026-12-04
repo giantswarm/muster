@@ -20,7 +20,7 @@ muster auth whoami [flags]
 ## Options
 
 ```
-  -h, --help   help for whoami
+  -h, --help[=true|false]   help for whoami
 ```
 
 ## Options inherited from parent commands
@@ -29,7 +29,7 @@ muster auth whoami [flags]
       --config-path string   Configuration directory (default "~/.config/muster")
       --context string       Use a specific context (env: MUSTER_CONTEXT)
       --endpoint string      Specific endpoint URL to authenticate to
-  -q, --quiet                Suppress non-essential output
+  -q, --quiet[=true|false]   Suppress non-essential output
 ```
 
 ## SEE ALSO

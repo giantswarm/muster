@@ -22,14 +22,14 @@ muster context delete <name> [flags]
 ## Options
 
 ```
-  -f, --force   Skip confirmation prompt
-  -h, --help    help for delete
+  -f, --force[=true|false]   Skip confirmation prompt
+  -h, --help[=true|false]    help for delete
 ```
 
 ## Options inherited from parent commands
 
 ```
-  -q, --quiet   Suppress non-essential output
+  -q, --quiet[=true|false]   Suppress non-essential output
 ```
 
 ## SEE ALSO

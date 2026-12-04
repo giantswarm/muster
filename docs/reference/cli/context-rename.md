@@ -19,13 +19,13 @@ muster context rename <old-name> <new-name> [flags]
 ## Options
 
 ```
-  -h, --help   help for rename
+  -h, --help[=true|false]   help for rename
 ```
 
 ## Options inherited from parent commands
 
 ```
-  -q, --quiet   Suppress non-essential output
+  -q, --quiet[=true|false]   Suppress non-essential output
 ```
 
 ## SEE ALSO

@@ -62,24 +62,24 @@ muster events
 ## Options
 
 ```
-      --auth string            Authentication mode: none (default: fail with auth_required), prompt, or auto (env: MUSTER_AUTH_MODE)
-      --config-path string     Configuration directory (default "~/.config/muster")
-      --context string         Use a specific context (env: MUSTER_CONTEXT)
-      --debug                  Enable debug logging (show MCP protocol messages)
-      --endpoint string        Remote muster aggregator endpoint URL (env: MUSTER_ENDPOINT)
-  -f, --follow                 Stream new events as they occur
-  -h, --help                   help for events
-      --limit int              Limit number of events returned (default 50)
-      --login                  Open the browser to sign in when authentication is required (same as --auth auto)
-      --namespace string       Filter by namespace
-      --no-headers             Suppress header row in table output
-  -o, --output string          Output format (table, wide, json, yaml) (default "table")
-  -q, --quiet                  Suppress non-essential output
-      --resource-name string   Filter by resource name
-      --resource-type string   Filter by resource type (mcpserver, workflow)
-      --since string           Show events after this time (e.g., 1h, 30m, 2024-01-15T10:00:00Z)
-      --type string            Filter by event type (Normal, Warning)
-      --until string           Show events before this time (e.g., 2024-01-15T18:00:00Z)
+      --auth string               Authentication mode: none (default: fail with auth_required), prompt, or auto (env: MUSTER_AUTH_MODE)
+      --config-path string        Configuration directory (default "~/.config/muster")
+      --context string            Use a specific context (env: MUSTER_CONTEXT)
+      --debug[=true|false]        Enable debug logging (show MCP protocol messages)
+      --endpoint string           Remote muster aggregator endpoint URL (env: MUSTER_ENDPOINT)
+  -f, --follow[=true|false]       Stream new events as they occur
+  -h, --help[=true|false]         help for events
+      --limit int                 Limit number of events returned (default 50)
+      --login[=true|false]        Open the browser to sign in when authentication is required (same as --auth auto)
+      --namespace string          Filter by namespace
+      --no-headers[=true|false]   Suppress header row in table output
+  -o, --output string             Output format (table, wide, json, yaml) (default "table")
+  -q, --quiet[=true|false]        Suppress non-essential output
+      --resource-name string      Filter by resource name
+      --resource-type string      Filter by resource type (mcpserver, workflow)
+      --since string              Show events after this time (e.g., 1h, 30m, 2024-01-15T10:00:00Z)
+      --type string               Filter by event type (Normal, Warning)
+      --until string              Show events before this time (e.g., 2024-01-15T18:00:00Z)
 ```
 
 ## SEE ALSO

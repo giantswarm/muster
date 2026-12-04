@@ -58,21 +58,21 @@ muster list
 ## Options
 
 ```
-      --all                  Show all servers including unreachable ones (for mcpserver only)
-      --auth string          Authentication mode: none (default: fail with auth_required), prompt, or auto (env: MUSTER_AUTH_MODE)
-      --config-path string   Configuration directory (default "~/.config/muster")
-      --context string       Use a specific context (env: MUSTER_CONTEXT)
-      --debug                Enable debug logging (show MCP protocol messages)
-      --description string   Filter by description content (case-insensitive substring, for MCP primitives only)
-      --endpoint string      Remote muster aggregator endpoint URL (env: MUSTER_ENDPOINT)
-      --filter string        Filter by name pattern (wildcards * and ? supported, for MCP primitives only)
-  -h, --help                 help for list
-      --login                Open the browser to sign in when authentication is required (same as --auth auto)
-      --no-headers           Suppress header row in table output
-  -o, --output string        Output format (table, wide, json, yaml) (default "table")
-  -q, --quiet                Suppress non-essential output
-      --server string        Filter by the server an item belongs to (e.g. "files", also spelled "x_files"; "core"); for MCP primitives only
-      --verbose              Show detailed error information for failed/unreachable servers (for mcpserver only)
+      --all[=true|false]          Show all servers including unreachable ones (for mcpserver only)
+      --auth string               Authentication mode: none (default: fail with auth_required), prompt, or auto (env: MUSTER_AUTH_MODE)
+      --config-path string        Configuration directory (default "~/.config/muster")
+      --context string            Use a specific context (env: MUSTER_CONTEXT)
+      --debug[=true|false]        Enable debug logging (show MCP protocol messages)
+      --description string        Filter by description content (case-insensitive substring, for MCP primitives only)
+      --endpoint string           Remote muster aggregator endpoint URL (env: MUSTER_ENDPOINT)
+      --filter string             Filter by name pattern (wildcards * and ? supported, for MCP primitives only)
+  -h, --help[=true|false]         help for list
+      --login[=true|false]        Open the browser to sign in when authentication is required (same as --auth auto)
+      --no-headers[=true|false]   Suppress header row in table output
+  -o, --output string             Output format (table, wide, json, yaml) (default "table")
+  -q, --quiet[=true|false]        Suppress non-essential output
+      --server string             Filter by the server an item belongs to (e.g. "files", also spelled "x_files"; "core"); for MCP primitives only
+      --verbose[=true|false]      Show detailed error information for failed/unreachable servers (for mcpserver only)
 ```
 
 ## SEE ALSO

@@ -45,13 +45,13 @@ muster auth login [flags]
 ## Options
 
 ```
-      --all                 Login to aggregator and all pending MCP servers
-      --callback-port int   Local port the browser is redirected back to (env: MUSTER_OAUTH_CALLBACK_PORT) (default 3000)
-      --force               Sign in again through the browser although the session is valid, renewing the stored ID token
-  -h, --help                help for login
-      --no-browser          Print the sign-in URL and wait for the callback instead of opening a browser (env: MUSTER_NO_BROWSER)
-      --server string       MCP server name (managed by aggregator) to authenticate to
-      --silent              Attempt silent re-auth using OIDC prompt=none (requires IdP support, not supported by Dex)
+      --all[=true|false]          Login to aggregator and all pending MCP servers
+      --callback-port int         Local port the browser is redirected back to (env: MUSTER_OAUTH_CALLBACK_PORT) (default 3000)
+      --force[=true|false]        Sign in again through the browser although the session is valid, renewing the stored ID token
+  -h, --help[=true|false]         help for login
+      --no-browser[=true|false]   Print the sign-in URL and wait for the callback instead of opening a browser (env: MUSTER_NO_BROWSER)
+      --server string             MCP server name (managed by aggregator) to authenticate to
+      --silent[=true|false]       Attempt silent re-auth using OIDC prompt=none (requires IdP support, not supported by Dex)
 ```
 
 ## Options inherited from parent commands
@@ -60,7 +60,7 @@ muster auth login [flags]
       --config-path string   Configuration directory (default "~/.config/muster")
       --context string       Use a specific context (env: MUSTER_CONTEXT)
       --endpoint string      Specific endpoint URL to authenticate to
-  -q, --quiet                Suppress non-essential output
+  -q, --quiet[=true|false]   Suppress non-essential output
 ```
 
 ## SEE ALSO
