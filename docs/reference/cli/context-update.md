@@ -17,14 +17,14 @@ muster context update <name> --endpoint <url> [flags]
 ## Options
 
 ```
-      --endpoint string   New endpoint URL for the context (required)
-  -h, --help              help for update
+      --endpoint string     New endpoint URL for the context (required)
+  -h, --help[=true|false]   help for update
 ```
 
 ## Options inherited from parent commands
 
 ```
-  -q, --quiet   Suppress non-essential output
+  -q, --quiet[=true|false]   Suppress non-essential output
 ```
 
 ## SEE ALSO

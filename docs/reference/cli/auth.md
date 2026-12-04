@@ -25,8 +25,8 @@ Examples:
       --config-path string   Configuration directory (default "~/.config/muster")
       --context string       Use a specific context (env: MUSTER_CONTEXT)
       --endpoint string      Specific endpoint URL to authenticate to
-  -h, --help                 help for auth
-  -q, --quiet                Suppress non-essential output
+  -h, --help[=true|false]    help for auth
+  -q, --quiet[=true|false]   Suppress non-essential output
 ```
 
 ## SEE ALSO

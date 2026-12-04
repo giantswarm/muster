@@ -41,8 +41,8 @@ muster context [flags]
 ## Options
 
 ```
-  -h, --help    help for context
-  -q, --quiet   Suppress non-essential output
+  -h, --help[=true|false]    help for context
+  -q, --quiet[=true|false]   Suppress non-essential output
 ```
 
 ## SEE ALSO

@@ -32,18 +32,18 @@ muster call <tool-name> [--arg=value ...]
 ## Options
 
 ```
-      --auth string             Authentication mode: none (default: fail with auth_required), prompt, or auto (env: MUSTER_AUTH_MODE)
-      --call-timeout duration   How long to wait for the tool's answer, e.g. 45m for a workflow that scans a fleet (default 5m0s)
-      --config-path string      Configuration directory (default "~/.config/muster")
-      --context string          Use a specific context (env: MUSTER_CONTEXT)
-      --debug                   Enable debug logging (show MCP protocol messages)
-      --endpoint string         Remote muster aggregator endpoint URL (env: MUSTER_ENDPOINT)
-  -h, --help                    help for call
-      --json string             Pass tool arguments as a JSON object
-      --login                   Open the browser to sign in when authentication is required (same as --auth auto)
-      --no-headers              Suppress header row in table output
-  -o, --output string           Output format (table, wide, json, yaml) (default "table")
-  -q, --quiet                   Suppress non-essential output
+      --auth string               Authentication mode: none (default: fail with auth_required), prompt, or auto (env: MUSTER_AUTH_MODE)
+      --call-timeout duration     How long to wait for the tool's answer, e.g. 45m for a workflow that scans a fleet (default 5m0s)
+      --config-path string        Configuration directory (default "~/.config/muster")
+      --context string            Use a specific context (env: MUSTER_CONTEXT)
+      --debug[=true|false]        Enable debug logging (show MCP protocol messages)
+      --endpoint string           Remote muster aggregator endpoint URL (env: MUSTER_ENDPOINT)
+  -h, --help[=true|false]         help for call
+      --json string               Pass tool arguments as a JSON object
+      --login[=true|false]        Open the browser to sign in when authentication is required (same as --auth auto)
+      --no-headers[=true|false]   Suppress header row in table output
+  -o, --output string             Output format (table, wide, json, yaml) (default "table")
+  -q, --quiet[=true|false]        Suppress non-essential output
 ```
 
 ## SEE ALSO

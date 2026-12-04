@@ -19,13 +19,13 @@ muster context use <name> [flags]
 ## Options
 
 ```
-  -h, --help   help for use
+  -h, --help[=true|false]   help for use
 ```
 
 ## Options inherited from parent commands
 
 ```
-  -q, --quiet   Suppress non-essential output
+  -q, --quiet[=true|false]   Suppress non-essential output
 ```
 
 ## SEE ALSO

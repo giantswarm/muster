@@ -21,8 +21,8 @@ muster auth status [flags]
 ## Options
 
 ```
-  -h, --help            help for status
-      --server string   MCP server name (managed by aggregator) to show status for
+  -h, --help[=true|false]   help for status
+      --server string       MCP server name (managed by aggregator) to show status for
 ```
 
 ## Options inherited from parent commands
@@ -31,7 +31,7 @@ muster auth status [flags]
       --config-path string   Configuration directory (default "~/.config/muster")
       --context string       Use a specific context (env: MUSTER_CONTEXT)
       --endpoint string      Specific endpoint URL to authenticate to
-  -q, --quiet                Suppress non-essential output
+  -q, --quiet[=true|false]   Suppress non-essential output
 ```
 
 ## SEE ALSO
