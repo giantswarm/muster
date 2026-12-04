@@ -184,7 +184,7 @@ declares `readOnlyHint` or `idempotentHint`, or when the run is
 interrupted, naming the step and the tools, after its `onFailure` steps ran.
 A forEach or parallel step counts as one step.
 
-Every tool call a run makes carries `_meta["giantswarm.io/idempotency-key"] =
+Every tool call a run makes carries `_meta["io.giantswarm.muster/idempotencyKey"] =
 "<run>/<step>/<attempt>"`. `<step>` is the step's ID with `_<index>` per
 forEach iteration (as in its result key), `_<check>` per check of a wait or
 of cancelWhen, `_<round>` per round of a repeat, `.condition` for a

@@ -52,4 +52,4 @@ const (
 // labels). It is read in-process by the discovery tier (filter_tools) and is
 // never surfaced by list_tools / describe_tool, so existing callers are
 // unaffected.
-const MetaKeyLabels = "muster.giantswarm.io/labels"
+const MetaKeyLabels = "io.giantswarm.muster/labels"

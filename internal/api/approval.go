@@ -64,7 +64,7 @@ const (
 // aggregator records a tool's effective approval for the caller of one
 // listing. Like the origin key it is an in-process annotation the meta-tools
 // project into their own response field; it is never sent as _meta.
-const MetaKeyApproval = "muster.giantswarm.io/approval"
+const MetaKeyApproval = "io.giantswarm.muster/approval"
 
 // MCPServerApproval is a server's spec.approval: the rule a tool without its
 // own entry follows, and the tools' own entries, keyed by the server's own
