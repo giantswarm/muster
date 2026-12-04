@@ -10,7 +10,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/giantswarm/mcp-oauth"
+	oauth "github.com/giantswarm/mcp-oauth"
 	oauthhandler "github.com/giantswarm/mcp-oauth/handler"
 	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/stretchr/testify/require"
