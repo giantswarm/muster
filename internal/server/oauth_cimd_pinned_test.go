@@ -11,15 +11,15 @@ import (
 	"github.com/giantswarm/muster/v5/internal/config"
 )
 
-func newPinnedCIMDServer(t *testing.T, cfg config.OAuthServerConfig) *oauthServerComponents {
+func newPinnedCIMDServer(t *testing.T, configuration config.OAuthServerConfig) *oauthServerComponents {
 	t.Helper()
-	cfg.BaseURL = "https://muster.example.com"
-	cfg.Provider = OAuthProviderGoogle
-	cfg.Google = config.GoogleConfig{ClientID: "muster", ClientSecret: "secret"}
-	cfg.EnableCIMD = true
-	components, err := createOAuthServer(cfg, nil)
+	configuration.BaseURL = "https://muster.example.com"
+	configuration.Provider = OAuthProviderGoogle
+	configuration.Google = config.GoogleConfig{ClientID: "muster", ClientSecret: "secret"}
+	configuration.EnableCIMD = true
+	components, err := createOAuthServer(configuration, nil)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = components.server.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = components.server.Shutdown(context.WithoutCancel(t.Context())) })
 	return components
 }
 
@@ -28,7 +28,7 @@ func newPinnedCIMDServer(t *testing.T, cfg config.OAuthServerConfig) *oauthServe
 var pinnedGateway = config.ClientMetadataDocument{
 	ClientID:                "https://agentgateway.pinned.invalid/auth/slack/client.json",
 	ClientName:              "klaus-gateway",
-	RedirectURIs:            []string{"https://agentgateway.pinned.invalid/auth/slack/callback"},
+	RedirectURIs:            []string{"http://127.0.0.1:49152/callback"},
 	GrantTypes:              []string{"authorization_code", "refresh_token"},
 	ResponseTypes:           []string{"code"},
 	TokenEndpointAuthMethod: "none",

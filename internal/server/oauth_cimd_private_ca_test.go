@@ -65,22 +65,22 @@ func startPrivateCIMDClient(t *testing.T) (clientID, redirectURI string, caPEM [
 func TestCreateOAuthServer_CIMDPrivateHostAndCA(t *testing.T) {
 	clientID, redirectURI, cimdCA := startPrivateCIMDClient(t)
 
-	resolve := func(t *testing.T, cfg config.OAuthServerConfig, withCA bool) error {
+	resolve := func(t *testing.T, configuration config.OAuthServerConfig, withCA bool) error {
 		t.Helper()
-		cfg.BaseURL = "https://muster.example.com"
-		cfg.Provider = OAuthProviderGoogle
-		cfg.Google = config.GoogleConfig{ClientID: "muster", ClientSecret: "secret"}
-		cfg.EnableCIMD = true
+		configuration.BaseURL = "https://muster.example.com"
+		configuration.Provider = OAuthProviderGoogle
+		configuration.Google = config.GoogleConfig{ClientID: "muster", ClientSecret: "secret"}
+		configuration.EnableCIMD = true
 		if withCA {
 			caFile := filepath.Join(t.TempDir(), "ca.pem")
 			require.NoError(t, os.WriteFile(caFile, cimdCA, 0o600))
-			cfg.ExtraCAFile = caFile
+			configuration.ExtraCAFile = caFile
 		}
-		components, err := createOAuthServer(cfg, nil)
+		components, err := createOAuthServer(configuration, nil)
 		require.NoError(t, err)
-		t.Cleanup(func() { _ = components.server.Shutdown(context.Background()) })
+		t.Cleanup(func() { _ = components.server.Shutdown(context.WithoutCancel(t.Context())) })
 
-		_, err = components.server.ValidateRedirectURIForAuthorization(context.Background(), clientID, redirectURI)
+		_, err = components.server.ValidateRedirectURIForAuthorization(t.Context(), clientID, redirectURI)
 		return err
 	}
 
@@ -93,7 +93,7 @@ func TestCreateOAuthServer_CIMDPrivateHostAndCA(t *testing.T) {
 	})
 	t.Run("a listed host resolving to loopback is refused", func(t *testing.T) {
 		err := resolve(t, config.OAuthServerConfig{AllowPrivateIPClientMetadataHosts: []string{"localhost"}}, true) //nolint:staticcheck // SA1019: covers the deprecated setting
-		require.ErrorContains(t, err, "only RFC 1918 and RFC 4193 are lifted")
+		require.ErrorContains(t, err, "private-IP host list does not allow")
 	})
 	t.Run("unlisted private host is refused", func(t *testing.T) {
 		err := resolve(t, config.OAuthServerConfig{AllowPrivateIPClientMetadataHosts: []string{"gateway.internal.example"}}, true) //nolint:staticcheck // SA1019: covers the deprecated setting
