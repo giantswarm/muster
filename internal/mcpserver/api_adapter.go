@@ -152,6 +152,9 @@ func convertCRDAuthToAPI(src *musterv1alpha1.MCPServerAuth) *api.MCPServerAuth {
 			Scopes:                     src.TokenExchange.Scopes,
 			ClientCredentialsSecretRef: convertCRDSecretRefToAPI(src.TokenExchange.ClientCredentialsSecretRef),
 		}
+		if grant := src.TokenExchange.IDJAG; grant != nil {
+			auth.TokenExchange.IDJAG = &api.IDJAGConfig{Issuer: grant.Issuer, Resource: grant.Resource, ClientID: grant.ClientID}
+		}
 	}
 	if src.AuthorizationServer != nil {
 		auth.AuthorizationServer = &api.MCPServerAuthAuthorizationServer{
@@ -195,6 +198,9 @@ func convertAPIAuthToCRD(src *api.MCPServerAuth) *musterv1alpha1.MCPServerAuth {
 			ConnectorID:                src.TokenExchange.ConnectorID,
 			Scopes:                     src.TokenExchange.Scopes,
 			ClientCredentialsSecretRef: convertAPISecretRefToCRD(src.TokenExchange.ClientCredentialsSecretRef),
+		}
+		if grant := src.TokenExchange.IDJAG; grant != nil {
+			auth.TokenExchange.IDJAG = &musterv1alpha1.IDJAGConfig{Issuer: grant.Issuer, Resource: grant.Resource, ClientID: grant.ClientID}
 		}
 	}
 	if src.AuthorizationServer != nil {
@@ -1301,6 +1307,9 @@ func (a *Adapter) validateMCPServer(server *musterv1alpha1.MCPServer) error {
 		return err
 	}
 	if err := api.ValidateAuthorizationServer(auth); err != nil {
+		return err
+	}
+	if err := api.ValidateIDJAG(auth); err != nil {
 		return err
 	}
 	if err := api.ValidateForwardIdentity(auth); err != nil {

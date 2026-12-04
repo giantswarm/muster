@@ -21,6 +21,18 @@ func TestClassifyTokenExchangeError(t *testing.T) {
 		want TokenExchangeFailureClass
 	}{
 		"no error": {err: nil, want: TokenExchangeFailureNone},
+		"ID-JAG redirect": {
+			err: &oidc.IDJAGError{Stage: "redemption", StatusCode: 307, Code: "refused"}, want: TokenExchangeFailureEndpoint,
+		},
+		"ID-JAG non-OAuth endpoint": {
+			err: &oidc.IDJAGError{Stage: "redemption", StatusCode: 404, Code: "refused"}, want: TokenExchangeFailureEndpoint,
+		},
+		"ID-JAG access denied": {
+			err: &oidc.IDJAGError{Stage: "redemption", StatusCode: 400, Code: "access_denied"}, want: TokenExchangeFailureNone,
+		},
+		"ID-JAG invalid client": {
+			err: &oidc.IDJAGError{Stage: "redemption", StatusCode: 401, Code: "invalid_client"}, want: TokenExchangeFailureCredentials,
+		},
 		"credentials Secret missing": {
 			err: fmt.Errorf("failed to load client credentials: %w", NewTokenExchangeCredentialsError(
 				&ClientCredentialsSecretRef{Name: "remote-token-exchange-credentials"}, "agent-platform",

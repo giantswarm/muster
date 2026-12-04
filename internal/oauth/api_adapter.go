@@ -370,6 +370,15 @@ func (a *Adapter) ExchangeTokenForRemoteCluster(ctx context.Context, localToken,
 	return a.manager.ExchangeTokenForRemoteCluster(ctx, localToken, userID, config)
 }
 
+// ExchangeTokenWithExpiry retains the backend's expires_in through the API boundary.
+func (a *Adapter) ExchangeTokenWithExpiry(ctx context.Context, localToken, userID string, configuration *api.TokenExchangeConfig) (*api.OAuthToken, error) {
+	result, err := a.manager.exchangeToken(ctx, localToken, userID, configuration)
+	if err != nil {
+		return nil, err
+	}
+	return &api.OAuthToken{AccessToken: result.AccessToken, ExpiresAt: result.ExpiresAt}, nil
+}
+
 // ProbeTokenEndpoint implements api.TokenEndpointProber.
 func (a *Adapter) ProbeTokenEndpoint(ctx context.Context, config *api.TokenExchangeConfig) error {
 	return a.manager.ProbeTokenEndpoint(ctx, config)

@@ -514,6 +514,9 @@ type OAuthMCPClientConfig struct {
 	// for MCPServers with spec.auth.tokenExchange (a remote cluster's Dex).
 	TokenExchange OAuthTokenExchangeClientConfig `yaml:"tokenExchange,omitempty"`
 
+	// ClientAssertionSigningKeyFile holds the installation's ES256 client key, mounted from a Secret.
+	ClientAssertionSigningKeyFile string `yaml:"clientAssertionSigningKeyFile,omitempty"`
+
 	// ExtraCAFile mirrors the process-level --extra-ca-file flag for the
 	// OAuth/token-exchange layer's internal-deployment heuristic. When set,
 	// the token-exchange HTTP client allows resolution to private IP ranges
