@@ -510,7 +510,7 @@ spec:
                         description: |-
                           DexTokenEndpoint is the URL used to connect to the remote cluster's Dex token endpoint.
                           This may differ from the issuer URL when access goes through a proxy.
-                          Required when Enabled is true.
+                          Required when Enabled is true and IDJAG is unset.
                           Example: https://dex.cluster-b.example.com/token (direct)
                           Example: https://dex-cluster.proxy.example.com/token (via proxy)
                         pattern: ^https://[^\s/$.?#].[^\s]*$
@@ -554,9 +554,10 @@ spec:
                         - resource
                         type: object
                       scopes:
-                        default: openid profile email groups
-                        description: Scopes are the scopes to request for the exchanged
-                          token.
+                        description: |-
+                          Scopes are permissions at the target authorization server. With IDJAG,
+                          these are backend permissions; empty leaves the IdP's default policy.
+                          Legacy ID-token exchanges default to "openid profile email groups" at runtime.
                         type: string
                     type: object
                     x-kubernetes-validations:

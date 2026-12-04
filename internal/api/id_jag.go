@@ -3,6 +3,9 @@ package api
 import (
 	"fmt"
 	"net/url"
+	"strings"
+
+	"github.com/giantswarm/mcp-oauth/providers/oidc"
 )
 
 // IDJAGConfig identifies the authorization server and resource of one backend.
@@ -32,14 +35,20 @@ func ValidateIDJAG(auth *MCPServerAuth) error {
 	if configuration.DexTokenEndpoint != "" || configuration.ExpectedIssuer != "" || configuration.ClientCredentialsSecretRef != nil {
 		return fmt.Errorf("ID-JAG uses muster's own Dex client; per-server Dex endpoints and credentials are not allowed")
 	}
+	if err := oidc.ValidateIssuerURL(configuration.IDJAG.Issuer); err != nil {
+		return fmt.Errorf("invalid ID-JAG resource authorization server issuer: %w", err)
+	}
 	for _, value := range []string{configuration.IDJAG.Issuer, configuration.IDJAG.Resource} {
 		parsed, err := url.Parse(value)
-		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
+		if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || strings.Contains(value, "#") {
 			return fmt.Errorf("ID-JAG issuer and resource must be absolute HTTPS URLs without userinfo or fragments")
 		}
 	}
 	if configuration.IDJAG.ClientID == "" || configuration.ConnectorID == "" {
 		return fmt.Errorf("ID-JAG requires the backend clientId and Dex connectorId")
+	}
+	if err := oidc.ValidateConnectorID(configuration.ConnectorID); err != nil {
+		return err
 	}
 	return nil
 }

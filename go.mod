@@ -18,7 +18,7 @@ require (
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/giantswarm/go-selfupdate v1.7.7
 	github.com/giantswarm/k8senv v0.3.1-0.20261201054011-8e05fe5381f0
-	github.com/giantswarm/mcp-oauth v1.28.0-rc.1.0.20261204151934-d500c1f96ff6
+	github.com/giantswarm/mcp-oauth v1.28.0-rc.1.0.20261204210338-9a643bcc60bb
 	github.com/giantswarm/mcp-toolkit v0.18.0
 	github.com/giantswarm/mcp-toolkit/telemetry v0.1.1
 	github.com/giantswarm/pagekit v0.3.8

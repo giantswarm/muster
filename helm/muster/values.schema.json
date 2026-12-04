@@ -410,13 +410,7 @@
                                         }
                                     }
                                 },
-                                "clientId": {
-                                    "type": "string"
-                                },
-                                "enabled": {
-                                    "type": "boolean"
-                                },
-                                "idJAGSigningKey": {
+                                "clientAssertionSigningKey": {
                                     "type": "object",
                                     "additionalProperties": false,
                                     "properties": {
@@ -427,6 +421,12 @@
                                             "type": "string"
                                         }
                                     }
+                                },
+                                "clientId": {
+                                    "type": "string"
+                                },
+                                "enabled": {
+                                    "type": "boolean"
                                 },
                                 "postLoginRedirectAllowlist": {
                                     "type": "array"

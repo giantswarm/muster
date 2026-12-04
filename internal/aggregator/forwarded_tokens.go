@@ -22,7 +22,7 @@ type forwardedTokenTransport struct {
 }
 
 func newForwardedTokenTransport(serverName string, auth *api.MCPServerAuth, base http.RoundTripper) http.RoundTripper {
-	counter, err := otel.Meter(observability.TracerName).Int64Counter("muster.forwarded_tokens", metric.WithDescription("Outgoing backend requests carrying a forwarded person identity token."), metric.WithUnit("{token}"))
+	counter, err := otel.Meter(observability.TracerName).Int64Counter("muster.forwarded_tokens", metric.WithDescription("Outgoing backend requests carrying a forwarded person identity token."), metric.WithUnit("{request}"))
 	if err != nil {
 		return base
 	}

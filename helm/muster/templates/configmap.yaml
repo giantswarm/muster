@@ -69,8 +69,8 @@ data:
           clientId: {{ .Values.muster.oauth.mcpClient.clientId | quote }}
           {{- end }}
           callbackPath: {{ .Values.muster.oauth.mcpClient.callbackPath | default "/oauth/proxy/callback" | quote }}
-          {{- if .Values.muster.oauth.mcpClient.idJAGSigningKey.existingSecret }}
-          idJAGSigningKeyFile: /etc/muster/id-jag/private-key.pem
+          {{- if .Values.muster.oauth.mcpClient.clientAssertionSigningKey.existingSecret }}
+          clientAssertionSigningKeyFile: /etc/muster/client-assertion/private-key.pem
           {{- end }}
           cimd:
             path: {{ .Values.muster.oauth.mcpClient.cimd.path | default "/.well-known/oauth-client.json" | quote }}

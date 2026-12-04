@@ -604,6 +604,9 @@ func EstablishConnectionWithTokenExchange(
 	if delegated && serverInfo.AuthConfig.TokenExchange.IDJAG != nil {
 		return nil, fmt.Errorf("ID-JAG delegation requires Dex delegation support")
 	}
+	if err := validateIDJAGResourceMetadata(ctx, serverInfo); err != nil {
+		return nil, err
+	}
 	var idToken, userID string
 	if delegated {
 		idToken, userID = caller.Token, delegatedCacheKey(sessionID, serverInfo.Name)
@@ -750,6 +753,9 @@ func EstablishConnectionWithTokenExchange(
 		return nil, err
 	}
 	client := internalmcp.NewStreamableHTTPClientWithHeaderFunc(serverInfo.URL, headerFunc).WithHeaders(headers).WithMeta(serverInfo.RequestMeta).WithTimeout(serverInfo.Timeout).WithMaxCallDuration(serverInfo.MaxCallDuration).WithTransport(a.backendTransport(serverInfo.Name))
+	if exchangeConfig.IDJAG != nil {
+		tokenExpiry = time.Time{}
+	}
 
 	// Try to initialize the client with the exchanged token
 	a.recordHandshakes(serverInfo.Name, client)
@@ -876,8 +882,8 @@ const headerFuncWarnInterval = 1 * time.Minute
 const maxConsecutiveTokenFailures = 3
 
 // makeTokenExchangeHeaderFunc builds the header function for a token-exchange
-// connection. The exchanged token is refreshed in place: once the current token
-// enters the tokenExchangeRefreshMargin window before its expiry, the next call
+// connection. The exchanged token is refreshed in place with a margin bounded
+// by half its remaining lifetime and tokenExchangeRefreshMargin. The next call
 // re-exchanges a fresh one via reexchange and caches it. On re-exchange failure
 // the previous token is kept as a fallback; after maxConsecutiveTokenFailures
 // consecutive failures onStaleToken is invoked once (asynchronously) to evict the
@@ -907,6 +913,7 @@ func makeTokenExchangeHeaderFunc(
 	if expiry.IsZero() {
 		expiry = time.Now().Add(tokenExchangeRefreshMargin + tokenExchangeFallbackRefreshInterval)
 	}
+	refreshAt := tokenExchangeRefreshAt(expiry)
 	var consecutiveFailures int
 	var staleEvicted bool
 	var lastWarnTime time.Time
@@ -915,7 +922,7 @@ func makeTokenExchangeHeaderFunc(
 		mu.Lock()
 		defer mu.Unlock()
 
-		if !expiry.IsZero() && time.Now().After(expiry.Add(-tokenExchangeRefreshMargin)) {
+		if !time.Now().Before(refreshAt) {
 			newToken, newExpiry, err := reexchange()
 			if err != nil {
 				consecutiveFailures++
@@ -943,6 +950,7 @@ func makeTokenExchangeHeaderFunc(
 				} else {
 					expiry = newExpiry
 				}
+				refreshAt = tokenExchangeRefreshAt(expiry)
 				consecutiveFailures = 0
 				staleEvicted = false
 			}
@@ -984,10 +992,13 @@ func (a *AggregatorServer) makeTokenExchangeRefreshClosures(
 		if subErr != nil || freshUserID == "" {
 			freshUserID = fallbackUserID
 		}
-		newToken, exErr := api.ExchangeBackendToken(ctx, oauthHandler, freshID, freshUserID, &exchangeConfig.TokenExchangeConfig)
+		newToken, exErr := api.ExchangeBackendToken(api.WithTokenExchangeRefresh(ctx), oauthHandler, freshID, freshUserID, &exchangeConfig.TokenExchangeConfig)
 		api.ReportMCPServerTokenExchange(serverName, exErr)
 		if exErr != nil {
 			return "", time.Time{}, exErr
+		}
+		if a.connPool != nil {
+			a.connPool.SetExchangedToken(sessionID, serverName, newToken.AccessToken)
 		}
 		return newToken.AccessToken, newToken.ExpiresAt, nil
 	}

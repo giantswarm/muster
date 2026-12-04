@@ -132,7 +132,7 @@ func NewManager(cfg config.OAuthMCPClientConfig, opts ...ManagerOption) *Manager
 	}
 
 	exchangeOptions := tokenExchangerOptions(cfg)
-	exchangeOptions.IDJAGSigningKeyFile = cfg.IDJAGSigningKeyFile
+	exchangeOptions.ClientAssertionSigningKeyFile = cfg.ClientAssertionSigningKeyFile
 	tokenExchanger := NewTokenExchangerWithOptions(exchangeOptions)
 
 	m := &Manager{
@@ -506,7 +506,7 @@ func (m *Manager) exchangeToken(ctx context.Context, localToken, userID string, 
 		UserID:           userID,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("exchange token for remote cluster: %w", err)
+		return nil, fmt.Errorf("exchange token for backend: %w", err)
 	}
 
 	return result, nil

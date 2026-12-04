@@ -652,7 +652,7 @@ muster:
       enabled: false
 
       # One ES256 PKCS8 PEM client key per installation, shared by every replica.
-      idJAGSigningKey:
+      clientAssertionSigningKey:
         existingSecret: ""
         key: private-key.pem
 

@@ -182,9 +182,9 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
-            {{- if .Values.muster.oauth.mcpClient.idJAGSigningKey.existingSecret }}
-            - name: id-jag-client-key
-              mountPath: /etc/muster/id-jag
+            {{- if .Values.muster.oauth.mcpClient.clientAssertionSigningKey.existingSecret }}
+            - name: client-assertion-signing-key
+              mountPath: /etc/muster/client-assertion
               readOnly: true
             {{- end }}
             - name: tmp
@@ -256,13 +256,13 @@ spec:
         - name: config
           configMap:
             name: {{ include "muster.fullname" . }}-config
-        {{- if .Values.muster.oauth.mcpClient.idJAGSigningKey.existingSecret }}
-        - name: id-jag-client-key
+        {{- if .Values.muster.oauth.mcpClient.clientAssertionSigningKey.existingSecret }}
+        - name: client-assertion-signing-key
           secret:
-            secretName: {{ .Values.muster.oauth.mcpClient.idJAGSigningKey.existingSecret }}
+            secretName: {{ .Values.muster.oauth.mcpClient.clientAssertionSigningKey.existingSecret }}
             defaultMode: 0440
             items:
-              - key: {{ .Values.muster.oauth.mcpClient.idJAGSigningKey.key | default "private-key.pem" }}
+              - key: {{ .Values.muster.oauth.mcpClient.clientAssertionSigningKey.key | default "private-key.pem" }}
                 path: private-key.pem
         {{- end }}
         {{- if .Values.muster.oauth.server.encryptionKey }}

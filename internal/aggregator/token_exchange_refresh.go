@@ -31,3 +31,7 @@ func getIDTokenForIDJAG(ctx context.Context, sessionID, issuer string, refresh f
 	}
 	return ""
 }
+
+func tokenExchangeRefreshAt(expiry time.Time) time.Time {
+	return expiry.Add(-min(tokenExchangeRefreshMargin, max(0, time.Until(expiry)/2)))
+}

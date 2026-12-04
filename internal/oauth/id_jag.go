@@ -11,7 +11,6 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/giantswarm/muster/v5/internal/api"
-	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 )
 
 func validateIDJAGRequest(request *ExchangeRequest) error {
@@ -37,12 +36,9 @@ func validateIDJAGRequest(request *ExchangeRequest) error {
 }
 
 func (e *TokenExchanger) exchangeIDJAG(ctx context.Context, request *ExchangeRequest) (*ExchangeResult, error) {
-	if err := validateIDJAGRequest(request); err != nil {
-		return nil, err
-	}
-	key, keyID, err := readIDJAGKey(e.idJAGSigningKeyFile)
+	key, keyID, err := readClientAssertionSigningKey(e.clientAssertionSigningKeyFile)
 	if err != nil {
-		return nil, err
+		return nil, &api.TokenExchangeCredentialsError{Err: err}
 	}
 	cacheKey := tokencache.GenerateCacheKey(keyID, "id-jag", tokenExchangeCacheKey(request))
 	if !request.ForceRefresh {
@@ -53,10 +49,7 @@ func (e *TokenExchanger) exchangeIDJAG(ctx context.Context, request *ExchangeReq
 	configuration := request.Config.IDJAG
 	source := request.Config.IDJAGSource
 	client := e.idJAGHTTPClient
-	if client == nil {
-		client = processClient()
-	}
-	metadata, err := pkgoauth.NewClient(pkgoauth.WithHTTPClient(client)).DiscoverMetadata(ctx, configuration.Issuer)
+	metadata, err := e.idJAGMetadataClient.DiscoverMetadata(ctx, configuration.Issuer)
 	if err != nil {
 		return nil, fmt.Errorf("ID-JAG backend metadata discovery failed")
 	}
@@ -69,13 +62,10 @@ func (e *TokenExchanger) exchangeIDJAG(ctx context.Context, request *ExchangeReq
 			ConnectorID: request.Config.ConnectorID, Scope: request.Config.Scopes, ClientID: source.ClientID, ClientSecret: source.ClientSecret,
 		},
 		Issuer: configuration.Issuer, TokenEndpoint: metadata.TokenEndpoint, Resource: configuration.Resource,
-		ClientID: configuration.ClientID, SigningKey: key, KeyID: keyID,
+		ClientID: configuration.ClientID, ClientAssertionSigningKey: key, ClientAssertionKeyID: keyID,
 	})
 	if err != nil {
 		return nil, err
-	}
-	if response.Scope == "" {
-		response.Scope = request.Config.Scopes
 	}
 	e.cache.SetWithScope(cacheKey, response.AccessToken, oidc.TokenTypeAccessToken, response.Scope, response.ExpiresIn)
 	return &ExchangeResult{AccessToken: response.AccessToken, IssuedTokenType: oidc.TokenTypeAccessToken, Scope: response.Scope, ExpiresAt: time.Now().Add(time.Duration(response.ExpiresIn) * time.Second)}, nil

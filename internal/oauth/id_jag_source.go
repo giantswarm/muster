@@ -6,7 +6,6 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/config"
-	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 )
 
 // WithIDJAGProvider supplies the Dex client used by muster's own sign-in.
@@ -25,15 +24,7 @@ func (m *Manager) resolveIDJAGSource(ctx context.Context, configuration *api.Tok
 	if configuration.IDJAG.Issuer == source.IssuerURL {
 		return nil, fmt.Errorf("an ID-JAG is redeemed at the resource authorization server, never back at Dex")
 	}
-	client := m.tokenExchanger.idJAGHTTPClient
-	if client == nil {
-		client = processClient()
-	}
-	metadataClient := pkgoauth.NewClient(pkgoauth.WithHTTPClient(client))
-	if m.client != nil {
-		metadataClient = m.client.oauthClient
-	}
-	metadata, err := metadataClient.DiscoverMetadata(ctx, source.IssuerURL)
+	metadata, err := m.tokenExchanger.idJAGMetadataClient.DiscoverMetadata(ctx, source.IssuerURL)
 	if err != nil || metadata.Issuer != source.IssuerURL {
 		return nil, &api.TokenEndpointUnavailableError{Endpoint: source.IssuerURL, Err: fmt.Errorf("ID-JAG source metadata discovery failed")}
 	}

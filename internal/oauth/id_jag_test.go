@@ -12,7 +12,9 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,6 +75,7 @@ func idJAGFixture(t *testing.T) (*TokenExchanger, *ExchangeRequest, *atomic.Int3
 			answer = map[string]any{"access_token": "one-use-id-jag", "issued_token_type": "urn:ietf:params:oauth:token-type:id-jag", "token_type": "N_A", "expires_in": 60}
 		case request.URL.Host == "backend.test":
 			require.NoError(t, request.ParseForm())
+			require.Empty(t, request.Form.Get("scope"))
 			require.Equal(t, "urn:ietf:params:oauth:grant-type:jwt-bearer", request.Form.Get("grant_type"))
 			require.Equal(t, "one-use-id-jag", request.Form.Get("assertion"))
 			require.Equal(t, "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", request.Form.Get("client_assertion_type"))
@@ -113,7 +116,7 @@ func idJAGFixture(t *testing.T) (*TokenExchanger, *ExchangeRequest, *atomic.Int3
 		require.NoError(t, err)
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(body))), Request: request}, nil
 	})
-	exchanger := NewTokenExchangerWithOptions(TokenExchangerOptions{AllowPrivateIP: true, HTTPClient: &http.Client{Transport: transport}, IDJAGSigningKeyFile: keyPath})
+	exchanger := NewTokenExchangerWithOptions(TokenExchangerOptions{AllowPrivateIP: true, HTTPClient: &http.Client{Transport: transport}, ClientAssertionSigningKeyFile: keyPath})
 	request := &ExchangeRequest{UserID: "alice", SubjectToken: idJAGSubject(t, "alice"), Config: &api.TokenExchangeConfig{
 		Enabled: true, ConnectorID: "local", Scopes: "openid email", ServerName: "platform/backend",
 		IDJAGSource: &api.IDJAGSource{Issuer: "https://dex.test", TokenEndpoint: "https://dex.test/token", ClientID: "muster-dex", ClientSecret: "dex-secret"},
@@ -222,4 +225,95 @@ func TestIDJAGProbeChecksBothAuthorizationServers(t *testing.T) {
 	err := exchanger.probeIDJAG(t.Context(), request.Config)
 	require.Equal(t, api.TokenExchangeFailureNone, api.ClassifyTokenExchangeError(err))
 	require.Equal(t, 2, posts)
+}
+
+func TestIDJAGCacheInvalidation(t *testing.T) {
+	for _, removeKey := range []bool{false, true} {
+		t.Run(fmt.Sprintf("unreadable-key=%t", removeKey), func(t *testing.T) {
+			exchanger, request, calls := idJAGFixture(t)
+			_, err := exchanger.Exchange(t.Context(), request)
+			require.NoError(t, err)
+			if removeKey {
+				require.NoError(t, os.Remove(exchanger.clientAssertionSigningKeyFile))
+			}
+			exchanger.ClearCache(request)
+			require.Zero(t, exchanger.GetCacheStats().CurrentEntries)
+			if !removeKey {
+				_, err = exchanger.Exchange(t.Context(), request)
+				require.NoError(t, err)
+				require.EqualValues(t, 2, calls.Load())
+			}
+		})
+	}
+}
+
+func TestIDJAGMissingGrantedScope(t *testing.T) {
+	exchanger, request, _ := idJAGFixture(t)
+	base := exchanger.idJAGHTTPClient.Transport
+	exchanger.idJAGHTTPClient.Transport = idJAGTransport(func(request *http.Request) (*http.Response, error) {
+		response, err := base.RoundTrip(request)
+		if err == nil && request.URL.Host == "backend.test" && request.Method == http.MethodPost {
+			require.NoError(t, response.Body.Close())
+			response.Body = io.NopCloser(strings.NewReader(`{"access_token":"backend-token","token_type":"Bearer","expires_in":90}`))
+		}
+		return response, err
+	})
+	for range 2 {
+		result, err := exchanger.Exchange(t.Context(), request)
+		require.NoError(t, err)
+		require.Empty(t, result.Scope)
+	}
+}
+
+func TestIDJAGBackendRefusalBypassesCache(t *testing.T) {
+	exchanger, request, calls := idJAGFixture(t)
+	adapter := NewAdapter(&Manager{tokenExchanger: exchanger, idJAGProvider: &config.DexConfig{IssuerURL: "https://dex.test", ClientID: "muster-dex", ClientSecret: "dex-secret"}})
+	first, err := api.ExchangeBackendToken(t.Context(), adapter, request.SubjectToken, request.UserID, request.Config)
+	require.NoError(t, err)
+	second, err := api.ExchangeBackendToken(api.WithTokenExchangeRefresh(t.Context()), adapter, request.SubjectToken, request.UserID, request.Config)
+	require.NoError(t, err)
+	require.NotEqual(t, first.AccessToken, second.AccessToken)
+	require.EqualValues(t, 2, calls.Load())
+}
+
+func TestIDJAGCacheSeparatesOmittedAndExplicitScopes(t *testing.T) {
+	exchanger, request, calls := idJAGFixture(t)
+	request.Config.Scopes = ""
+	_, err := exchanger.Exchange(t.Context(), request)
+	require.NoError(t, err)
+	request.Config.Scopes = DefaultOIDCScopes
+	result, err := exchanger.Exchange(t.Context(), request)
+	require.NoError(t, err)
+	require.False(t, result.FromCache)
+	require.EqualValues(t, 2, calls.Load())
+}
+
+func TestIDJAGDiscoveryRefusesPrivateAddressesByDefault(t *testing.T) {
+	var connections atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusNoContent)
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	fixture, request, _ := idJAGFixture(t)
+	exchanger := NewTokenExchangerWithOptions(TokenExchangerOptions{ClientAssertionSigningKeyFile: fixture.clientAssertionSigningKeyFile})
+	request.Config.IDJAG.Issuer = server.URL
+	_, err := exchanger.Exchange(t.Context(), request)
+	require.ErrorContains(t, err, "metadata discovery failed")
+	require.Zero(t, connections.Load(), "metadata discovery must reject private addresses before connecting")
+}
+
+func TestIDJAGMissingClientKeyIsCredentialsFailure(t *testing.T) {
+	exchanger, request, calls := idJAGFixture(t)
+	require.NoError(t, os.Remove(exchanger.clientAssertionSigningKeyFile))
+	_, err := exchanger.Exchange(t.Context(), request)
+	require.Equal(t, api.TokenExchangeFailureCredentials, api.ClassifyTokenExchangeError(err))
+	require.Zero(t, calls.Load())
+	err = exchanger.probeIDJAG(t.Context(), request.Config)
+	require.Equal(t, api.TokenExchangeFailureCredentials, api.ClassifyTokenExchangeError(err))
 }

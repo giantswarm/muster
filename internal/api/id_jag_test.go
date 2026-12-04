@@ -16,6 +16,9 @@ func TestValidateIDJAG(t *testing.T) {
 			auth.TokenExchange.ClientCredentialsSecretRef = &ClientCredentialsSecretRef{Name: "dex"}
 		},
 		"extra audiences": func(auth *MCPServerAuth) { auth.RequiredAudiences = []string{"kubernetes"} },
+		"issuer query":    func(auth *MCPServerAuth) { auth.TokenExchange.IDJAG.Issuer += "?tenant=example" },
+		"empty fragment":  func(auth *MCPServerAuth) { auth.TokenExchange.IDJAG.Resource += "#" },
+		"bad connector":   func(auth *MCPServerAuth) { auth.TokenExchange.ConnectorID = "employees/path" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			auth := &MCPServerAuth{Type: MCPServerAuthTypeOAuth, TokenExchange: &TokenExchangeConfig{Enabled: true, ConnectorID: "local", IDJAG: &IDJAGConfig{Issuer: "https://backend.test/", Resource: "https://backend.test/mcp", ClientID: "muster"}}}

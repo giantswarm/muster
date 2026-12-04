@@ -37,9 +37,10 @@ type TokenExchanger struct {
 
 	// allowPrivateIP allows token endpoints on private IP addresses.
 	// This is useful for internal/VPN deployments.
-	allowPrivateIP      bool
-	idJAGSigningKeyFile string
-	idJAGHTTPClient     *http.Client
+	allowPrivateIP                bool
+	clientAssertionSigningKeyFile string
+	idJAGHTTPClient               *http.Client
+	idJAGMetadataClient           *pkgoauth.Client
 }
 
 // DefaultOIDCScopes is the default set of scopes requested for OIDC token exchange.
@@ -49,8 +50,8 @@ const DefaultOIDCScopes = "openid profile email groups"
 
 // TokenExchangerOptions configures the TokenExchanger.
 type TokenExchangerOptions struct {
-	// IDJAGSigningKeyFile holds the installation's ES256 client-authentication key.
-	IDJAGSigningKeyFile string
+	// ClientAssertionSigningKeyFile holds the installation's ES256 client-authentication key.
+	ClientAssertionSigningKeyFile string
 	// Logger for debug/info messages (nil uses default logger).
 	Logger *slog.Logger
 
@@ -73,11 +74,19 @@ func NewTokenExchangerWithOptions(opts TokenExchangerOptions) *TokenExchanger {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	httpClient := opts.HTTPClient
+	if httpClient == nil {
+		if opts.AllowPrivateIP {
+			httpClient = oidc.NewDefaultDialHTTPClient(oidc.DefaultHTTPTimeout, nil)
+		} else {
+			httpClient = oidc.NewSSRFSafeHTTPClient(oidc.DefaultHTTPTimeout, nil)
+		}
+	}
 
 	client := oidc.NewTokenExchangeClientWithOptions(oidc.TokenExchangeClientOptions{
 		Logger:         logger,
 		AllowPrivateIP: opts.AllowPrivateIP,
-		HTTPClient:     opts.HTTPClient,
+		HTTPClient:     httpClient,
 	})
 
 	maxEntries := opts.CacheMaxEntries
@@ -91,18 +100,19 @@ func NewTokenExchangerWithOptions(opts TokenExchangerOptions) *TokenExchanger {
 	}
 
 	return &TokenExchanger{
-		client:              client,
-		cache:               cache,
-		logger:              logger,
-		allowPrivateIP:      opts.AllowPrivateIP,
-		idJAGSigningKeyFile: opts.IDJAGSigningKeyFile,
-		idJAGHTTPClient:     opts.HTTPClient,
+		client:                        client,
+		cache:                         cache,
+		logger:                        logger,
+		allowPrivateIP:                opts.AllowPrivateIP,
+		clientAssertionSigningKeyFile: opts.ClientAssertionSigningKeyFile,
+		idJAGHTTPClient:               httpClient,
+		idJAGMetadataClient:           pkgoauth.NewClient(pkgoauth.WithHTTPClient(httpClient)),
 	}
 }
 
 // ExchangeRequest contains the parameters for a token exchange operation.
 type ExchangeRequest struct {
-	// ForceRefresh bypasses the ID-JAG resource-token cache after a backend refusal.
+	// ForceRefresh bypasses the ID-JAG access-token cache for renewal or a backend refusal.
 	ForceRefresh bool
 	// Config is the token exchange configuration for the target cluster.
 	// Uses the API type directly to avoid duplication (DRY principle).

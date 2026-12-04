@@ -662,7 +662,7 @@ type TokenExchangeConfig struct {
 
 	// DexTokenEndpoint is the URL used to connect to the remote cluster's Dex token endpoint.
 	// This may differ from the issuer URL when access goes through a proxy.
-	// Required when Enabled is true.
+	// Required when Enabled is true and IDJAG is unset.
 	// Example: https://dex.cluster-b.example.com/token (direct)
 	// Example: https://dex-cluster.proxy.example.com/token (via proxy)
 	// +kubebuilder:validation:Pattern=`^https://[^\s/$.?#].[^\s]*$`
@@ -686,8 +686,9 @@ type TokenExchangeConfig struct {
 	// +kubebuilder:validation:Pattern="^[a-zA-Z][a-zA-Z0-9_-]*$"
 	ConnectorID string `json:"connectorId,omitempty" yaml:"connectorId,omitempty"`
 
-	// Scopes are the scopes to request for the exchanged token.
-	// +kubebuilder:default="openid profile email groups"
+	// Scopes are permissions at the target authorization server. With IDJAG,
+	// these are backend permissions; empty leaves the IdP's default policy.
+	// Legacy ID-token exchanges default to "openid profile email groups" at runtime.
 	Scopes string `json:"scopes,omitempty" yaml:"scopes,omitempty"`
 
 	// ClientCredentialsSecretRef references a Kubernetes Secret containing

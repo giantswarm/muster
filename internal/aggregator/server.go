@@ -2884,6 +2884,8 @@ func (a *AggregatorServer) tryConnectWithToken(ctx context.Context, serverName, 
 // ProtectedResourceMetadata contains OAuth information discovered from
 // the /.well-known/oauth-protected-resource endpoint.
 type ProtectedResourceMetadata struct {
+	// AuthorizationServers lists the authorization server issuers advertised by the resource.
+	AuthorizationServers []string
 	// Issuer is the authorization server URL
 	Issuer string
 	// Scope is the space-separated list of required scopes
@@ -3058,7 +3060,7 @@ func fetchProtectedResourceMetadata(ctx context.Context, httpClient *http.Client
 		AuthorizationServers []string `json:"authorization_servers"`
 		ScopesSupported      []string `json:"scopes_supported"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&metadata); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(nil, resp.Body, 1<<20)).Decode(&metadata); err != nil {
 		return nil, fmt.Errorf("failed to parse resource metadata: %w", err)
 	}
 	if len(metadata.AuthorizationServers) == 0 {
@@ -3066,8 +3068,9 @@ func fetchProtectedResourceMetadata(ctx context.Context, httpClient *http.Client
 	}
 
 	result := &ProtectedResourceMetadata{
-		Issuer:   metadata.AuthorizationServers[0],
-		Resource: metadata.Resource,
+		Issuer:               metadata.AuthorizationServers[0],
+		AuthorizationServers: metadata.AuthorizationServers,
+		Resource:             metadata.Resource,
 	}
 	if len(metadata.ScopesSupported) > 0 {
 		result.Scope = strings.Join(metadata.ScopesSupported, " ")
@@ -3343,10 +3346,12 @@ func (a *AggregatorServer) exchangeTokenAndCreateClient(
 	if oauthHandler == nil || !oauthHandler.IsEnabled() {
 		return nil, time.Time{}, "", fmt.Errorf("OAuth handler not available for token exchange to %s", serverName)
 	}
-
 	caller, delegated := api.DelegatedCallerFromContext(ctx)
 	if delegated && serverInfo.AuthConfig.TokenExchange.IDJAG != nil {
 		return nil, time.Time{}, "", fmt.Errorf("ID-JAG delegation requires Dex delegation support")
+	}
+	if err := validateIDJAGResourceMetadata(ctx, serverInfo); err != nil {
+		return nil, time.Time{}, "", err
 	}
 	var idToken, userID string
 	if delegated {
@@ -3426,6 +3431,9 @@ func (a *AggregatorServer) exchangeTokenAndCreateClient(
 		return nil, time.Time{}, "", err
 	}
 	client := internalmcp.NewStreamableHTTPClientWithHeaderFunc(serverInfo.URL, headerFunc).WithHeaders(headers).WithMeta(serverInfo.RequestMeta).WithTimeout(serverInfo.Timeout).WithMaxCallDuration(serverInfo.MaxCallDuration).WithTransport(a.backendTransport(serverInfo.Name))
+	if exchangeConfig.IDJAG != nil {
+		tokenExpiry = time.Time{}
+	}
 	return client, tokenExpiry, exchangedToken, nil
 }
 

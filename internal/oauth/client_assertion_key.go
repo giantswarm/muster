@@ -13,21 +13,21 @@ import (
 	"github.com/go-jose/go-jose/v4"
 )
 
-func readIDJAGKey(path string) (*ecdsa.PrivateKey, string, error) {
+func readClientAssertionSigningKey(path string) (*ecdsa.PrivateKey, string, error) {
 	if path == "" {
-		return nil, "", fmt.Errorf("ID-JAG requires oauth.mcpClient.idJAGSigningKeyFile")
+		return nil, "", fmt.Errorf("ID-JAG requires oauth.mcpClient.clientAssertionSigningKeyFile")
 	}
 	encoded, err := os.ReadFile(path) //nolint:gosec // G304: path is installation configuration, never an MCPServer field.
 	if err != nil {
-		return nil, "", fmt.Errorf("read ID-JAG signing key: %w", err)
+		return nil, "", fmt.Errorf("read client assertion signing key: %w", err)
 	}
 	block, rest := pem.Decode(encoded)
 	if block == nil || len(rest) != 0 || block.Type != "PRIVATE KEY" {
-		return nil, "", fmt.Errorf("ID-JAG key must be one PKCS8 PEM private key")
+		return nil, "", fmt.Errorf("client assertion signing key must be one PKCS8 PEM private key")
 	}
 	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
-		return nil, "", fmt.Errorf("invalid ID-JAG private key")
+		return nil, "", fmt.Errorf("invalid client assertion signing key")
 	}
 	key, ok := parsed.(*ecdsa.PrivateKey)
 	if !ok || key.Curve != elliptic.P256() {
@@ -36,7 +36,7 @@ func readIDJAGKey(path string) (*ecdsa.PrivateKey, string, error) {
 	publicKey := jose.JSONWebKey{Key: &key.PublicKey}
 	thumbprint, err := publicKey.Thumbprint(crypto.SHA256)
 	if err != nil {
-		return nil, "", fmt.Errorf("ID-JAG public key thumbprint: %w", err)
+		return nil, "", fmt.Errorf("client assertion public key thumbprint: %w", err)
 	}
 	return key, base64.RawURLEncoding.EncodeToString(thumbprint), nil
 }
