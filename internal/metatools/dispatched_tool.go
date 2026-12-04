@@ -11,7 +11,9 @@ import (
 // MetaKeyDispatchedTool is the _meta key under which a call_tool result
 // carries the DispatchedTool, on the call_tool result itself and, in the agent
 // client, on the unwrapped result.
-const MetaKeyDispatchedTool = "muster.giantswarm.io/tool"
+const MetaKeyDispatchedTool = "io.giantswarm.muster/tool"
+
+const legacyMetaKeyDispatchedTool = "muster.giantswarm.io/tool"
 
 // DispatchedTool identifies the tool a call_tool call ran, so a consumer can
 // attribute the result without remembering the call's arguments.
@@ -39,7 +41,11 @@ func DispatchedToolFromMeta(meta *mcp.Meta) (DispatchedTool, bool) {
 	if meta == nil {
 		return DispatchedTool{}, false
 	}
-	switch v := meta.AdditionalFields[MetaKeyDispatchedTool].(type) {
+	value, present := meta.AdditionalFields[MetaKeyDispatchedTool]
+	if !present {
+		value = meta.AdditionalFields[legacyMetaKeyDispatchedTool]
+	}
+	switch v := value.(type) {
 	case DispatchedTool:
 		return v, true
 	case nil:

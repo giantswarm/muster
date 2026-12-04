@@ -907,7 +907,7 @@ A recorded call carries:
 | `seq` | The server's own count, from 1, in the order it received its messages, every method together |
 | `method` | The JSON-RPC method: `tools/call`, `tools/list`, `server/discover`, `initialize`, `subscriptions/listen`, `ping`, `notifications/initialized`, ... |
 | `tool`, `arguments` | A `tools/call`'s tool name and arguments; only on a `tools/call` |
-| `key` | The idempotency key: the string under `giantswarm.io/idempotency-key` in the call's `params._meta` (`api.IdempotencyKeyRequestMetaKey`); `""` when the call carries none |
+| `key` | The idempotency key: the string under `io.giantswarm.muster/idempotencyKey` in the call's `params._meta` (`api.IdempotencyKeyRequestMetaKey`); `""` when the call carries none |
 | `meta` | The call's whole `params._meta` |
 | `replica` | The calling process’s `MUSTER_REPLICA_ID` for a replicated instance on Linux, determined from its TCP socket. Empty when unavailable. |
 | `principal` | For a mock with `oauth.principal_audience`, the verified Dex client ID (`azp`). For other mocks, the `sub` of the bearer the request carried, unverified: a JWT's `sub` claim, or the subject the mock authorization server issued an opaque token to; `""` when the request was anonymous |

@@ -18,8 +18,8 @@ const AWSRegionRequestMetaKey = "AWS_REGION"
 // retry after a transient error, the repeat after a crash between the call
 // and its checkpoint -- sends the same value again, and a tool that honours
 // keys answers the repeat without making the effect twice. The prefix is the
-// one muster's own `_meta` keys carry (giantswarm.io/interrupted).
-const IdempotencyKeyRequestMetaKey = "giantswarm.io/idempotency-key"
+// one muster's own `_meta` keys carry (io.giantswarm.muster/interrupted).
+const IdempotencyKeyRequestMetaKey = "io.giantswarm.muster/idempotencyKey"
 
 var (
 	// requestMetaKeyPattern is the MCP `_meta` key format: an optional prefix
