@@ -196,6 +196,7 @@ nav:
       - Installation: operations/installation.md
       - Security: operations/security.md
       - Outbound calls: operations/outbound.md
+      - ID-JAG authorization: operations/id-jag.md
   - Contributing:
       - contributing/README.md
       - Development setup: contributing/development-setup.md

@@ -172,7 +172,7 @@ func establishConnection(
 			WithTimeout(timeout).
 			WithMaxCallDuration(maxCallDuration).
 			WithAuthLossHandler(a.makeSessionAuthLossHandler(sessionID, serverName)).
-			WithTransport(api.ServerTransport(serverName))
+			WithTransport(a.backendTransport(serverName))
 		logging.Debug("Connection", "Using DynamicAuthClient for session %s, server %s (issuer=%s)",
 			logging.TruncateIdentifier(sessionID), serverName, issuer)
 	} else {
@@ -181,7 +181,7 @@ func establishConnection(
 			static[k] = v
 		}
 		static[pkgoauth.HeaderAuthorization] = pkgoauth.SchemeBearer + " " + accessToken
-		client = internalmcp.NewStreamableHTTPClientWithHeaders(serverURL, static).WithMeta(meta).WithTimeout(timeout).WithMaxCallDuration(maxCallDuration).WithTransport(api.ServerTransport(serverName))
+		client = internalmcp.NewStreamableHTTPClientWithHeaders(serverURL, static).WithMeta(meta).WithTimeout(timeout).WithMaxCallDuration(maxCallDuration).WithTransport(a.backendTransport(serverName))
 		logging.Debug("Connection", "Using static auth headers for session %s, server %s",
 			logging.TruncateIdentifier(sessionID), serverName)
 	}
@@ -547,7 +547,7 @@ func ShouldUseTokenExchange(serverInfo *ServerInfo) bool {
 		return false
 	}
 	config := serverInfo.AuthConfig.TokenExchange
-	return config.Enabled && config.DexTokenEndpoint != ""
+	return config.Enabled && (config.DexTokenEndpoint != "" || config.IDJAG != nil)
 }
 
 // EstablishConnectionWithTokenExchange attempts to establish a connection
@@ -601,11 +601,21 @@ func EstablishConnectionWithTokenExchange(
 	// The subject token: a delegated caller's own token, else the session's
 	// ID token from the request context or the OAuth proxy token store.
 	caller, delegated := api.DelegatedCallerFromContext(ctx)
+	if delegated && serverInfo.AuthConfig.TokenExchange.IDJAG != nil {
+		return nil, fmt.Errorf("ID-JAG delegation requires Dex delegation support")
+	}
+	if err := validateIDJAGResourceMetadata(ctx, serverInfo); err != nil {
+		return nil, err
+	}
 	var idToken, userID string
 	if delegated {
 		idToken, userID = caller.Token, delegatedCacheKey(sessionID, serverInfo.Name)
 	} else {
-		idToken = getIDTokenForForwarding(ctx, sessionID, musterIssuer, a.sessionRefresher())
+		if serverInfo.AuthConfig.TokenExchange.IDJAG != nil {
+			idToken = getIDTokenForIDJAG(ctx, sessionID, musterIssuer, a.sessionRefresher())
+		} else {
+			idToken = getIDTokenForForwarding(ctx, sessionID, musterIssuer, a.sessionRefresher())
+		}
 		if idToken == "" {
 			logging.Debug("Connection", "No ID token available for user %s",
 				logging.TruncateIdentifier(sub))
@@ -650,6 +660,7 @@ func EstablishConnectionWithTokenExchange(
 		clientSecret,
 		serverInfo.AuthConfig.RequiredAudiences,
 	)
+	exchangeConfig.ServerName = serverInfo.Name
 	if err != nil {
 		// Log the error but continue without the audiences - they should already be
 		// validated at CRD admission, but handle gracefully if not.
@@ -668,8 +679,9 @@ func EstablishConnectionWithTokenExchange(
 	}
 
 	// Perform the token exchange.
-	exchangedToken, err := oauthHandler.ExchangeTokenForRemoteCluster(
+	backendToken, err := api.ExchangeBackendToken(
 		ctx,
+		oauthHandler,
 		idToken,
 		userID,
 		&exchangeConfig.TokenExchangeConfig,
@@ -699,6 +711,7 @@ func EstablishConnectionWithTokenExchange(
 
 		return nil, fmt.Errorf("token exchange for %s: %w", serverInfo.Name, err)
 	}
+	exchangedToken := backendToken.AccessToken
 
 	// Token exchange succeeded - emit success event and audit log
 	logging.Info("Connection", "Token exchange succeeded for user %s to server %s",
@@ -720,10 +733,7 @@ func EstablishConnectionWithTokenExchange(
 	// If the token is near expiry, getOrCreateClientForToolCall will
 	// proactively evict the pooled client and re-exchange before the
 	// downstream server returns 401.
-	tokenExpiry, err := pkgoauth.Expiry(exchangedToken)
-	if err != nil {
-		logging.Debug("TokenExchange", "Could not extract expiry from exchanged token, refreshing on the fallback interval: %v", err)
-	}
+	tokenExpiry := backendToken.ExpiresAt
 
 	// The exchanged access token has a fixed lifetime (Dex default 30m). The
 	// persistent connection carries mcp-go's continuous listener, which outlives
@@ -742,7 +752,10 @@ func EstablishConnectionWithTokenExchange(
 	if err != nil {
 		return nil, err
 	}
-	client := internalmcp.NewStreamableHTTPClientWithHeaderFunc(serverInfo.URL, headerFunc).WithHeaders(headers).WithMeta(serverInfo.RequestMeta).WithTimeout(serverInfo.Timeout).WithMaxCallDuration(serverInfo.MaxCallDuration).WithTransport(api.ServerTransport(serverInfo.Name))
+	client := internalmcp.NewStreamableHTTPClientWithHeaderFunc(serverInfo.URL, headerFunc).WithHeaders(headers).WithMeta(serverInfo.RequestMeta).WithTimeout(serverInfo.Timeout).WithMaxCallDuration(serverInfo.MaxCallDuration).WithTransport(a.backendTransport(serverInfo.Name))
+	if exchangeConfig.IDJAG != nil {
+		tokenExpiry = time.Time{}
+	}
 
 	// Try to initialize the client with the exchanged token
 	a.recordHandshakes(serverInfo.Name, client)
@@ -869,8 +882,8 @@ const headerFuncWarnInterval = 1 * time.Minute
 const maxConsecutiveTokenFailures = 3
 
 // makeTokenExchangeHeaderFunc builds the header function for a token-exchange
-// connection. The exchanged token is refreshed in place: once the current token
-// enters the tokenExchangeRefreshMargin window before its expiry, the next call
+// connection. The exchanged token is refreshed in place with a margin bounded
+// by half its remaining lifetime and tokenExchangeRefreshMargin. The next call
 // re-exchanges a fresh one via reexchange and caches it. On re-exchange failure
 // the previous token is kept as a fallback; after maxConsecutiveTokenFailures
 // consecutive failures onStaleToken is invoked once (asynchronously) to evict the
@@ -900,6 +913,7 @@ func makeTokenExchangeHeaderFunc(
 	if expiry.IsZero() {
 		expiry = time.Now().Add(tokenExchangeRefreshMargin + tokenExchangeFallbackRefreshInterval)
 	}
+	refreshAt := tokenExchangeRefreshAt(expiry)
 	var consecutiveFailures int
 	var staleEvicted bool
 	var lastWarnTime time.Time
@@ -908,7 +922,7 @@ func makeTokenExchangeHeaderFunc(
 		mu.Lock()
 		defer mu.Unlock()
 
-		if !expiry.IsZero() && time.Now().After(expiry.Add(-tokenExchangeRefreshMargin)) {
+		if !time.Now().Before(refreshAt) {
 			newToken, newExpiry, err := reexchange()
 			if err != nil {
 				consecutiveFailures++
@@ -936,6 +950,7 @@ func makeTokenExchangeHeaderFunc(
 				} else {
 					expiry = newExpiry
 				}
+				refreshAt = tokenExchangeRefreshAt(expiry)
 				consecutiveFailures = 0
 				staleEvicted = false
 			}
@@ -961,7 +976,12 @@ func (a *AggregatorServer) makeTokenExchangeRefreshClosures(
 		ctx, cancel := context.WithTimeout(context.Background(), tokenReexchangeTimeout)
 		defer cancel()
 
-		freshID := getIDTokenForForwarding(ctx, sessionID, musterIssuer, a.sessionRefresher())
+		var freshID string
+		if exchangeConfig.IDJAG != nil {
+			freshID = getIDTokenForIDJAG(ctx, sessionID, musterIssuer, a.sessionRefresher())
+		} else {
+			freshID = getIDTokenForForwarding(ctx, sessionID, musterIssuer, a.sessionRefresher())
+		}
 		if freshID == "" {
 			return "", time.Time{}, fmt.Errorf("no subject ID token available for re-exchange")
 		}
@@ -972,17 +992,15 @@ func (a *AggregatorServer) makeTokenExchangeRefreshClosures(
 		if subErr != nil || freshUserID == "" {
 			freshUserID = fallbackUserID
 		}
-		newToken, exErr := oauthHandler.ExchangeTokenForRemoteCluster(ctx, freshID, freshUserID, &exchangeConfig.TokenExchangeConfig)
+		newToken, exErr := api.ExchangeBackendToken(api.WithTokenExchangeRefresh(ctx), oauthHandler, freshID, freshUserID, &exchangeConfig.TokenExchangeConfig)
 		api.ReportMCPServerTokenExchange(serverName, exErr)
 		if exErr != nil {
 			return "", time.Time{}, exErr
 		}
-		newExpiry, expErr := pkgoauth.Expiry(newToken)
-		if expErr != nil {
-			logging.Debug("TokenExchange", "Could not extract expiry from re-exchanged token for %s, refreshing on the fallback interval: %v",
-				serverName, expErr)
+		if a.connPool != nil {
+			a.connPool.SetExchangedToken(sessionID, serverName, newToken.AccessToken)
 		}
-		return newToken, newExpiry, nil
+		return newToken.AccessToken, newToken.ExpiresAt, nil
 	}
 
 	onStaleToken := func() {
@@ -1031,7 +1049,7 @@ func (a *AggregatorServer) newTokenForwardingClient(
 	}
 	presented := &atomic.Pointer[string]{}
 	headerFunc := presentingHeaderFunc(a.sessionHeaderFunc(sessionID, sub, serverInfo, makeTokenForwardingHeaderFunc(sessionID, musterIssuer, serverInfo.Name, token, refresher, onStaleToken)), presented)
-	client := internalmcp.NewStreamableHTTPClientWithHeaderFunc(serverInfo.URL, headerFunc).WithHeaders(headers).WithMeta(serverInfo.RequestMeta).WithTimeout(serverInfo.Timeout).WithMaxCallDuration(serverInfo.MaxCallDuration).WithTransport(api.ServerTransport(serverInfo.Name))
+	client := internalmcp.NewStreamableHTTPClientWithHeaderFunc(serverInfo.URL, headerFunc).WithHeaders(headers).WithMeta(serverInfo.RequestMeta).WithTimeout(serverInfo.Timeout).WithMaxCallDuration(serverInfo.MaxCallDuration).WithTransport(a.backendTransport(serverInfo.Name))
 	return &tokenForwardingClient{StreamableHTTPClient: client, presented: presented}, token, nil
 }
 

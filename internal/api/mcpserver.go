@@ -205,7 +205,8 @@ type MCPServerAuth struct {
 	//   - The remote IdP issues a token containing the requested audiences
 	RequiredAudiences []string `yaml:"requiredAudiences,omitempty" json:"requiredAudiences,omitempty"`
 
-	// TokenExchange enables SSO via RFC 8693 Token Exchange for cross-cluster SSO.
+	// TokenExchange obtains backend credentials with RFC 8693. With IDJAG set,
+	// muster redeems an IdP authorization grant at the backend's authorization server.
 	// When configured, muster exchanges its local token for a token valid on the
 	// remote cluster's Identity Provider (e.g., Dex).
 	//
@@ -327,7 +328,7 @@ func (a *MCPServerAuthAuthorizationServer) SubjectScoped() bool {
 	return a != nil && a.GrantScope == GrantScopeSubject
 }
 
-// TokenExchangeConfig configures RFC 8693 Token Exchange for cross-cluster SSO.
+// TokenExchangeConfig configures backend credentials through RFC 8693 and optional ID-JAG redemption.
 // This enables muster to exchange its local token for a token valid on a remote
 // cluster's Identity Provider (typically Dex).
 //
@@ -344,13 +345,22 @@ func (a *MCPServerAuthAuthorizationServer) SubjectScoped() bool {
 //	    getUserInfo: true
 //	    insecureEnableGroups: true
 type TokenExchangeConfig struct {
+	// IDJAG redeems a Dex identity assertion grant at the backend's issuer.
+	IDJAG *IDJAGConfig `yaml:"idJAG,omitempty" json:"idJAG,omitempty"`
+
+	// ServerName is the namespaced server key used to isolate cached tokens.
+	ServerName string `yaml:"-" json:"-"`
+
+	// IDJAGSource is resolved from muster's own sign-in configuration.
+	IDJAGSource *IDJAGSource `yaml:"-" json:"-"`
+
 	// Enabled determines whether token exchange should be attempted.
 	// Default: false
 	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 
 	// DexTokenEndpoint is the URL used to connect to the remote cluster's Dex token endpoint.
 	// This may differ from the issuer URL when access goes through a proxy.
-	// Required when Enabled is true.
+	// Required when Enabled is true and IDJAG is unset.
 	// Example: https://dex.cluster-b.example.com/token (direct)
 	// Example: https://dex-cluster.proxy.example.com/token (via proxy)
 	DexTokenEndpoint string `yaml:"dexTokenEndpoint,omitempty" json:"dexTokenEndpoint,omitempty"`
@@ -369,8 +379,9 @@ type TokenExchangeConfig struct {
 	// Example: "cluster-a-dex"
 	ConnectorID string `yaml:"connectorId,omitempty" json:"connectorId,omitempty"`
 
-	// Scopes are the scopes to request for the exchanged token.
-	// Default: "openid profile email groups"
+	// Scopes are permissions at the target authorization server. With IDJAG,
+	// these are backend permissions; empty leaves the IdP's default policy.
+	// Legacy ID-token exchanges default to "openid profile email groups" at runtime.
 	Scopes string `yaml:"scopes,omitempty" json:"scopes,omitempty"`
 
 	// ClientCredentialsSecretRef references a Kubernetes Secret containing

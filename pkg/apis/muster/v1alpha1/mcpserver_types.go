@@ -321,6 +321,7 @@ type MCPServerFamily struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.grantScope) || self.grantScope != 'subject' || (self.type == 'oauth' && !(has(self.forwardToken) && self.forwardToken) && !(has(self.tokenExchange) && has(self.tokenExchange.enabled) && self.tokenExchange.enabled))",message="grantScope subject files the grant of a per-server OAuth sign-in under the person, so it needs type oauth and neither forwardToken nor tokenExchange"
 // +kubebuilder:validation:XValidation:rule="!has(self.grantScope) || !has(self.authorizationServer) || !has(self.authorizationServer.grantScope) || self.grantScope == self.authorizationServer.grantScope",message="grantScope and authorizationServer.grantScope disagree: set one of them, or both to the same value"
 // +kubebuilder:validation:XValidation:rule="!has(self.principalAudience) || ((!has(self.type) || self.type == 'none') && !(has(self.forwardToken) && self.forwardToken) && !(has(self.forwardIdentity) && self.forwardIdentity) && !has(self.tokenExchange) && !has(self.authorizationServer) && (!has(self.providerApps) || size(self.providerApps) == 0) && (!has(self.requiredAudiences) || size(self.requiredAudiences) == 0))",message="principalAudience reaches the server as the organization principal only, so it takes type none and no forwardToken, forwardIdentity, tokenExchange, authorizationServer, providerApps or requiredAudiences"
+// +kubebuilder:validation:XValidation:rule="!has(self.tokenExchange) || !has(self.tokenExchange.idJAG) || (self.type == 'oauth' && !(has(self.forwardToken) && self.forwardToken) && !(has(self.forwardIdentity) && self.forwardIdentity) && (!has(self.requiredAudiences) || size(self.requiredAudiences) == 0) && (!has(self.providerApps) || size(self.providerApps) == 0))",message="ID-JAG requires type oauth without forwarding, requiredAudiences or providerApps"
 type MCPServerAuth struct {
 	// Type specifies the authentication type.
 	// Supported values:
@@ -648,14 +649,20 @@ type MCPServerAuthAuthorizationServer struct {
 //	    issuer: https://dex.cluster-a.example.com
 //	    getUserInfo: true
 //	    insecureEnableGroups: true
+//
+// +kubebuilder:validation:XValidation:rule="!has(self.idJAG) || (self.enabled && has(self.connectorId) && size(self.connectorId) > 0 && !has(self.dexTokenEndpoint) && !has(self.expectedIssuer) && !has(self.clientCredentialsSecretRef))",message="ID-JAG requires enabled exchange and connectorId; it uses muster's own Dex endpoints and credentials"
 type TokenExchangeConfig struct {
+	// IDJAG obtains the backend's own access token with an identity assertion grant.
+	// +optional
+	IDJAG *IDJAGConfig `json:"idJAG,omitempty" yaml:"idJAG,omitempty"`
+
 	// Enabled determines whether token exchange should be attempted.
 	// +kubebuilder:default=false
 	Enabled bool `json:"enabled,omitempty" yaml:"enabled,omitempty"`
 
 	// DexTokenEndpoint is the URL used to connect to the remote cluster's Dex token endpoint.
 	// This may differ from the issuer URL when access goes through a proxy.
-	// Required when Enabled is true.
+	// Required when Enabled is true and IDJAG is unset.
 	// Example: https://dex.cluster-b.example.com/token (direct)
 	// Example: https://dex-cluster.proxy.example.com/token (via proxy)
 	// +kubebuilder:validation:Pattern=`^https://[^\s/$.?#].[^\s]*$`
@@ -679,8 +686,9 @@ type TokenExchangeConfig struct {
 	// +kubebuilder:validation:Pattern="^[a-zA-Z][a-zA-Z0-9_-]*$"
 	ConnectorID string `json:"connectorId,omitempty" yaml:"connectorId,omitempty"`
 
-	// Scopes are the scopes to request for the exchanged token.
-	// +kubebuilder:default="openid profile email groups"
+	// Scopes are permissions at the target authorization server. With IDJAG,
+	// these are backend permissions; empty leaves the IdP's default policy.
+	// Legacy ID-token exchanges default to "openid profile email groups" at runtime.
 	Scopes string `json:"scopes,omitempty" yaml:"scopes,omitempty"`
 
 	// ClientCredentialsSecretRef references a Kubernetes Secret containing

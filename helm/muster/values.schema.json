@@ -410,6 +410,18 @@
                                         }
                                     }
                                 },
+                                "clientAssertionSigningKey": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "properties": {
+                                        "existingSecret": {
+                                            "type": "string"
+                                        },
+                                        "key": {
+                                            "type": "string"
+                                        }
+                                    }
+                                },
                                 "clientId": {
                                     "type": "string"
                                 },
