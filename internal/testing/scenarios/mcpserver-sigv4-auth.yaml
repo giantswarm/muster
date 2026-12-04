@@ -156,6 +156,7 @@ steps:
   description: "Reject sourceIdentity without roleArn: STS sets a source identity only when a role is assumed"
   tool: "core_mcpserver_create"
   args:
+    preset: "allow-all"
     name: "sigv4-source-identity-no-role"
     type: "streamable-http"
     url: "https://aws-mcp.eu-central-1.api.aws/mcp"
