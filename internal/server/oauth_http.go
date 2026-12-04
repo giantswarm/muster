@@ -900,7 +900,7 @@ func createOAuthServer(cfg config.OAuthServerConfig, opts []oauth.ServerOption) 
 		if prefix == "" {
 			prefix = config.DefaultValkeyKeyPrefix
 		}
-		builtOpts = append(builtOpts, oauthserver.WithClientAssertionReplayStore(valkey.NewClientAssertionReplayStore(replayClient, prefix+"client-assertion:")))
+		builtOpts = append(builtOpts, oauthserver.WithAssertionReplayStore(valkey.NewAssertionReplayStore(replayClient, prefix+"client-assertion:")))
 	}
 
 	builtOpts = append(builtOpts, opts...)
