@@ -526,7 +526,7 @@ type MCPServerSigV4 struct {
 	// signing. Leave empty to sign as the pod's own identity.
 	RoleARN string `json:"roleArn,omitempty" yaml:"roleArn,omitempty"`
 
-	// SourceIdentity "caller" assumes RoleARN once per caller and sets the
+	// SourceIdentity "caller" uses separate role sessions per caller and sets the
 	// caller's subject as the session's STS source identity, so CloudTrail
 	// records who made each call and a trust policy can require it through
 	// sts:SourceIdentity. A request with no caller, such as the initialize

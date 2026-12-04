@@ -171,7 +171,7 @@ func (p *backoffCredentialsProvider) Retrieve(ctx context.Context) (aws.Credenti
 // base credentials assume it, one hop per MCPServer, cached for successes
 // because every request on the transport retrieves credentials.
 //
-// With SourceIdentity "caller" the role is assumed once per caller, each
+// SourceIdentity "caller" uses separate role sessions per caller, each
 // session carrying the caller's subject as its source identity.
 //
 // Every provider is wrapped for backoff. The base chain is an STS call too —

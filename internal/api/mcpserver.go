@@ -256,7 +256,7 @@ type MCPServerSigV4 struct {
 	// RoleARN is the role assumed before signing, if any.
 	RoleARN string `yaml:"roleArn,omitempty" json:"roleArn,omitempty"`
 
-	// SourceIdentity "caller" assumes RoleARN once per caller, with the
+	// SourceIdentity "caller" uses separate role sessions per caller, with the
 	// caller's subject as the session's STS source identity.
 	SourceIdentity string `yaml:"sourceIdentity,omitempty" json:"sourceIdentity,omitempty"`
 }

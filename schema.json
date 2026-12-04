@@ -234,7 +234,7 @@
                       "type": "string"
                     },
                     "sourceIdentity": {
-                      "description": "caller assumes roleArn once per caller, with the caller's subject as the STS source identity; needs roleArn and sts:SetSourceIdentity on both sides",
+                      "description": "caller uses separate role sessions per caller, with the caller's subject as the STS source identity; needs roleArn and sts:SetSourceIdentity on both sides",
                       "enum": [
                         "caller"
                       ],
@@ -585,7 +585,7 @@
                       "type": "string"
                     },
                     "sourceIdentity": {
-                      "description": "caller assumes roleArn once per caller, with the caller's subject as the STS source identity; needs roleArn and sts:SetSourceIdentity on both sides",
+                      "description": "caller uses separate role sessions per caller, with the caller's subject as the STS source identity; needs roleArn and sts:SetSourceIdentity on both sides",
                       "enum": [
                         "caller"
                       ],
@@ -1116,7 +1116,7 @@
                       "type": "string"
                     },
                     "sourceIdentity": {
-                      "description": "caller assumes roleArn once per caller, with the caller's subject as the STS source identity; needs roleArn and sts:SetSourceIdentity on both sides",
+                      "description": "caller uses separate role sessions per caller, with the caller's subject as the STS source identity; needs roleArn and sts:SetSourceIdentity on both sides",
                       "enum": [
                         "caller"
                       ],
