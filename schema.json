@@ -232,6 +232,13 @@
                     "service": {
                       "description": "SigV4 signing service name; defaults to the first hostname label of the server URL",
                       "type": "string"
+                    },
+                    "sourceIdentity": {
+                      "description": "Uses separate role sessions per caller; STS source identity is the session subject. Needs roleArn and sts:SetSourceIdentity on both sides.",
+                      "enum": [
+                        "caller"
+                      ],
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -575,6 +582,13 @@
                     },
                     "service": {
                       "description": "SigV4 signing service name; defaults to the first hostname label of the server URL",
+                      "type": "string"
+                    },
+                    "sourceIdentity": {
+                      "description": "Uses separate role sessions per caller; STS source identity is the session subject. Needs roleArn and sts:SetSourceIdentity on both sides.",
+                      "enum": [
+                        "caller"
+                      ],
                       "type": "string"
                     }
                   },
@@ -1099,6 +1113,13 @@
                     },
                     "service": {
                       "description": "SigV4 signing service name; defaults to the first hostname label of the server URL",
+                      "type": "string"
+                    },
+                    "sourceIdentity": {
+                      "description": "Uses separate role sessions per caller; STS source identity is the session subject. Needs roleArn and sts:SetSourceIdentity on both sides.",
+                      "enum": [
+                        "caller"
+                      ],
                       "type": "string"
                     }
                   },
