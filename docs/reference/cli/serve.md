@@ -33,15 +33,15 @@ muster serve [flags]
 
 ```
       --config-path string                   Configuration directory (default "~/.config/muster")
-      --debug                                Enable general debug logging
+      --debug[=true|false]                   Enable general debug logging
       --extra-ca-file string                 PEM file whose certificates are appended to the system trust pool at startup
-  -h, --help                                 help for serve
-      --oauth-mcp-client                     Enable OAuth MCP client/proxy for remote MCP server authentication
+  -h, --help[=true|false]                    help for serve
+      --oauth-mcp-client[=true|false]        Enable OAuth MCP client/proxy for remote MCP server authentication
       --oauth-mcp-client-id string           OAuth client identifier (CIMD URL). If empty, auto-derived from public URL
       --oauth-mcp-client-public-url string   Publicly accessible URL of the muster server for OAuth callbacks
-      --oauth-server                         Enable OAuth 2.1 protection for muster server (requires config file for full setup)
+      --oauth-server[=true|false]            Enable OAuth 2.1 protection for muster server (requires config file for full setup)
       --oauth-server-base-url string         Base URL of the muster server for OAuth (e.g., https://muster.example.com)
-      --silent                               Disable console log output. Does not silence OTLP — unset OTEL_EXPORTER_OTLP_* or set OTEL_SDK_DISABLED=true for that.
+      --silent[=true|false]                  Disable console log output. Does not silence OTLP — unset OTEL_EXPORTER_OTLP_* or set OTEL_SDK_DISABLED=true for that.
 ```
 
 ## SEE ALSO

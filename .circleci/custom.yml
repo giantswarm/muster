@@ -56,7 +56,7 @@ jobs:
     docker:
     - image: gsoci.azurecr.io/giantswarm/architect:8.6.49
       entrypoint: /bin/bash
-    - image: postgres:18.7-alpine
+    - image: postgres:19.0-alpine
       environment:
         POSTGRES_PASSWORD: muster-test
         # The harness connects over loopback, which initdb otherwise configures as trust.

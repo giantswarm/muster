@@ -46,21 +46,21 @@ muster agent [flags]
 ## Options
 
 ```
-      --auth string          Authentication mode: none (default: fail with auth_required), prompt, or auto (env: MUSTER_AUTH_MODE)
-      --config-path string   Configuration directory (default "~/.config/muster")
-      --context string       Use a specific context (env: MUSTER_CONTEXT)
-      --disable-auto-sso     Disable automatic authentication with remote MCP servers after muster auth
-      --endpoint string      Aggregator MCP endpoint URL (default: from config)
-  -h, --help                 help for agent
-      --json-rpc             Enable full JSON-RPC message logging
-      --login                Open the browser to sign in when authentication is required (same as --auth auto)
-      --mcp-server           Run as MCP server (stdio transport)
-      --no-color             Disable colored output
-      --repl                 Start interactive REPL mode
-      --silent               Attempt silent re-auth using OIDC prompt=none (requires IdP support, not supported by Dex) (default true)
-      --timeout duration     Timeout for a tool call made through the REPL or the MCP server bridge (call_tool's timeout argument overrides it for one call) (default 5m0s)
-      --transport string     Transport to use (streamable-http, sse) (default "streamable-http")
-      --verbose              Enable verbose logging (show keepalive messages)
+      --auth string                     Authentication mode: none (default: fail with auth_required), prompt, or auto (env: MUSTER_AUTH_MODE)
+      --config-path string              Configuration directory (default "~/.config/muster")
+      --context string                  Use a specific context (env: MUSTER_CONTEXT)
+      --disable-auto-sso[=true|false]   Disable automatic authentication with remote MCP servers after muster auth
+      --endpoint string                 Aggregator MCP endpoint URL (default: from config)
+  -h, --help[=true|false]               help for agent
+      --json-rpc[=true|false]           Enable full JSON-RPC message logging
+      --login[=true|false]              Open the browser to sign in when authentication is required (same as --auth auto)
+      --mcp-server[=true|false]         Run as MCP server (stdio transport)
+      --no-color[=true|false]           Disable colored output
+      --repl[=true|false]               Start interactive REPL mode
+      --silent[=true|false]             Attempt silent re-auth using OIDC prompt=none (requires IdP support, not supported by Dex) (default true)
+      --timeout duration                Timeout for a tool call made through the REPL or the MCP server bridge (call_tool's timeout argument overrides it for one call) (default 5m0s)
+      --transport string                Transport to use (streamable-http, sse) (default "streamable-http")
+      --verbose[=true|false]            Enable verbose logging (show keepalive messages)
 ```
 
 ## SEE ALSO

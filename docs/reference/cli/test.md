@@ -78,35 +78,35 @@ muster test [flags]
 ## Options
 
 ```
-      --base-port int                Starting port of the 100-port window for test muster instances; the window must stay outside the Kubernetes NodePort range 30000-32767 (default 18000)
-      --category string              Run tests for specific category (behavioral, integration)
-      --concept string               Run tests for specific concept (workflow, mcpserver, service)
-      --config string                Path to test configuration directory (default: internal test scenarios)
-      --config-name string           Name of the mock MCP server configuration
-      --config-path string           Configuration directory (default "~/.config/muster")
-      --debug                        Enable debug logging and MCP protocol tracing
-      --fail-fast                    Stop test execution on first failure
-      --generate-schema              Generate API schema from muster serve instance
-  -h, --help                         help for test
-      --include-pending              Also run the scenarios marked pending; one that passes fails the run until its marker is removed (a pending scenario named by --scenario runs without this)
-      --keep-temp-config             Keep temporary config directory after test execution for debugging
-      --mcp-server                   Run as MCP server (stdio transport)
-      --mock-config string           Path to mock MCP server configuration file
-      --mock-mcp-server              Run as mock MCP server
-      --mode string                  Run only the scenarios of one definition source (filesystem, kubernetes); default: both
-      --parallel int                 Number of parallel test workers (1-20) (default 1)
-      --postgres-dsn string          Admin DSN of a running Postgres server (a superuser, Postgres 13 or later) the scenarios get their databases on (default: $MUSTER_TEST_POSTGRES_DSN; without either, the harness starts initdb and postgres from $MUSTER_TEST_POSTGRES_BIN or PATH)
-      --postgres-only                Run only the scenarios with pre_configuration.postgres: true
-      --readiness-timeout duration   Per-instance deadline for expected resources (tools, workflows, MCP servers) to become available after startup; raise on slow or contended machines such as CI (default 15s)
-      --report string                Path to save detailed test report (default: stdout only)
-      --scenario string              Run specific test scenario by name
-      --schema-input string          Input schema file for validation (default "schema.json")
-      --schema-output string         Output file for generated schema (default "schema.json")
-      --startup-parallel int         Max scenarios in their instance-startup phase at once (0 = default of 8, negative = unlimited); bounds the t=0 cold-start herd on small CI machines without limiting steady-state parallelism
-      --timeout duration             Overall test execution timeout (default 10m0s)
-      --upgrade-from string          The previous release's muster binary, which scenarios with pre_configuration.upgrade_from: previous start on before test_upgrade_instance rolls them onto this build (without it those scenarios are skipped)
-      --validate-scenarios           Validate test scenarios against API schema
-      --verbose                      Enable verbose test output
+      --base-port int                     Starting port of the 100-port window for test muster instances; the window must stay outside the Kubernetes NodePort range 30000-32767 (default 18000)
+      --category string                   Run tests for specific category (behavioral, integration)
+      --concept string                    Run tests for specific concept (workflow, mcpserver, service)
+      --config string                     Path to test configuration directory (default: internal test scenarios)
+      --config-name string                Name of the mock MCP server configuration
+      --config-path string                Configuration directory (default "~/.config/muster")
+      --debug[=true|false]                Enable debug logging and MCP protocol tracing
+      --fail-fast[=true|false]            Stop test execution on first failure
+      --generate-schema[=true|false]      Generate API schema from muster serve instance
+  -h, --help[=true|false]                 help for test
+      --include-pending[=true|false]      Also run the scenarios marked pending; one that passes fails the run until its marker is removed (a pending scenario named by --scenario runs without this)
+      --keep-temp-config[=true|false]     Keep temporary config directory after test execution for debugging
+      --mcp-server[=true|false]           Run as MCP server (stdio transport)
+      --mock-config string                Path to mock MCP server configuration file
+      --mock-mcp-server[=true|false]      Run as mock MCP server
+      --mode string                       Run only the scenarios of one definition source (filesystem, kubernetes); default: both
+      --parallel int                      Number of parallel test workers (1-20) (default 1)
+      --postgres-dsn string               Admin DSN of a running Postgres server (a superuser, Postgres 13 or later) the scenarios get their databases on (default: $MUSTER_TEST_POSTGRES_DSN; without either, the harness starts initdb and postgres from $MUSTER_TEST_POSTGRES_BIN or PATH)
+      --postgres-only[=true|false]        Run only the scenarios with pre_configuration.postgres: true
+      --readiness-timeout duration        Per-instance deadline for expected resources (tools, workflows, MCP servers) to become available after startup; raise on slow or contended machines such as CI (default 15s)
+      --report string                     Path to save detailed test report (default: stdout only)
+      --scenario string                   Run specific test scenario by name
+      --schema-input string               Input schema file for validation (default "schema.json")
+      --schema-output string              Output file for generated schema (default "schema.json")
+      --startup-parallel int              Max scenarios in their instance-startup phase at once (0 = default of 8, negative = unlimited); bounds the t=0 cold-start herd on small CI machines without limiting steady-state parallelism
+      --timeout duration                  Overall test execution timeout (default 10m0s)
+      --upgrade-from string               The previous release's muster binary, which scenarios with pre_configuration.upgrade_from: previous start on before test_upgrade_instance rolls them onto this build (without it those scenarios are skipped)
+      --validate-scenarios[=true|false]   Validate test scenarios against API schema
+      --verbose[=true|false]              Enable verbose test output
 ```
 
 ## SEE ALSO

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -1957,6 +1958,10 @@ func (m *musterInstanceManager) generateConfigFilesWithMocks(configPath string, 
 	// Apply custom main config if provided
 	if config != nil && config.MainConfig != nil {
 		for key, value := range config.MainConfig.Config {
+			if overrides, ok := toStringMap(value); key == "aggregator" && ok {
+				maps.Copy(aggregatorConfig, overrides)
+				continue
+			}
 			mainConfig[key] = value
 		}
 	}

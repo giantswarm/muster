@@ -21,14 +21,14 @@ muster context show <name> [flags]
 ## Options
 
 ```
-  -h, --help            help for show
-  -o, --output string   Output format (text, json, yaml) (default "text")
+  -h, --help[=true|false]   help for show
+  -o, --output string       Output format (text, json, yaml) (default "text")
 ```
 
 ## Options inherited from parent commands
 
 ```
-  -q, --quiet   Suppress non-essential output
+  -q, --quiet[=true|false]   Suppress non-essential output
 ```
 
 ## SEE ALSO
