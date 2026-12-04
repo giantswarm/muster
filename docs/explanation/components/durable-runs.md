@@ -461,7 +461,7 @@ what they guard against is measured on the other replicas' clocks.
 Every effectful call a run makes carries an idempotency key that names the call, not the
 request: by default the run's UID, the state, the attempt of that state and the step
 (`<run-uid>/STARTING/1/start`). muster sends it in the request's `_meta` as
-`giantswarm.io/idempotency-key`. The retries after a transient failure carry it, and so does the
+`io.giantswarm.muster/idempotencyKey`. The retries after a transient failure carry it, and so does the
 repeat after a crash between the call and the checkpoint that records its answer. A tool that
 honours the key does the effect once. A run that loops back into a state starts a new attempt
 and makes a new call with a new key.

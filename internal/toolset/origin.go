@@ -11,11 +11,11 @@ import (
 // discovery labels key it is an in-process annotation: the meta-tools project
 // it into their own response fields (server, kind) and it is never sent to a
 // client as _meta.
-const MetaKeyOrigin = "muster.giantswarm.io/origin"
+const MetaKeyOrigin = "io.giantswarm.muster/origin"
 
 // MetaKeyLabels mirrors api.MetaKeyLabels for tests in this package; the
 // aggregator stashes discovery labels under it.
-const MetaKeyLabels = "muster.giantswarm.io/labels"
+const MetaKeyLabels = "io.giantswarm.muster/labels"
 
 // OriginKind classifies an exposed tool by what serves it.
 type OriginKind string
