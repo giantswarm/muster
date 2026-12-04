@@ -235,10 +235,18 @@ func TestProtectedResourceMetadataURLs(t *testing.T) {
 			},
 		},
 		{
-			name:      "trailing slash is not a path segment",
+			name:      "resource path preserves its trailing slash",
 			serverURL: "https://mcp.example.com/mcp/",
 			want: []string{
-				"https://mcp.example.com/.well-known/oauth-protected-resource/mcp",
+				"https://mcp.example.com/.well-known/oauth-protected-resource/mcp/",
+				"https://mcp.example.com/.well-known/oauth-protected-resource",
+			},
+		},
+		{
+			name:      "resource query is preserved",
+			serverURL: "https://mcp.example.com/mcp?tenant=example",
+			want: []string{
+				"https://mcp.example.com/.well-known/oauth-protected-resource/mcp?tenant=example",
 				"https://mcp.example.com/.well-known/oauth-protected-resource",
 			},
 		},

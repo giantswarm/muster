@@ -2884,6 +2884,8 @@ func (a *AggregatorServer) tryConnectWithToken(ctx context.Context, serverName, 
 // ProtectedResourceMetadata contains OAuth information discovered from
 // the /.well-known/oauth-protected-resource endpoint.
 type ProtectedResourceMetadata struct {
+	metadataURL        string
+	resourceRequestURL string
 	// AuthorizationServers lists the authorization server issuers advertised by the resource.
 	AuthorizationServers []string
 	// Issuer is the authorization server URL
@@ -3036,6 +3038,7 @@ func tryWWWAuthenticate(ctx context.Context, httpClient *http.Client, serverURL 
 		logging.Warn("AuthTools", "WWW-Authenticate probe: ignoring protected resource metadata for %s: %v", serverURL, err)
 		return nil
 	}
+	md.resourceRequestURL = serverURL
 	return md
 }
 
@@ -3068,6 +3071,7 @@ func fetchProtectedResourceMetadata(ctx context.Context, httpClient *http.Client
 	}
 
 	result := &ProtectedResourceMetadata{
+		metadataURL:          metadataURL,
 		Issuer:               metadata.AuthorizationServers[0],
 		AuthorizationServers: metadata.AuthorizationServers,
 		Resource:             metadata.Resource,
