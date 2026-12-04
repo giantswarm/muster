@@ -19,6 +19,11 @@ tags: ["oauth", "sso", "token-forwarding", "session", "latency", "issue-1226"]
 timeout: "2m"
 
 pre_configuration:
+  main_config:
+    config:
+      aggregator:
+        serverReadyWait: "0"
+
   mock_oauth_servers:
     - name: "muster-idp"
       scopes: ["openid", "profile", "email", "groups"]
