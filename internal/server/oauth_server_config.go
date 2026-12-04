@@ -69,34 +69,34 @@ func newOAuthServerConfig(cfg config.OAuthServerConfig, lifetimes oauthTokenLife
 		}
 	}
 	result := &oauthserver.Config{
-		Issuer:                                cfg.BaseURL,
-		ResourceIdentifier:                    cfg.ResourceIdentifier,
-		AccessTokenTTL:                        int64(DefaultAccessTokenTTL / time.Second),
-		RefreshTokenTTL:                       int64(lifetimes.refreshTokenTTL / time.Second),
-		TokenRefreshThreshold:                 int64(lifetimes.providerTokenRefreshThreshold / time.Second),
-		AllowRefreshTokenRotation:             true,
-		RequirePKCE:                           true,
-		AllowPKCEPlain:                        false,
-		AllowPublicClientRegistration:         cfg.AllowPublicClientRegistration,
-		InitialAccessToken:                    cfg.InitialAccessToken,
-		EnableClientManagementEndpoint:        cfg.EnableClientManagementEndpoint,
-		MaxClientsPerIP:                       DefaultMaxClientsPerIP,
-		EnableClientIDMetadataDocuments:       cfg.EnableCIMD,
-		EnableIntrospectionEndpoint:           true,
-		EnableRevocationEndpoint:              true,
-		EnableUserInfoEndpoint:                true,
-		TrustedPublicRegistrationSchemes:      cfg.TrustedPublicRegistrationSchemes,
-		TrustedPublicRegistrationRedirectURIs: cfg.TrustedPublicRegistrationRedirectURIs,
-		AllowPrivateIPClientMetadata:          cfg.AllowPrivateIPClientMetadata,      //nolint:staticcheck // SA1019: accepted until no installation sets it
-		AllowPrivateIPClientMetadataHosts:     cfg.AllowPrivateIPClientMetadataHosts, //nolint:staticcheck // SA1019: accepted until no installation sets it
-		AllowPrivateIPRedirectURIs:            cfg.AllowPrivateIPRedirectURIs,        //nolint:staticcheck // SA1019: accepted until no installation sets it
-		AllowPrivateIPRedirectURIHosts:        cfg.AllowPrivateIPRedirectURIHosts,
-		PreRegisteredClientMetadata:           preRegisteredClientMetadata(cfg.PreRegisteredClientMetadata),
-		RestrictClientMetadata:                cfg.RestrictClientMetadata,
-		ClientMetadataHosts:                   cfg.ClientMetadataHosts,
-		TrustedAudiences:                      cfg.TrustedAudiences,
-		DefaultChallengeScopes:                []string{"openid", "profile", "email"},
-		AllowPrivateIPJWKS:                    cfg.Dex.AllowsPrivateIPJWKS(), //nolint:staticcheck // SA1019: accepted until forward mode goes
+		Issuer:                                 cfg.BaseURL,
+		ResourceIdentifier:                     cfg.ResourceIdentifier,
+		AccessTokenTTL:                         int64(DefaultAccessTokenTTL / time.Second),
+		RefreshTokenTTL:                        int64(lifetimes.refreshTokenTTL / time.Second),
+		TokenRefreshThreshold:                  int64(lifetimes.providerTokenRefreshThreshold / time.Second),
+		AllowRefreshTokenRotation:              true,
+		RequirePKCE:                            true,
+		AllowPKCEPlain:                         false,
+		AllowPublicClientRegistration:          cfg.AllowPublicClientRegistration,
+		InitialAccessToken:                     cfg.InitialAccessToken,
+		EnableClientManagementEndpoint:         cfg.EnableClientManagementEndpoint,
+		MaxClientsPerIP:                        DefaultMaxClientsPerIP,
+		EnableClientIDMetadataDocuments:        cfg.EnableCIMD,
+		EnableIntrospectionEndpoint:            true,
+		EnableRevocationEndpoint:               true,
+		EnableUserInfoEndpoint:                 true,
+		TrustedPublicRegistrationSchemes:       cfg.TrustedPublicRegistrationSchemes,
+		TrustedPublicRegistrationRedirectURIs:  cfg.TrustedPublicRegistrationRedirectURIs,
+		AllowPrivateIPClientMetadata:           cfg.AllowPrivateIPClientMetadata,      //nolint:staticcheck // SA1019: compatibility with existing private endpoint configuration
+		AllowPrivateIPClientMetadataHosts:      cfg.AllowPrivateIPClientMetadataHosts, //nolint:staticcheck // SA1019: compatibility with existing private endpoint configuration
+		AllowPrivateIPRedirectURIs:             cfg.AllowPrivateIPRedirectURIs,        //nolint:staticcheck // SA1019: compatibility with existing private endpoint configuration
+		AllowPrivateIPRedirectURIHosts:         cfg.AllowPrivateIPRedirectURIHosts,
+		PreRegisteredClientIDMetadataDocuments: preRegisteredClientMetadata(cfg.PreRegisteredClientMetadata),
+		RestrictClientMetadata:                 cfg.RestrictClientMetadata,
+		ClientMetadataHosts:                    cfg.ClientMetadataHosts,
+		TrustedAudiences:                       cfg.TrustedAudiences,
+		DefaultChallengeScopes:                 []string{"openid", "profile", "email"},
+		AllowPrivateIPJWKS:                     cfg.Dex.AllowsPrivateIPJWKS(), //nolint:staticcheck // SA1019: required for configured forwarded ID tokens
 		// Per-client audience allowlist for brokered RFC 8693 token exchange.
 		// Only consulted when an Exchanger is registered (see
 		// buildOAuthServerOptions); a miss returns invalid_target.
@@ -345,7 +345,7 @@ func toTrustedIssuer(iss config.TrustedIssuerConfig, caPool *x509.CertPool) oaut
 		AllowedAudiences:        iss.AllowedAudiences,
 		AllowedScopes:           iss.AllowedScopes,
 		SubjectClaim:            iss.SubjectClaim,
-		AllowPrivateIPJWKS:      iss.AllowPrivateIPJWKS, //nolint:staticcheck // SA1019: accepted until no installation sets it
+		AllowPrivateIPJWKS:      iss.AllowPrivateIPJWKS, //nolint:staticcheck // SA1019: compatibility with existing private endpoint configuration
 		AllowPrivateIPJWKSHosts: iss.AllowPrivateIPJWKSHosts,
 		AcceptedTypHeaders:      iss.AcceptedTypHeaders,
 		RootCAs:                 caPool,
@@ -409,13 +409,13 @@ func logEnabledOAuthOptions(logger *slog.Logger) {
 // logDeprecatedPrivateIPSettings warns about each deprecated private-address
 // setting in use.
 func logDeprecatedPrivateIPSettings(cfg config.OAuthServerConfig, logger *slog.Logger) {
-	if cfg.Dex.AllowPrivateIPOIDC { //nolint:staticcheck // SA1019: accepted until no installation sets it
+	if cfg.Dex.AllowPrivateIPOIDC { //nolint:staticcheck // SA1019: compatibility with existing private endpoint configuration
 		logger.Warn("DEPRECATED: dex.allowPrivateIPOIDC is the former name of dex.allowPrivateIPJWKS; remove it")
 	}
 	if cfg.Dex.AllowsPrivateIPJWKS() {
 		logger.Warn("DEPRECATED: dex.allowPrivateIPJWKS lets the forwarded-token JWKS fetch reach any private, loopback or link-local address; the Dex issuer host may resolve to an RFC 1918 or RFC 4193 address without it, so remove it unless Dex resolves to loopback or link-local")
 	}
-	if cfg.TokenExchangeBroker.AllowPrivateIP { //nolint:staticcheck // SA1019: accepted until no installation sets it
+	if cfg.TokenExchangeBroker.AllowPrivateIP { //nolint:staticcheck // SA1019: compatibility with existing private endpoint configuration
 		logger.Warn("DEPRECATED: tokenExchangeBroker.allowPrivateIP only lets a target token endpoint be a private IP literal; name each endpoint by hostname, then remove it")
 	}
 }
