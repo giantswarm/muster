@@ -21,6 +21,7 @@ func TestCallToolRelaysResultMetaOverHTTP(t *testing.T) {
 		result.Meta = mcp.NewMetaFromMap(map[string]any{
 			"com.example/pollAfterMs":       1500,
 			metatools.MetaKeyDispatchedTool: "backend-value",
+			"muster.giantswarm.io/tool":     "opaque-backend-value",
 			mcp.MetaKeyServerInfo:           map[string]any{"name": "backend", "version": "test"},
 		})
 		return result, nil
@@ -47,6 +48,7 @@ func TestCallToolRelaysResultMetaOverHTTP(t *testing.T) {
 			require.False(t, result.IsError, "%v", result.Content)
 			require.NotNil(t, result.Meta)
 			require.Equal(t, float64(1500), result.Meta.AdditionalFields["com.example/pollAfterMs"])
+			require.Equal(t, "opaque-backend-value", result.Meta.AdditionalFields["muster.giantswarm.io/tool"])
 			dispatched, ok := metatools.DispatchedToolFromMeta(result.Meta)
 			require.True(t, ok)
 			require.Equal(t, metatools.DispatchedTool{Name: "x_backend_poll", Server: "backend", ServerTool: "poll"}, dispatched)
