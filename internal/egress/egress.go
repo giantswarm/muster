@@ -118,7 +118,7 @@ func (organizationTransport) RoundTrip(req *http.Request) (*http.Response, error
 // Platform is the transport of the destinations the operator chose: the
 // process transport, read at each request (--extra-ca-file replaces it at
 // start), with the cross-origin redirect rule applied.
-var Platform http.RoundTripper = platformTransport{}
+var Platform = traced(platformTransport{})
 
 type platformTransport struct{}
 

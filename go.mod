@@ -18,9 +18,9 @@ require (
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/giantswarm/go-selfupdate v1.7.7
 	github.com/giantswarm/k8senv v0.3.1-0.20261201054011-8e05fe5381f0
-	github.com/giantswarm/mcp-oauth v1.28.0-rc.4
+	github.com/giantswarm/mcp-oauth v1.28.0
 	github.com/giantswarm/mcp-toolkit v0.18.0
-	github.com/giantswarm/mcp-toolkit/telemetry v0.1.1
+	github.com/giantswarm/mcp-toolkit/telemetry v0.2.0
 	github.com/giantswarm/pagekit v0.3.8
 	github.com/giantswarm/selfupdate-cosign v0.3.30
 	github.com/go-jose/go-jose/v4 v4.1.9
@@ -37,7 +37,9 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
 	github.com/valkey-io/valkey-go v1.0.80
+	github.com/valkey-io/valkey-go/valkeyotel v1.0.80
 	go.opentelemetry.io/contrib/exporters/autoexport v0.73.0
+	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.73.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/exporters/prometheus v0.70.0
 	go.opentelemetry.io/otel/metric v1.48.0
