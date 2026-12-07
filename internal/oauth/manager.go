@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
+	"github.com/giantswarm/mcp-oauth/security"
 
 	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 
@@ -36,6 +37,9 @@ type Manager struct {
 	handler        *Handler
 	tokenExchanger *TokenExchanger
 	idJAGProvider  *config.DexConfig
+	// idJAGCIMD is muster's ID-JAG Client ID Metadata Document, or nil
+	// without a client assertion signing key.
+	idJAGCIMD []byte
 
 	// Server authentication metadata: serverName -> AuthServerConfig
 	serverConfigs map[string]*AuthServerConfig
@@ -69,8 +73,9 @@ type AuthServerConfig struct {
 type ManagerOption func(*managerOptions)
 
 type managerOptions struct {
-	clientOpts    []ClientOption
-	idJAGProvider *config.DexConfig
+	clientOpts                  []ClientOption
+	idJAGProvider               *config.DexConfig
+	clientAssertionKeyEncryptor *security.Encryptor
 }
 
 // WithValkeyTokenStore injects a Valkey-backed TokenStorer into the OAuth client.
@@ -132,8 +137,19 @@ func NewManager(cfg config.OAuthMCPClientConfig, opts ...ManagerOption) *Manager
 	}
 
 	exchangeOptions := tokenExchangerOptions(cfg)
-	exchangeOptions.ClientAssertionSigningKeyFile = cfg.ClientAssertionSigningKeyFile
-	exchangeOptions.IDJAGCIMDClientID = cfg.GetIDJAGCIMDClientID()
+	var idJAGCIMD []byte
+	if mopts.clientAssertionKeyEncryptor != nil && cfg.GetIDJAGCIMDClientID() != "" {
+		signer, keys, err := clientAssertionKeys(mopts.clientAssertionKeyEncryptor, cfg.GetClientAssertionKeyVersion())
+		if err == nil {
+			idJAGCIMD, err = marshalIDJAGCIMD(cfg.GetIDJAGCIMDClientID(), keys)
+		}
+		if err != nil {
+			logging.Error("OAuth", err, "ID-JAG redemption is disabled: no client assertion signing key")
+		} else {
+			exchangeOptions.ClientAssertionSigner = signer
+			exchangeOptions.IDJAGCIMDClientID = cfg.GetIDJAGCIMDClientID()
+		}
+	}
 	tokenExchanger := NewTokenExchangerWithOptions(exchangeOptions)
 
 	m := &Manager{
@@ -142,6 +158,7 @@ func NewManager(cfg config.OAuthMCPClientConfig, opts ...ManagerOption) *Manager
 		handler:        handler,
 		tokenExchanger: tokenExchanger,
 		idJAGProvider:  mopts.idJAGProvider,
+		idJAGCIMD:      idJAGCIMD,
 		serverConfigs:  make(map[string]*AuthServerConfig),
 	}
 
@@ -233,8 +250,8 @@ func (m *Manager) ClientIDMetadataDocuments() map[string]http.HandlerFunc {
 	if path := m.config.GetCIMDPath(); m.config.ShouldServeCIMD() && path != "" {
 		documents[path] = m.handler.ServeCIMD
 	}
-	if m.config.GetIDJAGCIMDClientID() != "" {
-		documents[config.DefaultOAuthIDJAGCIMDPath] = m.handler.ServeIDJAGCIMD
+	if m.idJAGCIMD != nil {
+		documents[config.DefaultOAuthIDJAGCIMDPath] = serveIDJAGCIMD(m.idJAGCIMD)
 	}
 	return documents
 }

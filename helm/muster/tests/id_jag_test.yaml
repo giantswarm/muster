@@ -1,63 +1,30 @@
-suite: ID-JAG installation key
+suite: ID-JAG client assertion key
 templates:
   - templates/configmap.yaml
   - templates/deployment.yaml
 tests:
-  - it: reads the same external key on every replica
+  - it: derives the key from the encryption key, version 1 by default
     set:
       muster.oauth.mcpClient.enabled: true
       muster.oauth.mcpClient.publicUrl: https://muster.example.com
-      muster.oauth.mcpClient.clientAssertionSigningKey.existingSecret: muster-id-jag
-      muster.oauth.mcpClient.clientAssertionSigningKey.key: client.pem
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          pattern: 'clientAssertionSigningKeyFile: /etc/muster/client-assertion/private-key.pem'
+          pattern: 'clientAssertionKeyVersion: 1'
         template: templates/configmap.yaml
-      - contains:
+      - notContains:
           path: spec.template.spec.volumes
           content:
             name: client-assertion-signing-key
-            secret:
-              secretName: muster-id-jag
-              defaultMode: 0440
-              items:
-                - key: client.pem
-                  path: private-key.pem
+          any: true
         template: templates/deployment.yaml
-      - contains:
-          path: spec.template.spec.containers[0].volumeMounts
-          content:
-            name: client-assertion-signing-key
-            mountPath: /etc/muster/client-assertion
-            readOnly: true
-        template: templates/deployment.yaml
-      - notMatchRegex:
-          path: data["config.yaml"]
-          pattern: clientAssertionNextSigningKeyFile
-        template: templates/configmap.yaml
-  - it: publishes the next key from the same Secret
+  - it: rotates by raising the version
     set:
       muster.oauth.mcpClient.enabled: true
       muster.oauth.mcpClient.publicUrl: https://muster.example.com
-      muster.oauth.mcpClient.clientAssertionSigningKey.existingSecret: muster-id-jag
-      muster.oauth.mcpClient.clientAssertionSigningKey.key: client.pem
-      muster.oauth.mcpClient.clientAssertionSigningKey.nextKey: next-client.pem
+      muster.oauth.mcpClient.clientAssertionKeyVersion: 2
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          pattern: 'clientAssertionNextSigningKeyFile: /etc/muster/client-assertion/next-private-key.pem'
+          pattern: 'clientAssertionKeyVersion: 2'
         template: templates/configmap.yaml
-      - contains:
-          path: spec.template.spec.volumes
-          content:
-            name: client-assertion-signing-key
-            secret:
-              secretName: muster-id-jag
-              defaultMode: 0440
-              items:
-                - key: client.pem
-                  path: private-key.pem
-                - key: next-client.pem
-                  path: next-private-key.pem
-        template: templates/deployment.yaml

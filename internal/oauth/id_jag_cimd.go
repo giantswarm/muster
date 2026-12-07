@@ -1,6 +1,8 @@
 package oauth
 
 import (
+	"encoding/json"
+
 	"github.com/giantswarm/mcp-oauth/server"
 	"github.com/go-jose/go-jose/v4"
 )
@@ -20,25 +22,10 @@ type idJAGCIMD struct {
 	JWKS                                jose.JSONWebKeySet `json:"jwks"`
 }
 
-// newIDJAGCIMD publishes the public half of the client assertion signing key
-// and, when set, of the next signing key, each with the RFC 7638 key ID that a
-// client assertion signed by it carries.
-func newIDJAGCIMD(clientID, keyFile, nextKeyFile string) (*idJAGCIMD, error) {
-	current, err := publicJWK(keyFile)
-	if err != nil {
-		return nil, err
-	}
-	keys := jose.JSONWebKeySet{Keys: []jose.JSONWebKey{current}}
-	if nextKeyFile != "" {
-		next, err := publicJWK(nextKeyFile)
-		if err != nil {
-			return nil, err
-		}
-		if next.KeyID != current.KeyID {
-			keys.Keys = append(keys.Keys, next)
-		}
-	}
-	return &idJAGCIMD{ // #nosec G101 -- public client metadata; the private keys are never published
+// marshalIDJAGCIMD encodes the document that publishes keys, which hold public
+// keys only.
+func marshalIDJAGCIMD(clientID string, keys jose.JSONWebKeySet) ([]byte, error) {
+	return json.Marshal(idJAGCIMD{ // #nosec G101 -- public client metadata; the private keys are never published
 		ClientID:                            clientID,
 		ClientName:                          "Muster",
 		GrantTypes:                          []string{server.GrantTypeTokenExchange, server.GrantTypeJWTBearer},
@@ -46,13 +33,5 @@ func newIDJAGCIMD(clientID, keyFile, nextKeyFile string) (*idJAGCIMD, error) {
 		TokenEndpointAuthMethodsSupported:   []string{server.TokenEndpointAuthMethodPrivateKeyJWT},
 		TokenEndpointAuthSigningAlg:         "ES256",
 		JWKS:                                keys,
-	}, nil
-}
-
-func publicJWK(keyFile string) (jose.JSONWebKey, error) {
-	key, keyID, err := readClientAssertionSigningKey(keyFile)
-	if err != nil {
-		return jose.JSONWebKey{}, err
-	}
-	return jose.JSONWebKey{Key: &key.PublicKey, KeyID: keyID, Algorithm: "ES256", Use: "sig"}, nil
+	})
 }

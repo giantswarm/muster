@@ -4,9 +4,17 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/giantswarm/mcp-oauth/security"
+
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/config"
 )
+
+// WithClientAssertionKeyEncryptor supplies the OAuth server's encryptor, from
+// which muster derives its private_key_jwt client assertion signing keys.
+func WithClientAssertionKeyEncryptor(encryptor *security.Encryptor) ManagerOption {
+	return func(options *managerOptions) { options.clientAssertionKeyEncryptor = encryptor }
+}
 
 // WithIDJAGProvider supplies the Dex client used by muster's own sign-in.
 func WithIDJAGProvider(provider config.DexConfig) ManagerOption {
