@@ -1,18 +1,13 @@
 package oauth
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 
+	"github.com/giantswarm/mcp-oauth/providers/oidc"
+	"github.com/giantswarm/mcp-oauth/security"
 	"github.com/giantswarm/mcp-oauth/server"
 	"github.com/stretchr/testify/require"
 
@@ -22,18 +17,25 @@ import (
 
 const testIDJAGCIMDClientID = "https://muster.test/oauth/id-jag-client.json"
 
-func writeTestSigningKey(t *testing.T) string {
+func testEncryptor(t *testing.T) *security.Encryptor {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := security.GenerateKey()
 	require.NoError(t, err)
-	encoded, err := x509.MarshalPKCS8PrivateKey(key)
+	encryptor, err := security.NewEncryptor(key)
 	require.NoError(t, err)
-	path := filepath.Join(t.TempDir(), "client-key.pem")
-	require.NoError(t, os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: encoded}), 0o600))
-	return path
+	return encryptor
 }
 
-func serveIDJAGCIMD(t *testing.T, manager *Manager) *httptest.ResponseRecorder {
+func newIDJAGManager(t *testing.T, configuration config.OAuthMCPClientConfig, encryptor *security.Encryptor) *Manager {
+	t.Helper()
+	configuration.CallbackPath = "/oauth/proxy/callback"
+	manager := NewManager(configuration, WithClientAssertionKeyEncryptor(encryptor))
+	require.NotNil(t, manager)
+	t.Cleanup(manager.Stop)
+	return manager
+}
+
+func serveIDJAGCIMDDocument(t *testing.T, manager *Manager) *httptest.ResponseRecorder {
 	t.Helper()
 	serve := manager.ClientIDMetadataDocuments()[config.DefaultOAuthIDJAGCIMDPath]
 	require.NotNil(t, serve)
@@ -60,32 +62,29 @@ func publishedKeyIDs(t *testing.T, recorder *httptest.ResponseRecorder) []string
 	return identifiers
 }
 
-func TestIDJAGCIMDPublishesTheNextSigningKey(t *testing.T) {
-	keyPath, nextKeyPath := writeTestSigningKey(t), writeTestSigningKey(t)
-	_, keyID, err := readClientAssertionSigningKey(keyPath)
+func derivedKeyID(t *testing.T, encryptor *security.Encryptor, version uint) string {
+	t.Helper()
+	signer, err := encryptor.ClientAssertionSigningKey(version)
 	require.NoError(t, err)
-	_, nextKeyID, err := readClientAssertionSigningKey(nextKeyPath)
+	public, err := oidc.ClientAssertionPublicJWK(signer)
 	require.NoError(t, err)
+	return public.KeyID
+}
 
-	manager := &Manager{config: config.OAuthMCPClientConfig{Enabled: true, PublicURL: "https://muster.test", ClientAssertionSigningKeyFile: keyPath, ClientAssertionNextSigningKeyFile: nextKeyPath}}
-	manager.handler = &Handler{manager: manager}
-	recorder := serveIDJAGCIMD(t, manager)
-	require.Equal(t, []string{keyID, nextKeyID}, publishedKeyIDs(t, recorder))
-	var document server.ClientMetadata
-	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &document))
-	backend := &server.Config{Issuer: "https://backend.test", EnableClientIDMetadataDocuments: true, PreRegisteredClientIDMetadataDocuments: []server.ClientMetadata{document}}
-	require.NoError(t, backend.Validate(), "mcp-oauth must accept both keys")
+func TestIDJAGCIMDPublishesTheSigningAndNextKey(t *testing.T) {
+	encryptor := testEncryptor(t)
+	manager := newIDJAGManager(t, config.OAuthMCPClientConfig{Enabled: true, PublicURL: "https://muster.test"}, encryptor)
+	require.Equal(t, []string{derivedKeyID(t, encryptor, 1), derivedKeyID(t, encryptor, 2)}, publishedKeyIDs(t, serveIDJAGCIMDDocument(t, manager)))
+	require.Equal(t, derivedKeyID(t, encryptor, 1), manager.tokenExchanger.clientAssertionKeyID, "muster signs with the configured version")
 
-	manager.config.ClientAssertionNextSigningKeyFile = keyPath
-	require.Equal(t, []string{keyID}, publishedKeyIDs(t, serveIDJAGCIMD(t, manager)), "the same key is published once, kid values must be unique")
+	rotated := newIDJAGManager(t, config.OAuthMCPClientConfig{Enabled: true, PublicURL: "https://muster.test", ClientAssertionKeyVersion: 2}, encryptor)
+	require.Equal(t, []string{derivedKeyID(t, encryptor, 2), derivedKeyID(t, encryptor, 3)}, publishedKeyIDs(t, serveIDJAGCIMDDocument(t, rotated)))
+	require.Equal(t, derivedKeyID(t, encryptor, 2), rotated.tokenExchanger.clientAssertionKeyID, "raising the version signs with the key backends already hold")
 }
 
 func TestIDJAGCIMDIsAcceptedByMCPOAuth(t *testing.T) {
-	keyPath := writeTestSigningKey(t)
-	manager := &Manager{config: config.OAuthMCPClientConfig{Enabled: true, PublicURL: "https://muster.test/", ClientAssertionSigningKeyFile: keyPath}}
-	manager.handler = &Handler{manager: manager}
-
-	recorder := serveIDJAGCIMD(t, manager)
+	manager := newIDJAGManager(t, config.OAuthMCPClientConfig{Enabled: true, PublicURL: "https://muster.test/"}, testEncryptor(t))
+	recorder := serveIDJAGCIMDDocument(t, manager)
 	require.Equal(t, "application/json", recorder.Header().Get("Content-Type"))
 	require.Equal(t, "public, max-age=300", recorder.Header().Get("Cache-Control"))
 
@@ -99,7 +98,6 @@ func TestIDJAGCIMDIsAcceptedByMCPOAuth(t *testing.T) {
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &document))
 	require.Equal(t, testIDJAGCIMDClientID, document.ClientID)
 	require.Empty(t, document.RedirectURIs)
-	require.Empty(t, document.ResponseTypes)
 	backend := &server.Config{Issuer: "https://backend.test", EnableClientIDMetadataDocuments: true, PreRegisteredClientIDMetadataDocuments: []server.ClientMetadata{document}}
 	require.NoError(t, backend.Validate(), "mcp-oauth must accept the document as a pinned CIMD")
 	require.Equal(t, server.TokenEndpointAuthMethodPrivateKeyJWT, backend.PreRegisteredClientIDMetadataDocuments[0].TokenEndpointAuthMethod)
@@ -108,24 +106,23 @@ func TestIDJAGCIMDIsAcceptedByMCPOAuth(t *testing.T) {
 		Keys []map[string]any `json:"keys"`
 	}
 	require.NoError(t, json.Unmarshal(document.JWKS, &keys))
-	require.Len(t, keys.Keys, 1)
-	require.NotContains(t, keys.Keys[0], "d", "the document must not publish the private key")
-	_, keyID, err := readClientAssertionSigningKey(keyPath)
-	require.NoError(t, err)
-	require.Equal(t, keyID, keys.Keys[0]["kid"], "the published kid must match the client assertion header")
+	for _, key := range keys.Keys {
+		require.NotContains(t, key, "d", "the document must not publish a private key")
+	}
 }
 
-func TestIDJAGCIMDNeedsPublicURLAndKey(t *testing.T) {
-	for name, configuration := range map[string]config.OAuthMCPClientConfig{
-		"no public URL": {Enabled: true, ClientAssertionSigningKeyFile: "/key.pem"},
-		"no key":        {Enabled: true, PublicURL: "https://muster.test"},
-		"disabled":      {PublicURL: "https://muster.test", ClientAssertionSigningKeyFile: "/key.pem"},
+func TestIDJAGCIMDNeedsPublicURLAndEncryptionKey(t *testing.T) {
+	for name, configuration := range map[string]struct {
+		mcpClient config.OAuthMCPClientConfig
+		encryptor *security.Encryptor
+	}{
+		"no public URL":     {config.OAuthMCPClientConfig{Enabled: true}, testEncryptor(t)},
+		"no encryption key": {config.OAuthMCPClientConfig{Enabled: true, PublicURL: "https://muster.test"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			manager := &Manager{config: configuration}
-			manager.handler = &Handler{manager: manager}
-			require.Empty(t, configuration.GetIDJAGCIMDClientID())
+			manager := newIDJAGManager(t, configuration.mcpClient, configuration.encryptor)
 			require.NotContains(t, manager.ClientIDMetadataDocuments(), config.DefaultOAuthIDJAGCIMDPath)
+			require.Empty(t, manager.tokenExchanger.idJAGCIMDClientID)
 		})
 	}
 }

@@ -98,6 +98,9 @@ func NewAggregatorManager(ctx context.Context, config AggregatorConfig, orchestr
 		var oauthOpts []oauth.ManagerOption
 		if source, ok := config.OAuthServer.Config.(configPkg.OAuthServerConfig); ok && config.OAuthServer.Enabled && (source.Provider == "dex" || source.Provider == "") {
 			oauthOpts = append(oauthOpts, oauth.WithIDJAGProvider(source.Dex))
+			if encryptor := createEncryptor(source); encryptor != nil {
+				oauthOpts = append(oauthOpts, oauth.WithClientAssertionKeyEncryptor(encryptor))
+			}
 		}
 		if vClient := manager.aggregatorServer.getValkeyClient(); vClient != nil {
 			keyPrefix := manager.aggregatorServer.getValkeyKeyPrefix()
