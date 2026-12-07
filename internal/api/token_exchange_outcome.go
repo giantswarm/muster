@@ -122,7 +122,7 @@ func ClassifyTokenExchangeError(err error) TokenExchangeFailureClass {
 	var idJAGFailure *oidc.IDJAGError
 	if errors.As(err, &idJAGFailure) {
 		var issuanceRefusal *oidc.TokenExchangeError
-		if idJAGFailure.Stage == "issuance" && errors.As(idJAGFailure, &issuanceRefusal) {
+		if idJAGFailure.Stage == oidc.IDJAGStageIssuance && errors.As(idJAGFailure, &issuanceRefusal) {
 			return classifyTokenEndpointRefusal(issuanceRefusal)
 		}
 		switch {
