@@ -5,18 +5,14 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -47,10 +43,6 @@ func idJAGFixture(t *testing.T) (*TokenExchanger, *ExchangeRequest, *atomic.Int3
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	encoded, err := x509.MarshalPKCS8PrivateKey(key)
-	require.NoError(t, err)
-	keyPath := filepath.Join(t.TempDir(), "client-key.pem")
-	require.NoError(t, os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: encoded}), 0o600))
 	calls := &atomic.Int32{}
 	assertions := map[string]bool{}
 	transport := idJAGTransport(func(request *http.Request) (*http.Response, error) {
@@ -116,7 +108,7 @@ func idJAGFixture(t *testing.T) (*TokenExchanger, *ExchangeRequest, *atomic.Int3
 		require.NoError(t, err)
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(body))), Request: request}, nil
 	})
-	exchanger := NewTokenExchangerWithOptions(TokenExchangerOptions{AllowPrivateIP: true, HTTPClient: &http.Client{Transport: transport}, ClientAssertionSigningKeyFile: keyPath})
+	exchanger := NewTokenExchangerWithOptions(TokenExchangerOptions{AllowPrivateIP: true, HTTPClient: &http.Client{Transport: transport}, ClientAssertionSigner: key})
 	request := &ExchangeRequest{UserID: "alice", SubjectToken: idJAGSubject(t, "alice"), Config: &api.TokenExchangeConfig{
 		Enabled: true, ConnectorID: "local", Scopes: "openid email", ServerName: "platform/backend",
 		IDJAGSource: &api.IDJAGSource{Issuer: "https://dex.test", TokenEndpoint: "https://dex.test/token", ClientID: "muster-dex", ClientSecret: "dex-secret"},
@@ -229,12 +221,12 @@ func TestIDJAGProbeChecksBothAuthorizationServers(t *testing.T) {
 
 func TestIDJAGCacheInvalidation(t *testing.T) {
 	for _, removeKey := range []bool{false, true} {
-		t.Run(fmt.Sprintf("unreadable-key=%t", removeKey), func(t *testing.T) {
+		t.Run(fmt.Sprintf("no-key=%t", removeKey), func(t *testing.T) {
 			exchanger, request, calls := idJAGFixture(t)
 			_, err := exchanger.Exchange(t.Context(), request)
 			require.NoError(t, err)
 			if removeKey {
-				require.NoError(t, os.Remove(exchanger.clientAssertionSigningKeyFile))
+				exchanger.clientAssertionSigner = nil
 			}
 			exchanger.ClearCache(request)
 			require.Zero(t, exchanger.GetCacheStats().CurrentEntries)
@@ -301,7 +293,7 @@ func TestIDJAGDiscoveryRefusesPrivateAddressesByDefault(t *testing.T) {
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	fixture, request, _ := idJAGFixture(t)
-	exchanger := NewTokenExchangerWithOptions(TokenExchangerOptions{ClientAssertionSigningKeyFile: fixture.clientAssertionSigningKeyFile})
+	exchanger := NewTokenExchangerWithOptions(TokenExchangerOptions{ClientAssertionSigner: fixture.clientAssertionSigner})
 	request.Config.IDJAG.Issuer = server.URL
 	_, err := exchanger.Exchange(t.Context(), request)
 	require.ErrorContains(t, err, "metadata discovery failed")
@@ -310,7 +302,7 @@ func TestIDJAGDiscoveryRefusesPrivateAddressesByDefault(t *testing.T) {
 
 func TestIDJAGMissingClientKeyIsCredentialsFailure(t *testing.T) {
 	exchanger, request, calls := idJAGFixture(t)
-	require.NoError(t, os.Remove(exchanger.clientAssertionSigningKeyFile))
+	exchanger.clientAssertionSigner = nil
 	_, err := exchanger.Exchange(t.Context(), request)
 	require.Equal(t, api.TokenExchangeFailureCredentials, api.ClassifyTokenExchangeError(err))
 	require.Zero(t, calls.Load())

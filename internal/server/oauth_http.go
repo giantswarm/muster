@@ -275,7 +275,7 @@ func (s *OAuthHTTPServer) setupOAuthProxyRoutes(mux *http.ServeMux) {
 		logging.Info("OAuth", "Mounted OAuth proxy start at %s", startPath)
 	}
 
-	api.MountCIMDs(mux, oauthProxyHandler)
+	api.MountClientIDMetadataDocuments(mux, oauthProxyHandler)
 }
 
 // setupMCPRoutes registers MCP endpoints with OAuth protection.

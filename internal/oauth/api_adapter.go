@@ -332,24 +332,9 @@ func (a *Adapter) GetStartHandler() http.HandlerFunc {
 	return a.manager.GetStartHandler()
 }
 
-// GetCIMDPath returns the path for serving the CIMD.
-func (a *Adapter) GetCIMDPath() string {
-	return a.manager.GetCIMDPath()
-}
-
-// ShouldServeCIMD returns true if muster should serve its own CIMD.
-func (a *Adapter) ShouldServeCIMD() bool {
-	return a.manager.ShouldServeCIMD()
-}
-
-// GetCIMDHandler returns the HTTP handler for serving the CIMD.
-func (a *Adapter) GetCIMDHandler() http.HandlerFunc {
-	return a.manager.GetCIMDHandler()
-}
-
-// IDJAGCIMD returns the path and handler of muster's ID-JAG Client ID Metadata Document.
-func (a *Adapter) IDJAGCIMD() (string, http.HandlerFunc) {
-	return a.manager.IDJAGCIMD()
+// ClientIDMetadataDocuments returns the self-hosted Client ID Metadata Documents by path.
+func (a *Adapter) ClientIDMetadataDocuments() map[string]http.HandlerFunc {
+	return a.manager.ClientIDMetadataDocuments()
 }
 
 // RegisterServer registers OAuth configuration for a remote MCP server.

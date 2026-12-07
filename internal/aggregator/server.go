@@ -1746,12 +1746,12 @@ func (a *AggregatorServer) createHTTPMux(mcpHandler http.Handler) (http.Handler,
 		if err != nil {
 			return nil, err
 		}
-		return security.RequestIDMiddleware(a.warnUntrustedOrigins(mux)), nil
+		return security.RequestIDMiddleware(a.warnUntrustedOrigins(tracedMux(mux))), nil
 	}
 
 	// Standard mux without OAuth server protection
 	warnUnauthenticatedListener(a.config.Host)
-	return security.RequestIDMiddleware(a.warnUntrustedOrigins(a.createStandardMux(mcpHandler))), nil
+	return security.RequestIDMiddleware(a.warnUntrustedOrigins(tracedMux(a.createStandardMux(mcpHandler)))), nil
 }
 
 // createStandardMux creates a standard HTTP mux without OAuth server protection.
@@ -1793,7 +1793,7 @@ func (a *AggregatorServer) createStandardMux(mcpHandler http.Handler) http.Handl
 				slog.String("path", startPath))
 		}
 
-		api.MountCIMDs(mux, oauthHandler)
+		api.MountClientIDMetadataDocuments(mux, oauthHandler)
 	}
 
 	// Without OAuth, there is no ValidateToken middleware to set session/subject.

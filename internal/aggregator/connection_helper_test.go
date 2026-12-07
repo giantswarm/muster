@@ -48,9 +48,6 @@ func (m *mockOAuthHandler) GetCallbackPath() string                             
 func (m *mockOAuthHandler) GetStartPath() string                                   { return "" }
 func (m *mockOAuthHandler) GetStartHandler() http.HandlerFunc                      { return nil }
 func (m *mockOAuthHandler) GetHTTPHandler() http.Handler                           { return nil }
-func (m *mockOAuthHandler) ShouldServeCIMD() bool                                  { return false }
-func (m *mockOAuthHandler) GetCIMDPath() string                                    { return "" }
-func (m *mockOAuthHandler) GetCIMDHandler() http.HandlerFunc                       { return nil }
 func (m *mockOAuthHandler) GetToken(_, _ string) *api.OAuthToken                   { return nil }
 func (m *mockOAuthHandler) GetTokenByIssuer(_, _ string) *api.OAuthToken           { return nil }
 func (m *mockOAuthHandler) FindTokenWithIDToken(_ string) *api.OAuthToken          { return nil }
@@ -1623,4 +1620,4 @@ func TestExpiredTokenCallSites(t *testing.T) {
 	assert.NotContains(t, logBuf.String(), "<nil>")
 }
 
-func (m *mockOAuthHandler) IDJAGCIMD() (string, http.HandlerFunc) { return "", nil }
+func (m *mockOAuthHandler) ClientIDMetadataDocuments() map[string]http.HandlerFunc { return nil }

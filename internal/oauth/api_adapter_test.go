@@ -3,6 +3,8 @@ package oauth
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 
 	"github.com/giantswarm/muster/v5/internal/config"
@@ -181,69 +183,18 @@ func TestAdapter_GetCallbackPath(t *testing.T) {
 	}
 }
 
-func TestAdapter_GetCIMDPath(t *testing.T) {
-	cfg := config.OAuthMCPClientConfig{
+func TestAdapter_ClientIDMetadataDocuments(t *testing.T) {
+	manager := NewManager(config.OAuthMCPClientConfig{
 		Enabled:      true,
 		PublicURL:    "https://muster.example.com",
-		ClientID:     "",
 		CallbackPath: "/oauth/proxy/callback",
-		CIMD: config.OAuthCIMDConfig{
-			Path: "/.well-known/oauth-client.json",
-		},
-	}
-
-	manager := NewManager(cfg)
-	if manager == nil {
-		t.Fatal("Expected non-nil manager")
-	}
+	})
+	require.NotNil(t, manager)
 	defer manager.Stop()
 
-	adapter := NewAdapter(manager)
-	path := adapter.GetCIMDPath()
-	if path != "/.well-known/oauth-client.json" {
-		t.Errorf("Expected CIMD path %q, got %q", "/.well-known/oauth-client.json", path)
-	}
-}
-
-func TestAdapter_ShouldServeCIMD(t *testing.T) {
-	cfg := config.OAuthMCPClientConfig{
-		Enabled:      true,
-		PublicURL:    "https://muster.example.com",
-		ClientID:     "", // Empty means self-host
-		CallbackPath: "/oauth/proxy/callback",
-	}
-
-	manager := NewManager(cfg)
-	if manager == nil {
-		t.Fatal("Expected non-nil manager")
-	}
-	defer manager.Stop()
-
-	adapter := NewAdapter(manager)
-	if !adapter.ShouldServeCIMD() {
-		t.Error("Adapter should serve CIMD when clientId is empty")
-	}
-}
-
-func TestAdapter_GetCIMDHandler(t *testing.T) {
-	cfg := config.OAuthMCPClientConfig{
-		Enabled:      true,
-		PublicURL:    "https://muster.example.com",
-		ClientID:     "",
-		CallbackPath: "/oauth/proxy/callback",
-	}
-
-	manager := NewManager(cfg)
-	if manager == nil {
-		t.Fatal("Expected non-nil manager")
-	}
-	defer manager.Stop()
-
-	adapter := NewAdapter(manager)
-	handler := adapter.GetCIMDHandler()
-	if handler == nil {
-		t.Error("Expected non-nil CIMD handler")
-	}
+	documents := NewAdapter(manager).ClientIDMetadataDocuments()
+	require.Len(t, documents, 1, "without a client assertion signing key only the sign-in document is served")
+	require.NotNil(t, documents["/.well-known/oauth-client.json"])
 }
 
 func TestAdapter_RegisterServer(t *testing.T) {

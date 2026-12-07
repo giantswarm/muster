@@ -101,19 +101,10 @@ type OAuthHandler interface {
 	// GetStartHandler returns the HTTP handler for the OAuth proxy start endpoint.
 	GetStartHandler() http.HandlerFunc
 
-	// GetCIMDPath returns the path for serving the CIMD (e.g., "/.well-known/oauth-client.json").
-	GetCIMDPath() string
-
-	// ShouldServeCIMD returns true if muster should serve its own CIMD.
-	ShouldServeCIMD() bool
-
-	// GetCIMDHandler returns the HTTP handler for serving the CIMD.
-	GetCIMDHandler() http.HandlerFunc
-
-	// IDJAGCIMD returns the path and handler of muster's
-	// private_key_jwt Client ID Metadata Document, or a nil handler when muster
-	// does not exchange ID-JAGs for access tokens.
-	IDJAGCIMD() (string, http.HandlerFunc)
+	// ClientIDMetadataDocuments returns the handlers of the Client ID Metadata
+	// Documents muster serves itself, keyed by request path: its public sign-in
+	// client and, with a client assertion signing key, its ID-JAG client.
+	ClientIDMetadataDocuments() map[string]http.HandlerFunc
 
 	// RegisterServer registers OAuth configuration for a remote MCP server.
 	RegisterServer(serverName, issuer, scope string)

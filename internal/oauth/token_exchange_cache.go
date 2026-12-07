@@ -46,7 +46,7 @@ func (e *TokenExchanger) ClearCache(request *ExchangeRequest) {
 	}
 	cacheKey := tokenExchangeCacheKey(request)
 	if request.Config.IDJAG != nil {
-		_, keyID, err := readClientAssertionSigningKey(e.clientAssertionSigningKeyFile)
+		_, keyID, err := e.clientAssertionKey()
 		if err != nil {
 			e.cache.Clear()
 			return
