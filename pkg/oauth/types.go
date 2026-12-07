@@ -210,6 +210,20 @@ type Metadata struct {
 	// (MCP authorization / SEP-991). When absent or false, the AS may treat a
 	// CIMD URL as an unknown literal client identifier and reject the flow.
 	ClientIDMetadataDocumentSupported bool `json:"client_id_metadata_document_supported,omitempty"`
+	// AuthorizationGrantProfilesSupported lists the authorization grant
+	// profiles the server accepts (draft-ietf-oauth-identity-assertion-authz-grant
+	// section 7.2).
+	AuthorizationGrantProfilesSupported []string `json:"authorization_grant_profiles_supported,omitempty"`
+}
+
+// GrantProfileIDJAG is the authorization grant profile of an authorization
+// server that redeems Identity Assertion JWT Authorization Grants.
+const GrantProfileIDJAG = "urn:ietf:params:oauth:grant-profile:id-jag"
+
+// SupportsIDJAG reports whether the authorization server advertises the ID-JAG
+// authorization grant profile.
+func (m *Metadata) SupportsIDJAG() bool {
+	return slices.Contains(m.AuthorizationGrantProfilesSupported, GrantProfileIDJAG)
 }
 
 // SupportsS256PKCE reports whether the AS metadata advertises S256 PKCE.

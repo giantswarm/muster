@@ -12,7 +12,8 @@ import (
 type IDJAGConfig struct {
 	Issuer   string `yaml:"issuer" json:"issuer"`
 	Resource string `yaml:"resource" json:"resource"`
-	ClientID string `yaml:"clientId" json:"clientId"`
+	// ClientID defaults to muster's ID-JAG Client ID Metadata Document URL.
+	ClientID string `yaml:"clientId,omitempty" json:"clientId,omitempty"`
 }
 
 // IDJAGSource is the installation's Dex client, never selected by an MCPServer.
@@ -44,8 +45,8 @@ func ValidateIDJAG(auth *MCPServerAuth) error {
 			return fmt.Errorf("ID-JAG issuer and resource must be absolute HTTPS URLs without userinfo or fragments")
 		}
 	}
-	if configuration.IDJAG.ClientID == "" || configuration.ConnectorID == "" {
-		return fmt.Errorf("ID-JAG requires the backend clientId and Dex connectorId")
+	if configuration.ConnectorID == "" {
+		return fmt.Errorf("ID-JAG requires the Dex connectorId")
 	}
 	if err := oidc.ValidateConnectorID(configuration.ConnectorID); err != nil {
 		return err

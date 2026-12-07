@@ -321,3 +321,5 @@ func TestMusterTokenStore_SaveToken_RespectsContextCancellation(t *testing.T) {
 	err := store.SaveToken(ctx, &transport.Token{AccessToken: "token"})
 	assert.ErrorIs(t, err, context.Canceled)
 }
+
+func (m *stubOAuthHandler) GetIDJAGCIMDHandler() http.HandlerFunc { return nil }

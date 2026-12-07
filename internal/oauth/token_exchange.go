@@ -39,6 +39,7 @@ type TokenExchanger struct {
 	// This is useful for internal/VPN deployments.
 	allowPrivateIP                bool
 	clientAssertionSigningKeyFile string
+	idJAGClientID                 string
 	idJAGHTTPClient               *http.Client
 	idJAGMetadataClient           *pkgoauth.Client
 }
@@ -52,6 +53,8 @@ const DefaultOIDCScopes = "openid profile email groups"
 type TokenExchangerOptions struct {
 	// ClientAssertionSigningKeyFile holds the installation's ES256 client-authentication key.
 	ClientAssertionSigningKeyFile string
+	// IDJAGClientID is the client ID used at backends whose MCPServer names none.
+	IDJAGClientID string
 	// Logger for debug/info messages (nil uses default logger).
 	Logger *slog.Logger
 
@@ -105,6 +108,7 @@ func NewTokenExchangerWithOptions(opts TokenExchangerOptions) *TokenExchanger {
 		logger:                        logger,
 		allowPrivateIP:                opts.AllowPrivateIP,
 		clientAssertionSigningKeyFile: opts.ClientAssertionSigningKeyFile,
+		idJAGClientID:                 opts.IDJAGClientID,
 		idJAGHTTPClient:               httpClient,
 		idJAGMetadataClient:           pkgoauth.NewClient(pkgoauth.WithHTTPClient(httpClient)),
 	}

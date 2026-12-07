@@ -1803,6 +1803,11 @@ func (a *AggregatorServer) createStandardMux(mcpHandler http.Handler) http.Handl
 					slog.String("path", cimdPath))
 			}
 		}
+		if idJAGHandler := oauthHandler.GetIDJAGCIMDHandler(); idJAGHandler != nil {
+			mux.HandleFunc(config.DefaultOAuthIDJAGCIMDPath, idJAGHandler)
+			logging.InfoWithAttrs("Aggregator", "Mounted ID-JAG client metadata document",
+				slog.String("path", config.DefaultOAuthIDJAGCIMDPath))
+		}
 	}
 
 	// Without OAuth, there is no ValidateToken middleware to set session/subject.

@@ -534,9 +534,10 @@ spec:
                           with an identity assertion grant.
                         properties:
                           clientId:
-                            description: ClientID is muster's pre-registered private_key_jwt
-                              client at the backend.
-                            minLength: 1
+                            description: |-
+                              ClientID is muster's private_key_jwt client at the backend. It defaults to
+                              the URL of muster's ID-JAG Client ID Metadata Document; set it only for a
+                              backend that registered muster under another client ID.
                             type: string
                           issuer:
                             description: Issuer is the exact backend issuer, including
@@ -549,7 +550,6 @@ spec:
                             pattern: ^https://
                             type: string
                         required:
-                        - clientId
                         - issuer
                         - resource
                         type: object

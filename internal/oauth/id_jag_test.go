@@ -58,7 +58,7 @@ func idJAGFixture(t *testing.T) (*TokenExchanger, *ExchangeRequest, *atomic.Int3
 		switch {
 		case strings.Contains(request.URL.Path, ".well-known"):
 			issuer := "https://" + request.URL.Host
-			answer = map[string]any{"issuer": issuer, "token_endpoint": issuer + "/token"}
+			answer = map[string]any{"issuer": issuer, "token_endpoint": issuer + "/token", "authorization_grant_profiles_supported": []string{"urn:ietf:params:oauth:grant-profile:id-jag"}}
 		case request.URL.Host == "dex.test":
 			require.NoError(t, request.ParseForm())
 			require.Equal(t, "urn:ietf:params:oauth:grant-type:token-exchange", request.Form.Get("grant_type"))

@@ -413,6 +413,28 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.HandleCallback(w, r)
 }
 
+// ServeIDJAGCIMD serves muster's private_key_jwt Client ID Metadata Document.
+// The key file is read on every request, so a rotated Secret is published
+// without a restart; backends refetch it after max-age.
+func (h *Handler) ServeIDJAGCIMD(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	configuration := h.manager.config
+	metadata, err := newIDJAGClientMetadata(configuration.GetIDJAGClientID(), configuration.ClientAssertionSigningKeyFile)
+	if err != nil {
+		logging.Error("OAuth", err, "Failed to build the ID-JAG client metadata document")
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	if err := json.NewEncoder(w).Encode(metadata); err != nil {
+		logging.Error("OAuth", err, "Failed to encode the ID-JAG client metadata document")
+	}
+}
+
 // ServeCIMD handles GET requests to serve the Client ID Metadata Document (CIMD).
 // This allows muster to self-host its own CIMD without requiring external static hosting.
 // The CIMD is dynamically generated from the OAuth configuration.
