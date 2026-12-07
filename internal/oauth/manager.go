@@ -590,7 +590,7 @@ func tokenExchangerOptions(cfg config.OAuthMCPClientConfig) TokenExchangerOption
 		return TokenExchangerOptions{AllowPrivateIP: true, HTTPClient: processTransport}
 	case len(hosts) > 0:
 		return TokenExchangerOptions{
-			HTTPClient: tracedClient(oidc.NewHostScopedPrivateIPHTTPClient(hosts, oidc.DefaultHTTPTimeout, extraCAPool(cfg.ExtraCAFile))),
+			HTTPClient: oidc.NewHostScopedPrivateIPHTTPClient(hosts, oidc.DefaultHTTPTimeout, extraCAPool(cfg.ExtraCAFile)),
 		}
 	case cfg.ExtraCAFile != "":
 		logging.Warn("OAuth", "--extra-ca-file without oauth.mcpClient.tokenExchange.allowPrivateIPTokenEndpointHosts lets every token endpoint resolve to any private, loopback or link-local address; list the token endpoint hosts that resolve privately: a later release keeps the SSRF guard on here")
