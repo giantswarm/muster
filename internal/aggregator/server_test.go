@@ -1091,26 +1091,23 @@ func TestDiscoverProtectedResourceMetadata(t *testing.T) {
 			"path-based well-known must use the raw MCP URL path")
 	})
 
-	t.Run("trailing slash on MCP URL path is stripped before composing well-known", func(t *testing.T) {
+	t.Run("trailing slash on resource path is preserved in well-known discovery", func(t *testing.T) {
 		var seenPaths []string
 		var mcp *httptest.Server
 		mcp = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			seenPaths = append(seenPaths, r.URL.Path)
-			if r.URL.Path == "/.well-known/oauth-protected-resource/v1/mcp" {
+			if r.URL.Path == "/.well-known/oauth-protected-resource/v1/mcp/" {
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = fmt.Fprint(w, prmBody("https://issuer.example", mcp.URL+"/v1/mcp"))
+				_, _ = fmt.Fprint(w, prmBody("https://issuer.example", mcp.URL+"/v1/mcp/"))
 				return
 			}
 			http.NotFound(w, r)
 		}))
 		defer mcp.Close()
 
-		_, err := discoverProtectedResourceMetadata(context.Background(), "backend", mcp.URL+"/v1/mcp/", nil)
+		_, err := discoverProtectedResourceMetadata(t.Context(), "backend", mcp.URL+"/v1/mcp/", nil)
 		require.NoError(t, err)
-		for _, p := range seenPaths {
-			assert.NotEqual(t, "/.well-known/oauth-protected-resource/v1/mcp/", p,
-				"trailing slash must be stripped from path before composing well-known")
-		}
+		assert.Contains(t, seenPaths, "/.well-known/oauth-protected-resource/v1/mcp/")
 	})
 
 	t.Run("falls back to root well-known when path-based 404s", func(t *testing.T) {

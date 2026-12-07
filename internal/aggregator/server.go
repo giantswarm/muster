@@ -1786,16 +1786,7 @@ func (a *AggregatorServer) createStandardMux(mcpHandler http.Handler) http.Handl
 				slog.String("path", startPath))
 		}
 
-		// Mount the CIMD handler if self-hosting is enabled
-		if oauthHandler.ShouldServeCIMD() {
-			cimdPath := oauthHandler.GetCIMDPath()
-			cimdHandler := oauthHandler.GetCIMDHandler()
-			if cimdPath != "" && cimdHandler != nil {
-				mux.HandleFunc(cimdPath, cimdHandler)
-				logging.InfoWithAttrs("Aggregator", "Mounted self-hosted CIMD",
-					slog.String("path", cimdPath))
-			}
-		}
+		api.MountClientIDMetadataDocuments(mux, oauthHandler)
 	}
 
 	// Without OAuth, there is no ValidateToken middleware to set session/subject.
@@ -2888,6 +2879,10 @@ func (a *AggregatorServer) tryConnectWithToken(ctx context.Context, serverName, 
 // ProtectedResourceMetadata contains OAuth information discovered from
 // the /.well-known/oauth-protected-resource endpoint.
 type ProtectedResourceMetadata struct {
+	metadataURL        string
+	resourceRequestURL string
+	// AuthorizationServers lists the authorization server issuers advertised by the resource.
+	AuthorizationServers []string
 	// Issuer is the authorization server URL
 	Issuer string
 	// Scope is the space-separated list of required scopes
@@ -3038,6 +3033,7 @@ func tryWWWAuthenticate(ctx context.Context, httpClient *http.Client, serverURL 
 		logging.Warn("AuthTools", "WWW-Authenticate probe: ignoring protected resource metadata for %s: %v", serverURL, err)
 		return nil
 	}
+	md.resourceRequestURL = serverURL
 	return md
 }
 
@@ -3062,7 +3058,7 @@ func fetchProtectedResourceMetadata(ctx context.Context, httpClient *http.Client
 		AuthorizationServers []string `json:"authorization_servers"`
 		ScopesSupported      []string `json:"scopes_supported"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&metadata); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(nil, resp.Body, 1<<20)).Decode(&metadata); err != nil {
 		return nil, fmt.Errorf("failed to parse resource metadata: %w", err)
 	}
 	if len(metadata.AuthorizationServers) == 0 {
@@ -3070,8 +3066,10 @@ func fetchProtectedResourceMetadata(ctx context.Context, httpClient *http.Client
 	}
 
 	result := &ProtectedResourceMetadata{
-		Issuer:   metadata.AuthorizationServers[0],
-		Resource: metadata.Resource,
+		metadataURL:          metadataURL,
+		Issuer:               metadata.AuthorizationServers[0],
+		AuthorizationServers: metadata.AuthorizationServers,
+		Resource:             metadata.Resource,
 	}
 	if len(metadata.ScopesSupported) > 0 {
 		result.Scope = strings.Join(metadata.ScopesSupported, " ")
@@ -3347,13 +3345,22 @@ func (a *AggregatorServer) exchangeTokenAndCreateClient(
 	if oauthHandler == nil || !oauthHandler.IsEnabled() {
 		return nil, time.Time{}, "", fmt.Errorf("OAuth handler not available for token exchange to %s", serverName)
 	}
-
 	caller, delegated := api.DelegatedCallerFromContext(ctx)
+	if delegated && serverInfo.AuthConfig.TokenExchange.IDJAG != nil {
+		return nil, time.Time{}, "", fmt.Errorf("ID-JAG delegation requires Dex delegation support")
+	}
+	if err := validateIDJAGResourceMetadata(ctx, serverInfo); err != nil {
+		return nil, time.Time{}, "", err
+	}
 	var idToken, userID string
 	if delegated {
 		idToken, userID = caller.Token, delegatedCacheKey(sessionID, serverName)
 	} else {
-		idToken = getIDTokenForForwarding(ctx, sessionID, musterIssuer, a.sessionRefresher())
+		if serverInfo.AuthConfig.TokenExchange.IDJAG != nil {
+			idToken = getIDTokenForIDJAG(ctx, sessionID, musterIssuer, a.sessionRefresher())
+		} else {
+			idToken = getIDTokenForForwarding(ctx, sessionID, musterIssuer, a.sessionRefresher())
+		}
 		if idToken == "" {
 			return nil, time.Time{}, "", fmt.Errorf("no ID token available for token exchange to %s", serverName)
 		}
@@ -3385,6 +3392,7 @@ func (a *AggregatorServer) exchangeTokenAndCreateClient(
 		clientSecret,
 		serverInfo.AuthConfig.RequiredAudiences,
 	)
+	exchangeConfig.ServerName = serverName
 	if err != nil {
 		logging.WarnWithAttrs("Aggregator", "Failed to format audience scopes (continuing without audiences)",
 			slog.String("server", serverName),
@@ -3397,8 +3405,8 @@ func (a *AggregatorServer) exchangeTokenAndCreateClient(
 		}
 	}
 
-	exchangedToken, err := oauthHandler.ExchangeTokenForRemoteCluster(
-		ctx, idToken, userID, &exchangeConfig.TokenExchangeConfig,
+	backendToken, err := api.ExchangeBackendToken(
+		ctx, oauthHandler, idToken, userID, &exchangeConfig.TokenExchangeConfig,
 	)
 	if delegated {
 		logDelegatedExchange(caller, sessionID, serverName, err)
@@ -3410,11 +3418,7 @@ func (a *AggregatorServer) exchangeTokenAndCreateClient(
 	if err != nil {
 		return nil, time.Time{}, "", fmt.Errorf("token exchange failed for %s: %w", serverName, err)
 	}
-
-	tokenExpiry, err := pkgoauth.Expiry(exchangedToken)
-	if err != nil {
-		logging.Debug("TokenExchange", "Could not extract expiry from exchanged token, proactive refresh disabled: %v", err)
-	}
+	exchangedToken, tokenExpiry := backendToken.AccessToken, backendToken.ExpiresAt
 
 	reexchange, onStaleToken := a.makeTokenExchangeRefreshClosures(
 		serverName, sessionID, userID, musterIssuer, oauthHandler, &exchangeConfig,
@@ -3425,7 +3429,10 @@ func (a *AggregatorServer) exchangeTokenAndCreateClient(
 	if err != nil {
 		return nil, time.Time{}, "", err
 	}
-	client := internalmcp.NewStreamableHTTPClientWithHeaderFunc(serverInfo.URL, headerFunc).WithHeaders(headers).WithMeta(serverInfo.RequestMeta).WithTimeout(serverInfo.Timeout).WithMaxCallDuration(serverInfo.MaxCallDuration).WithTransport(api.ServerTransport(serverInfo.Name))
+	client := internalmcp.NewStreamableHTTPClientWithHeaderFunc(serverInfo.URL, headerFunc).WithHeaders(headers).WithMeta(serverInfo.RequestMeta).WithTimeout(serverInfo.Timeout).WithMaxCallDuration(serverInfo.MaxCallDuration).WithTransport(a.backendTransport(serverInfo.Name))
+	if exchangeConfig.IDJAG != nil {
+		tokenExpiry = time.Time{}
+	}
 	return client, tokenExpiry, exchangedToken, nil
 }
 
@@ -3616,7 +3623,7 @@ func (a *AggregatorServer) callToolWithTokenExchangeRetry(
 			a.connPool.Evict(sessionID, serverName)
 		}
 
-		retryClient, retryCleanup, retryErr := a.getOrCreateClientForToolCall(ctx, serverName, sessionID, sub)
+		retryClient, retryCleanup, retryErr := a.getOrCreateClientForToolCall(api.WithTokenExchangeRefresh(ctx), serverName, sessionID, sub)
 		if retryErr != nil {
 			return nil, fmt.Errorf("retry after token re-exchange failed for %s: %w", serverName, retryErr)
 		}

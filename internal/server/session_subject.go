@@ -5,28 +5,14 @@ import (
 	"errors"
 	"fmt"
 
-	oauth "github.com/giantswarm/mcp-oauth"
 	"github.com/giantswarm/mcp-oauth/providers"
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/config"
 )
 
-// validateBearer is a test seam around (*oauth.Server).ValidateToken.
-var validateBearer = func(s *oauth.Server, ctx context.Context, bearerToken string) (*providers.UserInfo, error) {
-	return s.ValidateToken(ctx, bearerToken)
-}
-
-// SessionSubject implements api.SessionSubjectResolver with the decision the
-// MCP endpoint makes for an externally issued bearer: mcp-oauth's
-// ValidateToken picks the token source, and the endpoint serves a delegated
-// token and a forwarded ID token as the token's own sub and any other
-// trusted-issuer token as the issuer's subjectClaim mapping.
-func (s *OAuthHTTPServer) SessionSubject(ctx context.Context, bearer string) (string, error) {
-	userInfo, err := validateBearer(s.oauthServer, ctx, bearer)
-	if err != nil {
-		return "", err
-	}
+// SessionSubject applies the MCP endpoint's identity mapping to validated user info.
+func (s *OAuthHTTPServer) SessionSubject(_ context.Context, userInfo *providers.UserInfo) (string, error) {
 	if userInfo == nil || userInfo.ID == "" {
 		return "", errors.New("the token yields no subject")
 	}
@@ -37,14 +23,10 @@ func (s *OAuthHTTPServer) SessionSubject(ctx context.Context, bearer string) (st
 	case s.isDelegated(userInfo), userInfo.TokenSource == providers.TokenSourceSSO:
 		return userInfo.ID, nil
 	case userInfo.TokenSource == providers.TokenSourceTrustedIssuer:
-		acceptance, err := acceptTrustedIssuerToken(s.oauthServer, ctx, bearer)
-		if err != nil {
-			return "", err
+		if userInfo.Username == "" {
+			return "", errors.New("the token yields no mapped subject")
 		}
-		if acceptance.Subject == "" {
-			return "", errors.New("the token yields no subject")
-		}
-		return acceptance.Subject, nil
+		return userInfo.Username, nil
 	default:
 		return "", fmt.Errorf("a %q token is not an externally issued token", userInfo.TokenSource)
 	}
@@ -52,12 +34,12 @@ func (s *OAuthHTTPServer) SessionSubject(ctx context.Context, bearer string) (st
 
 // SessionSubject implements api.SessionSubjectResolver once OIDC discovery
 // completed.
-func (l *LazyOAuthHTTPServer) SessionSubject(ctx context.Context, bearer string) (string, error) {
+func (l *LazyOAuthHTTPServer) SessionSubject(ctx context.Context, userInfo *providers.UserInfo) (string, error) {
 	inner, err := l.readyInner()
 	if err != nil {
 		return "", err
 	}
-	return inner.SessionSubject(ctx, bearer)
+	return inner.SessionSubject(ctx, userInfo)
 }
 
 var (
@@ -69,9 +51,9 @@ var (
 // accepts when it lists no subjectIssuers: the Dex issuer of muster's own
 // sign-in. Another provider has none, so its grant targets list
 // subjectIssuers.
-func defaultSubjectIssuer(cfg config.OAuthServerConfig) string {
-	if cfg.Provider == OAuthProviderDex {
-		return cfg.Dex.IssuerURL
+func defaultSubjectIssuer(configuration config.OAuthServerConfig) string {
+	if configuration.Provider == OAuthProviderDex {
+		return configuration.Dex.IssuerURL
 	}
 	return ""
 }

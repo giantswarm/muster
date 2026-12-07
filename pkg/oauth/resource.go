@@ -181,12 +181,20 @@ func ProtectedResourceMetadataURLs(serverURL string) ([]string, error) {
 	}
 
 	root := parsed.Scheme + "://" + parsed.Host
-	path := strings.TrimSuffix(parsed.EscapedPath(), "/")
-	if path == "" {
-		return []string{root + WellKnownProtectedResource}, nil
+	path := parsed.EscapedPath()
+	if path == "/" {
+		path = ""
+	}
+	query := ""
+	if parsed.RawQuery != "" || parsed.ForceQuery {
+		query = "?" + parsed.RawQuery
+	}
+	specific := root + WellKnownProtectedResource + path + query
+	if path == "" && query == "" {
+		return []string{specific}, nil
 	}
 	return []string{
-		root + WellKnownProtectedResource + path,
+		specific,
 		root + WellKnownProtectedResource,
 	}, nil
 }

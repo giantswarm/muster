@@ -48,9 +48,6 @@ func (m *mockOAuthHandler) GetCallbackPath() string                             
 func (m *mockOAuthHandler) GetStartPath() string                                   { return "" }
 func (m *mockOAuthHandler) GetStartHandler() http.HandlerFunc                      { return nil }
 func (m *mockOAuthHandler) GetHTTPHandler() http.Handler                           { return nil }
-func (m *mockOAuthHandler) ShouldServeCIMD() bool                                  { return false }
-func (m *mockOAuthHandler) GetCIMDPath() string                                    { return "" }
-func (m *mockOAuthHandler) GetCIMDHandler() http.HandlerFunc                       { return nil }
 func (m *mockOAuthHandler) GetToken(_, _ string) *api.OAuthToken                   { return nil }
 func (m *mockOAuthHandler) GetTokenByIssuer(_, _ string) *api.OAuthToken           { return nil }
 func (m *mockOAuthHandler) FindTokenWithIDToken(_ string) *api.OAuthToken          { return nil }
@@ -1233,7 +1230,8 @@ func TestMakeTokenExchangeRefreshClosures_ReexchangeMintsFromFreshSubject(t *tes
 		getFullTokenFunc: func(string, string) *api.OAuthToken {
 			return &api.OAuthToken{IDToken: subjectToken}
 		},
-		exchangeFunc: func(_ context.Context, localToken, userID string, config *api.TokenExchangeConfig) (string, error) {
+		exchangeFunc: func(ctx context.Context, localToken, userID string, config *api.TokenExchangeConfig) (string, error) {
+			require.True(t, api.TokenExchangeRefreshRequested(ctx))
 			gotSubject, gotUserID, gotConfig = localToken, userID, config
 			return "fresh-backend-token", nil
 		},
@@ -1332,7 +1330,7 @@ func TestEstablishConnectionWithTokenExchange_RefreshUsesResolvedConfig(t *testi
 			if len(gotConfigs) == 1 {
 				// Already within tokenExchangeRefreshMargin: forces re-exchange
 				// on the first header invocation.
-				return unsignedJWT(t, map[string]any{"exp": time.Now().Add(time.Minute).Unix()}), nil
+				return unsignedJWT(t, map[string]any{"exp": time.Now().Add(-time.Minute).Unix()}), nil
 			}
 			return unsignedJWT(t, map[string]any{"exp": time.Now().Add(time.Hour).Unix()}), nil
 		},
@@ -1417,7 +1415,7 @@ func TestExchangeTokenAndCreateClient_RefreshUsesResolvedConfig(t *testing.T) {
 			if len(gotConfigs) == 1 {
 				// Already within tokenExchangeRefreshMargin: forces re-exchange
 				// on the first header invocation.
-				return unsignedJWT(t, map[string]any{"exp": time.Now().Add(time.Minute).Unix()}), nil
+				return unsignedJWT(t, map[string]any{"exp": time.Now().Add(-time.Minute).Unix()}), nil
 			}
 			return unsignedJWT(t, map[string]any{"exp": time.Now().Add(time.Hour).Unix()}), nil
 		},
@@ -1621,3 +1619,5 @@ func TestExpiredTokenCallSites(t *testing.T) {
 	assert.NotContains(t, logBuf.String(), "%!")
 	assert.NotContains(t, logBuf.String(), "<nil>")
 }
+
+func (m *mockOAuthHandler) ClientIDMetadataDocuments() map[string]http.HandlerFunc { return nil }

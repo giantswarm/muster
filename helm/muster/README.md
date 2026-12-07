@@ -151,6 +151,7 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | muster.outbound.interceptingProxyCA.secret.name | string | `""` |  |
 | muster.outbound.interceptingProxyCA.secret.key | string | `"ca.pem"` |  |
 | muster.oauth.mcpClient.enabled | bool | `false` |  |
+| muster.oauth.mcpClient.clientAssertionKeyVersion | int | `1` |  |
 | muster.oauth.mcpClient.publicUrl | string | `""` |  |
 | muster.oauth.mcpClient.clientId | string | `""` |  |
 | muster.oauth.mcpClient.callbackPath | string | `"/oauth/proxy/callback"` |  |

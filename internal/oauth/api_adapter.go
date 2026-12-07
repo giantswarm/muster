@@ -332,19 +332,9 @@ func (a *Adapter) GetStartHandler() http.HandlerFunc {
 	return a.manager.GetStartHandler()
 }
 
-// GetCIMDPath returns the path for serving the CIMD.
-func (a *Adapter) GetCIMDPath() string {
-	return a.manager.GetCIMDPath()
-}
-
-// ShouldServeCIMD returns true if muster should serve its own CIMD.
-func (a *Adapter) ShouldServeCIMD() bool {
-	return a.manager.ShouldServeCIMD()
-}
-
-// GetCIMDHandler returns the HTTP handler for serving the CIMD.
-func (a *Adapter) GetCIMDHandler() http.HandlerFunc {
-	return a.manager.GetCIMDHandler()
+// ClientIDMetadataDocuments returns the self-hosted Client ID Metadata Documents by path.
+func (a *Adapter) ClientIDMetadataDocuments() map[string]http.HandlerFunc {
+	return a.manager.ClientIDMetadataDocuments()
 }
 
 // RegisterServer registers OAuth configuration for a remote MCP server.
@@ -368,6 +358,15 @@ func (a *Adapter) ExchangeTokenForRemoteCluster(ctx context.Context, localToken,
 
 	// Pass API config directly - no conversion needed (DRY principle)
 	return a.manager.ExchangeTokenForRemoteCluster(ctx, localToken, userID, config)
+}
+
+// ExchangeTokenWithExpiry retains the backend's expires_in through the API boundary.
+func (a *Adapter) ExchangeTokenWithExpiry(ctx context.Context, localToken, userID string, configuration *api.TokenExchangeConfig) (*api.OAuthToken, error) {
+	result, err := a.manager.exchangeToken(ctx, localToken, userID, configuration)
+	if err != nil {
+		return nil, err
+	}
+	return &api.OAuthToken{AccessToken: result.AccessToken, ExpiresAt: result.ExpiresAt}, nil
 }
 
 // ProbeTokenEndpoint implements api.TokenEndpointProber.

@@ -89,7 +89,7 @@ func createStores(ctx context.Context, cfg AggregatorConfig) (storeBundle, error
 		tenantOwners:    oauthstore.NewValkeyTenantOwnerStore(client, keyPrefix),
 		valkeyClient:    client,
 		keyPrefix:       keyPrefix,
-		encryptor:       createEncryptor(oauthCfg),
+		encryptor:       valkeyEncryptor(oauthCfg),
 	}, nil
 }
 
@@ -173,17 +173,22 @@ func createEncryptor(oauthCfg config.OAuthServerConfig) *security.Encryptor {
 	}
 	keyBytes, err := security.DecodeKey(oauthCfg.EncryptionKey)
 	if err != nil {
-		logging.WarnWithAttrs("Aggregator", "Failed to decode encryption key for Valkey stores",
+		logging.WarnWithAttrs("Aggregator", "Failed to decode oauth.server.encryptionKey",
 			slog.String("error", err.Error()))
 		return nil
 	}
 	enc, err := security.NewEncryptor(keyBytes)
 	if err != nil {
-		logging.WarnWithAttrs("Aggregator", "Failed to create encryptor for Valkey stores",
+		logging.WarnWithAttrs("Aggregator", "Failed to create the oauth.server.encryptionKey encryptor",
 			slog.String("error", err.Error()))
 		return nil
 	}
-	if enc.IsEnabled() {
+	return enc
+}
+
+func valkeyEncryptor(oauthCfg config.OAuthServerConfig) *security.Encryptor {
+	enc := createEncryptor(oauthCfg)
+	if enc != nil && enc.IsEnabled() {
 		logging.Info("Aggregator", "Token encryption at rest enabled for Valkey stores (AES-256-GCM)")
 	}
 	return enc

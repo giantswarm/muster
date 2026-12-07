@@ -401,6 +401,10 @@
                                         }
                                     }
                                 },
+                                "clientAssertionKeyVersion": {
+                                    "type": "integer",
+                                    "minimum": 1
+                                },
                                 "clientId": {
                                     "type": "string"
                                 },

@@ -40,12 +40,10 @@ const (
 	TokenExchangeFailureConnector TokenExchangeFailureClass = "TokenExchangeConnector"
 )
 
-// TokenExchangeCredentialsError reports that the client credentials for a
-// token exchange could not be loaded: the referenced Secret does not exist,
-// is not readable or lacks the configured keys. It is typed so the failure is
-// classified by what it is, not by the text of a Kubernetes API error.
+// TokenExchangeCredentialsError reports that client credentials could not be
+// loaded from a referenced Secret or installation signing-key file.
 type TokenExchangeCredentialsError struct {
-	// Secret is the "namespace/name" of the referenced Secret.
+	// Secret is the "namespace/name" of a referenced Secret, empty for an installation file.
 	Secret string
 	Err    error
 }
@@ -65,6 +63,9 @@ func NewTokenExchangeCredentialsError(ref *ClientCredentialsSecretRef, defaultNa
 }
 
 func (e *TokenExchangeCredentialsError) Error() string {
+	if e.Secret == "" {
+		return fmt.Sprintf("token exchange client credentials: %v", e.Err)
+	}
 	return fmt.Sprintf("token exchange credentials from Secret %s: %v", e.Secret, e.Err)
 }
 
@@ -117,6 +118,21 @@ func ClassifyTokenExchangeError(err error) TokenExchangeFailureClass {
 	var unavailableErr *TokenEndpointUnavailableError
 	if errors.As(err, &unavailableErr) {
 		return TokenExchangeFailureEndpoint
+	}
+	var idJAGFailure *oidc.IDJAGError
+	if errors.As(err, &idJAGFailure) {
+		var issuanceRefusal *oidc.TokenExchangeError
+		if idJAGFailure.Stage == oidc.IDJAGStageIssuance && errors.As(idJAGFailure, &issuanceRefusal) {
+			return classifyTokenEndpointRefusal(issuanceRefusal)
+		}
+		switch {
+		case idJAGFailure.StatusCode >= 500, idJAGFailure.StatusCode == 0, idJAGFailure.StatusCode >= 300 && idJAGFailure.StatusCode < 400, idJAGFailure.Code == "refused":
+			return TokenExchangeFailureEndpoint
+		case idJAGFailure.Code == "invalid_client":
+			return TokenExchangeFailureCredentials
+		default:
+			return TokenExchangeFailureNone
+		}
 	}
 
 	var refusal *oidc.TokenExchangeError

@@ -1,0 +1,39 @@
+package oauth
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/giantswarm/mcp-oauth/providers/oidc"
+
+	"github.com/giantswarm/muster/v5/internal/api"
+)
+
+func (e *TokenExchanger) probeIDJAG(ctx context.Context, configuration *api.TokenExchangeConfig) error {
+	source := configuration.IDJAGSource
+	if source == nil {
+		return fmt.Errorf("ID-JAG source is not configured")
+	}
+	signer, keyID, err := e.clientAssertionKey()
+	if err != nil {
+		return &api.TokenExchangeCredentialsError{Err: err}
+	}
+	probeError := e.Probe(ctx, &api.TokenExchangeConfig{Enabled: true, DexTokenEndpoint: source.TokenEndpoint, ConnectorID: configuration.ConnectorID, ClientID: source.ClientID, ClientSecret: source.ClientSecret})
+	if api.ClassifyTokenExchangeError(probeError) != api.TokenExchangeFailureNone {
+		return probeError
+	}
+	client := e.idJAGHTTPClient
+	clientID, err := e.resolveIDJAGClientID(configuration.IDJAG)
+	if err != nil {
+		return err
+	}
+	metadata, err := e.discoverResourceAuthorizationServer(ctx, configuration.IDJAG.Issuer)
+	if err != nil {
+		return &api.TokenEndpointUnavailableError{Endpoint: configuration.IDJAG.Issuer, Err: err}
+	}
+	_, err = oidc.NewIDJAGClient(oidc.TokenExchangeClientOptions{HTTPClient: client, AllowPrivateIP: e.allowPrivateIP}).RequestAccessToken(ctx, oidc.IDJAGRequest{
+		Issuer: configuration.IDJAG.Issuer, TokenEndpoint: metadata.TokenEndpoint, Resource: configuration.IDJAG.Resource,
+		ClientID: clientID, ClientAssertionSigner: signer, ClientAssertionKeyID: keyID,
+	}, "muster-token-endpoint-probe")
+	return err
+}

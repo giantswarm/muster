@@ -19,8 +19,10 @@ func (h *routeOAuthHandler) IsEnabled() bool                   { return true }
 func (h *routeOAuthHandler) GetCallbackPath() string           { return "/oauth/proxy/callback" }
 func (h *routeOAuthHandler) GetHTTPHandler() http.Handler      { return h.callback }
 func (h *routeOAuthHandler) GetStartPath() string              { return "" }
-func (h *routeOAuthHandler) ShouldServeCIMD() bool             { return false }
 func (h *routeOAuthHandler) GetStartHandler() http.HandlerFunc { return nil }
+func (h *routeOAuthHandler) ClientIDMetadataDocuments() map[string]http.HandlerFunc {
+	return nil
+}
 
 // A server outside muster's namespace signs in through its namespace's
 // redirect URI, so the callback must be served there too.

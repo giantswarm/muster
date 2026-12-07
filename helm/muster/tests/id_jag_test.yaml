@@ -1,0 +1,30 @@
+suite: ID-JAG client assertion key
+templates:
+  - templates/configmap.yaml
+  - templates/deployment.yaml
+tests:
+  - it: derives the key from the encryption key, version 1 by default
+    set:
+      muster.oauth.mcpClient.enabled: true
+      muster.oauth.mcpClient.publicUrl: https://muster.example.com
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'clientAssertionKeyVersion: 1'
+        template: templates/configmap.yaml
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: client-assertion-signing-key
+          any: true
+        template: templates/deployment.yaml
+  - it: rotates by raising the version
+    set:
+      muster.oauth.mcpClient.enabled: true
+      muster.oauth.mcpClient.publicUrl: https://muster.example.com
+      muster.oauth.mcpClient.clientAssertionKeyVersion: 2
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'clientAssertionKeyVersion: 2'
+        template: templates/configmap.yaml

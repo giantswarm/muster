@@ -673,6 +673,11 @@ muster:
       # Enable OAuth MCP client/proxy functionality
       enabled: false
 
+      # Version of the ID-JAG client assertion signing key muster derives from
+      # muster.oauth.server.encryptionKey. Muster also publishes the next
+      # version, so raising this by one rotates the key without refusals.
+      clientAssertionKeyVersion: 1  # @schema minimum: 1
+
       # Publicly accessible URL of the Muster Server
       # This is used to construct OAuth callback URLs and auto-generate the CIMD.
       # Example: "https://muster.example.com"

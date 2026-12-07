@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"context"
+	"crypto"
 	"crypto/subtle"
 	"fmt"
 	"log/slog"
@@ -38,6 +39,13 @@ type TokenExchanger struct {
 	// allowPrivateIP allows token endpoints on private IP addresses.
 	// This is useful for internal/VPN deployments.
 	allowPrivateIP bool
+	// clientAssertionSigner signs the private_key_jwt client assertions of
+	// ID-JAG redemption; clientAssertionKeyID is its RFC 7638 kid.
+	clientAssertionSigner crypto.Signer
+	clientAssertionKeyID  string
+	idJAGCIMDClientID     string
+	idJAGHTTPClient       *http.Client
+	idJAGMetadataClient   *pkgoauth.Client
 }
 
 // DefaultOIDCScopes is the default set of scopes requested for OIDC token exchange.
@@ -47,6 +55,11 @@ const DefaultOIDCScopes = "openid profile email groups"
 
 // TokenExchangerOptions configures the TokenExchanger.
 type TokenExchangerOptions struct {
+	// ClientAssertionSigner signs the ES256 client assertions of ID-JAG redemption.
+	ClientAssertionSigner crypto.Signer
+	// IDJAGCIMDClientID is the URL of muster's ID-JAG Client ID Metadata Document,
+	// the client ID used at backends whose MCPServer names none.
+	IDJAGCIMDClientID string
 	// Logger for debug/info messages (nil uses default logger).
 	Logger *slog.Logger
 
@@ -95,15 +108,22 @@ func NewTokenExchangerWithOptions(opts TokenExchangerOptions) *TokenExchanger {
 	}
 
 	return &TokenExchanger{
-		client:         client,
-		cache:          cache,
-		logger:         logger,
-		allowPrivateIP: opts.AllowPrivateIP,
+		client:                client,
+		cache:                 cache,
+		logger:                logger,
+		allowPrivateIP:        opts.AllowPrivateIP,
+		clientAssertionSigner: opts.ClientAssertionSigner,
+		clientAssertionKeyID:  clientAssertionKeyID(opts.ClientAssertionSigner),
+		idJAGCIMDClientID:     opts.IDJAGCIMDClientID,
+		idJAGHTTPClient:       httpClient,
+		idJAGMetadataClient:   pkgoauth.NewClient(pkgoauth.WithHTTPClient(httpClient)),
 	}
 }
 
 // ExchangeRequest contains the parameters for a token exchange operation.
 type ExchangeRequest struct {
+	// ForceRefresh bypasses the ID-JAG access-token cache for renewal or a backend refusal.
+	ForceRefresh bool
 	// Config is the token exchange configuration for the target cluster.
 	// Uses the API type directly to avoid duplication (DRY principle).
 	Config *api.TokenExchangeConfig
@@ -156,6 +176,9 @@ func validateExchangeRequest(req *ExchangeRequest) error {
 	if req.SubjectToken == "" {
 		return fmt.Errorf("subject token is required")
 	}
+	if req.Config.IDJAG != nil {
+		return validateIDJAGRequest(req)
+	}
 	if req.Config.DexTokenEndpoint == "" {
 		return fmt.Errorf("dex token endpoint is required")
 	}
@@ -189,6 +212,9 @@ func validateExchangeRequest(req *ExchangeRequest) error {
 func (e *TokenExchanger) Exchange(ctx context.Context, req *ExchangeRequest) (*ExchangeResult, error) {
 	if err := validateExchangeRequest(req); err != nil {
 		return nil, err
+	}
+	if req.Config.IDJAG != nil {
+		return e.exchangeIDJAG(ctx, req)
 	}
 
 	tokenType, scopes := getExchangeDefaults(req)
@@ -401,4 +427,25 @@ func validateTokenIssuer(token, expectedIssuer string) error {
 func isJWTToken(token string) bool {
 	parts := strings.Split(token, ".")
 	return len(parts) == 3
+}
+
+// clientAssertionKeyID is the kid of signer's client assertions, or empty
+// without a usable signer.
+func clientAssertionKeyID(signer crypto.Signer) string {
+	if signer == nil {
+		return ""
+	}
+	public, err := oidc.ClientAssertionPublicJWK(signer)
+	if err != nil {
+		return ""
+	}
+	return public.KeyID
+}
+
+// clientAssertionKey returns the signer and kid of muster's client assertions.
+func (e *TokenExchanger) clientAssertionKey() (crypto.Signer, string, error) {
+	if e.clientAssertionSigner == nil || e.clientAssertionKeyID == "" {
+		return nil, "", fmt.Errorf("ID-JAG requires oauth.server.encryptionKey, from which muster derives its client assertion signing key")
+	}
+	return e.clientAssertionSigner, e.clientAssertionKeyID, nil
 }

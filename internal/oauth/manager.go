@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
+	"github.com/giantswarm/mcp-oauth/security"
 
 	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 
@@ -35,6 +36,10 @@ type Manager struct {
 	client         *Client
 	handler        *Handler
 	tokenExchanger *TokenExchanger
+	idJAGProvider  *config.DexConfig
+	// idJAGCIMD is muster's ID-JAG Client ID Metadata Document, or nil
+	// without a client assertion signing key.
+	idJAGCIMD []byte
 
 	// Server authentication metadata: serverName -> AuthServerConfig
 	serverConfigs map[string]*AuthServerConfig
@@ -68,7 +73,9 @@ type AuthServerConfig struct {
 type ManagerOption func(*managerOptions)
 
 type managerOptions struct {
-	clientOpts []ClientOption
+	clientOpts                  []ClientOption
+	idJAGProvider               *config.DexConfig
+	clientAssertionKeyEncryptor *security.Encryptor
 }
 
 // WithValkeyTokenStore injects a Valkey-backed TokenStorer into the OAuth client.
@@ -129,13 +136,29 @@ func NewManager(cfg config.OAuthMCPClientConfig, opts ...ManagerOption) *Manager
 		logging.Info("OAuth", "Post-login redirect allowlist enabled with %d entries", len(prefixes))
 	}
 
-	tokenExchanger := NewTokenExchangerWithOptions(tokenExchangerOptions(cfg))
+	exchangeOptions := tokenExchangerOptions(cfg)
+	var idJAGCIMD []byte
+	if mopts.clientAssertionKeyEncryptor != nil && cfg.GetIDJAGCIMDClientID() != "" {
+		signer, keys, err := clientAssertionKeys(mopts.clientAssertionKeyEncryptor, cfg.GetClientAssertionKeyVersion())
+		if err == nil {
+			idJAGCIMD, err = marshalIDJAGCIMD(cfg.GetIDJAGCIMDClientID(), keys)
+		}
+		if err != nil {
+			logging.Error("OAuth", err, "ID-JAG redemption is disabled: no client assertion signing key")
+		} else {
+			exchangeOptions.ClientAssertionSigner = signer
+			exchangeOptions.IDJAGCIMDClientID = cfg.GetIDJAGCIMDClientID()
+		}
+	}
+	tokenExchanger := NewTokenExchangerWithOptions(exchangeOptions)
 
 	m := &Manager{
 		config:         cfg,
 		client:         client,
 		handler:        handler,
 		tokenExchanger: tokenExchanger,
+		idJAGProvider:  mopts.idJAGProvider,
+		idJAGCIMD:      idJAGCIMD,
 		serverConfigs:  make(map[string]*AuthServerConfig),
 	}
 
@@ -213,6 +236,24 @@ func (m *Manager) GetCIMDHandler() http.HandlerFunc {
 		return nil
 	}
 	return m.handler.ServeCIMD
+}
+
+// ClientIDMetadataDocuments returns the handlers of the Client ID Metadata
+// Documents muster serves itself, keyed by request path: the public sign-in
+// client when muster hosts its own, and the ID-JAG client when a public URL and
+// a client assertion signing key are configured.
+func (m *Manager) ClientIDMetadataDocuments() map[string]http.HandlerFunc {
+	if m == nil || m.handler == nil {
+		return nil
+	}
+	documents := map[string]http.HandlerFunc{}
+	if path := m.config.GetCIMDPath(); m.config.ShouldServeCIMD() && path != "" {
+		documents[path] = m.handler.ServeCIMD
+	}
+	if m.idJAGCIMD != nil {
+		documents[config.DefaultOAuthIDJAGCIMDPath] = serveIDJAGCIMD(m.idJAGCIMD)
+	}
+	return documents
 }
 
 // RegisterServer registers OAuth configuration for a remote MCP server.
@@ -468,27 +509,43 @@ func (m *Manager) SetAuthCompletionCallback(callback AuthCompletionCallback) {
 //
 // Returns the exchanged access token, or an error if exchange fails.
 func (m *Manager) ExchangeTokenForRemoteCluster(ctx context.Context, localToken, userID string, config *api.TokenExchangeConfig) (string, error) {
+	result, err := m.exchangeToken(ctx, localToken, userID, config)
+	if err != nil {
+		return "", err
+	}
+	return result.AccessToken, nil
+}
+
+func (m *Manager) exchangeToken(ctx context.Context, localToken, userID string, config *api.TokenExchangeConfig) (*ExchangeResult, error) {
 	if m == nil {
-		return "", fmt.Errorf("OAuth proxy is disabled")
+		return nil, fmt.Errorf("OAuth proxy is disabled")
 	}
 	if m.tokenExchanger == nil {
-		return "", fmt.Errorf("token exchanger not initialized")
+		return nil, fmt.Errorf("token exchanger not initialized")
 	}
 	if config == nil {
-		return "", fmt.Errorf("token exchange config is nil")
+		return nil, fmt.Errorf("token exchange config is nil")
+	}
+	if config.IDJAG != nil {
+		resolved, err := m.resolveIDJAGSource(ctx, config)
+		if err != nil {
+			return nil, err
+		}
+		config = resolved
 	}
 
 	result, err := m.tokenExchanger.Exchange(ctx, &ExchangeRequest{
+		ForceRefresh:     api.TokenExchangeRefreshRequested(ctx),
 		Config:           config,
 		SubjectToken:     localToken,
 		SubjectTokenType: "", // defaults to ID token
 		UserID:           userID,
 	})
 	if err != nil {
-		return "", fmt.Errorf("exchange token for remote cluster: %w", err)
+		return nil, fmt.Errorf("exchange token for backend: %w", err)
 	}
 
-	return result.AccessToken, nil
+	return result, nil
 }
 
 // ProbeTokenEndpoint checks that the token endpoint of config answers as an
@@ -499,6 +556,13 @@ func (m *Manager) ProbeTokenEndpoint(ctx context.Context, config *api.TokenExcha
 	}
 	if m.tokenExchanger == nil {
 		return fmt.Errorf("token exchanger not initialized")
+	}
+	if config != nil && config.IDJAG != nil {
+		resolved, err := m.resolveIDJAGSource(ctx, config)
+		if err != nil {
+			return err
+		}
+		return m.tokenExchanger.probeIDJAG(ctx, resolved)
 	}
 	return m.tokenExchanger.Probe(ctx, config)
 }

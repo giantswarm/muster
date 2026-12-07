@@ -514,6 +514,12 @@ type OAuthMCPClientConfig struct {
 	// for MCPServers with spec.auth.tokenExchange (a remote cluster's Dex).
 	TokenExchange OAuthTokenExchangeClientConfig `yaml:"tokenExchange,omitempty"`
 
+	// ClientAssertionKeyVersion selects the client assertion signing key muster
+	// derives from oauth.server.encryptionKey; 0 means 1. Muster signs with this
+	// version and also publishes the next one, so raising it rotates the key
+	// without refusals.
+	ClientAssertionKeyVersion uint `yaml:"clientAssertionKeyVersion,omitempty"`
+
 	// ExtraCAFile mirrors the process-level --extra-ca-file flag for the
 	// OAuth/token-exchange layer's internal-deployment heuristic. When set,
 	// the token-exchange HTTP client allows resolution to private IP ranges
@@ -607,6 +613,22 @@ func (c *OAuthMCPClientConfig) ShouldServeCIMD() bool {
 	}
 	autoClientID := strings.TrimSuffix(c.PublicURL, "/") + cimdPath
 	return c.ClientID == autoClientID
+}
+
+// GetClientAssertionKeyVersion returns the version of the derived client
+// assertion signing key, at least 1.
+func (c *OAuthMCPClientConfig) GetClientAssertionKeyVersion() uint {
+	return max(c.ClientAssertionKeyVersion, 1)
+}
+
+// GetIDJAGCIMDClientID returns the URL of muster's ID-JAG Client ID Metadata
+// Document, its default client ID at Resource Authorization Servers. It is empty
+// without a public URL.
+func (c *OAuthMCPClientConfig) GetIDJAGCIMDClientID() string {
+	if !c.Enabled || c.PublicURL == "" {
+		return ""
+	}
+	return strings.TrimSuffix(c.PublicURL, "/") + DefaultOAuthIDJAGCIMDPath
 }
 
 // GetCIMDPath returns the path for serving the CIMD.

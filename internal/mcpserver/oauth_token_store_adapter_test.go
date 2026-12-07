@@ -51,9 +51,6 @@ func (m *stubOAuthHandler) GetHTTPHandler() http.Handler                        
 func (m *stubOAuthHandler) GetCallbackPath() string                                { return "" }
 func (m *stubOAuthHandler) GetStartPath() string                                   { return "" }
 func (m *stubOAuthHandler) GetStartHandler() http.HandlerFunc                      { return nil }
-func (m *stubOAuthHandler) GetCIMDPath() string                                    { return "" }
-func (m *stubOAuthHandler) ShouldServeCIMD() bool                                  { return false }
-func (m *stubOAuthHandler) GetCIMDHandler() http.HandlerFunc                       { return nil }
 func (m *stubOAuthHandler) Stop()                                                  {}
 func (m *stubOAuthHandler) SignInFinished(context.Context, string, string) bool    { return false }
 
@@ -321,3 +318,5 @@ func TestMusterTokenStore_SaveToken_RespectsContextCancellation(t *testing.T) {
 	err := store.SaveToken(ctx, &transport.Token{AccessToken: "token"})
 	assert.ErrorIs(t, err, context.Canceled)
 }
+
+func (m *stubOAuthHandler) ClientIDMetadataDocuments() map[string]http.HandlerFunc { return nil }
