@@ -673,13 +673,10 @@ muster:
       # Enable OAuth MCP client/proxy functionality
       enabled: false
 
-      # One ES256 PKCS8 PEM client key per installation, shared by every replica.
-      # nextKey names the Secret key holding the key that replaces it at the next
-      # rotation: muster publishes its public key and never signs with it.
-      clientAssertionSigningKey:
-        existingSecret: ""
-        key: private-key.pem
-        nextKey: ""
+      # Version of the ID-JAG client assertion signing key muster derives from
+      # muster.oauth.server.encryptionKey. Muster also publishes the next
+      # version, so raising this by one rotates the key without refusals.
+      clientAssertionKeyVersion: 1  # @schema minimum: 1
 
       # Publicly accessible URL of the Muster Server
       # This is used to construct OAuth callback URLs and auto-generate the CIMD.

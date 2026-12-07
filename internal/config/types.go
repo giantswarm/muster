@@ -514,12 +514,11 @@ type OAuthMCPClientConfig struct {
 	// for MCPServers with spec.auth.tokenExchange (a remote cluster's Dex).
 	TokenExchange OAuthTokenExchangeClientConfig `yaml:"tokenExchange,omitempty"`
 
-	// ClientAssertionSigningKeyFile holds the installation's ES256 client key, mounted from a Secret.
-	ClientAssertionSigningKeyFile string `yaml:"clientAssertionSigningKeyFile,omitempty"`
-	// ClientAssertionNextSigningKeyFile holds the ES256 key that replaces the
-	// signing key at the next rotation. Muster publishes its public key in the
-	// ID-JAG Client ID Metadata Document and never signs with it.
-	ClientAssertionNextSigningKeyFile string `yaml:"clientAssertionNextSigningKeyFile,omitempty"`
+	// ClientAssertionKeyVersion selects the client assertion signing key muster
+	// derives from oauth.server.encryptionKey; 0 means 1. Muster signs with this
+	// version and also publishes the next one, so raising it rotates the key
+	// without refusals.
+	ClientAssertionKeyVersion uint `yaml:"clientAssertionKeyVersion,omitempty"`
 
 	// ExtraCAFile mirrors the process-level --extra-ca-file flag for the
 	// OAuth/token-exchange layer's internal-deployment heuristic. When set,
@@ -616,11 +615,17 @@ func (c *OAuthMCPClientConfig) ShouldServeCIMD() bool {
 	return c.ClientID == autoClientID
 }
 
+// GetClientAssertionKeyVersion returns the version of the derived client
+// assertion signing key, at least 1.
+func (c *OAuthMCPClientConfig) GetClientAssertionKeyVersion() uint {
+	return max(c.ClientAssertionKeyVersion, 1)
+}
+
 // GetIDJAGCIMDClientID returns the URL of muster's ID-JAG Client ID Metadata
 // Document, its default client ID at Resource Authorization Servers. It is empty
-// without a public URL or a client assertion signing key.
+// without a public URL.
 func (c *OAuthMCPClientConfig) GetIDJAGCIMDClientID() string {
-	if !c.Enabled || c.PublicURL == "" || c.ClientAssertionSigningKeyFile == "" {
+	if !c.Enabled || c.PublicURL == "" {
 		return ""
 	}
 	return strings.TrimSuffix(c.PublicURL, "/") + DefaultOAuthIDJAGCIMDPath

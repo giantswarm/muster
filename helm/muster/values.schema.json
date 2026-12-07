@@ -401,20 +401,9 @@
                                         }
                                     }
                                 },
-                                "clientAssertionSigningKey": {
-                                    "type": "object",
-                                    "additionalProperties": false,
-                                    "properties": {
-                                        "existingSecret": {
-                                            "type": "string"
-                                        },
-                                        "key": {
-                                            "type": "string"
-                                        },
-                                        "nextKey": {
-                                            "type": "string"
-                                        }
-                                    }
+                                "clientAssertionKeyVersion": {
+                                    "type": "integer",
+                                    "minimum": 1
                                 },
                                 "clientId": {
                                     "type": "string"

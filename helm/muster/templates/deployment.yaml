@@ -182,11 +182,6 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
-            {{- if .Values.muster.oauth.mcpClient.clientAssertionSigningKey.existingSecret }}
-            - name: client-assertion-signing-key
-              mountPath: /etc/muster/client-assertion
-              readOnly: true
-            {{- end }}
             - name: tmp
               mountPath: /tmp
             - name: sa-token
@@ -256,19 +251,6 @@ spec:
         - name: config
           configMap:
             name: {{ include "muster.fullname" . }}-config
-        {{- if .Values.muster.oauth.mcpClient.clientAssertionSigningKey.existingSecret }}
-        - name: client-assertion-signing-key
-          secret:
-            secretName: {{ .Values.muster.oauth.mcpClient.clientAssertionSigningKey.existingSecret }}
-            defaultMode: 0440
-            items:
-              - key: {{ .Values.muster.oauth.mcpClient.clientAssertionSigningKey.key | default "private-key.pem" }}
-                path: private-key.pem
-              {{- with .Values.muster.oauth.mcpClient.clientAssertionSigningKey.nextKey }}
-              - key: {{ . }}
-                path: next-private-key.pem
-              {{- end }}
-        {{- end }}
         {{- if .Values.muster.oauth.server.encryptionKey }}
         {{- $key := include "muster.encryptionKey" . | fromJson }}
         - name: encryption-key

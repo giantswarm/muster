@@ -14,7 +14,7 @@ func (e *TokenExchanger) probeIDJAG(ctx context.Context, configuration *api.Toke
 	if source == nil {
 		return fmt.Errorf("ID-JAG source is not configured")
 	}
-	key, keyID, err := readClientAssertionSigningKey(e.clientAssertionSigningKeyFile)
+	signer, keyID, err := e.clientAssertionKey()
 	if err != nil {
 		return &api.TokenExchangeCredentialsError{Err: err}
 	}
@@ -33,7 +33,7 @@ func (e *TokenExchanger) probeIDJAG(ctx context.Context, configuration *api.Toke
 	}
 	_, err = oidc.NewIDJAGClient(oidc.TokenExchangeClientOptions{HTTPClient: client, AllowPrivateIP: e.allowPrivateIP}).Redeem(ctx, oidc.IDJAGRequest{
 		Issuer: configuration.IDJAG.Issuer, TokenEndpoint: metadata.TokenEndpoint, Resource: configuration.IDJAG.Resource,
-		ClientID: clientID, ClientAssertionSigningKey: key, ClientAssertionKeyID: keyID,
+		ClientID: clientID, ClientAssertionSigner: signer, ClientAssertionKeyID: keyID,
 	}, "muster-token-endpoint-probe")
 	return err
 }
