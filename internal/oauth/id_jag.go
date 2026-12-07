@@ -64,7 +64,7 @@ func (e *TokenExchanger) exchangeIDJAG(ctx context.Context, request *ExchangeReq
 			ConnectorID: request.Config.ConnectorID, Scope: request.Config.Scopes, ClientID: source.ClientID, ClientSecret: source.ClientSecret,
 		},
 		Issuer: configuration.Issuer, TokenEndpoint: metadata.TokenEndpoint, Resource: configuration.Resource,
-		ClientID: clientID, ClientAssertionSigningKey: key, ClientAssertionKeyID: keyID,
+		ClientID: clientID, ClientAssertionSigner: key, ClientAssertionKeyID: keyID,
 	})
 	if err != nil {
 		return nil, err

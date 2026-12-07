@@ -33,7 +33,7 @@ func (e *TokenExchanger) probeIDJAG(ctx context.Context, configuration *api.Toke
 	}
 	_, err = oidc.NewIDJAGClient(oidc.TokenExchangeClientOptions{HTTPClient: client, AllowPrivateIP: e.allowPrivateIP}).RequestAccessToken(ctx, oidc.IDJAGRequest{
 		Issuer: configuration.IDJAG.Issuer, TokenEndpoint: metadata.TokenEndpoint, Resource: configuration.IDJAG.Resource,
-		ClientID: clientID, ClientAssertionSigningKey: key, ClientAssertionKeyID: keyID,
+		ClientID: clientID, ClientAssertionSigner: key, ClientAssertionKeyID: keyID,
 	}, "muster-token-endpoint-probe")
 	return err
 }
