@@ -77,9 +77,9 @@ func NewTokenExchangerWithOptions(opts TokenExchangerOptions) *TokenExchanger {
 	httpClient := opts.HTTPClient
 	if httpClient == nil {
 		if opts.AllowPrivateIP {
-			httpClient = oidc.NewDefaultDialHTTPClient(oidc.DefaultHTTPTimeout, nil)
+			httpClient = tracedClient(oidc.NewDefaultDialHTTPClient(oidc.DefaultHTTPTimeout, nil))
 		} else {
-			httpClient = oidc.NewSSRFSafeHTTPClient(oidc.DefaultHTTPTimeout, nil)
+			httpClient = tracedClient(oidc.NewSSRFSafeHTTPClient(oidc.DefaultHTTPTimeout, nil))
 		}
 	}
 
