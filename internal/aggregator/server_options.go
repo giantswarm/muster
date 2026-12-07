@@ -14,9 +14,11 @@ import (
 )
 
 // mcpServerOptions returns the OTEL option chain wired into the aggregator's
-// mcp-go server. WithServerTracing installs the server-wide tracer and W3C
-// propagator that emit mcp.<method> spans on every JSON-RPC dispatch and a
-// tool.<name> span around each tool handler. The Logging and Metrics
+// mcp-go server. The tracer emits mcp.<method> spans on every JSON-RPC
+// dispatch and a tool.<name> span around each tool handler. It has no
+// propagator: the HTTP server span (createHTTPMux) took the caller's trace
+// context from the headers, and an mcp-go propagator would extract it again
+// and make the mcp.<method> span its sibling instead of its child. The Logging and Metrics
 // middlewares execute inside that tool-handler span, so log records pick up
 // trace_id / span_id via the slog ↔ OTel bridge and histogram observations
 // attach the active TraceID as an exemplar — the join Grafana uses to pivot
@@ -31,7 +33,7 @@ import (
 func mcpServerOptions() []server.ServerOption {
 	return []server.ServerOption{
 		server.WithToolHandlerMiddleware(RequestSpan()),
-		mcpotel.WithServerTracing(otel.Tracer(observability.TracerName)),
+		server.WithTracer(mcpotel.NewTracer(otel.Tracer(observability.TracerName))),
 		server.WithToolHandlerMiddleware(Logging()),
 		server.WithToolHandlerMiddleware(Metrics()),
 		server.WithToolHandlerMiddleware(ProgressRelay()),

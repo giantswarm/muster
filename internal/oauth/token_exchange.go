@@ -69,11 +69,19 @@ func NewTokenExchangerWithOptions(opts TokenExchangerOptions) *TokenExchanger {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	httpClient := opts.HTTPClient
+	if httpClient == nil {
+		if opts.AllowPrivateIP {
+			httpClient = tracedClient(oidc.NewDefaultDialHTTPClient(oidc.DefaultHTTPTimeout, nil))
+		} else {
+			httpClient = tracedClient(oidc.NewSSRFSafeHTTPClient(oidc.DefaultHTTPTimeout, nil))
+		}
+	}
 
 	client := oidc.NewTokenExchangeClientWithOptions(oidc.TokenExchangeClientOptions{
 		Logger:         logger,
 		AllowPrivateIP: opts.AllowPrivateIP,
-		HTTPClient:     opts.HTTPClient,
+		HTTPClient:     httpClient,
 	})
 
 	maxEntries := opts.CacheMaxEntries
