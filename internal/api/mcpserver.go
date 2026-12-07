@@ -206,7 +206,8 @@ type MCPServerAuth struct {
 	RequiredAudiences []string `yaml:"requiredAudiences,omitempty" json:"requiredAudiences,omitempty"`
 
 	// TokenExchange obtains backend credentials with RFC 8693. With IDJAG set,
-	// muster redeems an IdP authorization grant at the backend's authorization server.
+	// muster exchanges an ID-JAG from the IdP for an access token at the backend's
+	// authorization server.
 	// When configured, muster exchanges its local token for a token valid on the
 	// remote cluster's Identity Provider (e.g., Dex).
 	//
@@ -328,7 +329,8 @@ func (a *MCPServerAuthAuthorizationServer) SubjectScoped() bool {
 	return a != nil && a.GrantScope == GrantScopeSubject
 }
 
-// TokenExchangeConfig configures backend credentials through RFC 8693 and optional ID-JAG redemption.
+// TokenExchangeConfig configures backend credentials through RFC 8693 and,
+// optionally, an ID-JAG Access Token Request.
 // This enables muster to exchange its local token for a token valid on a remote
 // cluster's Identity Provider (typically Dex).
 //
@@ -345,7 +347,8 @@ func (a *MCPServerAuthAuthorizationServer) SubjectScoped() bool {
 //	    getUserInfo: true
 //	    insecureEnableGroups: true
 type TokenExchangeConfig struct {
-	// IDJAG redeems a Dex identity assertion grant at the backend's issuer.
+	// IDJAG exchanges a Dex-issued ID-JAG for an access token at the backend's
+	// authorization server.
 	IDJAG *IDJAGConfig `yaml:"idJAG,omitempty" json:"idJAG,omitempty"`
 
 	// ServerName is the namespaced server key used to isolate cached tokens.

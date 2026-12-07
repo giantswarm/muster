@@ -112,7 +112,7 @@ type OAuthHandler interface {
 
 	// IDJAGCIMD returns the path and handler of muster's
 	// private_key_jwt Client ID Metadata Document, or a nil handler when muster
-	// does not redeem ID-JAGs.
+	// does not exchange ID-JAGs for access tokens.
 	IDJAGCIMD() (string, http.HandlerFunc)
 
 	// RegisterServer registers OAuth configuration for a remote MCP server.

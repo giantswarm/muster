@@ -8,7 +8,8 @@ import (
 
 // MountCIMDs serves muster's self-hosted Client ID Metadata Documents on mux:
 // the public one muster signs in with at backends and, when configured, the
-// private_key_jwt one it authenticates with when it redeems ID-JAGs.
+// private_key_jwt one it authenticates with when it exchanges ID-JAGs for
+// access tokens.
 func MountCIMDs(mux *http.ServeMux, handler OAuthHandler) {
 	if handler.ShouldServeCIMD() {
 		if path, serve := handler.GetCIMDPath(), handler.GetCIMDHandler(); path != "" && serve != nil {

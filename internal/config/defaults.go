@@ -19,7 +19,8 @@ const (
 	DefaultOAuthCIMDPath = "/.well-known/oauth-client.json"
 
 	// DefaultOAuthIDJAGCIMDPath serves the Client ID Metadata Document of the
-	// private_key_jwt client that redeems ID-JAGs at backends.
+	// private_key_jwt client that exchanges ID-JAGs for access tokens at
+	// backends.
 	DefaultOAuthIDJAGCIMDPath = "/.well-known/oauth-client-id-jag.json"
 
 	// DefaultOAuthCIMDScopes contains the default OAuth scopes for the CIMD.

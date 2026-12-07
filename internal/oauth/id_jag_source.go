@@ -22,7 +22,7 @@ func (m *Manager) resolveIDJAGSource(ctx context.Context, configuration *api.Tok
 		return nil, fmt.Errorf("ID-JAG requires muster's own Dex sign-in client")
 	}
 	if configuration.IDJAG.Issuer == source.IssuerURL {
-		return nil, fmt.Errorf("an ID-JAG is redeemed at the resource authorization server, never back at Dex")
+		return nil, fmt.Errorf("an ID-JAG is exchanged for an access token at the resource authorization server, never back at Dex")
 	}
 	metadata, err := m.tokenExchanger.idJAGMetadataClient.DiscoverMetadata(ctx, source.IssuerURL)
 	if err != nil || metadata.Issuer != source.IssuerURL {
