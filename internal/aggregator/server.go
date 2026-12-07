@@ -1793,7 +1793,7 @@ func (a *AggregatorServer) createStandardMux(mcpHandler http.Handler) http.Handl
 				slog.String("path", startPath))
 		}
 
-		api.MountCIMDs(mux, oauthHandler)
+		api.MountClientIDMetadataDocuments(mux, oauthHandler)
 	}
 
 	// Without OAuth, there is no ValidateToken middleware to set session/subject.

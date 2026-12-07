@@ -419,6 +419,9 @@
                                         },
                                         "key": {
                                             "type": "string"
+                                        },
+                                        "nextKey": {
+                                            "type": "string"
                                         }
                                     }
                                 },

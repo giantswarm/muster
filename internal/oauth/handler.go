@@ -422,7 +422,7 @@ func (h *Handler) ServeIDJAGCIMD(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	configuration := h.manager.config
-	metadata, err := newIDJAGCIMD(configuration.GetIDJAGCIMDClientID(), configuration.ClientAssertionSigningKeyFile)
+	metadata, err := newIDJAGCIMD(configuration.GetIDJAGCIMDClientID(), configuration.ClientAssertionSigningKeyFile, configuration.ClientAssertionNextSigningKeyFile)
 	if err != nil {
 		logging.Error("OAuth", err, "Failed to build the ID-JAG Client ID Metadata Document")
 		http.Error(w, "Internal server error", http.StatusInternalServerError)

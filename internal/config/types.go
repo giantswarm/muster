@@ -518,6 +518,10 @@ type OAuthMCPClientConfig struct {
 
 	// ClientAssertionSigningKeyFile holds the installation's ES256 client key, mounted from a Secret.
 	ClientAssertionSigningKeyFile string `yaml:"clientAssertionSigningKeyFile,omitempty"`
+	// ClientAssertionNextSigningKeyFile holds the ES256 key that replaces the
+	// signing key at the next rotation. Muster publishes its public key in the
+	// ID-JAG Client ID Metadata Document and never signs with it.
+	ClientAssertionNextSigningKeyFile string `yaml:"clientAssertionNextSigningKeyFile,omitempty"`
 
 	// ExtraCAFile mirrors the process-level --extra-ca-file flag for the
 	// OAuth/token-exchange layer's internal-deployment heuristic. When set,

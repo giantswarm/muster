@@ -79,18 +79,6 @@ func (m *issuerMockOAuthHandler) GetStartHandler() http.HandlerFunc {
 	return nil
 }
 
-func (m *issuerMockOAuthHandler) GetCIMDPath() string {
-	return "/.well-known/oauth-client.json"
-}
-
-func (m *issuerMockOAuthHandler) ShouldServeCIMD() bool {
-	return true
-}
-
-func (m *issuerMockOAuthHandler) GetCIMDHandler() http.HandlerFunc {
-	return nil
-}
-
 func (m *issuerMockOAuthHandler) RegisterServer(serverName, issuer, scope string) {
 }
 
@@ -429,6 +417,4 @@ func TestNeedsResourceMetadata(t *testing.T) {
 	}
 }
 
-func (m *issuerMockOAuthHandler) IDJAGCIMD() (string, http.HandlerFunc) {
-	return "", nil
-}
+func (m *issuerMockOAuthHandler) ClientIDMetadataDocuments() map[string]http.HandlerFunc { return nil }

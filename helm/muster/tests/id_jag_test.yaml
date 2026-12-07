@@ -32,3 +32,32 @@ tests:
             mountPath: /etc/muster/client-assertion
             readOnly: true
         template: templates/deployment.yaml
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: clientAssertionNextSigningKeyFile
+        template: templates/configmap.yaml
+  - it: publishes the next key from the same Secret
+    set:
+      muster.oauth.mcpClient.enabled: true
+      muster.oauth.mcpClient.publicUrl: https://muster.example.com
+      muster.oauth.mcpClient.clientAssertionSigningKey.existingSecret: muster-id-jag
+      muster.oauth.mcpClient.clientAssertionSigningKey.key: client.pem
+      muster.oauth.mcpClient.clientAssertionSigningKey.nextKey: next-client.pem
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'clientAssertionNextSigningKeyFile: /etc/muster/client-assertion/next-private-key.pem'
+        template: templates/configmap.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: client-assertion-signing-key
+            secret:
+              secretName: muster-id-jag
+              defaultMode: 0440
+              items:
+                - key: client.pem
+                  path: private-key.pem
+                - key: next-client.pem
+                  path: next-private-key.pem
+        template: templates/deployment.yaml

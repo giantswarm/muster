@@ -20,22 +20,39 @@ type idJAGCIMD struct {
 	JWKS                                jose.JSONWebKeySet `json:"jwks"`
 }
 
-// newIDJAGCIMD publishes the public half of the client assertion signing key,
-// with the RFC 7638 key ID that muster's client assertions carry.
-func newIDJAGCIMD(clientID, keyFile string) (*idJAGCIMD, error) {
-	key, keyID, err := readClientAssertionSigningKey(keyFile)
+// newIDJAGCIMD publishes the public half of the client assertion signing key
+// and, when set, of the next signing key, each with the RFC 7638 key ID that a
+// client assertion signed by it carries.
+func newIDJAGCIMD(clientID, keyFile, nextKeyFile string) (*idJAGCIMD, error) {
+	current, err := publicJWK(keyFile)
 	if err != nil {
 		return nil, err
 	}
-	return &idJAGCIMD{ // #nosec G101 -- public client metadata; the private key is never published
+	keys := jose.JSONWebKeySet{Keys: []jose.JSONWebKey{current}}
+	if nextKeyFile != "" {
+		next, err := publicJWK(nextKeyFile)
+		if err != nil {
+			return nil, err
+		}
+		if next.KeyID != current.KeyID {
+			keys.Keys = append(keys.Keys, next)
+		}
+	}
+	return &idJAGCIMD{ // #nosec G101 -- public client metadata; the private keys are never published
 		ClientID:                            clientID,
 		ClientName:                          "Muster",
 		GrantTypes:                          []string{server.GrantTypeTokenExchange, server.GrantTypeJWTBearer},
 		AuthorizationGrantProfilesSupported: []string{server.GrantProfileIDJAG},
 		TokenEndpointAuthMethodsSupported:   []string{server.TokenEndpointAuthMethodPrivateKeyJWT},
 		TokenEndpointAuthSigningAlg:         "ES256",
-		JWKS: jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{
-			Key: &key.PublicKey, KeyID: keyID, Algorithm: "ES256", Use: "sig",
-		}}},
+		JWKS:                                keys,
 	}, nil
+}
+
+func publicJWK(keyFile string) (jose.JSONWebKey, error) {
+	key, keyID, err := readClientAssertionSigningKey(keyFile)
+	if err != nil {
+		return jose.JSONWebKey{}, err
+	}
+	return jose.JSONWebKey{Key: &key.PublicKey, KeyID: keyID, Algorithm: "ES256", Use: "sig"}, nil
 }
