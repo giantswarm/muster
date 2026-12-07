@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/valkey-io/valkey-go"
+	"github.com/valkey-io/valkey-go/valkeyotel"
 
 	"github.com/giantswarm/muster/v5/internal/config"
 )
@@ -36,6 +37,12 @@ var ErrUnavailable = errors.New("valkey unavailable: an earlier command did not 
 // unreachable Valkey is an error here. The stores never read through
 // valkey-go's client-side cache (no DoCache), so the cache and the CLIENT
 // TRACKING subscription it opens per connection are off.
+//
+// Every command sent and every dial is a client span, the command's named
+// after the command with no arguments (they carry tokens), and is counted in
+// valkey-go's metrics per command name: the stores send a fixed set of
+// commands, so the operation attribute stays small. A command refused in the
+// fail-fast window is not sent and has no span.
 func New(cfg config.ValkeyConfig) (valkey.Client, error) {
 	opts := valkey.ClientOption{
 		InitAddress:  []string{cfg.URL},
@@ -55,7 +62,7 @@ func New(cfg config.ValkeyConfig) (valkey.Client, error) {
 		}
 	}
 
-	client, err := valkey.NewClient(opts)
+	client, err := valkeyotel.NewClient(opts, valkeyotel.WithOperationMetricAttr())
 	if err != nil {
 		return nil, fmt.Errorf("valkey connect: %w", err)
 	}
