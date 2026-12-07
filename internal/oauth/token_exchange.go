@@ -40,7 +40,7 @@ type TokenExchanger struct {
 	// This is useful for internal/VPN deployments.
 	allowPrivateIP bool
 	// clientAssertionSigner signs the private_key_jwt client assertions of
-	// ID-JAG redemption; clientAssertionKeyID is its RFC 7638 kid.
+	// ID-JAG access token requests; clientAssertionKeyID is its RFC 7638 kid.
 	clientAssertionSigner crypto.Signer
 	clientAssertionKeyID  string
 	idJAGCIMDClientID     string
@@ -55,7 +55,8 @@ const DefaultOIDCScopes = "openid profile email groups"
 
 // TokenExchangerOptions configures the TokenExchanger.
 type TokenExchangerOptions struct {
-	// ClientAssertionSigner signs the ES256 client assertions of ID-JAG redemption.
+	// ClientAssertionSigner signs the ES256 client assertions of ID-JAG access
+	// token requests.
 	ClientAssertionSigner crypto.Signer
 	// IDJAGCIMDClientID is the URL of muster's ID-JAG Client ID Metadata Document,
 	// the client ID used at backends whose MCPServer names none.

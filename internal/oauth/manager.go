@@ -144,7 +144,7 @@ func NewManager(cfg config.OAuthMCPClientConfig, opts ...ManagerOption) *Manager
 			idJAGCIMD, err = marshalIDJAGCIMD(cfg.GetIDJAGCIMDClientID(), keys)
 		}
 		if err != nil {
-			logging.Error("OAuth", err, "ID-JAG redemption is disabled: no client assertion signing key")
+			logging.Error("OAuth", err, "ID-JAG access token requests are disabled: no client assertion signing key")
 		} else {
 			exchangeOptions.ClientAssertionSigner = signer
 			exchangeOptions.IDJAGCIMDClientID = cfg.GetIDJAGCIMDClientID()
