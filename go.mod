@@ -30,7 +30,7 @@ require (
 	github.com/itchyny/gojq v0.12.20
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/jedib0t/go-pretty/v6 v6.9.5
-	github.com/mark3labs/mcp-go v1.7.1-0.20261203111255-655425f9a438
+	github.com/mark3labs/mcp-go v1.7.1-0.20261207101433-aae0dc8d440c
 	github.com/mark3labs/mcp-go/otel v0.54.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/robfig/cron/v3 v3.0.1
