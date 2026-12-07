@@ -154,8 +154,8 @@ github.com/giantswarm/mcp-oauth v1.29.0 h1:DVY1rPriEpBvWDngkzFl9ERoIS02rrlC1/wVJ
 github.com/giantswarm/mcp-oauth v1.29.0/go.mod h1:RWZLaj82xKjF1MaQ56HlToAFaFy/2KAVcj0o04beP7U=
 github.com/giantswarm/mcp-toolkit v0.18.0 h1:ASK6Bbn/pgJI0tit0+TJaAuiswSjqS3YTdKIv+aYCZg=
 github.com/giantswarm/mcp-toolkit v0.18.0/go.mod h1:oDWkh+SMtMQZBcYgXZnwjerNC47SYbknwqvG4XJ8C40=
-github.com/giantswarm/mcp-toolkit/telemetry v0.2.0 h1:R83JYPT5Zk2JYWvy7nqLMU6CqDuYwxPEHjda4hfpqS4=
-github.com/giantswarm/mcp-toolkit/telemetry v0.2.0/go.mod h1:tkZtCLX2irmLC7MmAAky2Ag9tmOxA4bU1F3w19yVCK8=
+github.com/giantswarm/mcp-toolkit/telemetry v0.2.1 h1:y7+pb/XVLJG0G09hiMNLs3sEwhKoDCBShezJg/+eAdQ=
+github.com/giantswarm/mcp-toolkit/telemetry v0.2.1/go.mod h1:o87ukYtfz0FAFCkF0Kh6ffiPiTbcRsvBDO5oTaBa94k=
 github.com/giantswarm/pagekit v0.3.8 h1:vmCbZ0KjQSgQnv9LEI6DRx2WU1BKvFCsOXEJQOUEVNE=
 github.com/giantswarm/pagekit v0.3.8/go.mod h1:bXMRzjARa/TewLywz4naTh8YsGzbfSLUoGlEfM92oPQ=
 github.com/giantswarm/selfupdate-cosign v0.3.30 h1:7wv5tls/7UBv1vbtEUbFtLgx+kKWSLjE5hPAttMqrXk=
@@ -496,8 +496,8 @@ gitlab.com/gitlab-org/api/client-go v1.46.0 h1:YxBWFZIFYKcGESCb9fpkwzouo+apyB9pr
 gitlab.com/gitlab-org/api/client-go v1.46.0/go.mod h1:FtgyU6g2HS5+fMhw6nLK96GBEEBx5MzntOiJWfIaiN8=
 go.opentelemetry.io/auto/sdk v1.2.2 h1:ErNn7NW2t1F9CFBLb9iyPMyLRbcEd07l5m/StCe9AEE=
 go.opentelemetry.io/auto/sdk v1.2.2/go.mod h1:Ca3X8ec6gdTYjAirla//dnp05ECtQPfN4Ut74OJLVsQ=
-go.opentelemetry.io/contrib/bridges/otelslog v0.21.0 h1:/CdgE52i1OEPHhsGUqrggYNRaZy4v4YgVenGd52dRBI=
-go.opentelemetry.io/contrib/bridges/otelslog v0.21.0/go.mod h1:9pBdbVbuehIDzxN4accnzzxEUPT8Nq7grbZMo+J1VN4=
+go.opentelemetry.io/contrib/bridges/otelslog v0.21.1 h1:96tZhzDqmPURwHNe6hPvOT79NQPPOLTSLA0H7hEUmPE=
+go.opentelemetry.io/contrib/bridges/otelslog v0.21.1/go.mod h1:3/LC/EeTk9AATown0bjJFkclss/lnSne1Ec/FCFOvPY=
 go.opentelemetry.io/contrib/bridges/prometheus v0.73.0 h1:6Lf0eW/d3X3Fw0t3GxAtAe/JN04d0a3qZ1ZBIo2fvTo=
 go.opentelemetry.io/contrib/bridges/prometheus v0.73.0/go.mod h1:Jgn/ApMyi9v+meWAMyoB4dYNKjvkrJPBv6bwwIB9Y8w=
 go.opentelemetry.io/contrib/exporters/autoexport v0.73.0 h1:FaizGounAvvPLeYSZwSZTIEeVHNJz+LbsQQQO7RXJr8=
