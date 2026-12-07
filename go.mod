@@ -18,7 +18,7 @@ require (
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/giantswarm/go-selfupdate v1.7.7
 	github.com/giantswarm/k8senv v0.3.1-0.20261127220338-2ed736755de7
-	github.com/giantswarm/mcp-oauth v1.28.0-rc.2
+	github.com/giantswarm/mcp-oauth v1.28.0-rc.4
 	github.com/giantswarm/mcp-toolkit v0.16.0
 	github.com/giantswarm/mcp-toolkit/telemetry v0.2.0
 	github.com/giantswarm/pagekit v0.3.8
@@ -208,7 +208,7 @@ require (
 	go.opentelemetry.io/proto/slim/otlp v1.11.1 // indirect
 	go.yaml.in/yaml/v2 v2.4.5 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4 // indirect
 	golang.org/x/mod v0.42.0 // indirect
 	golang.org/x/text v0.44.0 // indirect

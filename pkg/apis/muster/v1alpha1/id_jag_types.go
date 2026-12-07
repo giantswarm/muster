@@ -10,7 +10,9 @@ type IDJAGConfig struct {
 	// +kubebuilder:validation:Pattern=`^https://`
 	Resource string `json:"resource" yaml:"resource"`
 
-	// ClientID is muster's pre-registered private_key_jwt client at the backend.
-	// +kubebuilder:validation:MinLength=1
-	ClientID string `json:"clientId" yaml:"clientId"`
+	// ClientID is muster's private_key_jwt client at the backend. It defaults to
+	// the URL of muster's ID-JAG Client ID Metadata Document; set it only for a
+	// backend that registered muster under another client ID.
+	// +optional
+	ClientID string `json:"clientId,omitempty" yaml:"clientId,omitempty"`
 }

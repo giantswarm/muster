@@ -612,6 +612,16 @@ func (c *OAuthMCPClientConfig) ShouldServeCIMD() bool {
 	return c.ClientID == autoClientID
 }
 
+// GetIDJAGCIMDClientID returns the URL of muster's ID-JAG Client ID Metadata
+// Document, its default client ID at Resource Authorization Servers. It is empty
+// without a public URL or a client assertion signing key.
+func (c *OAuthMCPClientConfig) GetIDJAGCIMDClientID() string {
+	if !c.Enabled || c.PublicURL == "" || c.ClientAssertionSigningKeyFile == "" {
+		return ""
+	}
+	return strings.TrimSuffix(c.PublicURL, "/") + DefaultOAuthIDJAGCIMDPath
+}
+
 // GetCIMDPath returns the path for serving the CIMD.
 func (c *OAuthMCPClientConfig) GetCIMDPath() string {
 	if c.CIMD.Path != "" {

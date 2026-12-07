@@ -473,3 +473,11 @@ func (c *clearCaptureMockHandler) Stop()                                        
 func (c *clearCaptureMockHandler) ExchangeTokenForRemoteCluster(_ context.Context, _, _ string, _ *api.TokenExchangeConfig) (string, error) {
 	return "", nil
 }
+
+func (d *deleteCaptureMockHandler) IDJAGCIMD() (string, http.HandlerFunc) {
+	return "", nil
+}
+
+func (c *clearCaptureMockHandler) IDJAGCIMD() (string, http.HandlerFunc) {
+	return "", nil
+}

@@ -428,3 +428,7 @@ func TestNeedsResourceMetadata(t *testing.T) {
 		})
 	}
 }
+
+func (m *issuerMockOAuthHandler) IDJAGCIMD() (string, http.HandlerFunc) {
+	return "", nil
+}
