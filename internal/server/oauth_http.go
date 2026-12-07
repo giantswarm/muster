@@ -275,16 +275,7 @@ func (s *OAuthHTTPServer) setupOAuthProxyRoutes(mux *http.ServeMux) {
 		logging.Info("OAuth", "Mounted OAuth proxy start at %s", startPath)
 	}
 
-	// Mount the self-hosted CIMD if enabled
-	// This allows remote MCP servers to fetch muster's client metadata
-	if oauthProxyHandler.ShouldServeCIMD() {
-		cimdPath := oauthProxyHandler.GetCIMDPath()
-		cimdHandler := oauthProxyHandler.GetCIMDHandler()
-		if cimdPath != "" && cimdHandler != nil {
-			mux.HandleFunc(cimdPath, cimdHandler)
-			logging.Info("OAuth", "Mounted self-hosted CIMD at %s", cimdPath)
-		}
-	}
+	api.MountCIMDs(mux, oauthProxyHandler)
 }
 
 // setupMCPRoutes registers MCP endpoints with OAuth protection.

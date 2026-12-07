@@ -133,6 +133,7 @@ func NewManager(cfg config.OAuthMCPClientConfig, opts ...ManagerOption) *Manager
 
 	exchangeOptions := tokenExchangerOptions(cfg)
 	exchangeOptions.ClientAssertionSigningKeyFile = cfg.ClientAssertionSigningKeyFile
+	exchangeOptions.IDJAGCIMDClientID = cfg.GetIDJAGCIMDClientID()
 	tokenExchanger := NewTokenExchangerWithOptions(exchangeOptions)
 
 	m := &Manager{
@@ -218,6 +219,16 @@ func (m *Manager) GetCIMDHandler() http.HandlerFunc {
 		return nil
 	}
 	return m.handler.ServeCIMD
+}
+
+// IDJAGCIMD returns the path and handler of muster's ID-JAG
+// Client ID Metadata Document, or a nil handler without a public URL or client
+// assertion signing key.
+func (m *Manager) IDJAGCIMD() (string, http.HandlerFunc) {
+	if m == nil || m.handler == nil || m.config.GetIDJAGCIMDClientID() == "" {
+		return "", nil
+	}
+	return config.DefaultOAuthIDJAGCIMDPath, m.handler.ServeIDJAGCIMD
 }
 
 // RegisterServer registers OAuth configuration for a remote MCP server.

@@ -23,13 +23,17 @@ func (e *TokenExchanger) probeIDJAG(ctx context.Context, configuration *api.Toke
 		return probeError
 	}
 	client := e.idJAGHTTPClient
-	metadata, err := e.idJAGMetadataClient.DiscoverMetadata(ctx, configuration.IDJAG.Issuer)
-	if err != nil || metadata.Issuer != configuration.IDJAG.Issuer {
-		return &api.TokenEndpointUnavailableError{Endpoint: configuration.IDJAG.Issuer, Err: fmt.Errorf("ID-JAG backend metadata discovery failed")}
+	clientID, err := e.resolveIDJAGClientID(configuration.IDJAG)
+	if err != nil {
+		return err
+	}
+	metadata, err := e.discoverResourceAuthorizationServer(ctx, configuration.IDJAG.Issuer)
+	if err != nil {
+		return &api.TokenEndpointUnavailableError{Endpoint: configuration.IDJAG.Issuer, Err: err}
 	}
 	_, err = oidc.NewIDJAGClient(oidc.TokenExchangeClientOptions{HTTPClient: client, AllowPrivateIP: e.allowPrivateIP}).Redeem(ctx, oidc.IDJAGRequest{
 		Issuer: configuration.IDJAG.Issuer, TokenEndpoint: metadata.TokenEndpoint, Resource: configuration.IDJAG.Resource,
-		ClientID: configuration.IDJAG.ClientID, ClientAssertionSigningKey: key, ClientAssertionKeyID: keyID,
+		ClientID: clientID, ClientAssertionSigningKey: key, ClientAssertionKeyID: keyID,
 	}, "muster-token-endpoint-probe")
 	return err
 }

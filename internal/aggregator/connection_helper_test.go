@@ -1622,3 +1622,5 @@ func TestExpiredTokenCallSites(t *testing.T) {
 	assert.NotContains(t, logBuf.String(), "%!")
 	assert.NotContains(t, logBuf.String(), "<nil>")
 }
+
+func (m *mockOAuthHandler) IDJAGCIMD() (string, http.HandlerFunc) { return "", nil }

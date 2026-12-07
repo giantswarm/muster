@@ -18,6 +18,10 @@ const (
 	// DefaultOAuthCIMDPath is the default path for serving the Client ID Metadata Document (CIMD)
 	DefaultOAuthCIMDPath = "/.well-known/oauth-client.json"
 
+	// DefaultOAuthIDJAGCIMDPath serves the Client ID Metadata Document of the
+	// private_key_jwt client that redeems ID-JAGs at backends.
+	DefaultOAuthIDJAGCIMDPath = "/.well-known/oauth-client-id-jag.json"
+
 	// DefaultOAuthCIMDScopes contains the default OAuth scopes for the CIMD.
 	// Operators can customize this via Helm values (muster.oauth.cimdScopes) to add
 	// additional scopes needed by downstream MCP servers (e.g., Google API scopes).

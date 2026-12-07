@@ -1793,16 +1793,7 @@ func (a *AggregatorServer) createStandardMux(mcpHandler http.Handler) http.Handl
 				slog.String("path", startPath))
 		}
 
-		// Mount the CIMD handler if self-hosting is enabled
-		if oauthHandler.ShouldServeCIMD() {
-			cimdPath := oauthHandler.GetCIMDPath()
-			cimdHandler := oauthHandler.GetCIMDHandler()
-			if cimdPath != "" && cimdHandler != nil {
-				mux.HandleFunc(cimdPath, cimdHandler)
-				logging.InfoWithAttrs("Aggregator", "Mounted self-hosted CIMD",
-					slog.String("path", cimdPath))
-			}
-		}
+		api.MountCIMDs(mux, oauthHandler)
 	}
 
 	// Without OAuth, there is no ValidateToken middleware to set session/subject.

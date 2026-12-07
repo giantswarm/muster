@@ -14,7 +14,19 @@ muster:
         key: private-key.pem
 ```
 
-Muster reads the key on each acquisition. The `clientAssertionSigningKey` signs OAuth client-authentication JWTs, not ID-JAGs; Dex signs ID-JAGs with its own issuer key. Register the installation's public JWK at each backend with `private_key_jwt`, signing algorithm `ES256`, the JWT bearer grant type and a `kid` equal to the public key's RFC 7638 SHA-256 thumbprint encoded as base64url without padding. Rotating the mounted key changes the assertion's `kid` and the token-cache boundary. Publish the new public key at the backend before rotating the Secret, then retire the previous public key after outstanding assertions expire. File-based installations set `oauth.mcpClient.clientAssertionSigningKeyFile` to the mounted PKCS8 PEM file.
+Muster reads the key on each acquisition. The `clientAssertionSigningKey` signs OAuth client-authentication JWTs, not ID-JAGs; Dex signs ID-JAGs with its own issuer key. File-based installations set `oauth.mcpClient.clientAssertionSigningKeyFile` to the mounted PKCS8 PEM file.
+
+## Client registration at the backend
+
+With `oauth.mcpClient.publicUrl` and the key set, muster serves its own [Client ID Metadata Document](https://www.ietf.org/archive/id/draft-ietf-oauth-client-id-metadata-document-03.html) at `<publicUrl>/.well-known/oauth-client-id-jag.json`. Muster uses that URL as its client ID at every Resource Authorization Server whose MCPServer sets no `clientId`. The document is separate from muster's public sign-in document at `/.well-known/oauth-client.json` and names no redirect URI. It contains:
+
+- `token_endpoint_auth_methods_supported: ["private_key_jwt"]` and `token_endpoint_auth_signing_alg: ES256` (CIMD draft-03 section 5).
+- `jwks`, the public key only, with a `kid` equal to the key's RFC 7638 SHA-256 thumbprint (base64url, no padding).
+- `grant_types` with the token exchange and JWT bearer grants, and `authorization_grant_profiles_supported: ["urn:ietf:params:oauth:grant-profile:id-jag"]` ([ID-JAG draft-06 section 8](https://www.ietf.org/archive/id/draft-ietf-oauth-identity-assertion-authz-grant-06.html#section-8)).
+
+A backend that supports Client ID Metadata Documents with `private_key_jwt` (mcp-oauth v1.28.0-rc.4 or later) needs no per-client configuration: it fetches the document on first use. A backend that cannot reach muster pins a reviewed copy of the document instead (mcp-oauth `PreRegisteredClientIDMetadataDocuments`). A backend that registered muster under another client ID keeps working with an explicit `clientId`.
+
+The document is served with `Cache-Control: public, max-age=300`, and muster rereads the key for each request. To rotate the key on fetched backends, replace the Secret and expect backend refusals until each backend's cached copy expires (up to five minutes for mcp-oauth, which honours `max-age`). Pinned backends need the new document configured before the Secret changes. The Dex policy names this client ID in `audienceClientIDs` for each backend issuer, so the ID-JAG's `client_id` claim identifies the authenticated client (ID-JAG draft-06 section 4.4.1).
 
 Configure the backend's MCPServer explicitly:
 
@@ -37,10 +49,9 @@ spec:
       idJAG:
         issuer: https://authorization.example.com/
         resource: https://api.example.com/mcp
-        clientId: muster
 ```
 
-ID-JAG mode reuses `oauth.server.dex`, the Dex client to which the person's muster login ID token was issued. It discovers Dex's token endpoint from that installation configuration. Per-server Dex endpoints and credential references are refused, so an MCPServer cannot send muster's client secret elsewhere. Configure the Dex client's ID-JAG policy for the backend issuer and scopes. Omit `scopes` to use the IdP's default policy; otherwise name backend permissions explicitly. Existing definitions that already store OIDC scope defaults must update that field to the backend's scopes. Use the backend's advertised protected resource identifier, which may differ from its MCP transport URL. The backend's pre-registered client ID must match the ID-JAG's `client_id`, including any Dex audience-specific client mapping. The backend must use JWT access tokens when running mcp-oauth's ID-JAG server implementation.
+ID-JAG mode reuses `oauth.server.dex`, the Dex client to which the person's muster login ID token was issued. It discovers Dex's token endpoint from that installation configuration. Per-server Dex endpoints and credential references are refused, so an MCPServer cannot send muster's client secret elsewhere. Configure the Dex client's ID-JAG policy for the backend issuer and scopes. Omit `scopes` to use the IdP's default policy; otherwise name backend permissions explicitly. Existing definitions that already store OIDC scope defaults must update that field to the backend's scopes. Use the backend's advertised protected resource identifier, which may differ from its MCP transport URL. The client ID muster authenticates as, by default its metadata document URL, must match the ID-JAG's `client_id`, including any Dex audience-specific client mapping. The backend must use JWT access tokens when running mcp-oauth's ID-JAG server implementation.
 
 Muster refreshes an expired or expiring login ID token before acquisition. It rejects a token from another issuer, subject or client and does not use a resource bearer as the Dex subject. ID-JAG mode does not accept delegated callers, forward the login token, request cross-client audience scopes or redeem an ID-JAG back at Dex.
 
