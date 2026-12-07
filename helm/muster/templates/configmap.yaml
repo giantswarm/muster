@@ -71,6 +71,9 @@ data:
           callbackPath: {{ .Values.muster.oauth.mcpClient.callbackPath | default "/oauth/proxy/callback" | quote }}
           {{- if .Values.muster.oauth.mcpClient.clientAssertionSigningKey.existingSecret }}
           clientAssertionSigningKeyFile: /etc/muster/client-assertion/private-key.pem
+          {{- if .Values.muster.oauth.mcpClient.clientAssertionSigningKey.nextKey }}
+          clientAssertionNextSigningKeyFile: /etc/muster/client-assertion/next-private-key.pem
+          {{- end }}
           {{- end }}
           cimd:
             path: {{ .Values.muster.oauth.mcpClient.cimd.path | default "/.well-known/oauth-client.json" | quote }}

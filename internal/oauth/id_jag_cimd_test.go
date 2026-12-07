@@ -20,7 +20,7 @@ import (
 	"github.com/giantswarm/muster/v5/internal/config"
 )
 
-const testIDJAGCIMDClientID = "https://muster.test/.well-known/oauth-client-id-jag.json"
+const testIDJAGCIMDClientID = "https://muster.test/oauth/id-jag-client.json"
 
 func writeTestSigningKey(t *testing.T) string {
 	t.Helper()
@@ -33,16 +33,59 @@ func writeTestSigningKey(t *testing.T) string {
 	return path
 }
 
+func serveIDJAGCIMD(t *testing.T, manager *Manager) *httptest.ResponseRecorder {
+	t.Helper()
+	serve := manager.ClientIDMetadataDocuments()[config.DefaultOAuthIDJAGCIMDPath]
+	require.NotNil(t, serve)
+	recorder := httptest.NewRecorder()
+	serve(recorder, httptest.NewRequest(http.MethodGet, config.DefaultOAuthIDJAGCIMDPath, nil))
+	require.Equal(t, http.StatusOK, recorder.Code)
+	return recorder
+}
+
+func publishedKeyIDs(t *testing.T, recorder *httptest.ResponseRecorder) []string {
+	t.Helper()
+	var document struct {
+		JWKS struct {
+			Keys []struct {
+				KeyID string `json:"kid"`
+			} `json:"keys"`
+		} `json:"jwks"`
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &document))
+	identifiers := []string{}
+	for _, key := range document.JWKS.Keys {
+		identifiers = append(identifiers, key.KeyID)
+	}
+	return identifiers
+}
+
+func TestIDJAGCIMDPublishesTheNextSigningKey(t *testing.T) {
+	keyPath, nextKeyPath := writeTestSigningKey(t), writeTestSigningKey(t)
+	_, keyID, err := readClientAssertionSigningKey(keyPath)
+	require.NoError(t, err)
+	_, nextKeyID, err := readClientAssertionSigningKey(nextKeyPath)
+	require.NoError(t, err)
+
+	manager := &Manager{config: config.OAuthMCPClientConfig{Enabled: true, PublicURL: "https://muster.test", ClientAssertionSigningKeyFile: keyPath, ClientAssertionNextSigningKeyFile: nextKeyPath}}
+	manager.handler = &Handler{manager: manager}
+	recorder := serveIDJAGCIMD(t, manager)
+	require.Equal(t, []string{keyID, nextKeyID}, publishedKeyIDs(t, recorder))
+	var document server.ClientMetadata
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &document))
+	backend := &server.Config{Issuer: "https://backend.test", EnableClientIDMetadataDocuments: true, PreRegisteredClientIDMetadataDocuments: []server.ClientMetadata{document}}
+	require.NoError(t, backend.Validate(), "mcp-oauth must accept both keys")
+
+	manager.config.ClientAssertionNextSigningKeyFile = keyPath
+	require.Equal(t, []string{keyID}, publishedKeyIDs(t, serveIDJAGCIMD(t, manager)), "the same key is published once, kid values must be unique")
+}
+
 func TestIDJAGCIMDIsAcceptedByMCPOAuth(t *testing.T) {
 	keyPath := writeTestSigningKey(t)
 	manager := &Manager{config: config.OAuthMCPClientConfig{Enabled: true, PublicURL: "https://muster.test/", ClientAssertionSigningKeyFile: keyPath}}
 	manager.handler = &Handler{manager: manager}
 
-	recorder := httptest.NewRecorder()
-	path, serve := manager.IDJAGCIMD()
-	require.Equal(t, config.DefaultOAuthIDJAGCIMDPath, path)
-	serve(recorder, httptest.NewRequest(http.MethodGet, path, nil))
-	require.Equal(t, http.StatusOK, recorder.Code)
+	recorder := serveIDJAGCIMD(t, manager)
 	require.Equal(t, "application/json", recorder.Header().Get("Content-Type"))
 	require.Equal(t, "public, max-age=300", recorder.Header().Get("Cache-Control"))
 
@@ -82,8 +125,7 @@ func TestIDJAGCIMDNeedsPublicURLAndKey(t *testing.T) {
 			manager := &Manager{config: configuration}
 			manager.handler = &Handler{manager: manager}
 			require.Empty(t, configuration.GetIDJAGCIMDClientID())
-			_, serve := manager.IDJAGCIMD()
-			require.Nil(t, serve)
+			require.NotContains(t, manager.ClientIDMetadataDocuments(), config.DefaultOAuthIDJAGCIMDPath)
 		})
 	}
 }

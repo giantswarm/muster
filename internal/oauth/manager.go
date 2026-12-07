@@ -221,14 +221,22 @@ func (m *Manager) GetCIMDHandler() http.HandlerFunc {
 	return m.handler.ServeCIMD
 }
 
-// IDJAGCIMD returns the path and handler of muster's ID-JAG
-// Client ID Metadata Document, or a nil handler without a public URL or client
-// assertion signing key.
-func (m *Manager) IDJAGCIMD() (string, http.HandlerFunc) {
-	if m == nil || m.handler == nil || m.config.GetIDJAGCIMDClientID() == "" {
-		return "", nil
+// ClientIDMetadataDocuments returns the handlers of the Client ID Metadata
+// Documents muster serves itself, keyed by request path: the public sign-in
+// client when muster hosts its own, and the ID-JAG client when a public URL and
+// a client assertion signing key are configured.
+func (m *Manager) ClientIDMetadataDocuments() map[string]http.HandlerFunc {
+	if m == nil || m.handler == nil {
+		return nil
 	}
-	return config.DefaultOAuthIDJAGCIMDPath, m.handler.ServeIDJAGCIMD
+	documents := map[string]http.HandlerFunc{}
+	if path := m.config.GetCIMDPath(); m.config.ShouldServeCIMD() && path != "" {
+		documents[path] = m.handler.ServeCIMD
+	}
+	if m.config.GetIDJAGCIMDClientID() != "" {
+		documents[config.DefaultOAuthIDJAGCIMDPath] = m.handler.ServeIDJAGCIMD
+	}
+	return documents
 }
 
 // RegisterServer registers OAuth configuration for a remote MCP server.

@@ -652,9 +652,12 @@ muster:
       enabled: false
 
       # One ES256 PKCS8 PEM client key per installation, shared by every replica.
+      # nextKey names the Secret key holding the key that replaces it at the next
+      # rotation: muster publishes its public key and never signs with it.
       clientAssertionSigningKey:
         existingSecret: ""
         key: private-key.pem
+        nextKey: ""
 
       # Publicly accessible URL of the Muster Server
       # This is used to construct OAuth callback URLs and auto-generate the CIMD.
