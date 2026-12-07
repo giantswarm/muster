@@ -21,7 +21,7 @@ func (h *routeOAuthHandler) GetHTTPHandler() http.Handler      { return h.callba
 func (h *routeOAuthHandler) GetStartPath() string              { return "" }
 func (h *routeOAuthHandler) ShouldServeCIMD() bool             { return false }
 func (h *routeOAuthHandler) GetStartHandler() http.HandlerFunc { return nil }
-func (h *routeOAuthHandler) IDJAGClientMetadataDocument() (string, http.HandlerFunc) {
+func (h *routeOAuthHandler) IDJAGCIMD() (string, http.HandlerFunc) {
 	return "", nil
 }
 

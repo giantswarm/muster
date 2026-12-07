@@ -18,13 +18,15 @@ Muster reads the key on each acquisition. The `clientAssertionSigningKey` signs 
 
 ## Client registration at the backend
 
-With `oauth.mcpClient.publicUrl` and the key set, muster serves its own [Client ID Metadata Document](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03#section-5) for ID-JAG redemption at `<publicUrl>/.well-known/oauth-client-id-jag.json`, and uses that URL as its client ID at every backend whose MCPServer sets no `clientId`. The document is separate from muster's public sign-in document at `/.well-known/oauth-client.json`. It registers only the JWT bearer grant, authenticates with `private_key_jwt` and `ES256`, and publishes the public key inline as `jwks`, with a `kid` equal to the key's RFC 7638 SHA-256 thumbprint (base64url, no padding). It never contains the private key.
+With `oauth.mcpClient.publicUrl` and the key set, muster serves its own [Client ID Metadata Document](https://www.ietf.org/archive/id/draft-ietf-oauth-client-id-metadata-document-03.html) at `<publicUrl>/.well-known/oauth-client-id-jag.json`. Muster uses that URL as its client ID at every Resource Authorization Server whose MCPServer sets no `clientId`. The document is separate from muster's public sign-in document at `/.well-known/oauth-client.json` and names no redirect URI. It contains:
+
+- `token_endpoint_auth_methods_supported: ["private_key_jwt"]` and `token_endpoint_auth_signing_alg: ES256` (CIMD draft-03 section 5).
+- `jwks`, the public key only, with a `kid` equal to the key's RFC 7638 SHA-256 thumbprint (base64url, no padding).
+- `grant_types` with the token exchange and JWT bearer grants, and `authorization_grant_profiles_supported: ["urn:ietf:params:oauth:grant-profile:id-jag"]` ([ID-JAG draft-06 section 8](https://www.ietf.org/archive/id/draft-ietf-oauth-identity-assertion-authz-grant-06.html#section-8)).
 
 A backend that supports Client ID Metadata Documents with `private_key_jwt` (mcp-oauth v1.28.0-rc.4 or later) needs no per-client configuration: it fetches the document on first use. A backend that cannot reach muster pins a reviewed copy of the document instead (mcp-oauth `PreRegisteredClientIDMetadataDocuments`). A backend that registered muster under another client ID keeps working with an explicit `clientId`.
 
-The document is served with `Cache-Control: max-age=300`, and muster rereads the key for each request. To rotate the key on fetched backends, replace the Secret and expect backend refusals until each backend's cached copy expires (up to five minutes for mcp-oauth, which honours `max-age`). Pinned backends need the new document configured before the Secret changes. The Dex policy names this client ID in `audienceClientIDs` for each backend issuer, so the ID-JAG's `client_id` matches.
-
-Muster refuses a backend authorization server whose metadata does not advertise `urn:ietf:params:oauth:grant-profile:id-jag` in `authorization_grant_profiles_supported` ([ID-JAG draft-06 §7.2](https://www.ietf.org/archive/id/draft-ietf-oauth-identity-assertion-authz-grant-06.html)).
+The document is served with `Cache-Control: public, max-age=300`, and muster rereads the key for each request. To rotate the key on fetched backends, replace the Secret and expect backend refusals until each backend's cached copy expires (up to five minutes for mcp-oauth, which honours `max-age`). Pinned backends need the new document configured before the Secret changes. The Dex policy names this client ID in `audienceClientIDs` for each backend issuer, so the ID-JAG's `client_id` claim identifies the authenticated client (ID-JAG draft-06 section 4.4.1).
 
 Configure the backend's MCPServer explicitly:
 

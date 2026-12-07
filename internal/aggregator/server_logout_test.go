@@ -474,10 +474,10 @@ func (c *clearCaptureMockHandler) ExchangeTokenForRemoteCluster(_ context.Contex
 	return "", nil
 }
 
-func (d *deleteCaptureMockHandler) IDJAGClientMetadataDocument() (string, http.HandlerFunc) {
+func (d *deleteCaptureMockHandler) IDJAGCIMD() (string, http.HandlerFunc) {
 	return "", nil
 }
 
-func (c *clearCaptureMockHandler) IDJAGClientMetadataDocument() (string, http.HandlerFunc) {
+func (c *clearCaptureMockHandler) IDJAGCIMD() (string, http.HandlerFunc) {
 	return "", nil
 }

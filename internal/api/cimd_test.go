@@ -8,21 +8,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type documentsOAuthHandler struct {
+type cimdOAuthHandler struct {
 	OAuthHandler
 	idJAG http.HandlerFunc
 }
 
-func (documentsOAuthHandler) ShouldServeCIMD() bool { return true }
-func (documentsOAuthHandler) GetCIMDPath() string   { return "/.well-known/oauth-client.json" }
-func (documentsOAuthHandler) GetCIMDHandler() http.HandlerFunc {
+func (cimdOAuthHandler) ShouldServeCIMD() bool { return true }
+func (cimdOAuthHandler) GetCIMDPath() string   { return "/.well-known/oauth-client.json" }
+func (cimdOAuthHandler) GetCIMDHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("public")) }
 }
-func (h documentsOAuthHandler) IDJAGClientMetadataDocument() (string, http.HandlerFunc) {
+func (h cimdOAuthHandler) IDJAGCIMD() (string, http.HandlerFunc) {
 	return "/.well-known/oauth-client-id-jag.json", h.idJAG
 }
 
-func TestMountClientMetadataDocuments(t *testing.T) {
+func TestMountCIMDs(t *testing.T) {
 	serve := func(mux *http.ServeMux, path string) (int, string) {
 		recorder := httptest.NewRecorder()
 		mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
@@ -30,7 +30,7 @@ func TestMountClientMetadataDocuments(t *testing.T) {
 	}
 
 	mux := http.NewServeMux()
-	MountClientMetadataDocuments(mux, documentsOAuthHandler{idJAG: func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("id-jag")) }})
+	MountCIMDs(mux, cimdOAuthHandler{idJAG: func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("id-jag")) }})
 	code, body := serve(mux, "/.well-known/oauth-client.json")
 	require.Equal(t, http.StatusOK, code)
 	require.Equal(t, "public", body)
@@ -39,7 +39,7 @@ func TestMountClientMetadataDocuments(t *testing.T) {
 	require.Equal(t, "id-jag", body)
 
 	mux = http.NewServeMux()
-	MountClientMetadataDocuments(mux, documentsOAuthHandler{})
+	MountCIMDs(mux, cimdOAuthHandler{})
 	code, _ = serve(mux, "/.well-known/oauth-client-id-jag.json")
 	require.Equal(t, http.StatusNotFound, code)
 }

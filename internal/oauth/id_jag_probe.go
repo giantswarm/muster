@@ -23,11 +23,11 @@ func (e *TokenExchanger) probeIDJAG(ctx context.Context, configuration *api.Toke
 		return probeError
 	}
 	client := e.idJAGHTTPClient
-	clientID, err := e.idJAGClient(configuration.IDJAG)
+	clientID, err := e.resolveIDJAGClientID(configuration.IDJAG)
 	if err != nil {
 		return err
 	}
-	metadata, err := e.discoverIDJAGBackend(ctx, configuration.IDJAG.Issuer)
+	metadata, err := e.discoverResourceAuthorizationServer(ctx, configuration.IDJAG.Issuer)
 	if err != nil {
 		return &api.TokenEndpointUnavailableError{Endpoint: configuration.IDJAG.Issuer, Err: err}
 	}

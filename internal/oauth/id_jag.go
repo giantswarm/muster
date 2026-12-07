@@ -49,12 +49,12 @@ func (e *TokenExchanger) exchangeIDJAG(ctx context.Context, request *ExchangeReq
 	}
 	configuration := request.Config.IDJAG
 	source := request.Config.IDJAGSource
-	clientID, err := e.idJAGClient(configuration)
+	clientID, err := e.resolveIDJAGClientID(configuration)
 	if err != nil {
 		return nil, err
 	}
 	client := e.idJAGHTTPClient
-	metadata, err := e.discoverIDJAGBackend(ctx, configuration.Issuer)
+	metadata, err := e.discoverResourceAuthorizationServer(ctx, configuration.Issuer)
 	if err != nil {
 		return nil, err
 	}
@@ -73,10 +73,10 @@ func (e *TokenExchanger) exchangeIDJAG(ctx context.Context, request *ExchangeReq
 	return &ExchangeResult{AccessToken: response.AccessToken, IssuedTokenType: oidc.TokenTypeAccessToken, Scope: response.Scope, ExpiresAt: time.Now().Add(time.Duration(response.ExpiresIn) * time.Second)}, nil
 }
 
-// discoverIDJAGBackend reads the backend authorization server's metadata and
-// requires the exact issuer and the ID-JAG grant profile (draft-ietf-oauth-
-// identity-assertion-authz-grant section 7.2).
-func (e *TokenExchanger) discoverIDJAGBackend(ctx context.Context, issuer string) (*pkgoauth.Metadata, error) {
+// discoverResourceAuthorizationServer reads the Resource Authorization Server's
+// metadata and requires its issuer to equal the configured one
+// (draft-ietf-oauth-identity-assertion-authz-grant-06 section 9.5).
+func (e *TokenExchanger) discoverResourceAuthorizationServer(ctx context.Context, issuer string) (*pkgoauth.Metadata, error) {
 	metadata, err := e.idJAGMetadataClient.DiscoverMetadata(ctx, issuer)
 	if err != nil {
 		return nil, fmt.Errorf("ID-JAG backend metadata discovery failed")
@@ -84,20 +84,17 @@ func (e *TokenExchanger) discoverIDJAGBackend(ctx context.Context, issuer string
 	if metadata.Issuer != issuer {
 		return nil, fmt.Errorf("ID-JAG metadata issuer must match exactly")
 	}
-	if !metadata.SupportsIDJAG() {
-		return nil, fmt.Errorf("ID-JAG backend authorization server does not advertise the %s grant profile", pkgoauth.GrantProfileIDJAG)
-	}
 	return metadata, nil
 }
 
-// idJAGClient is the MCPServer's client ID, or muster's ID-JAG Client ID
-// Metadata Document URL when the MCPServer names none.
-func (e *TokenExchanger) idJAGClient(configuration *api.IDJAGConfig) (string, error) {
+// resolveIDJAGClientID returns the MCPServer's client ID, or the URL of muster's
+// ID-JAG Client ID Metadata Document when the MCPServer names none.
+func (e *TokenExchanger) resolveIDJAGClientID(configuration *api.IDJAGConfig) (string, error) {
 	if configuration.ClientID != "" {
 		return configuration.ClientID, nil
 	}
-	if e.idJAGClientID == "" {
+	if e.idJAGCIMDClientID == "" {
 		return "", &api.TokenExchangeCredentialsError{Err: fmt.Errorf("ID-JAG without a clientId requires oauth.mcpClient.publicUrl")}
 	}
-	return e.idJAGClientID, nil
+	return e.idJAGCIMDClientID, nil
 }

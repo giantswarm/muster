@@ -347,9 +347,9 @@ func (a *Adapter) GetCIMDHandler() http.HandlerFunc {
 	return a.manager.GetCIMDHandler()
 }
 
-// IDJAGClientMetadataDocument returns the path and handler of muster's ID-JAG Client ID Metadata Document.
-func (a *Adapter) IDJAGClientMetadataDocument() (string, http.HandlerFunc) {
-	return a.manager.IDJAGClientMetadataDocument()
+// IDJAGCIMD returns the path and handler of muster's ID-JAG Client ID Metadata Document.
+func (a *Adapter) IDJAGCIMD() (string, http.HandlerFunc) {
+	return a.manager.IDJAGCIMD()
 }
 
 // RegisterServer registers OAuth configuration for a remote MCP server.

@@ -7,12 +7,10 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/giantswarm/mcp-oauth/server"
@@ -20,10 +18,9 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/config"
-	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 )
 
-const testIDJAGClientID = "https://muster.test/.well-known/oauth-client-id-jag.json"
+const testIDJAGCIMDClientID = "https://muster.test/.well-known/oauth-client-id-jag.json"
 
 func writeTestSigningKey(t *testing.T) string {
 	t.Helper()
@@ -36,27 +33,33 @@ func writeTestSigningKey(t *testing.T) string {
 	return path
 }
 
-func TestIDJAGClientMetadataDocumentIsAcceptedByMCPOAuth(t *testing.T) {
+func TestIDJAGCIMDIsAcceptedByMCPOAuth(t *testing.T) {
 	keyPath := writeTestSigningKey(t)
 	manager := &Manager{config: config.OAuthMCPClientConfig{Enabled: true, PublicURL: "https://muster.test/", ClientAssertionSigningKeyFile: keyPath}}
 	manager.handler = &Handler{manager: manager}
 
 	recorder := httptest.NewRecorder()
-	path, serve := manager.IDJAGClientMetadataDocument()
+	path, serve := manager.IDJAGCIMD()
 	require.Equal(t, config.DefaultOAuthIDJAGCIMDPath, path)
 	serve(recorder, httptest.NewRequest(http.MethodGet, path, nil))
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Equal(t, "application/json", recorder.Header().Get("Content-Type"))
 	require.Equal(t, "public, max-age=300", recorder.Header().Get("Cache-Control"))
 
+	var published map[string]any
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &published))
+	require.NotContains(t, published, "token_endpoint_auth_method", "CIMD draft 03 section 5: the singular property is not recommended")
+	require.Equal(t, []any{server.GrantProfileIDJAG}, published["authorization_grant_profiles_supported"])
+	require.Equal(t, []any{server.GrantTypeTokenExchange, server.GrantTypeJWTBearer}, published["grant_types"])
+
 	var document server.ClientMetadata
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &document))
-	require.Equal(t, testIDJAGClientID, document.ClientID)
-	require.Equal(t, []string{server.GrantTypeJWTBearer}, document.GrantTypes)
-	require.Equal(t, []string{server.TokenEndpointAuthMethodPrivateKeyJWT}, document.TokenEndpointAuthMethodsSupported)
+	require.Equal(t, testIDJAGCIMDClientID, document.ClientID)
 	require.Empty(t, document.RedirectURIs)
 	require.Empty(t, document.ResponseTypes)
-	require.NoError(t, server.ValidateClientKeyMetadata(document.TokenEndpointAuthMethod, document.JWKS, document.TokenEndpointAuthSigningAlg, document.JWKSURI))
+	backend := &server.Config{Issuer: "https://backend.test", EnableClientIDMetadataDocuments: true, PreRegisteredClientIDMetadataDocuments: []server.ClientMetadata{document}}
+	require.NoError(t, backend.Validate(), "mcp-oauth must accept the document as a pinned CIMD")
+	require.Equal(t, server.TokenEndpointAuthMethodPrivateKeyJWT, backend.PreRegisteredClientIDMetadataDocuments[0].TokenEndpointAuthMethod)
 
 	var keys struct {
 		Keys []map[string]any `json:"keys"`
@@ -69,7 +72,7 @@ func TestIDJAGClientMetadataDocumentIsAcceptedByMCPOAuth(t *testing.T) {
 	require.Equal(t, keyID, keys.Keys[0]["kid"], "the published kid must match the client assertion header")
 }
 
-func TestIDJAGClientMetadataDocumentNeedsPublicURLAndKey(t *testing.T) {
+func TestIDJAGCIMDNeedsPublicURLAndKey(t *testing.T) {
 	for name, configuration := range map[string]config.OAuthMCPClientConfig{
 		"no public URL": {Enabled: true, ClientAssertionSigningKeyFile: "/key.pem"},
 		"no key":        {Enabled: true, PublicURL: "https://muster.test"},
@@ -78,17 +81,17 @@ func TestIDJAGClientMetadataDocumentNeedsPublicURLAndKey(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			manager := &Manager{config: configuration}
 			manager.handler = &Handler{manager: manager}
-			require.Empty(t, configuration.GetIDJAGClientID())
-			_, serve := manager.IDJAGClientMetadataDocument()
+			require.Empty(t, configuration.GetIDJAGCIMDClientID())
+			_, serve := manager.IDJAGCIMD()
 			require.Nil(t, serve)
 		})
 	}
 }
 
-func TestIDJAGDefaultsClientIDToMetadataDocument(t *testing.T) {
+func TestIDJAGDefaultsClientIDToCIMD(t *testing.T) {
 	exchanger, request, calls := idJAGFixture(t)
 	request.Config.IDJAG.ClientID = ""
-	exchanger.idJAGClientID = "muster"
+	exchanger.idJAGCIMDClientID = "muster"
 	_, err := exchanger.Exchange(t.Context(), request)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, calls.Load())
@@ -100,22 +103,5 @@ func TestIDJAGWithoutAnyClientIDIsCredentialsFailure(t *testing.T) {
 	_, err := exchanger.Exchange(t.Context(), request)
 	var credentials *api.TokenExchangeCredentialsError
 	require.ErrorAs(t, err, &credentials)
-	require.Zero(t, calls.Load())
-}
-
-func TestIDJAGRefusesBackendWithoutGrantProfile(t *testing.T) {
-	exchanger, request, calls := idJAGFixture(t)
-	base := exchanger.idJAGHTTPClient.Transport
-	client := &http.Client{Transport: idJAGTransport(func(request *http.Request) (*http.Response, error) {
-		if request.URL.Host == "backend.test" && strings.Contains(request.URL.Path, ".well-known") {
-			body := `{"issuer":"https://backend.test","token_endpoint":"https://backend.test/token"}`
-			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: request}, nil
-		}
-		return base.RoundTrip(request)
-	})}
-	exchanger.idJAGHTTPClient = client
-	exchanger.idJAGMetadataClient = pkgoauth.NewClient(pkgoauth.WithHTTPClient(client))
-	_, err := exchanger.Exchange(t.Context(), request)
-	require.ErrorContains(t, err, pkgoauth.GrantProfileIDJAG)
 	require.Zero(t, calls.Load())
 }

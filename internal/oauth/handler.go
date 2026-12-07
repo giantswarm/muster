@@ -422,16 +422,16 @@ func (h *Handler) ServeIDJAGCIMD(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	configuration := h.manager.config
-	metadata, err := newIDJAGClientMetadata(configuration.GetIDJAGClientID(), configuration.ClientAssertionSigningKeyFile)
+	metadata, err := newIDJAGCIMD(configuration.GetIDJAGCIMDClientID(), configuration.ClientAssertionSigningKeyFile)
 	if err != nil {
-		logging.Error("OAuth", err, "Failed to build the ID-JAG client metadata document")
+		logging.Error("OAuth", err, "Failed to build the ID-JAG Client ID Metadata Document")
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	if err := json.NewEncoder(w).Encode(metadata); err != nil {
-		logging.Error("OAuth", err, "Failed to encode the ID-JAG client metadata document")
+		logging.Error("OAuth", err, "Failed to encode the ID-JAG Client ID Metadata Document")
 	}
 }
 
