@@ -110,10 +110,10 @@ type OAuthHandler interface {
 	// GetCIMDHandler returns the HTTP handler for serving the CIMD.
 	GetCIMDHandler() http.HandlerFunc
 
-	// GetIDJAGCIMDHandler returns the handler of muster's private_key_jwt
-	// Client ID Metadata Document, served at config.DefaultOAuthIDJAGCIMDPath,
-	// or nil when muster does not redeem ID-JAGs.
-	GetIDJAGCIMDHandler() http.HandlerFunc
+	// IDJAGClientMetadataDocument returns the path and handler of muster's
+	// private_key_jwt Client ID Metadata Document, or a nil handler when muster
+	// does not redeem ID-JAGs.
+	IDJAGClientMetadataDocument() (string, http.HandlerFunc)
 
 	// RegisterServer registers OAuth configuration for a remote MCP server.
 	RegisterServer(serverName, issuer, scope string)

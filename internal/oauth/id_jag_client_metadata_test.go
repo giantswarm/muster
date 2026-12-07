@@ -42,7 +42,9 @@ func TestIDJAGClientMetadataDocumentIsAcceptedByMCPOAuth(t *testing.T) {
 	manager.handler = &Handler{manager: manager}
 
 	recorder := httptest.NewRecorder()
-	manager.GetIDJAGCIMDHandler()(recorder, httptest.NewRequest(http.MethodGet, config.DefaultOAuthIDJAGCIMDPath, nil))
+	path, serve := manager.IDJAGClientMetadataDocument()
+	require.Equal(t, config.DefaultOAuthIDJAGCIMDPath, path)
+	serve(recorder, httptest.NewRequest(http.MethodGet, path, nil))
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Equal(t, "application/json", recorder.Header().Get("Content-Type"))
 	require.Equal(t, "public, max-age=300", recorder.Header().Get("Cache-Control"))
@@ -77,7 +79,8 @@ func TestIDJAGClientMetadataDocumentNeedsPublicURLAndKey(t *testing.T) {
 			manager := &Manager{config: configuration}
 			manager.handler = &Handler{manager: manager}
 			require.Empty(t, configuration.GetIDJAGClientID())
-			require.Nil(t, manager.GetIDJAGCIMDHandler())
+			_, serve := manager.IDJAGClientMetadataDocument()
+			require.Nil(t, serve)
 		})
 	}
 }

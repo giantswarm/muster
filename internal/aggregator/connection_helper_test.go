@@ -1623,4 +1623,4 @@ func TestExpiredTokenCallSites(t *testing.T) {
 	assert.NotContains(t, logBuf.String(), "<nil>")
 }
 
-func (m *mockOAuthHandler) GetIDJAGCIMDHandler() http.HandlerFunc { return nil }
+func (m *mockOAuthHandler) IDJAGClientMetadataDocument() (string, http.HandlerFunc) { return "", nil }

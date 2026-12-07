@@ -221,13 +221,14 @@ func (m *Manager) GetCIMDHandler() http.HandlerFunc {
 	return m.handler.ServeCIMD
 }
 
-// GetIDJAGCIMDHandler returns the handler of muster's ID-JAG Client ID Metadata
-// Document, or nil without a public URL or client assertion signing key.
-func (m *Manager) GetIDJAGCIMDHandler() http.HandlerFunc {
+// IDJAGClientMetadataDocument returns the path and handler of muster's ID-JAG
+// Client ID Metadata Document, or a nil handler without a public URL or client
+// assertion signing key.
+func (m *Manager) IDJAGClientMetadataDocument() (string, http.HandlerFunc) {
 	if m == nil || m.handler == nil || m.config.GetIDJAGClientID() == "" {
-		return nil
+		return "", nil
 	}
-	return m.handler.ServeIDJAGCIMD
+	return config.DefaultOAuthIDJAGCIMDPath, m.handler.ServeIDJAGCIMD
 }
 
 // RegisterServer registers OAuth configuration for a remote MCP server.

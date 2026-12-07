@@ -322,4 +322,4 @@ func TestMusterTokenStore_SaveToken_RespectsContextCancellation(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
-func (m *stubOAuthHandler) GetIDJAGCIMDHandler() http.HandlerFunc { return nil }
+func (m *stubOAuthHandler) IDJAGClientMetadataDocument() (string, http.HandlerFunc) { return "", nil }
