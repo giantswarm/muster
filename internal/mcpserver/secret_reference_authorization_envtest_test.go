@@ -120,7 +120,7 @@ func TestSecretReferenceAuthorizationEnvtest(t *testing.T) {
 		t.Helper()
 		require.Error(t, err)
 		require.True(t, apierrors.IsForbidden(err), "%v", err)
-		require.Contains(t, err.Error(), "only when they may get it")
+		require.Contains(t, err.Error(), "may name only Secrets they may get")
 	}
 	t.Run("Secret headers require get in muster's namespace regardless of name", func(t *testing.T) {
 		for _, name := range []string{"readable", "unreadable", "tenant-credential-model-payments"} {
