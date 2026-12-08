@@ -118,7 +118,7 @@ func TestValkeyStoreSealsAndHashes(t *testing.T) {
 	assert.NotContains(t, keys[0], "session-a", "the key names no actor")
 	value, err := srv.Get(keys[0])
 	require.NoError(t, err)
-	assert.NotContains(t, value, "alice", "the value is sealed")
+	assert.NotContains(t, value, `"alice"`, "the value is sealed: base64 has no quote, the JSON plaintext does")
 	assert.Equal(t, time.Hour, srv.TTL(keys[0]))
 }
 

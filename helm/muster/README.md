@@ -229,6 +229,7 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | muster.observability.metrics.prometheus.serviceMonitor.labels | object | `{}` |  |
 | muster.observability.metrics.prometheus.prometheusRule.enabled | bool | `false` |  |
 | muster.observability.metrics.prometheus.prometheusRule.labels | object | `{}` |  |
+| muster.observability.profiling.bindAddress | string | `""` |  |
 | muster.observability.grafanaDashboard.enabled | bool | `false` |  |
 | muster.observability.grafanaDashboard.namespace | string | `""` |  |
 | muster.observability.grafanaDashboard.folder | string | `"muster"` |  |

@@ -41,6 +41,7 @@ muster serve [flags]
       --oauth-mcp-client-public-url string   Publicly accessible URL of the muster server for OAuth callbacks
       --oauth-server                         Enable OAuth 2.1 protection for muster server (requires config file for full setup)
       --oauth-server-base-url string         Base URL of the muster server for OAuth (e.g., https://muster.example.com)
+      --pprof-bind-address string            Address the /debug/pprof/ endpoints listen on, e.g. 127.0.0.1:6060. Turns on mutex and block profiling. Empty or 0 disables profiling
       --silent                               Disable console log output. Does not silence OTLP — unset OTEL_EXPORTER_OTLP_* or set OTEL_SDK_DISABLED=true for that.
 ```
 

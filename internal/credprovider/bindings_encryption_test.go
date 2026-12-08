@@ -1,7 +1,6 @@
 package credprovider
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -55,7 +54,7 @@ func TestValkeyStoreRecoversUnreadableBindings(t *testing.T) {
 						require.Equal(t, "bob", binding.Subject)
 						value, err := server.Get(store.key(testActor))
 						require.NoError(t, err)
-						require.False(t, strings.Contains(value, "bob"))
+						require.NotContains(t, value, `"bob"`, "the value is sealed: base64 has no quote, the JSON plaintext does")
 						require.Equal(t, time.Hour, server.TTL(store.key(testActor)))
 					case "indexed":
 						// A grant drop of the agent skips the unreadable binding,
