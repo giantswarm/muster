@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/giantswarm/mcp-oauth/providers/dex"
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
 	"github.com/giantswarm/mcp-oauth/providers/tokencache"
 	"github.com/golang-jwt/jwt/v5"
@@ -36,6 +37,21 @@ func validateIDJAGRequest(request *ExchangeRequest) error {
 	return nil
 }
 
+// idJAGConnectorID is the Dex connector_id of the ID-JAG request: the
+// configured one, else the connector Dex encoded in the person's subject. Dex
+// refuses any connector other than the one the subject token was issued
+// through, so a person signed in through any connector can be served.
+func idJAGConnectorID(request *ExchangeRequest) (string, error) {
+	if request.Config.ConnectorID != "" {
+		return request.Config.ConnectorID, nil
+	}
+	connectorID, ok := dex.ConnectorFromSubject(request.UserID)
+	if !ok {
+		return "", fmt.Errorf("ID-JAG needs a Dex connector: the subject names none and the server sets no connectorId")
+	}
+	return connectorID, nil
+}
+
 func (e *TokenExchanger) exchangeIDJAG(ctx context.Context, request *ExchangeRequest) (*ExchangeResult, error) {
 	signer, keyID, err := e.clientAssertionKey()
 	if err != nil {
@@ -49,6 +65,10 @@ func (e *TokenExchanger) exchangeIDJAG(ctx context.Context, request *ExchangeReq
 	}
 	configuration := request.Config.IDJAG
 	source := request.Config.IDJAGSource
+	connectorID, err := idJAGConnectorID(request)
+	if err != nil {
+		return nil, err
+	}
 	clientID, err := e.resolveIDJAGClientID(configuration)
 	if err != nil {
 		return nil, err
@@ -61,7 +81,7 @@ func (e *TokenExchanger) exchangeIDJAG(ctx context.Context, request *ExchangeReq
 	response, err := oidc.NewIDJAGClient(oidc.TokenExchangeClientOptions{HTTPClient: client, AllowPrivateIP: e.allowPrivateIP}).Exchange(ctx, oidc.IDJAGRequest{
 		TokenExchange: oidc.TokenExchangeRequest{
 			TokenEndpoint: source.TokenEndpoint, SubjectToken: request.SubjectToken, SubjectTokenType: oidc.TokenTypeIDToken,
-			ConnectorID: request.Config.ConnectorID, Scope: request.Config.Scopes, ClientID: source.ClientID, ClientSecret: source.ClientSecret,
+			ConnectorID: connectorID, Scope: request.Config.Scopes, ClientID: source.ClientID, ClientSecret: source.ClientSecret,
 		},
 		Issuer: configuration.Issuer, TokenEndpoint: metadata.TokenEndpoint, Resource: configuration.Resource,
 		ClientID: clientID, ClientAssertionSigner: signer, ClientAssertionKeyID: keyID,

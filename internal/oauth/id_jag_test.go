@@ -21,6 +21,7 @@ import (
 
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/config"
@@ -177,12 +178,36 @@ func TestIDJAGReacquiresAfterExpiry(t *testing.T) {
 	})
 }
 
+// dexSubject is the sub Dex issues to userID signing in through connectorID:
+// its IDTokenSubject message (user_id 1, conn_id 2), protobuf-encoded and
+// base64url without padding.
+func dexSubject(userID, connectorID string) string {
+	var b []byte
+	b = protowire.AppendTag(b, 1, protowire.BytesType)
+	b = protowire.AppendString(b, userID)
+	b = protowire.AppendTag(b, 2, protowire.BytesType)
+	b = protowire.AppendString(b, connectorID)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func TestIDJAGSendsTheSubjectsConnectorWhenNoneIsConfigured(t *testing.T) {
+	exchanger, request, calls := idJAGFixture(t)
+	subject := dexSubject("alice", "local")
+	request.Config.ConnectorID = ""
+	request.UserID, request.SubjectToken = subject, idJAGSubject(t, subject)
+	result, err := exchanger.Exchange(t.Context(), request)
+	require.NoError(t, err)
+	require.Equal(t, "backend-token-1", result.AccessToken)
+	require.EqualValues(t, 1, calls.Load())
+}
+
 func TestIDJAGRejectsUnboundRequests(t *testing.T) {
 	for name, change := range map[string]func(*ExchangeRequest){
-		"resource absent":      func(request *ExchangeRequest) { request.Config.IDJAG.Resource = "" },
-		"server absent":        func(request *ExchangeRequest) { request.Config.ServerName = "" },
-		"different subject":    func(request *ExchangeRequest) { request.UserID = "bob" },
-		"different Dex client": func(request *ExchangeRequest) { request.Config.IDJAGSource.ClientID = "another-client" },
+		"resource absent":       func(request *ExchangeRequest) { request.Config.IDJAG.Resource = "" },
+		"server absent":         func(request *ExchangeRequest) { request.Config.ServerName = "" },
+		"different subject":     func(request *ExchangeRequest) { request.UserID = "bob" },
+		"different Dex client":  func(request *ExchangeRequest) { request.Config.IDJAGSource.ClientID = "another-client" },
+		"no connector anywhere": func(request *ExchangeRequest) { request.Config.ConnectorID = "" },
 		"delegation": func(request *ExchangeRequest) {
 			request.Config.Delegation = &api.TokenExchangeDelegation{ActorToken: "actor"}
 		},
@@ -217,6 +242,36 @@ func TestIDJAGProbeChecksBothAuthorizationServers(t *testing.T) {
 	err := exchanger.probeIDJAG(t.Context(), request.Config)
 	require.Equal(t, api.TokenExchangeFailureNone, api.ClassifyTokenExchangeError(err))
 	require.Equal(t, 2, posts)
+}
+
+func TestIDJAGProbeWithoutConnector(t *testing.T) {
+	for name, test := range map[string]struct {
+		connectorID string
+		want        api.TokenExchangeFailureClass
+	}{
+		"unset: the person's connector is named per request": {want: api.TokenExchangeFailureNone},
+		"configured: Dex does not know it":                   {connectorID: "local", want: api.TokenExchangeFailureConnector},
+	} {
+		t.Run(name, func(t *testing.T) {
+			exchanger, request, _ := idJAGFixture(t)
+			request.Config.ConnectorID = test.connectorID
+			base := exchanger.idJAGHTTPClient.Transport
+			transport := idJAGTransport(func(request *http.Request) (*http.Response, error) {
+				if request.Method != http.MethodPost {
+					return base.RoundTrip(request)
+				}
+				body := `{"error":"invalid_grant"}`
+				if request.URL.Host == "dex.test" {
+					body = `{"error":"invalid_request","error_description":"Requested connector does not exist."}`
+				}
+				return &http.Response{StatusCode: 400, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: request}, nil
+			})
+			exchanger.idJAGHTTPClient = &http.Client{Transport: transport}
+			exchanger.client = oidc.NewTokenExchangeClientWithOptions(oidc.TokenExchangeClientOptions{AllowPrivateIP: true, HTTPClient: exchanger.idJAGHTTPClient})
+			err := exchanger.probeIDJAG(t.Context(), request.Config)
+			require.Equal(t, test.want, api.ClassifyTokenExchangeError(err))
+		})
+	}
 }
 
 func TestIDJAGCacheInvalidation(t *testing.T) {

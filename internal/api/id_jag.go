@@ -46,10 +46,7 @@ func ValidateIDJAG(auth *MCPServerAuth) error {
 		}
 	}
 	if configuration.ConnectorID == "" {
-		return fmt.Errorf("ID-JAG requires the Dex connectorId")
+		return nil
 	}
-	if err := oidc.ValidateConnectorID(configuration.ConnectorID); err != nil {
-		return err
-	}
-	return nil
+	return oidc.ValidateConnectorID(configuration.ConnectorID)
 }
