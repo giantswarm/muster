@@ -179,7 +179,7 @@ muster's ServiceAccount needs `get` on the Secret. The chart grants it in the re
 
 #### Secret references
 
-muster reads the Secrets that `headersFrom`, `auth.tokenExchange.clientCredentialsSecretRef` and `auth.authorizationServer.clientCredentialsSecretRef` name with its own ServiceAccount, and sends them to endpoints of the same spec. So the chart's ValidatingAdmissionPolicy `<fullname>-mcpserver-secret-references` admits an MCPServer of muster's namespace only when its writer may `get` each of those Secrets, checked with the API server's authorizer. Outside muster's namespace it checks only a Secret of another namespace, which the [rules of the installation](#rules-of-the-installation) refuse anyway. It checks:
+muster reads the Secrets that `headersFrom`, `auth.tokenExchange.clientCredentialsSecretRef` and `auth.authorizationServer.clientCredentialsSecretRef` name with its own ServiceAccount, and sends them to endpoints of the same spec. So the chart's ValidatingAdmissionPolicy `<fullname>-mcpserver-secret-references` admits an MCPServer of muster's namespace only when its writer may `get` each of those Secrets, checked with the API server's authorizer. Outside muster's namespace it checks only a Secret of another namespace. It checks:
 
 - on every create, and on every update that changes `spec` (a new Secret, a new `url`, a new token endpoint). An update that leaves `spec` alone, such as a label, a finalizer or the status, is admitted. A `spec` change to an MCPServer being deleted is checked too, since a finalizer can hold it there and muster serves it until it is gone.
 - with the writer's own RBAC: a person writing through muster is checked as that person, a GitOps controller as its ServiceAccount.
