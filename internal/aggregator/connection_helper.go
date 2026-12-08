@@ -550,6 +550,17 @@ func ShouldUseTokenExchange(serverInfo *ServerInfo) bool {
 	return config.Enabled && (config.DexTokenEndpoint != "" || config.IDJAG != nil)
 }
 
+// tokenExchangeAuditDetails names where muster obtained subject's token: the
+// ID-JAG issuer and the Dex connector the request named, else the Dex token
+// endpoint and the configured connector.
+func tokenExchangeAuditDetails(config *api.TokenExchangeConfig, subject string) string {
+	if config.IDJAG != nil {
+		connectorID, _ := config.IDJAGConnectorID(subject)
+		return fmt.Sprintf("issuer=%s connector=%s", config.IDJAG.Issuer, connectorID)
+	}
+	return fmt.Sprintf("endpoint=%s connector=%s", config.DexTokenEndpoint, config.ConnectorID)
+}
+
 // tokenExchangeMethod names how muster obtains a server's token: an ID-JAG from
 // the IdP exchanged at the server's authorization server, or an RFC 8693 token
 // exchange at the IdP.
@@ -715,7 +726,7 @@ func EstablishConnectionWithTokenExchange(
 			Subject: logging.TruncateIdentifier(sub),
 			UserID:  logging.TruncateIdentifier(userID),
 			Target:  serverInfo.Name,
-			Details: fmt.Sprintf("endpoint=%s connector=%s", serverInfo.AuthConfig.TokenExchange.DexTokenEndpoint, serverInfo.AuthConfig.TokenExchange.ConnectorID),
+			Details: tokenExchangeAuditDetails(serverInfo.AuthConfig.TokenExchange, userID),
 			Error:   err.Error(),
 		})
 
@@ -736,7 +747,7 @@ func EstablishConnectionWithTokenExchange(
 		Subject: logging.TruncateIdentifier(sub),
 		UserID:  logging.TruncateIdentifier(userID),
 		Target:  serverInfo.Name,
-		Details: fmt.Sprintf("endpoint=%s connector=%s", serverInfo.AuthConfig.TokenExchange.DexTokenEndpoint, serverInfo.AuthConfig.TokenExchange.ConnectorID),
+		Details: tokenExchangeAuditDetails(serverInfo.AuthConfig.TokenExchange, userID),
 	})
 
 	// Extract the exchanged token's expiry for proactive pool refresh.

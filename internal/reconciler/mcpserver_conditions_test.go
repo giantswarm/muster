@@ -80,14 +80,14 @@ func TestReadyConditionExplainsEachState(t *testing.T) {
 			data: map[string]interface{}{"auth": &api.MCPServerAuth{TokenExchange: &api.TokenExchangeConfig{
 				Enabled: true, ConnectorID: "employees", IDJAG: &api.IDJAGConfig{Issuer: "https://backend.example.com/"},
 			}}},
-			message: []string{"each caller obtains a backend token through Dex ID-JAG for issuer \"https://backend.example.com/\" through connector \"employees\""},
+			message: []string{"each caller obtains a backend token through Dex ID-JAG for issuer \"https://backend.example.com/\", naming connector \"employees\""},
 		},
 		"awaiting session, ID-JAG through each caller's connector": {
 			state: musterv1alpha1.MCPServerStateAwaitingSession, status: metav1.ConditionTrue, reason: "AwaitingSession",
 			data: map[string]interface{}{"auth": &api.MCPServerAuth{TokenExchange: &api.TokenExchangeConfig{
 				Enabled: true, IDJAG: &api.IDJAGConfig{Issuer: "https://backend.example.com/"},
 			}}},
-			message: []string{"through the connector each caller signed in through"},
+			message: []string{"naming the connector each caller signed in with"},
 		},
 		"auth required": {
 			state: musterv1alpha1.MCPServerStateAuthRequired, status: metav1.ConditionTrue, reason: "AuthRequired",
