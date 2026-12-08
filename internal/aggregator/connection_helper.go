@@ -550,6 +550,16 @@ func ShouldUseTokenExchange(serverInfo *ServerInfo) bool {
 	return config.Enabled && (config.DexTokenEndpoint != "" || config.IDJAG != nil)
 }
 
+// tokenExchangeMethod names how muster obtains a server's token: an ID-JAG from
+// the IdP exchanged at the server's authorization server, or an RFC 8693 token
+// exchange at the IdP.
+func tokenExchangeMethod(serverInfo *ServerInfo) string {
+	if serverInfo != nil && serverInfo.AuthConfig != nil && serverInfo.AuthConfig.TokenExchange != nil && serverInfo.AuthConfig.TokenExchange.IDJAG != nil {
+		return "ID-JAG"
+	}
+	return "RFC 8693 token exchange"
+}
+
 // EstablishConnectionWithTokenExchange attempts to establish a connection
 // using RFC 8693 Token Exchange for cross-cluster SSO. This is used when an MCPServer has
 // tokenExchange configured.
@@ -802,10 +812,10 @@ func EstablishConnectionWithTokenExchange(
 	a.markSessionAuthenticatedTo(ctx, sessionID, serverInfo.Name)
 
 	// Sync service state to Connected now that token exchange succeeded
-	notifyMCPServerConnected(serverInfo.Name, "RFC 8693 token exchange")
+	notifyMCPServerConnected(serverInfo.Name, tokenExchangeMethod(serverInfo))
 
-	logging.Info("Connection", "User %s connected to %s via RFC 8693 token exchange with %d tools",
-		logging.TruncateIdentifier(sub), serverInfo.Name, len(tools))
+	logging.Info("Connection", "User %s connected to %s via %s with %d tools",
+		logging.TruncateIdentifier(sub), serverInfo.Name, tokenExchangeMethod(serverInfo), len(tools))
 
 	return &ConnectionResult{
 		ServerName:     serverInfo.Name,
