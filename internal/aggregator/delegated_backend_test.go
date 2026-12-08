@@ -136,3 +136,11 @@ func TestDelegationExchangeConfig(t *testing.T) {
 	_, err = a.DelegationExchangeConfig(api.DelegatedCaller{Issuer: "https://other.example.com"})
 	require.ErrorContains(t, err, "not from muster's Dex")
 }
+
+func TestTokenExchangeMethod(t *testing.T) {
+	exchange := &ServerInfo{AuthConfig: &api.MCPServerAuth{TokenExchange: &api.TokenExchangeConfig{Enabled: true, DexTokenEndpoint: "https://dex.example.com/token"}}}
+	idJAG := &ServerInfo{AuthConfig: &api.MCPServerAuth{TokenExchange: &api.TokenExchangeConfig{Enabled: true, IDJAG: &api.IDJAGConfig{Issuer: "https://backend.example.com"}}}}
+	require.Equal(t, "RFC 8693 token exchange", tokenExchangeMethod(exchange))
+	require.Equal(t, "ID-JAG", tokenExchangeMethod(idJAG))
+	require.Equal(t, "RFC 8693 token exchange", tokenExchangeMethod(nil))
+}
