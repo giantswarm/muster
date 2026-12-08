@@ -272,7 +272,7 @@ func TestClientCredentialsEnvtest(t *testing.T) {
 				"issuer": "https://as.example.com", "clientCredentialsSecretRef": map[string]interface{}{"name": ref},
 			}, false))
 			assert.True(t, isErr, "%s: %s", name, text)
-			assert.Contains(t, text, "may name only Secrets they may get", name)
+			assert.Contains(t, text, "only when they may get it", name)
 		}
 		text, isErr := call(editorCtx, "mcpserver_create", args("thief", map[string]interface{}{
 			"issuer": "https://as.example.com", "clientCredentialsSecretRef": map[string]interface{}{"name": "thief-muster-client-abcde12345"},

@@ -139,10 +139,14 @@ rbac:
 
 # A ValidatingAdmissionPolicy that admits an MCPServer only when its writer
 # may get every Secret its spec names (spec.headersFrom and the
-# clientCredentialsSecretRef of spec.auth). muster reads those Secrets with
-# its own ServiceAccount and sends them to endpoints of the same spec;
-# without the policy, anyone who may write an MCPServer has muster send them
-# Secrets they may not read. Checked on create and on every spec change.
+# clientCredentialsSecretRef of spec.auth) in muster's namespace or in
+# another namespace than the MCPServer's. muster reads those Secrets with its
+# own ServiceAccount and sends them to endpoints of the same spec; without
+# the policy, anyone who may write an MCPServer has muster send them Secrets
+# they may not read. Outside muster's namespace the MCPServer's namespace is
+# the trust boundary: whoever may write an MCPServer there may name its
+# Secrets, wherever muster's ServiceAccount may read them. Checked on create
+# and on every spec change.
 # muster reads no Secret for an MCPServer while the policy is not in force,
 # so disabling it turns those Secret references off.
 mcpServerSecretReferences:
