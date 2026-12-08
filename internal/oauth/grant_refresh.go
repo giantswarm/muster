@@ -76,9 +76,11 @@ func usableToken(token *pkgoauth.Token) *pkgoauth.Token {
 // sessions, several tool calls, several replicas -- cost one token request.
 //
 // Returns nil when the person holds no grant, when the grant has expired and
-// carries no refresh token, or when the authorization server rejected the
-// refresh token; in the last case the grant is removed for the person, so
-// the next use starts a fresh sign-in instead of retrying a dead token.
+// carries no refresh token, when the authorization server rejected the
+// refresh token, or when the grant was issued to another client ID than the
+// one muster identifies with now; in the last two cases the grant is removed
+// for the person, so the next use starts a fresh sign-in instead of retrying
+// a dead token.
 func (c *Client) SubjectGrant(ctx context.Context, userID, issuer string) *pkgoauth.Token {
 	issuer = strings.TrimSuffix(issuer, "/")
 	if userID == "" || !c.subjectScoped(issuer) {
@@ -135,10 +137,13 @@ func (c *Client) coordinatedRefresh(ctx context.Context, userID, issuer string) 
 
 // refreshSubjectGrant is the body of one refresh flight: it re-reads the
 // grant (another flight, or another replica, may have refreshed it since the
-// caller looked, or while this one waited for the lock), redeems the refresh token with the client identification
-// the grant was issued under at the issuer's token endpoint (pinned or
-// discovered), and stores the rotated token under the subject key and every
-// session copy.
+// caller looked, or while this one waited for the lock), redeems the refresh
+// token with the client identification muster resolves now at the issuer's
+// token endpoint (pinned or discovered), and stores the rotated token under
+// the subject key and every session copy. A grant issued to another client ID
+// than the one resolved is dropped instead (dropGrantOfOtherClient); a grant
+// without a recorded client ID is refreshed and records the client from then
+// on. A new client secret under the same client ID keeps the grant.
 func (c *Client) refreshSubjectGrant(ctx context.Context, userID, issuer string) *pkgoauth.Token {
 	subjectKey := subjectSessionID(userID)
 	current := c.tokenStore.GetByIssuerIncludingExpired(subjectKey, issuer)
@@ -168,6 +173,9 @@ func (c *Client) refreshSubjectGrant(ctx context.Context, userID, issuer string)
 			slog.String("sub", logging.TruncateIdentifier(userID)),
 			slog.String("error", resolved.RegistrationError.Error()))
 		return usableToken(current)
+	}
+	if current.ClientID != "" && current.ClientID != resolved.ClientID {
+		return c.dropGrantOfOtherClient(userID, issuer, current, resolved.ClientID)
 	}
 
 	fresh, err := c.oauthClientFor(issuer).RefreshToken(ctx, metadata.TokenEndpoint, current.RefreshToken, resolved.ClientID, resolved.ClientSecret)
@@ -212,8 +220,10 @@ func (c *Client) refreshSubjectGrant(ctx context.Context, userID, issuer string)
 	if fresh.IDToken == "" {
 		fresh.IDToken = current.IDToken
 	}
-	// A refresh keeps the audience the grant was issued for.
+	// A refresh keeps the audience the grant was issued for, and records
+	// the client that redeemed it: the one the grant belongs to from now on.
 	fresh.Resource = current.Resource
+	fresh.ClientID = resolved.ClientID
 	fresh.SetExpiresAtFromExpiresIn()
 
 	replaced := c.tokenStore.ReplaceByUserAndIssuer(userID, issuer, fresh)
@@ -241,6 +251,24 @@ func (c *Client) refreshSubjectGrant(ctx context.Context, userID, issuer string)
 		slog.Int("copies", replaced),
 		slog.Time("expiresAt", fresh.ExpiresAt))
 	return fresh
+}
+
+// dropGrantOfOtherClient removes the person's grant for an issuer when it was
+// issued to another client than the one muster identifies with now (the
+// issuer's pin names a new client ID, say). A refresh token is bound to the
+// client it was issued to (RFC 6749 §6), so it is never sent with another
+// one: the person signs in again. A grant the store holds for the current
+// client by now (a sign-in landed meanwhile) is kept and returned.
+func (c *Client) dropGrantOfOtherClient(userID, issuer string, current *pkgoauth.Token, clientID string) *pkgoauth.Token {
+	if stored := c.tokenStore.GetByIssuerIncludingExpired(subjectSessionID(userID), issuer); stored != nil &&
+		stored.ClientID == clientID && stored.RefreshToken != current.RefreshToken {
+		return usableToken(stored)
+	}
+	logging.InfoWithAttrs("OAuth", "subject_grant_client_changed",
+		slog.String("issuer", issuer),
+		slog.String("sub", logging.TruncateIdentifier(userID)))
+	c.tokenStore.DeleteByUserAndIssuer(userID, issuer)
+	return nil
 }
 
 // replacedSince returns the stored grant and true when the store no longer
