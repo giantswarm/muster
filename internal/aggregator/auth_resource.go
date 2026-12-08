@@ -627,7 +627,7 @@ func (a *AggregatorServer) establishSSOConnection(
 		result, err = EstablishConnectionWithTokenExchange(
 			ctx, a, serverInfo, musterIssuer,
 		)
-		ssoMethod = "token exchange (RFC 8693)"
+		ssoMethod = tokenExchangeMethod(serverInfo)
 	default:
 		result, err = EstablishConnectionWithTokenForwarding(
 			ctx, a, serverInfo, musterIssuer,
@@ -648,7 +648,7 @@ func (a *AggregatorServer) establishSSOConnection(
 			}
 		}
 		logging.Info("Aggregator", "SSO: Connected user %s to SSO server %s via %s in %.3fs",
-			sub, serverInfo.Name, ssoMethod, time.Since(start).Seconds())
+			logging.TruncateIdentifier(sub), serverInfo.Name, ssoMethod, time.Since(start).Seconds())
 		a.notifySubjectCapabilitiesChanged(sub, result)
 		return ssoConnected
 	}
@@ -657,7 +657,7 @@ func (a *AggregatorServer) establishSSOConnection(
 		_ = result.Client.Close()
 	}
 	logging.Warn("Aggregator", "SSO: Connection to %s failed for user %s after %.3fs: %v",
-		serverInfo.Name, sub, time.Since(start).Seconds(), err)
+		serverInfo.Name, logging.TruncateIdentifier(sub), time.Since(start).Seconds(), err)
 
 	// The mark the connect found no client for describes a connection this
 	// attempt could not make: it goes, so the status tells what failed.
