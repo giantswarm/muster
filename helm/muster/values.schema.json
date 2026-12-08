@@ -938,6 +938,15 @@
                                     "type": "string"
                                 }
                             }
+                        },
+                        "profiling": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "bindAddress": {
+                                    "type": "string"
+                                }
+                            }
                         }
                     }
                 },

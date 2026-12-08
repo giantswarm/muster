@@ -1368,6 +1368,14 @@ muster:
           # to the right Prometheus instance (ruleSelector).
           labels: {}  # @schema additionalProperties: true
 
+    # Go runtime profiles (net/http/pprof) on their own listener, off by
+    # default. Setting an address passes --pprof-bind-address and turns on
+    # mutex and block profiling. Use a loopback address such as
+    # "127.0.0.1:6060" and read it with kubectl port-forward: the chart
+    # opens no container port, Service port or network policy rule for it.
+    profiling:
+      bindAddress: ""
+
     # Grafana dashboards ("Muster / MCP Gateway": MCP server fleet state,
     # per-server/per-tool usage and latency, workflow executions; "Muster /
     # Tool approval": asks, decisions, refusals, pending, time to decision)
