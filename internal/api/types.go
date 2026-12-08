@@ -491,6 +491,10 @@ type OAuthToken struct {
 	// Resource is the RFC 8707 resource the grant was requested for (the
 	// MCP server it is bound to); empty when none was recorded.
 	Resource string `json:"resource,omitempty"`
+
+	// ClientID is the OAuth client the grant was issued to; empty when
+	// unknown. A refresh token is redeemed only by that client.
+	ClientID string `json:"client_id,omitempty"`
 }
 
 // AuthInfo contains OAuth authentication information extracted from

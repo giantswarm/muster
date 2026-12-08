@@ -320,3 +320,32 @@ func TestMusterTokenStore_SaveToken_RespectsContextCancellation(t *testing.T) {
 }
 
 func (m *stubOAuthHandler) ClientIDMetadataDocuments() map[string]http.HandlerFunc { return nil }
+
+// mcp-go refreshes as the store's client: a token issued to another client is
+// handed out without its refresh token, and a saved token records the client.
+func TestMusterTokenStore_RefreshTokenFollowsTheClientID(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		grantClient string
+		wantRefresh string
+	}{
+		{name: "same client", grantClient: "connector-client", wantRefresh: "grant-refresh"},
+		{name: "unrecorded client", grantClient: "", wantRefresh: "grant-refresh"},
+		{name: "other client", grantClient: "old-client", wantRefresh: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := &stubOAuthHandler{enabled: true, fullToken: &api.OAuthToken{
+				AccessToken: "grant-access", RefreshToken: "grant-refresh", ClientID: tc.grantClient,
+			}}
+			store := NewMusterTokenStore("session-1", "test-user", "https://issuer.example.com", handler).WithClientID("connector-client")
+
+			token, err := store.GetToken(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, "grant-access", token.AccessToken)
+			require.Equal(t, tc.wantRefresh, token.RefreshToken)
+
+			require.NoError(t, store.SaveToken(t.Context(), &transport.Token{AccessToken: "refreshed", RefreshToken: "rotated"}))
+			require.Equal(t, "connector-client", handler.storedTokens["session-1|https://issuer.example.com"].ClientID)
+		})
+	}
+}
