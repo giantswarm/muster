@@ -22,8 +22,8 @@ import (
 // current token and persists whatever mcp-go writes back after a successful
 // refresh. With a client ID set (WithClientID), the one mcp-go refreshes as,
 // a token issued to another client is returned without its refresh token: a
-// refresh token is redeemed only by the client it was issued to (RFC 6749
-// §6), so once its access token expires the person signs in again.
+// refresh token is bound to the client it was issued to (RFC 6749 §6,
+// §10.4), so once its access token expires the person signs in again.
 type MusterTokenStore struct {
 	sessionID    string
 	userID       string

@@ -137,8 +137,8 @@ func (c *Client) coordinatedRefresh(ctx context.Context, userID, issuer string) 
 
 // refreshSubjectGrant is the body of one refresh flight: it re-reads the
 // grant (another flight, or another replica, may have refreshed it since the
-// caller looked, or while this one waited for the lock), redeems the refresh
-// token with the client identification muster resolves now at the issuer's
+// caller looked, or while this one waited for the lock), sends the refresh
+// token with the client identification muster resolves now to the issuer's
 // token endpoint (pinned or discovered), and stores the rotated token under
 // the subject key and every session copy. A grant issued to another client ID
 // than the one resolved is dropped instead (dropGrantOfOtherClient); a grant
@@ -221,7 +221,7 @@ func (c *Client) refreshSubjectGrant(ctx context.Context, userID, issuer string)
 		fresh.IDToken = current.IDToken
 	}
 	// A refresh keeps the audience the grant was issued for, and records
-	// the client that redeemed it: the one the grant belongs to from now on.
+	// the client it was refreshed with: the one the grant belongs to from now on.
 	fresh.Resource = current.Resource
 	fresh.ClientID = resolved.ClientID
 	fresh.SetExpiresAtFromExpiresIn()
@@ -256,12 +256,11 @@ func (c *Client) refreshSubjectGrant(ctx context.Context, userID, issuer string)
 // dropGrantOfOtherClient removes the person's grant for an issuer when it was
 // issued to another client than the one muster identifies with now (the
 // issuer's pin names a new client ID, say). A refresh token is bound to the
-// client it was issued to (RFC 6749 §6), so it is never sent with another
-// one: the person signs in again. A grant the store holds for the current
-// client by now (a sign-in landed meanwhile) is kept and returned.
+// client it was issued to (RFC 6749 §6, §10.4), so it is never sent with
+// another one: the person signs in again. A grant the store holds for the
+// current client by now (a sign-in landed meanwhile) is kept and returned.
 func (c *Client) dropGrantOfOtherClient(userID, issuer string, current *pkgoauth.Token, clientID string) *pkgoauth.Token {
-	if stored := c.tokenStore.GetByIssuerIncludingExpired(subjectSessionID(userID), issuer); stored != nil &&
-		stored.ClientID == clientID && stored.RefreshToken != current.RefreshToken {
+	if stored, replaced := c.replacedSince(subjectSessionID(userID), issuer, current.RefreshToken); replaced && stored.ClientID == clientID {
 		return usableToken(stored)
 	}
 	logging.InfoWithAttrs("OAuth", "subject_grant_client_changed",

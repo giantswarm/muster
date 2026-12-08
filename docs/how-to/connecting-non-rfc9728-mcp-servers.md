@@ -225,8 +225,8 @@ restart:
   and is retried on the next lookup. Both are logged as
   `subject_grant_refresh_rejected` / `subject_grant_refresh_failed`; a
   refresh that went through logs `subject_grant_refreshed`.
-- A grant follows the client ID it was issued to: a refresh token is
-  redeemed only by that client (RFC 6749 §6). muster records the client ID
+- A grant follows the client ID it was issued to: a refresh token is bound
+  to that client (RFC 6749 §6 and §10.4). muster records the client ID
   with each grant at sign-in. When `clientCredentialsSecretRef` names
   another client ID by the time the grant is due, muster drops the grant
   without a token request (logged as `subject_grant_client_changed`) and the

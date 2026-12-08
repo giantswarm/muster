@@ -493,7 +493,8 @@ type OAuthToken struct {
 	Resource string `json:"resource,omitempty"`
 
 	// ClientID is the OAuth client the grant was issued to; empty when
-	// unknown. A refresh token is redeemed only by that client.
+	// unknown. A refresh token is bound to that client
+	// (RFC 6749 §10.4).
 	ClientID string `json:"client_id,omitempty"`
 }
 

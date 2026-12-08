@@ -96,7 +96,7 @@ type Token struct {
 	Resource string `json:"resource,omitempty"`
 
 	// ClientID is the OAuth client the grant was issued to, set by muster:
-	// a refresh token is redeemed only by that client (RFC 6749 §6). Empty
+	// a refresh token is bound to that client (RFC 6749 §6, §10.4). Empty
 	// when unknown, for a token stored before muster recorded it. Never read
 	// from a token response.
 	ClientID string `json:"-"`
