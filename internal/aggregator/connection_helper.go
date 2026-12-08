@@ -163,8 +163,8 @@ func establishConnection(
 
 	var client internalmcp.MCPClient
 	if oauthHandler != nil && oauthHandler.IsEnabled() && issuer != "" {
-		tokenStore := internalmcp.NewMusterTokenStore(sessionID, sub, issuer, oauthHandler)
 		clientID, clientSecret := oauthHandler.GetClientCredentialsForIssuer(ctx, issuer)
+		tokenStore := internalmcp.NewMusterTokenStore(sessionID, sub, issuer, oauthHandler).WithClientID(clientID)
 		client = internalmcp.NewDynamicAuthClient(serverURL, tokenStore, scope, clientID, clientSecret).
 			WithHeaders(headers).
 			WithHeaderFunc(a.sessionHeaderFunc(sessionID, sub, info, nil)).
