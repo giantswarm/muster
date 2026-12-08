@@ -19,7 +19,15 @@ func (e *TokenExchanger) probeIDJAG(ctx context.Context, configuration *api.Toke
 		return &api.TokenExchangeCredentialsError{Err: err}
 	}
 	probeError := e.Probe(ctx, &api.TokenExchangeConfig{Enabled: true, DexTokenEndpoint: source.TokenEndpoint, ConnectorID: configuration.ConnectorID, ClientID: source.ClientID, ClientSecret: source.ClientSecret})
-	if api.ClassifyTokenExchangeError(probeError) != api.TokenExchangeFailureNone {
+	switch api.ClassifyTokenExchangeError(probeError) {
+	case api.TokenExchangeFailureNone:
+	case api.TokenExchangeFailureConnector:
+		// Without a configured connector each request names the person's own,
+		// so an unknown empty connector only shows that Dex answered.
+		if configuration.ConnectorID != "" {
+			return probeError
+		}
+	default:
 		return probeError
 	}
 	client := e.idJAGHTTPClient

@@ -650,7 +650,7 @@ type MCPServerAuthAuthorizationServer struct {
 //	    getUserInfo: true
 //	    insecureEnableGroups: true
 //
-// +kubebuilder:validation:XValidation:rule="!has(self.idJAG) || (self.enabled && has(self.connectorId) && size(self.connectorId) > 0 && !has(self.dexTokenEndpoint) && !has(self.expectedIssuer) && !has(self.clientCredentialsSecretRef))",message="ID-JAG requires enabled exchange and connectorId; it uses muster's own Dex endpoints and credentials"
+// +kubebuilder:validation:XValidation:rule="!has(self.idJAG) || (self.enabled && !has(self.dexTokenEndpoint) && !has(self.expectedIssuer) && !has(self.clientCredentialsSecretRef))",message="ID-JAG requires enabled exchange; it uses muster's own Dex endpoints and credentials"
 type TokenExchangeConfig struct {
 	// IDJAG obtains the backend's own access token with an identity assertion grant.
 	// +optional
@@ -681,7 +681,8 @@ type TokenExchangeConfig struct {
 	// Required for a person's exchange. A delegated caller's exchange sends
 	// none: it goes to the Dex that issued the delegated token, which verifies
 	// it with its own keys, so a server only delegated callers reach may leave
-	// it empty.
+	// it empty. With IDJAG it is optional: unset, each request names the
+	// connector the person signed in through, read from the Dex subject.
 	// Example: "cluster-a-dex"
 	// +kubebuilder:validation:Pattern="^[a-zA-Z][a-zA-Z0-9_-]*$"
 	ConnectorID string `json:"connectorId,omitempty" yaml:"connectorId,omitempty"`
