@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/giantswarm/mcp-oauth/providers/dex"
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
 )
 
@@ -46,10 +47,22 @@ func ValidateIDJAG(auth *MCPServerAuth) error {
 		}
 	}
 	if configuration.ConnectorID == "" {
-		return fmt.Errorf("ID-JAG requires the Dex connectorId")
+		return nil
 	}
-	if err := oidc.ValidateConnectorID(configuration.ConnectorID); err != nil {
-		return err
+	return oidc.ValidateConnectorID(configuration.ConnectorID)
+}
+
+// IDJAGConnectorID is the Dex connector_id of an ID-JAG request for subject:
+// the configured ConnectorID, else the connector Dex encoded in the subject.
+// Dex refuses any connector other than the one the subject token was issued
+// through, so without a configured one people of every connector are served.
+func (c *TokenExchangeConfig) IDJAGConnectorID(subject string) (string, error) {
+	if c.ConnectorID != "" {
+		return c.ConnectorID, nil
 	}
-	return nil
+	connectorID, ok := dex.ConnectorFromSubject(subject)
+	if !ok {
+		return "", fmt.Errorf("ID-JAG needs a Dex connector: the subject names none and the server sets no connectorId")
+	}
+	return connectorID, nil
 }
