@@ -9,6 +9,7 @@ import (
 	"time"
 
 	mcptoolkitmetrics "github.com/giantswarm/mcp-toolkit/telemetry/metrics"
+	"github.com/giantswarm/mcp-toolkit/telemetry/profiling"
 	"github.com/giantswarm/mcp-toolkit/telemetry/tracing"
 
 	"github.com/giantswarm/muster/v5/internal/app"
@@ -56,6 +57,10 @@ var (
 	// serveOAuthServerBaseURL is the base URL of the muster server (for OAuth issuer)
 	serveOAuthServerBaseURL string
 )
+
+// servePprofBindAddress is the address the /debug/pprof/ endpoints listen
+// on, separate from the MCP listener. Empty leaves profiling off.
+var servePprofBindAddress string
 
 // serveExtraCAFile is a PEM file appended to the system trust pool at startup.
 var serveExtraCAFile string
@@ -135,6 +140,18 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 	defer otelShutdown("meter", shutdownMeter)
 
+	shutdownProfiling, err := profiling.Init(ctx, profiling.WithBindAddress(servePprofBindAddress))
+	if err != nil {
+		return fmt.Errorf("init profiling: %w", err)
+	}
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.Background(), otelShutdownTimeout)
+		defer cancel()
+		if err := shutdownProfiling(sctx); err != nil {
+			slog.Warn("pprof shutdown failed", "error", err)
+		}
+	}()
+
 	// The controllable clock's control endpoint, served only when the
 	// integration test harness selected one through MUSTER_TEST_CLOCK.
 	stopClock, err := clock.StartControl()
@@ -197,6 +214,8 @@ func init() {
 	// PEM file appended to the system trust pool at startup. Use for internal
 	// CAs (e.g. tunnelport SPIFFE bundle) without a per-MCPServer caFile knob.
 	serveCmd.Flags().StringVar(&serveExtraCAFile, "extra-ca-file", "", "PEM file whose certificates are appended to the system trust pool at startup")
+
+	serveCmd.Flags().StringVar(&servePprofBindAddress, "pprof-bind-address", "", "Address the /debug/pprof/ endpoints listen on, e.g. 127.0.0.1:6060. Turns on mutex and block profiling. Empty disables profiling")
 
 	// Deprecated no-op: events are always on. Kept hidden so existing
 	// `--enable-events` invocations don't fail with "unknown flag" after upgrade.
