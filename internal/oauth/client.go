@@ -538,9 +538,11 @@ func (c *Client) ExchangeCode(ctx context.Context, state *OAuthState, code strin
 
 	// Set issuer on the token, and the resource it is bound to: an
 	// adoption of the person's grant by another server of the same issuer
-	// compares it with its own (subjectGrantForServer).
+	// compares it with its own (subjectGrantForServer). The client it was
+	// issued to is the only one that may refresh it (refreshSubjectGrant).
 	token.Issuer = issuer
 	token.Resource = state.Resource
+	token.ClientID = resolved.ClientID
 	if token.Scope == "" {
 		token.Scope = state.Scope
 	}

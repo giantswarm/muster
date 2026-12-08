@@ -145,8 +145,8 @@ func (a *AggregatorServer) newSessionClient(ctx context.Context, serverInfo *Ser
 		if err != nil {
 			return nil, err
 		}
-		tokenStore := internalmcp.NewMusterTokenStore(sessionID, sub, issuer, oauthHandler)
 		clientID, clientSecret := oauthHandler.GetClientCredentialsForIssuer(ctx, issuer)
+		tokenStore := internalmcp.NewMusterTokenStore(sessionID, sub, issuer, oauthHandler).WithClientID(clientID)
 		// The same client establishConnection builds at login: the server's
 		// spec.headers, spec.requestMeta and, with spec.auth.forwardIdentity, the
 		// session's ID token on every request and its spec.timeout as the

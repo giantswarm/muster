@@ -93,6 +93,7 @@ func (a *AggregatorServer) fileDeviceCodeGrant(sessionID, sub string, app config
 		Scope:        token.Scope,
 		IDToken:      token.IDToken,
 		Issuer:       app.Issuer,
+		ClientID:     app.ClientID,
 	})
 	if a.authMetrics != nil {
 		a.authMetrics.RecordLoginSuccess(api.ProviderAppFlowPrefix+app.Name, sub)
