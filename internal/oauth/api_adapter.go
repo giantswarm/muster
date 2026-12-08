@@ -50,7 +50,6 @@ func tokenToAPIToken(token *pkgoauth.Token) *api.OAuthToken {
 		Scope:        token.Scope,
 		Issuer:       token.Issuer,
 		Resource:     token.Resource,
-		ClientID:     token.ClientID,
 	}
 }
 
@@ -70,7 +69,6 @@ func fullTokenToAPIToken(token *pkgoauth.Token) *api.OAuthToken {
 		IDToken:      token.IDToken,
 		Issuer:       token.Issuer,
 		Resource:     token.Resource,
-		ClientID:     token.ClientID,
 	}
 }
 
@@ -89,7 +87,6 @@ func apiTokenToPkgToken(token *api.OAuthToken) *pkgoauth.Token {
 		IDToken:      token.IDToken,
 		Issuer:       token.Issuer,
 		Resource:     token.Resource,
-		ClientID:     token.ClientID,
 	}
 }
 

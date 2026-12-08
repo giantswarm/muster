@@ -18,17 +18,13 @@ import (
 // and of the RFC 8707 resource the grant is bound to, because mcp-go's
 // transport.Token tracks neither.
 //
-// mcp-go owns token refresh and 401 handling. This store returns the
-// current token and persists whatever mcp-go writes back after a successful
-// refresh. With a client ID set (WithClientID), the one mcp-go refreshes as,
-// a token issued to another client is returned without its refresh token: a
-// refresh token is redeemed only by the client it was issued to (RFC 6749
-// §6), so once its access token expires the person signs in again.
+// mcp-go owns token refresh and 401 handling. This store simply returns
+// the current token as-is and persists whatever mcp-go writes back after
+// a successful refresh.
 type MusterTokenStore struct {
 	sessionID    string
 	userID       string
 	issuer       string
-	clientID     string
 	oauthHandler api.OAuthHandler
 
 	mu       sync.RWMutex
@@ -45,12 +41,6 @@ func NewMusterTokenStore(sessionID, userID, issuer string, oauthHandler api.OAut
 		issuer:       issuer,
 		oauthHandler: oauthHandler,
 	}
-}
-
-// WithClientID sets the OAuth client mcp-go refreshes tokens as.
-func (s *MusterTokenStore) WithClientID(clientID string) *MusterTokenStore {
-	s.clientID = clientID
-	return s
 }
 
 // GetToken returns the current OAuth token from the backing store.
@@ -83,15 +73,11 @@ func (s *MusterTokenStore) GetToken(ctx context.Context) (*transport.Token, erro
 	s.resource = fullToken.Resource
 	s.mu.Unlock()
 
-	refreshToken := fullToken.RefreshToken
-	if fullToken.ClientID != "" && s.clientID != "" && fullToken.ClientID != s.clientID {
-		refreshToken = ""
-	}
 	return &transport.Token{
 		Issuer:       api.IssuerURL(s.issuer),
 		AccessToken:  fullToken.AccessToken,
 		TokenType:    "Bearer",
-		RefreshToken: refreshToken,
+		RefreshToken: fullToken.RefreshToken,
 		ExpiresAt:    fullToken.ExpiresAt,
 	}, nil
 }
@@ -102,7 +88,6 @@ func (s *MusterTokenStore) GetToken(ctx context.Context) (*transport.Token, erro
 //
 // The cached IDToken is preserved because refresh responses typically
 // don't include ID tokens, and so is the resource the grant is bound to.
-// The token records the client mcp-go refreshed it as.
 func (s *MusterTokenStore) SaveToken(ctx context.Context, token *transport.Token) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -124,7 +109,6 @@ func (s *MusterTokenStore) SaveToken(ctx context.Context, token *transport.Token
 		IDToken:      cachedIDToken,
 		Issuer:       s.issuer,
 		Resource:     cachedResource,
-		ClientID:     s.clientID,
 	})
 
 	return nil

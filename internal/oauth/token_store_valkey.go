@@ -35,7 +35,6 @@ type valkeyTokenEntry struct {
 	IDToken      string    `json:"id_token,omitempty"`
 	Issuer       string    `json:"issuer,omitempty"`
 	Resource     string    `json:"resource,omitempty"`
-	ClientID     string    `json:"client_id,omitempty"`
 	UserID       string    `json:"user_id"`
 }
 
@@ -104,7 +103,6 @@ func tokenToEntry(token *pkgoauth.Token, userID string) *valkeyTokenEntry {
 		IDToken:      token.IDToken,
 		Issuer:       token.Issuer,
 		Resource:     token.Resource,
-		ClientID:     token.ClientID,
 		UserID:       userID,
 	}
 }
@@ -120,7 +118,6 @@ func entryToToken(e *valkeyTokenEntry) *pkgoauth.Token {
 		IDToken:      e.IDToken,
 		Issuer:       e.Issuer,
 		Resource:     e.Resource,
-		ClientID:     e.ClientID,
 	}
 }
 
