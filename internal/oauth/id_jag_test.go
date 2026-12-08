@@ -244,7 +244,7 @@ func TestIDJAGProbeChecksBothAuthorizationServers(t *testing.T) {
 	require.Equal(t, 2, posts)
 }
 
-func TestIDJAGProbeWithoutConnector(t *testing.T) {
+func TestIDJAGProbeConnector(t *testing.T) {
 	for name, test := range map[string]struct {
 		connectorID string
 		want        api.TokenExchangeFailureClass

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/giantswarm/mcp-oauth/providers/dex"
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
 	"github.com/giantswarm/mcp-oauth/providers/tokencache"
 	"github.com/golang-jwt/jwt/v5"
@@ -37,21 +36,6 @@ func validateIDJAGRequest(request *ExchangeRequest) error {
 	return nil
 }
 
-// idJAGConnectorID is the Dex connector_id of the ID-JAG request: the
-// configured one, else the connector Dex encoded in the person's subject. Dex
-// refuses any connector other than the one the subject token was issued
-// through, so a person signed in through any connector can be served.
-func idJAGConnectorID(request *ExchangeRequest) (string, error) {
-	if request.Config.ConnectorID != "" {
-		return request.Config.ConnectorID, nil
-	}
-	connectorID, ok := dex.ConnectorFromSubject(request.UserID)
-	if !ok {
-		return "", fmt.Errorf("ID-JAG needs a Dex connector: the subject names none and the server sets no connectorId")
-	}
-	return connectorID, nil
-}
-
 func (e *TokenExchanger) exchangeIDJAG(ctx context.Context, request *ExchangeRequest) (*ExchangeResult, error) {
 	signer, keyID, err := e.clientAssertionKey()
 	if err != nil {
@@ -65,7 +49,7 @@ func (e *TokenExchanger) exchangeIDJAG(ctx context.Context, request *ExchangeReq
 	}
 	configuration := request.Config.IDJAG
 	source := request.Config.IDJAGSource
-	connectorID, err := idJAGConnectorID(request)
+	connectorID, err := request.Config.IDJAGConnectorID(request.UserID)
 	if err != nil {
 		return nil, err
 	}

@@ -140,9 +140,9 @@ func awaitingSessionMessage(auth *api.MCPServerAuth, data map[string]interface{}
 		if auth.TokenExchange.IDJAG != nil {
 			connector := fmt.Sprintf("connector %q", auth.TokenExchange.ConnectorID)
 			if auth.TokenExchange.ConnectorID == "" {
-				connector = "the connector each caller signed in through"
+				connector = "the connector each caller signed in with"
 			}
-			mechanism = fmt.Sprintf("each caller obtains a backend token through Dex ID-JAG for issuer %q through %s",
+			mechanism = fmt.Sprintf("each caller obtains a backend token through Dex ID-JAG for issuer %q, naming %s",
 				auth.TokenExchange.IDJAG.Issuer, connector)
 		}
 	}
