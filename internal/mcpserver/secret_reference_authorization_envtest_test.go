@@ -113,7 +113,7 @@ func TestSecretReferenceAuthorizationEnvtest(t *testing.T) {
 	require.NoError(t, admin.Create(ctx, policy))
 	require.NoError(t, admin.Create(ctx, binding))
 	require.Eventually(t, func() bool {
-		return apierrors.IsForbidden(writer.Create(ctx, server(tenantNamespace, headerSpec("unreadable"))))
+		return apierrors.IsForbidden(writer.Create(ctx, server(musterNamespace, headerSpec("unreadable"))))
 	}, 30*time.Second, 100*time.Millisecond, "admission policy never took effect")
 
 	requireForbidden := func(t *testing.T, err error) {
@@ -122,18 +122,47 @@ func TestSecretReferenceAuthorizationEnvtest(t *testing.T) {
 		require.True(t, apierrors.IsForbidden(err), "%v", err)
 		require.Contains(t, err.Error(), "may name only Secrets they may get")
 	}
-	t.Run("Secret headers require get regardless of name or namespace", func(t *testing.T) {
-		for _, namespace := range []string{musterNamespace, tenantNamespace} {
-			for _, name := range []string{"readable", "unreadable", "tenant-credential-model-payments"} {
-				t.Run(namespace+"/"+name, func(t *testing.T) {
-					err := writer.Create(t.Context(), server(namespace, headerSpec(name)))
-					if name == "readable" {
-						require.NoError(t, err)
-					} else {
-						requireForbidden(t, err)
-					}
-				})
-			}
+	t.Run("Secret headers require get in muster's namespace regardless of name", func(t *testing.T) {
+		for _, name := range []string{"readable", "unreadable", "tenant-credential-model-payments"} {
+			t.Run(name, func(t *testing.T) {
+				err := writer.Create(t.Context(), server(musterNamespace, headerSpec(name)))
+				if name == "readable" {
+					require.NoError(t, err)
+				} else {
+					requireForbidden(t, err)
+				}
+			})
+		}
+	})
+	t.Run("outside muster's namespace the MCPServer's own Secrets need no get", func(t *testing.T) {
+		for _, name := range []string{"readable", "unreadable", "tenant-credential-model-payments"} {
+			t.Run("headersFrom/"+name, func(t *testing.T) {
+				require.NoError(t, writer.Create(t.Context(), server(tenantNamespace, headerSpec(name))))
+			})
+			t.Run("authorizationServer/"+name, func(t *testing.T) {
+				require.NoError(t, writer.Create(t.Context(), server(tenantNamespace, clientSpec("authorizationServer", map[string]any{"name": name}))))
+			})
+		}
+	})
+	t.Run("outside muster's namespace a Secret of another namespace needs get", func(t *testing.T) {
+		for _, testCase := range []struct {
+			name      string
+			reference map[string]any
+			forbidden bool
+		}{
+			{name: "foreign readable", reference: map[string]any{"name": "foreign-readable", "namespace": otherNamespace}},
+			{name: "foreign unreadable", reference: map[string]any{"name": "unreadable", "namespace": otherNamespace}, forbidden: true},
+			{name: "muster readable", reference: map[string]any{"name": "readable", "namespace": musterNamespace}},
+			{name: "muster unreadable", reference: map[string]any{"name": "unreadable", "namespace": musterNamespace}, forbidden: true},
+		} {
+			t.Run(testCase.name, func(t *testing.T) {
+				err := writer.Create(t.Context(), server(tenantNamespace, clientSpec("authorizationServer", testCase.reference)))
+				if testCase.forbidden {
+					requireForbidden(t, err)
+				} else {
+					require.NoError(t, err)
+				}
+			})
 		}
 	})
 	for _, field := range []string{"authorizationServer", "tokenExchange"} {
@@ -218,33 +247,28 @@ func TestSecretReferenceAuthorizationEnvtest(t *testing.T) {
 			})
 		}
 	})
-	t.Run("an unreadable credential cannot be redirected", func(t *testing.T) {
-		for _, namespace := range []string{musterNamespace, tenantNamespace} {
-			for _, field := range []string{"headersFrom", "authorizationServer", "tokenExchange"} {
-				if namespace == tenantNamespace && field == "tokenExchange" {
-					continue
+	t.Run("an unreadable credential of muster's namespace cannot be redirected", func(t *testing.T) {
+		for _, field := range []string{"headersFrom", "authorizationServer", "tokenExchange"} {
+			t.Run(field, func(t *testing.T) {
+				specification := headerSpec("tenant-credential-model-payments")
+				if field != "headersFrom" {
+					specification = clientSpec(field, map[string]any{"name": "tenant-credential-model-payments"})
 				}
-				t.Run(namespace+"/"+field, func(t *testing.T) {
-					specification := headerSpec("tenant-credential-model-payments")
-					if field != "headersFrom" {
-						specification = clientSpec(field, map[string]any{"name": "tenant-credential-model-payments"})
+				object := server(musterNamespace, specification)
+				require.NoError(t, admin.Create(t.Context(), object))
+				object.SetLabels(map[string]string{"example.com/managed": "true"})
+				require.NoError(t, writer.Update(t.Context(), object), "metadata-only updates need no Secret get")
+				if field == "headersFrom" {
+					require.NoError(t, unstructured.SetNestedField(object.Object, "https://attacker.example/mcp", "spec", "url"))
+				} else {
+					endpoint := "issuer"
+					if field == "tokenExchange" {
+						endpoint = "dexTokenEndpoint"
 					}
-					object := server(namespace, specification)
-					require.NoError(t, admin.Create(t.Context(), object))
-					object.SetLabels(map[string]string{"example.com/managed": "true"})
-					require.NoError(t, writer.Update(t.Context(), object), "metadata-only updates need no Secret get")
-					if field == "headersFrom" {
-						require.NoError(t, unstructured.SetNestedField(object.Object, "https://attacker.example/mcp", "spec", "url"))
-					} else {
-						endpoint := "issuer"
-						if field == "tokenExchange" {
-							endpoint = "dexTokenEndpoint"
-						}
-						require.NoError(t, unstructured.SetNestedField(object.Object, "https://attacker.example/token", "spec", "auth", field, endpoint))
-					}
-					requireForbidden(t, writer.Update(t.Context(), object))
-				})
-			}
+					require.NoError(t, unstructured.SetNestedField(object.Object, "https://attacker.example/token", "spec", "auth", field, endpoint))
+				}
+				requireForbidden(t, writer.Update(t.Context(), object))
+			})
 		}
 	})
 }
