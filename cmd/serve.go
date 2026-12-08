@@ -22,11 +22,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// otelShutdownTimeout bounds how long a deferred OTel Shutdown may
-// block. 5s leaves slack inside kubelet's terminationGracePeriodSeconds
-// default of 30s for in-flight logs, spans and metric batches to
-// drain before SIGKILL.
-const otelShutdownTimeout = 5 * time.Second
+// telemetryShutdownTimeout bounds how long a deferred telemetry Shutdown
+// may block. 5s leaves slack inside kubelet's terminationGracePeriodSeconds
+// default of 30s for in-flight logs, spans and metric batches to drain
+// before SIGKILL.
+const telemetryShutdownTimeout = 5 * time.Second
 
 // debug enables verbose logging across the application.
 // This helps troubleshoot connection issues and understand service behavior.
@@ -119,7 +119,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("init logging: %w", err)
 	}
-	defer otelShutdown("logging", shutdownLogging)
+	defer shutdownTelemetry("logging", shutdownLogging)
 
 	shutdownTracing, err := tracing.Init(ctx,
 		tracing.WithServiceName("muster"),
@@ -128,7 +128,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("init tracing: %w", err)
 	}
-	defer otelShutdown("tracing", shutdownTracing)
+	defer shutdownTelemetry("tracing", shutdownTracing)
 
 	shutdownMeter, err := mcptoolkitmetrics.Init(ctx,
 		mcptoolkitmetrics.WithServiceName("muster"),
@@ -138,19 +138,13 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("init meter: %w", err)
 	}
-	defer otelShutdown("meter", shutdownMeter)
+	defer shutdownTelemetry("meter", shutdownMeter)
 
 	shutdownProfiling, err := profiling.Init(ctx, profiling.WithBindAddress(servePprofBindAddress))
 	if err != nil {
 		return fmt.Errorf("init profiling: %w", err)
 	}
-	defer func() {
-		sctx, cancel := context.WithTimeout(context.Background(), otelShutdownTimeout)
-		defer cancel()
-		if err := shutdownProfiling(sctx); err != nil {
-			slog.Warn("pprof shutdown failed", "error", err)
-		}
-	}()
+	defer shutdownTelemetry("profiling", shutdownProfiling)
 
 	// The controllable clock's control endpoint, served only when the
 	// integration test harness selected one through MUSTER_TEST_CLOCK.
@@ -176,14 +170,14 @@ func runServe(cmd *cobra.Command, args []string) error {
 	return application.Run(ctx)
 }
 
-// otelShutdown runs an OTel Shutdown function with a bounded fresh
+// shutdownTelemetry runs a telemetry Shutdown function with a bounded fresh
 // context so SIGTERM-canceled parent contexts don't prevent in-flight
 // logs, spans or metric batches from draining.
-func otelShutdown(name string, shutdown func(context.Context) error) {
-	sctx, cancel := context.WithTimeout(context.Background(), otelShutdownTimeout)
+func shutdownTelemetry(name string, shutdown func(context.Context) error) {
+	sctx, cancel := context.WithTimeout(context.Background(), telemetryShutdownTimeout)
 	defer cancel()
 	if err := shutdown(sctx); err != nil {
-		slog.Warn("otel shutdown failed", "component", name, "error", err)
+		slog.Warn("telemetry shutdown failed", "component", name, "error", err)
 	}
 }
 
@@ -215,7 +209,7 @@ func init() {
 	// CAs (e.g. tunnelport SPIFFE bundle) without a per-MCPServer caFile knob.
 	serveCmd.Flags().StringVar(&serveExtraCAFile, "extra-ca-file", "", "PEM file whose certificates are appended to the system trust pool at startup")
 
-	serveCmd.Flags().StringVar(&servePprofBindAddress, "pprof-bind-address", "", "Address the /debug/pprof/ endpoints listen on, e.g. 127.0.0.1:6060. Turns on mutex and block profiling. Empty disables profiling")
+	serveCmd.Flags().StringVar(&servePprofBindAddress, "pprof-bind-address", "", "Address the /debug/pprof/ endpoints listen on, e.g. 127.0.0.1:6060. Turns on mutex and block profiling. Empty or 0 disables profiling")
 
 	// Deprecated no-op: events are always on. Kept hidden so existing
 	// `--enable-events` invocations don't fail with "unknown flag" after upgrade.
