@@ -34,7 +34,6 @@ spec:
     type: oauth
     tokenExchange:
       enabled: true
-      connectorId: employees
       scopes: mcp
       idJAG:
         issuer: https://authorization.example.com/
@@ -53,4 +52,4 @@ The final access token is cached by person, namespaced MCPServer, source credent
 
 `muster_forwarded_tokens_total`, labelled `mcpserver_name`, counts outgoing requests with the person's identity token in `Authorization` or `X-Muster-Id-Token`, including legacy Dex exchanges. ID-JAG resource tokens do not increment it. Use a zero rate over a representative traffic window when checking whether a backend's callers have stopped forwarding.
 
-`idJAG`, `clientAssertionKeyVersion` and the metric are Muster configuration and instrumentation names. `issuer`, `resource`, `client_id`, `scope`, `private_key_jwt` and the JWT bearer grant come from the linked OAuth specifications. `connectorId` selects Dex's `connector_id` extension. This mode requires Dex's ID-JAG support and matching issuer/client policy; it is not supported by every OAuth provider.
+`idJAG`, `clientAssertionKeyVersion` and the metric are Muster configuration and instrumentation names. `issuer`, `resource`, `client_id`, `scope`, `private_key_jwt` and the JWT bearer grant come from the linked OAuth specifications. `connectorId` selects Dex's `connector_id` extension. It is optional: without it, each request names the connector the person signed in through, which Dex encodes in the `sub` of the ID token, so people signed in through any connector are served. Dex refuses a connector other than the one the subject token was issued through, so set `connectorId` only to limit the server to people of one connector. This mode requires Dex's ID-JAG support and matching issuer/client policy; it is not supported by every OAuth provider.

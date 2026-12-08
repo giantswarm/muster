@@ -138,8 +138,12 @@ func awaitingSessionMessage(auth *api.MCPServerAuth, data map[string]interface{}
 		mechanism = fmt.Sprintf("each caller's token is exchanged (RFC 8693) at %s through connector %q",
 			auth.TokenExchange.DexTokenEndpoint, auth.TokenExchange.ConnectorID)
 		if auth.TokenExchange.IDJAG != nil {
-			mechanism = fmt.Sprintf("each caller obtains a backend token through Dex ID-JAG for issuer %q through connector %q",
-				auth.TokenExchange.IDJAG.Issuer, auth.TokenExchange.ConnectorID)
+			connector := fmt.Sprintf("connector %q", auth.TokenExchange.ConnectorID)
+			if auth.TokenExchange.ConnectorID == "" {
+				connector = "the connector each caller signed in through"
+			}
+			mechanism = fmt.Sprintf("each caller obtains a backend token through Dex ID-JAG for issuer %q through %s",
+				auth.TokenExchange.IDJAG.Issuer, connector)
 		}
 	}
 	message := "Served per session: " + mechanism + "; muster holds no connection of its own. No session is connected"
