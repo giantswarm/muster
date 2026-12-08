@@ -184,6 +184,7 @@ func TestChatGPTApp_PendingThenConnected(t *testing.T) {
 	require.NotNil(t, grant)
 	assert.Equal(t, f.openai.RefreshToken(), grant.RefreshToken)
 	assert.Equal(t, f.openai.URL, grant.Issuer)
+	assert.Equal(t, configPkg.ChatGPTClientID, grant.ClientID, "the grant records the client it was issued to")
 	assert.False(t, grant.ExpiresAt.IsZero(), "due for refresh before its exp")
 	assert.Equal(t, "acct-alice", chatgptlogin.AccountID(grant.IDToken), "the account id is kept with the grant")
 	assert.Equal(t, []string{appSession + "|" + appSubject}, f.handler.stored)

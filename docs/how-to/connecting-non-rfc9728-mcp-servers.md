@@ -225,9 +225,24 @@ restart:
   and is retried on the next lookup. Both are logged as
   `subject_grant_refresh_rejected` / `subject_grant_refresh_failed`; a
   refresh that went through logs `subject_grant_refreshed`.
+- A grant follows the client ID it was issued to: a refresh token is bound
+  to that client (RFC 6749 §6 and §10.4). muster records the client ID
+  with each grant at sign-in. When `clientCredentialsSecretRef` names
+  another client ID by the time the grant is due, muster drops the grant
+  without a token request (logged as `subject_grant_client_changed`) and the
+  person signs in again. A new client secret under the same client ID keeps
+  the grant. A grant stored before muster recorded client IDs is refreshed
+  with the current client and records it from then on; an authorization
+  server that binds refresh tokens to their client rejects it when the client
+  ID changed, which removes the grant as above. The access token of a
+  dropped grant stays valid at the provider until it expires; revoke the old
+  client there when it must stop at once.
 
 Session-scoped tokens (the default) are not touched by this: their refresh
-stays with the MCP transport as before.
+stays with the MCP transport. The transport refreshes as the client muster
+resolves for the issuer, and a token issued to another client ID reaches it
+without its refresh token, so the person signs in again once the access
+token expires.
 
 ### Two clients of one authorization server
 
