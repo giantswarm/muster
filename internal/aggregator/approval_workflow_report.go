@@ -19,16 +19,22 @@ const workflowReportTTL = 30 * time.Second
 // reportedWorkflows caches definitions read for reporting. A listing reports
 // every workflow, hundreds on a busy installation, and listings run in
 // parallel, so the cache never holds its lock while it reads: concurrent
-// readers of one name share one read, and a definition past its TTL is
-// answered from the cache while one read replaces it in the background. Only
-// a name never read before makes its listing wait for the read.
+// readers of a name never read share one read, and a definition past its TTL
+// is answered from the cache while one read per name replaces it in the
+// background. Only a name never read before makes its listing wait for the
+// read.
 type reportedWorkflows struct {
 	mu      sync.Mutex
 	entries map[string]reportedWorkflow
-	reads   singleflight.Group
-
+	// refreshing holds the names whose background read is running: at most
+	// one per name, however many callers find its entry stale.
+	refreshing map[string]bool
+	// reads shares the first read of a name among its concurrent callers.
+	reads singleflight.Group
 	// now is the clock; nil for the process clock.
 	now func() time.Time
+	// spawn runs a background read; nil for a new goroutine.
+	spawn func(func())
 }
 
 type reportedWorkflow struct {
@@ -50,9 +56,19 @@ func (a *AggregatorServer) reportedWorkflow(name string) (*api.Workflow, error) 
 func (c *reportedWorkflows) get(name string, lookup func(string) (*api.Workflow, error)) (*api.Workflow, error) {
 	c.mu.Lock()
 	entry, cached := c.entries[name]
+	// Whether the entry is stale and whether a refresh of it runs are decided
+	// together under the lock, so a caller holding an entry another refresh
+	// has replaced meanwhile cannot start a read of its own.
+	refresh := cached && c.clockNow().Sub(entry.readAt) >= workflowReportTTL && !c.refreshing[name]
+	if refresh {
+		if c.refreshing == nil {
+			c.refreshing = map[string]bool{}
+		}
+		c.refreshing[name] = true
+	}
 	c.mu.Unlock()
 	if cached {
-		if c.clockNow().Sub(entry.readAt) >= workflowReportTTL {
+		if refresh {
 			c.refresh(name, lookup)
 		}
 		return entry.workflow, entry.err
@@ -72,17 +88,20 @@ func (c *reportedWorkflows) get(name string, lookup func(string) (*api.Workflow,
 	return read.workflow, read.err
 }
 
-// refresh replaces name's entry with a fresh read in the background; a read
-// of name already running is not started again.
+// refresh replaces name's entry with a read in the background. Its caller
+// has claimed name in refreshing; the read releases it when it stores the
+// answer.
 func (c *reportedWorkflows) refresh(name string, lookup func(string) (*api.Workflow, error)) {
 	done := clock.Track("workflow report refresh")
-	ch := c.reads.DoChan(name, func() (any, error) {
-		return c.read(name, lookup), nil
-	})
-	go func() {
+	run := func() {
 		defer done()
-		<-ch
-	}()
+		c.read(name, lookup)
+	}
+	if c.spawn != nil {
+		c.spawn(run)
+		return
+	}
+	go run()
 }
 
 // read reads name and stores the answer, an error included: a workflow that
@@ -96,6 +115,7 @@ func (c *reportedWorkflows) read(name string, lookup func(string) (*api.Workflow
 		c.entries = map[string]reportedWorkflow{}
 	}
 	c.entries[name] = entry
+	delete(c.refreshing, name)
 	c.mu.Unlock()
 	return entry
 }
