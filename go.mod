@@ -2,7 +2,7 @@ module github.com/giantswarm/muster/v5
 
 go 1.27.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/Masterminds/semver/v3 v3.5.0
