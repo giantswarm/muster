@@ -46,8 +46,9 @@ muster:
 
 A listed hostname may resolve to RFC 1918 and RFC 4193 addresses and may be
 reached over plain http. Loopback, link-local and unspecified addresses stay
-refused. Hostnames match exactly: no port, no wildcard. An IP address may be
-listed too.
+refused. Hostnames match exactly, case-insensitively: no port, no wildcard.
+An IP address may be listed too, written as the server's URL writes it: the
+match is on the text, so `fd00::7` does not match a URL with `[fd00:0::7]`.
 
 #### Private hosts of some namespaces only
 

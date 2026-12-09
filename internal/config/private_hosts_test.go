@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -32,10 +33,11 @@ outbound:
       namespaces: [public-agents, org-a]
     - 10.0.0.7
     - fd00::7
+    - legacy_tools.corp.example
 `)
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"mcp.internal.example.com", "10.0.0.7", "fd00::7"}, outbound.PlainPrivateHosts())
+	assert.Equal(t, []string{"mcp.internal.example.com", "10.0.0.7", "fd00::7", "legacy_tools.corp.example"}, outbound.PlainPrivateHosts())
 	assert.Equal(t, map[string][]string{
 		"public-agents": {"pagerduty.tools.svc", "Kyverno.Tools.svc."},
 		"org-a":         {"Kyverno.Tools.svc."},
@@ -57,6 +59,7 @@ func TestPrivateHostsRefused(t *testing.T) {
 		"a wildcard host":                  "- '*.internal.example.com'",
 		"a URL":                            "- http://mcp.internal.example.com",
 		"a bracketed IPv6 address":         "- '[fd00::7]'",
+		"an empty label":                   "- mcp..example.com",
 		"a list as entry":                  "- [mcp.internal.example.com]",
 	}
 	for name, entry := range cases {
@@ -68,9 +71,10 @@ func TestPrivateHostsRefused(t *testing.T) {
 }
 
 // A saved configuration (core_config_save) reads back with the same
-// meaning: a plain entry stays plain rather than becoming an object without
+// meaning, and the configuration core_config_get shows keeps each entry in
+// its form: a plain entry stays plain rather than becoming an object without
 // namespaces, which muster refuses.
-func TestPrivateHostsRoundTrip(t *testing.T) {
+func TestPrivateHostsKeepTheirForm(t *testing.T) {
 	want := OutboundConfig{PrivateHosts: []PrivateHost{
 		{Host: "mcp.internal.example.com"},
 		{Host: "pagerduty.tools.svc", Namespaces: []string{"public-agents"}},
@@ -81,4 +85,8 @@ func TestPrivateHostsRoundTrip(t *testing.T) {
 	got, err := loadOutbound(t, string(data))
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
+
+	shown, err := json.Marshal(want.PrivateHosts)
+	require.NoError(t, err)
+	assert.JSONEq(t, `["mcp.internal.example.com", {"host": "pagerduty.tools.svc", "namespaces": ["public-agents"]}]`, string(shown))
 }

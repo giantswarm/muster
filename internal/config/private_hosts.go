@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -27,8 +28,8 @@ type PrivateHost struct {
 
 // privateHostObject is the object form of a PrivateHost.
 type privateHostObject struct {
-	Host       string   `yaml:"host"`
-	Namespaces []string `yaml:"namespaces"`
+	Host       string   `yaml:"host" json:"host"`
+	Namespaces []string `yaml:"namespaces" json:"namespaces"`
 }
 
 // UnmarshalYAML reads a plain hostname or an object with host and a
@@ -68,6 +69,16 @@ func (h PrivateHost) MarshalYAML() (interface{}, error) {
 	return privateHostObject(h), nil
 }
 
+// MarshalJSON writes an entry in the form MarshalYAML does, so the
+// configuration that core_config_get shows a person or an agent keeps a
+// plain entry apart from one with namespaces.
+func (h PrivateHost) MarshalJSON() ([]byte, error) {
+	if len(h.Namespaces) == 0 {
+		return json.Marshal(h.Host)
+	}
+	return json.Marshal(privateHostObject(h))
+}
+
 // Validate refuses an entry of PrivateHosts whose host is not an exact
 // hostname or IP address (no port, no wildcard), or that names a namespace
 // that is not a DNS label. muster refuses to start with such an entry.
@@ -85,9 +96,12 @@ func (c OutboundConfig) Validate() error {
 	return nil
 }
 
-// validatePrivateHostName accepts an IP address, or a hostname of DNS labels
-// matched case-insensitively and with one trailing dot, as the guard matches
-// it.
+// validatePrivateHostName accepts an IP address, or a hostname of non-empty
+// labels of letters, digits, '-' and '_', with one trailing dot allowed. It
+// refuses what can never match a URL's host: a port, a wildcard, a scheme or
+// path, brackets, spaces. The guard compares the URL's host with the entry
+// as text, case-insensitively and without one trailing dot, so an IP address
+// matches only the URLs that write it the same way.
 func validatePrivateHostName(host string) error {
 	if host == "" {
 		return errors.New("the host is empty")
@@ -95,11 +109,21 @@ func validatePrivateHostName(host string) error {
 	if _, err := netip.ParseAddr(host); err == nil {
 		return nil
 	}
-	name := strings.ToLower(strings.TrimSuffix(host, "."))
-	if errs := validation.IsDNS1123Subdomain(name); len(errs) > 0 {
-		return fmt.Errorf("%q is not an exact hostname or IP address (no port, no wildcard)", host)
+	for _, label := range strings.Split(strings.TrimSuffix(host, "."), ".") {
+		if label == "" || strings.ContainsFunc(label, notHostnameRune) {
+			return fmt.Errorf("%q is not an exact hostname or IP address (no port, no wildcard)", host)
+		}
 	}
 	return nil
+}
+
+// notHostnameRune reports whether r cannot be part of a hostname's label.
+func notHostnameRune(r rune) bool {
+	switch {
+	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+		return false
+	}
+	return true
 }
 
 // PlainPrivateHosts are the hosts of the plain entries of PrivateHosts,
