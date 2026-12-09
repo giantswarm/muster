@@ -73,13 +73,13 @@ tests:
           value: muster:downstream_tool_calls:increase5m
       - matchRegex:
           path: spec.groups[2].rules[0].expr
-          pattern: '^sum by \(cluster_id, installation, pipeline, provider, namespace, mcpserver_name, tool, outcome\) \(increase\(muster_downstream_tool_calls_total\[5m\]\)\)$'
+          pattern: '^sum by \(cluster_id, installation, pipeline, provider, namespace, mcpserver_name, tool, outcome\) \(increase\(muster_downstream_tool_calls_total\{namespace="NAMESPACE"\}\[5m\]\)\)$'
       - equal:
           path: spec.groups[2].rules[1].record
           value: muster:downstream_tool_call_duration_seconds_bucket:increase5m
       - matchRegex:
           path: spec.groups[2].rules[1].expr
-          pattern: '^sum by \(cluster_id, installation, pipeline, provider, namespace, mcpserver_name, tool, outcome, le\) \(increase\(muster_downstream_tool_call_duration_seconds_bucket\[5m\]\)\)$'
+          pattern: '^sum by \(cluster_id, installation, pipeline, provider, namespace, mcpserver_name, tool, outcome, le\) \(increase\(muster_downstream_tool_call_duration_seconds_bucket\{namespace="NAMESPACE"\}\[5m\]\)\)$'
 
   # The contract with internal/aggregator: the downstream counter, its
   # mcpserver_name label, and outcome="error" as the only failure counted

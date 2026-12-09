@@ -156,7 +156,8 @@ labels (`pod`, `instance`, ...) every 5 minutes:
 | `muster:downstream_tool_call_duration_seconds_bucket:increase5m` | the same and `le` | bucket increase in the 5 minutes before |
 
 `sum_over_time(<series>[w])` is the window's increase, across muster
-restarts. The Dev Portal's Usage views read these where they exist and the raw
+restarts. Each release records only its own namespace's series, so several
+musters loading their rules into one ruler tenant never write one series twice. The Dev Portal's Usage views read these where they exist and the raw
 series before that, so a long window costs what the live series cost rather
 than every pod muster ever ran.
 
