@@ -22,7 +22,7 @@ rendered="$here/rendered.rules.yaml"
 
 trap 'rm -f "$rendered"' EXIT
 
-helm template muster "$chart" \
+helm template muster "$chart" --namespace agent-platform \
   --set muster.observability.metrics.prometheus.prometheusRule.enabled=true \
   --show-only templates/prometheusrule.yaml \
   | yq eval '.spec' - > "$rendered"

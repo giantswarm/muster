@@ -305,13 +305,19 @@ spec:
     # restarts too, since increase() handles each pod's counter resets before
     # the sum. Summing the counters first would not. The 5m interval and window
     # must stay equal: a longer window double-counts, a shorter one drops calls.
+    #
+    # Only this release's namespace: unlike an alert, a recorded series that
+    # two rule groups write is counted twice. Where one ruler loads the rules
+    # of several musters into one tenant, the rules of a workload cluster's
+    # muster get a cluster_id matcher, the management cluster's own get none
+    # and would otherwise record every muster in the tenant again.
     - name: muster-usage
       interval: 5m
       rules:
         - record: muster:downstream_tool_calls:increase5m
           expr: |-
-            sum by ({{ $byServer }}, tool, outcome) (increase(muster_downstream_tool_calls_total[5m]))
+            sum by ({{ $byServer }}, tool, outcome) (increase(muster_downstream_tool_calls_total{namespace="{{ .Release.Namespace }}"}[5m]))
         - record: muster:downstream_tool_call_duration_seconds_bucket:increase5m
           expr: |-
-            sum by ({{ $byServer }}, tool, outcome, le) (increase(muster_downstream_tool_call_duration_seconds_bucket[5m]))
+            sum by ({{ $byServer }}, tool, outcome, le) (increase(muster_downstream_tool_call_duration_seconds_bucket{namespace="{{ .Release.Namespace }}"}[5m]))
 {{- end }}

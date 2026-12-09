@@ -798,7 +798,8 @@ tests:
   # 50 per 5m window. Across a rollout the old pod's counter ends and the new
   # pod's starts at 0: increase() is taken per pod before the sum, so the
   # window after the rollout holds the new pod's 50 calls: not its counter's
-  # value, and no negative jump from the old pod's counter ending.
+  # value, and no negative jump from the old pod's counter ending. A muster in
+  # another namespace is left to its own rule group.
   - interval: 1m
     input_series:
       - series: 'muster_downstream_tool_calls_total{cluster_id="test", installation="test", pipeline="stable", provider="capa", namespace="agent-platform", pod="muster-a", instance="10.0.0.1:9464", job="muster", mcpserver_name="mcp-kubernetes-test", tool="x_kubernetes_list", outcome="ok"}'
@@ -807,6 +808,10 @@ tests:
         values: "_x20 0+10x20"
       - series: 'muster_downstream_tool_call_duration_seconds_bucket{cluster_id="test", installation="test", pipeline="stable", provider="capa", namespace="agent-platform", pod="muster-a", instance="10.0.0.1:9464", job="muster", mcpserver_name="mcp-kubernetes-test", tool="x_kubernetes_list", outcome="ok", le="1"}'
         values: "0+4x20"
+      # Another muster in the same tenant (a workload cluster's, in its own
+      # namespace): its own rule group records it, so this one must not.
+      - series: 'muster_downstream_tool_calls_total{cluster_id="other", installation="test", pipeline="stable", provider="capa", namespace="org-agent-platform", pod="muster-c", instance="10.0.1.1:9464", job="muster", mcpserver_name="mcp-kubernetes-test", tool="x_kubernetes_list", outcome="ok"}'
+        values: "0+10x40"
     promql_expr_test:
       - expr: muster:downstream_tool_calls:increase5m
         eval_time: 10m
