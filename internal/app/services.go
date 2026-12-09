@@ -152,8 +152,8 @@ func InitializeServices(cfg *Config) (*Services, error) {
 	var scope mcpserverPkg.Scope
 	if musterClient.IsKubernetesMode() {
 		var err error
-		if scope.Namespaces, err = cfg.MusterConfig.MCPServerNamespaceSelector.Selector(); err != nil {
-			return nil, fmt.Errorf("mcpServerNamespaceSelector: %w", err)
+		if scope.Namespaces, err = cfg.MusterConfig.MCPServerNamespaces(); err != nil {
+			return nil, err
 		}
 		if scope.Servers, err = cfg.MusterConfig.MCPServerSelector.Selector(); err != nil {
 			return nil, fmt.Errorf("mcpServerSelector: %w", err)
@@ -161,7 +161,7 @@ func InitializeServices(cfg *Config) (*Services, error) {
 	}
 	// MCPServer objects of other namespaces are served only when a namespace
 	// selector is set.
-	mcpServersInAllNamespaces := scope.Namespaces != nil
+	mcpServersInAllNamespaces := scope.Namespaces.Any()
 
 	orchConfig := orchestrator.Config{
 		Aggregator:     cfg.MusterConfig.Aggregator,
@@ -423,13 +423,13 @@ func InitializeServices(cfg *Config) (*Services, error) {
 			Namespace:      namespace,
 			// MCPServer objects in all namespaces when the setting is on;
 			// Workflow objects in muster's namespace and the organizations'.
-			MCPServerNamespaceSelector: scope.Namespaces,
-			WorkflowNamespaces:         organizationNamespaces(),
-			MCPServerSelector:          scope.Servers,
-			Synced:                     mcpServersListed,
-			WorkerCount:                2,
-			MaxRetries:                 5,
-			Debug:                      cfg.Debug,
+			MCPServerNamespaces: scope.Namespaces,
+			WorkflowNamespaces:  organizationNamespaces(),
+			MCPServerSelector:   scope.Servers,
+			Synced:              mcpServersListed,
+			WorkerCount:         2,
+			MaxRetries:          5,
+			Debug:               cfg.Debug,
 		}
 
 		reconcileManager = reconciler.NewManager(reconcileConfig)
@@ -561,13 +561,14 @@ func mergeOAuthServerConfig(cfg *Config) config.OAuthServerConfig {
 
 // Note: MCPServer service creation moved to orchestrator for proper dependency management
 
-// validateListsAsCaller refuses mcpServerNamespaceSelector without muster's
-// OAuth server on Dex: muster lists servers with the session's Dex ID token,
-// and the Kubernetes API accepts no other (a Google token, or no token at
-// all, would show every person no server).
+// validateListsAsCaller refuses a namespace selector (mcpServerNamespaceSelector
+// or mcpServerNamespaceSelectors) without muster's OAuth server on Dex: muster
+// lists servers with the session's Dex ID token, and the Kubernetes API accepts
+// no other (a Google token, or no token at all, would show every person no
+// server).
 func validateListsAsCaller(serverCfg config.OAuthServerConfig) error {
 	if !serverCfg.Enabled || serverCfg.Provider != "dex" {
-		return fmt.Errorf("mcpServerNamespaceSelector needs muster's OAuth server with the dex provider (aggregator.oauth.server.enabled and provider: dex): muster lists MCP servers with the session's Dex ID token")
+		return fmt.Errorf("a namespace selector (mcpServerNamespaceSelector or mcpServerNamespaceSelectors) needs muster's OAuth server with the dex provider (aggregator.oauth.server.enabled and provider: dex): muster lists MCP servers with the session's Dex ID token")
 	}
 	return nil
 }

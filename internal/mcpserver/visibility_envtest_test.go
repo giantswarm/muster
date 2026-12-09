@@ -20,6 +20,7 @@ import (
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/callerwrite"
 	kubernetesclient "github.com/giantswarm/muster/v5/internal/client/kubernetes"
+	"github.com/giantswarm/muster/v5/internal/config"
 	"github.com/giantswarm/muster/v5/internal/server"
 )
 
@@ -137,7 +138,7 @@ func TestListsServersAsTheCallerEnvtest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse selector: %v", err)
 	}
-	adapter.SetScope(Scope{Namespaces: organizations})
+	adapter.SetScope(Scope{Namespaces: config.NamespaceSelectors{organizations}})
 	api.RegisterMCPServerVisibility(NewVisibility(adapter, callerwrite.NewKubernetesClientFactory(adminCfg), "", musterNS))
 	t.Cleanup(func() { api.RegisterMCPServerVisibility(nil) })
 

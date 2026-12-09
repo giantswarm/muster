@@ -64,6 +64,56 @@ tests:
                 served: "true"
         documentIndex: 2
 
+  - it: adds one binding for each entry of the namespace selector list
+    set:
+      muster.mcpServerNamespaceSelectors:
+        - matchExpressions:
+            - key: agent-platform.giantswarm.io/organization
+              operator: Exists
+        - matchLabels:
+            kubernetes.io/metadata.name: public-agents
+      muster.mcpServerSelector:
+        matchLabels:
+          served: "true"
+    asserts:
+      - hasDocuments:
+          count: 4
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-muster-mcpserver-installation-rules-selected-namespaces-0
+        documentIndex: 2
+      - equal:
+          path: spec
+          value:
+            policyName: RELEASE-NAME-muster-mcpserver-installation-rules
+            validationActions: [Deny]
+            matchResources:
+              namespaceSelector:
+                matchExpressions:
+                  - key: agent-platform.giantswarm.io/organization
+                    operator: Exists
+              objectSelector:
+                matchLabels:
+                  served: "true"
+        documentIndex: 2
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-muster-mcpserver-installation-rules-selected-namespaces-1
+        documentIndex: 3
+      - equal:
+          path: spec
+          value:
+            policyName: RELEASE-NAME-muster-mcpserver-installation-rules
+            validationActions: [Deny]
+            matchResources:
+              namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: public-agents
+              objectSelector:
+                matchLabels:
+                  served: "true"
+        documentIndex: 3
+
   - it: checks the new labels against muster's MCPServer selector
     set:
       muster.mcpServerSelector:

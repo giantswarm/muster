@@ -6,7 +6,7 @@ declare. Who chose the destination decides how muster makes the call.
 ## Organizations' destinations are guarded
 
 An `MCPServer` outside muster's namespace (an organization's connector,
-served with `mcpServerNamespaceSelector`) names a destination that the
+served with `mcpServerNamespaceSelector` or `mcpServerNamespaceSelectors`) names a destination that the
 platform did not choose. Every call that follows from it goes through the
 guarded outbound transport of
 [mcp-oauth](https://github.com/giantswarm/mcp-oauth/blob/main/docs/outbound.md):

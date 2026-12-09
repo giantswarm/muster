@@ -55,3 +55,105 @@ func TestLabelSelectorRefusesABadOperator(t *testing.T) {
 	_, err := (&LabelSelector{MatchExpressions: []LabelSelectorRequirement{{Key: "tier", Operator: "Near"}}}).Selector()
 	require.ErrorContains(t, err, "invalid label selector")
 }
+
+// TestMCPServerNamespaces: muster reads mcpServerNamespaceSelector as a list
+// of one entry, unchanged, and mcpServerNamespaceSelectors as entries ORed.
+// It refuses an entry of the list that would select every namespace, both
+// keys set, and an invalid entry.
+func TestMCPServerNamespaces(t *testing.T) {
+	organization := labels.Set{"kubernetes.io/metadata.name": "agents-a", "agent-platform.giantswarm.io/organization": "a"}
+	public := labels.Set{"kubernetes.io/metadata.name": "public-agents"}
+	other := labels.Set{"kubernetes.io/metadata.name": "kagent"}
+
+	tests := []struct {
+		name       string
+		yaml       string
+		wantErr    string
+		any        bool
+		everything bool
+		selects    []labels.Set
+		skips      []labels.Set
+	}{
+		{name: "neither set: none", yaml: `namespace: muster`},
+		{name: "an empty list: none", yaml: `mcpServerNamespaceSelectors: []`},
+		{name: "the single selector {}: every namespace", yaml: `mcpServerNamespaceSelector: {}`, any: true, everything: true, selects: []labels.Set{other}},
+		{
+			name: "the single selector: the namespaces it matches",
+			yaml: `
+mcpServerNamespaceSelector:
+  matchExpressions:
+    - {key: agent-platform.giantswarm.io/organization, operator: Exists}
+`,
+			any: true, selects: []labels.Set{organization}, skips: []labels.Set{public, other},
+		},
+		{
+			name: "the list: the namespaces any entry matches",
+			yaml: `
+mcpServerNamespaceSelectors:
+  - matchExpressions:
+      - {key: agent-platform.giantswarm.io/organization, operator: Exists}
+  - matchLabels:
+      kubernetes.io/metadata.name: public-agents
+`,
+			any: true, selects: []labels.Set{organization, public}, skips: []labels.Set{other},
+		},
+		{
+			name: "an empty entry",
+			yaml: `
+mcpServerNamespaceSelectors:
+  - matchLabels:
+      kubernetes.io/metadata.name: public-agents
+  - {}
+`,
+			wantErr: "mcpServerNamespaceSelectors[1] selects every namespace",
+		},
+		{
+			name: "an entry with empty matchLabels and matchExpressions",
+			yaml: `
+mcpServerNamespaceSelectors:
+  - matchLabels: {}
+    matchExpressions: []
+`,
+			wantErr: "mcpServerNamespaceSelectors[0] selects every namespace",
+		},
+		{
+			name: "both set",
+			yaml: `
+mcpServerNamespaceSelector: {}
+mcpServerNamespaceSelectors:
+  - matchLabels:
+      kubernetes.io/metadata.name: public-agents
+`,
+			wantErr: "not both",
+		},
+		{
+			name: "an invalid entry",
+			yaml: `
+mcpServerNamespaceSelectors:
+  - matchExpressions:
+      - {key: tier, operator: Near}
+`,
+			wantErr: "mcpServerNamespaceSelectors[0]: invalid label selector",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var cfg MusterConfig
+			require.NoError(t, yaml.Unmarshal([]byte(tt.yaml), &cfg))
+			selectors, err := cfg.MCPServerNamespaces()
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.any, selectors.Any())
+			assert.Equal(t, tt.everything, selectors.Everything())
+			for _, set := range tt.selects {
+				assert.True(t, selectors.Matches(set), "selects %v", set)
+			}
+			for _, set := range tt.skips {
+				assert.False(t, selectors.Matches(set), "does not select %v", set)
+			}
+		})
+	}
+}

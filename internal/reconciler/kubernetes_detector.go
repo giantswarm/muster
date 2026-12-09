@@ -18,6 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/giantswarm/muster/v5/internal/config"
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 
 	"github.com/giantswarm/muster/v5/pkg/logging"
@@ -49,8 +50,8 @@ type KubernetesDetector struct {
 	workflowNamespaces []string
 
 	// mcpServerNamespaces selects the namespaces besides namespace whose
-	// servers are served; nil, none.
-	mcpServerNamespaces labels.Selector
+	// servers are served; empty, none.
+	mcpServerNamespaces config.NamespaceSelectors
 
 	// mcpServerSelector selects the served MCPServer objects by their labels;
 	// nil, every one.

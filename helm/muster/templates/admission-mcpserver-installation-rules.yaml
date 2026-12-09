@@ -30,6 +30,7 @@ another's exposed names) stay at runtime and show in the server's status.
 
 The bindings apply the policy only to the MCPServers muster serves: those of
 its namespace and of the namespaces muster.mcpServerNamespaceSelector selects,
+or each entry of muster.mcpServerNamespaceSelectors (one binding per entry),
 narrowed by muster.mcpServerSelector (also a match condition on the new
 labels). Only creates and spec changes are
 checked, so an object written before the policy can still be finalized.
@@ -214,6 +215,25 @@ spec:
     namespaceSelector:
       {{- toYaml .Values.muster.mcpServerNamespaceSelector | nindent 6 }}
     {{- with .Values.muster.mcpServerSelector }}
+    objectSelector:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+{{- end }}
+{{- range $i, $namespaceSelector := .Values.muster.mcpServerNamespaceSelectors }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-selected-namespaces-{{ $i }}
+  labels:
+    {{- include "muster.labels" $ | nindent 4 }}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      {{- toYaml $namespaceSelector | nindent 6 }}
+    {{- with $.Values.muster.mcpServerSelector }}
     objectSelector:
       {{- toYaml . | nindent 6 }}
     {{- end }}
