@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/util/retry"
 
+	"github.com/giantswarm/muster/v5/internal/config"
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 
 	"github.com/giantswarm/muster/v5/pkg/logging"
@@ -215,11 +216,11 @@ type ManagerConfig struct {
 	// Only used when Mode is WatchModeKubernetes.
 	Namespace string
 
-	// MCPServerNamespaceSelector selects the namespaces besides Namespace
-	// whose MCPServer objects are served; nil, none. Set, the watch of
+	// MCPServerNamespaces selects the namespaces besides Namespace whose
+	// MCPServer objects are served; empty, none. With an entry, the watch of
 	// MCPServer objects covers every namespace. Workflow objects stay in
 	// Namespace.
-	MCPServerNamespaceSelector labels.Selector
+	MCPServerNamespaces config.NamespaceSelectors
 
 	// MCPServerSelector selects the served MCPServer objects by their labels;
 	// nil, every one.

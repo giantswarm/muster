@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,9 +26,14 @@ import (
 // verifies against the system pool plus --extra-ca-file, and trusts a
 // TLS-intercepting proxy only when its CA is configured. A file that cannot
 // be read stops muster: a guard built without what the operator asked for
-// would fail every organization's call, or trust less than asked.
+// would fail every organization's call, or trust less than asked. So does a
+// private host entry that does not validate.
 func registerOutbound(extraCAFile string, cfg config.OutboundConfig) error {
-	opts := egress.Options{PrivateHosts: cfg.PrivateHosts}
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	plain, byNamespace := cfg.PlainPrivateHosts(), cfg.NamespacePrivateHosts()
+	opts := egress.Options{PrivateHosts: plain, NamespacePrivateHosts: byNamespace}
 	if extraCAFile != "" {
 		pool, err := tlsutil.LoadCAPool(extraCAFile)
 		if err != nil {
@@ -47,8 +54,11 @@ func registerOutbound(extraCAFile string, cfg config.OutboundConfig) error {
 		return err
 	}
 	egress.Register(transports)
-	if len(cfg.PrivateHosts) > 0 {
-		logging.Info("Bootstrap", "Organization destinations may resolve to private addresses for the hosts %v", cfg.PrivateHosts)
+	if len(plain) > 0 {
+		logging.Info("Bootstrap", "Organization destinations may resolve to private addresses for the hosts %v", plain)
+	}
+	for _, namespace := range slices.Sorted(maps.Keys(byNamespace)) {
+		logging.Info("Bootstrap", "The servers of namespace %s may also reach the private hosts %v", namespace, byNamespace[namespace])
 	}
 	return nil
 }

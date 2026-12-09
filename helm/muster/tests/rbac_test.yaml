@@ -418,6 +418,20 @@ tests:
             verbs: ["get", "list", "watch"]
         documentIndex: 0
 
+  - it: reads Namespace objects with a namespace selector list
+    set:
+      muster.mcpServerNamespaceSelectors:
+        - matchLabels:
+            kubernetes.io/metadata.name: public-agents
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["namespaces"]
+            verbs: ["get", "list", "watch"]
+        documentIndex: 0
+
   - it: reads Namespace objects with an MCPServer namespace selector
     set:
       muster.mcpServerNamespaceSelector:

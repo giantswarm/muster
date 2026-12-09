@@ -20,6 +20,14 @@ type MusterConfig struct {
 	// namespace stay in Namespace. A server outside Namespace is keyed and
 	// exposed with its namespace and gets no identity from muster.
 	MCPServerNamespaceSelector *LabelSelector `yaml:"mcpServerNamespaceSelector,omitempty"`
+	// MCPServerNamespaceSelectors selects the same namespaces with a list of
+	// label selectors, ORed: a namespace is served when at least one entry
+	// selects it. Empty, none. An entry with no matchLabels and no
+	// matchExpressions is refused, and so is setting both this list and
+	// MCPServerNamespaceSelector (MCPServerNamespaces). The entries are
+	// pointers so that a null entry stays in the list to be refused: yaml.v3
+	// drops a null element of a slice of structs.
+	MCPServerNamespaceSelectors []*LabelSelector `yaml:"mcpServerNamespaceSelectors,omitempty"`
 	// MCPServerSelector selects, by their labels, the MCPServer objects
 	// muster serves in Namespace and in the selected namespaces: unset, every
 	// one.
@@ -68,8 +76,10 @@ type OutboundConfig struct {
 	// organization destinations that may resolve to RFC 1918 and RFC 4193
 	// addresses and may be reached over plain http. Loopback, link-local and
 	// unspecified addresses stay refused. Exact hostnames, no port, no
-	// wildcard. An MCPServer's writer cannot add to it.
-	PrivateHosts []string `yaml:"privateHosts,omitempty"`
+	// wildcard. A plain hostname holds for every guarded namespace; an entry
+	// {host, namespaces} for the servers of those namespaces only
+	// (PrivateHost). An MCPServer's writer cannot add to it.
+	PrivateHosts []PrivateHost `yaml:"privateHosts,omitempty"`
 
 	// InterceptingProxyCAFile is the path of the PEM-encoded CA of a
 	// TLS-intercepting proxy. It is an explicit opt-in: such a proxy
@@ -528,7 +538,8 @@ type OAuthMCPClientConfig struct {
 	ExtraCAFile string `yaml:"-"`
 
 	// ServesOtherNamespaces is set when muster serves MCPServer objects of
-	// other namespaces (mcpServerNamespaceSelector in Kubernetes mode): their
+	// other namespaces (mcpServerNamespaceSelector or
+	// mcpServerNamespaceSelectors in Kubernetes mode): their
 	// servers sign in through the namespace callbacks. Populated at wiring
 	// time, never from YAML.
 	ServesOtherNamespaces bool `yaml:"-"`
@@ -875,9 +886,10 @@ type OAuthServerConfig struct {
 	// token for it. See PrincipalAudienceConfig.
 	PrincipalAudiences []PrincipalAudienceConfig `yaml:"principalAudiences,omitempty"`
 
-	// OutboundPrivateHosts mirrors outbound.privateHosts: a principal
-	// audience's URL may be plain http for one of them. Populated at wiring
-	// time, never from YAML.
+	// OutboundPrivateHosts mirrors the plain entries of
+	// outbound.privateHosts, those for every guarded namespace: a principal
+	// audience's URL may be plain http for one of them. An entry scoped to
+	// namespaces does not count. Populated at wiring time, never from YAML.
 	OutboundPrivateHosts []string `yaml:"-"`
 
 	// ExtraCAFile mirrors the process-level --extra-ca-file flag. mcp-oauth's

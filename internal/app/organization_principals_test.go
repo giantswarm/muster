@@ -59,3 +59,31 @@ func TestRegisterOrganizationPrincipals(t *testing.T) {
 	missingCA.ExtraCAFile = "/nonexistent/ca.pem"
 	require.Error(t, registerOrganizationPrincipals(missingCA, "muster"))
 }
+
+// A principal audience's URL may be plain http for a host that
+// outbound.privateHosts lists for every namespace; a host listed for some
+// namespaces only does not widen it.
+func TestRegisterOrganizationPrincipals_PlainHTTPForHostsOfEveryNamespaceOnly(t *testing.T) {
+	t.Cleanup(func() { api.RegisterOrganizationPrincipals(nil) })
+	register := func(entry config.PrivateHost) error {
+		cfg := &Config{MusterConfig: &config.MusterConfig{
+			Outbound: config.OutboundConfig{PrivateHosts: []config.PrivateHost{entry}},
+			Aggregator: config.AggregatorConfig{OAuth: config.OAuthConfig{Server: config.OAuthServerConfig{
+				Enabled:  true,
+				Provider: "dex",
+				Dex:      config.DexConfig{IssuerURL: "https://dex.example.com", ClientID: "muster"},
+				OrganizationPrincipals: []config.OrganizationPrincipalConfig{{
+					Organization: "bumblebee",
+					Namespace:    "org-bumblebee",
+					ClientID:     "bumblebee-principal",
+					Toolset:      []string{"server:org-bumblebee/beekeeper"},
+				}},
+				PrincipalAudiences: []config.PrincipalAudienceConfig{{Audience: "beekeeper", URLs: []string{"http://tools.internal.example.com/mcp"}}},
+			}}},
+		}}
+		return registerOrganizationPrincipals(mergeOAuthServerConfig(cfg), "muster")
+	}
+
+	require.NoError(t, register(config.PrivateHost{Host: "tools.internal.example.com"}))
+	require.ErrorContains(t, register(config.PrivateHost{Host: "tools.internal.example.com", Namespaces: []string{"public-agents"}}), "is not an https URL")
+}

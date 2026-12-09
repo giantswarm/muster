@@ -21,7 +21,8 @@ const (
 
 // fetcher downloads https icons. A backend chooses its icon URL, so in
 // production the fetch goes through egress.Organization: internal addresses
-// are refused after name resolution and the proxy is used.
+// are refused after name resolution, except the private hosts listed for
+// every namespace (an icon has no namespace), and the proxy is used.
 type fetcher struct {
 	client *http.Client
 }

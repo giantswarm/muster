@@ -15,6 +15,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -27,10 +28,15 @@ import (
 
 // Proxy is the CONNECT proxy of Route.
 type Proxy struct {
-	t       testing.TB
-	mu      sync.Mutex
-	routes  map[string]string
+	t      testing.TB
+	mu     sync.Mutex
+	routes map[string]string
+	// next counts the addresses handed out.
+	next int
+	// hosts are listed for every namespace, scoped for some namespaces
+	// only.
 	hosts   []string
+	scoped  map[string][]string
 	tunnels []string
 }
 
@@ -59,11 +65,26 @@ var (
 
 // Route registers egress Transports whose guarded transport reaches each
 // plain-http server under the URL returned for it, with the server's
-// address listed as a private host. It sets HTTP_PROXY and HTTPS_PROXY for
-// the test, so the test cannot run in parallel; the registration and the
-// proxy end with the test. A later call in the same test adds its servers
-// to the same proxy.
+// address listed as a private host for every namespace. It sets HTTP_PROXY
+// and HTTPS_PROXY for the test, so the test cannot run in parallel; the
+// registration and the proxy end with the test. A later call in the same
+// test adds its servers to the same proxy.
 func Route(t testing.TB, servers ...*httptest.Server) (*Proxy, []string) {
+	t.Helper()
+	return route(t, nil, servers...)
+}
+
+// RouteFor routes servers as Route does, with each server's address listed
+// as a private host for the servers of namespaces only.
+func RouteFor(t testing.TB, namespaces []string, servers ...*httptest.Server) (*Proxy, []string) {
+	t.Helper()
+	if len(namespaces) == 0 {
+		t.Fatalf("RouteFor needs namespaces; Route lists a host for every namespace")
+	}
+	return route(t, namespaces, servers...)
+}
+
+func route(t testing.TB, namespaces []string, servers ...*httptest.Server) (*Proxy, []string) {
 	t.Helper()
 	activeMu.Lock()
 	defer activeMu.Unlock()
@@ -84,16 +105,25 @@ func Route(t testing.TB, servers ...*httptest.Server) (*Proxy, []string) {
 			proxy.mu.Unlock()
 			t.Fatalf("egresstest routes plain-http servers only, not %s", srv.URL)
 		}
-		host := fmt.Sprintf("10.255.0.%d", len(proxy.hosts)+1)
+		proxy.next++
+		host := fmt.Sprintf("10.255.0.%d", proxy.next)
 		listed := net.JoinHostPort(host, u.Port())
 		proxy.routes[listed] = u.Host
-		proxy.hosts = append(proxy.hosts, host)
+		if len(namespaces) == 0 {
+			proxy.hosts = append(proxy.hosts, host)
+		}
+		for _, namespace := range namespaces {
+			proxy.scoped[namespace] = append(proxy.scoped[namespace], host)
+		}
 		urls = append(urls, "http://"+listed)
 	}
-	hosts := append([]string(nil), proxy.hosts...)
+	opts := egress.Options{
+		PrivateHosts:          append([]string(nil), proxy.hosts...),
+		NamespacePrivateHosts: maps.Clone(proxy.scoped),
+	}
 	proxy.mu.Unlock()
 
-	transports, err := egress.New(egress.Options{PrivateHosts: hosts})
+	transports, err := egress.New(opts)
 	if err != nil {
 		t.Fatalf("egress transports: %v", err)
 	}
@@ -112,7 +142,7 @@ func Serve(t testing.TB, srv *httptest.Server) *httptest.Server {
 
 // start starts the proxy of a test and points the proxy environment at it.
 func start(t testing.TB) *Proxy {
-	proxy := &Proxy{t: t, routes: make(map[string]string)}
+	proxy := &Proxy{t: t, routes: make(map[string]string), scoped: make(map[string][]string)}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("proxy listener: %v", err)

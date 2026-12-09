@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/giantswarm/muster/v5/internal/egress"
+	"github.com/giantswarm/muster/v5/internal/egress/egresstest"
 )
 
 var (
@@ -250,6 +252,34 @@ func TestFetchRefusesLoopback(t *testing.T) {
 	localhost := strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
 	if _, err := f.fetch(context.Background(), localhost+"/icon.png"); !errors.Is(err, errInvalid) {
 		t.Fatalf("localhost fetch: err %v, want errInvalid", err)
+	}
+}
+
+// Icons are fetched without a namespace, so they get the private hosts
+// listed for every namespace only: the guard refuses a host listed for
+// public-agents before any connection, and lets a host listed for every
+// namespace through to the proxy.
+func TestFetchUsesThePrivateHostsOfEveryNamespace(t *testing.T) {
+	newServer := func() *httptest.Server {
+		srv := httptest.NewServer(http.NotFoundHandler())
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	proxy, scoped := egresstest.RouteFor(t, []string{"public-agents"}, newServer())
+	_, plain := egresstest.Route(t, newServer())
+	// The routed servers speak plain http, so the TLS handshake of an icon
+	// fails after the tunnel: the tunnel shows what the guard let through.
+	iconAt := func(routed string) string {
+		return "https://" + strings.TrimPrefix(routed, "http://") + "/icon.png"
+	}
+	f := defaultStore.fetcher
+
+	if _, err := f.fetch(context.Background(), iconAt(scoped[0])); !errors.Is(err, errInvalid) {
+		t.Fatalf("icon at a host listed for public-agents: err %v, want errInvalid", err)
+	}
+	_, _ = f.fetch(context.Background(), iconAt(plain[0]))
+	if got, want := proxy.Tunnels(), []string{strings.TrimPrefix(plain[0], "http://")}; !slices.Equal(got, want) {
+		t.Fatalf("tunnels = %v, want only the host listed for every namespace %v", got, want)
 	}
 }
 

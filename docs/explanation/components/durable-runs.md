@@ -469,7 +469,8 @@ and makes a new call with a new key.
 A run in a namespace with an organization principal makes its calls as that principal, which
 sees the servers of its organization's namespace. Every other call of a run is muster calling as
 itself, and so are the follow of a task and the answer to a question, which muster started: when
-muster serves MCPServers of several namespaces (`mcpServerNamespaceSelector`), such a call sees
+muster serves MCPServers of several namespaces (`mcpServerNamespaceSelector` or
+`mcpServerNamespaceSelectors`), such a call sees
 the servers of muster's own namespace and no other; it carries no person's token, so it never
 asks the API server what a person may see. A tool on a server the caller may not see is a
 refusal that names why, not a transient failure.
