@@ -108,11 +108,13 @@ type Client struct {
 	registerMu sync.Mutex
 
 	// oauthClient carries the protocol operations with the authorization
-	// servers of muster's namespace, organizationOAuthClient those with the
-	// authorization servers of organizations, on the guarded transport (see
-	// oauthClientFor).
-	oauthClient             *pkgoauth.Client
-	organizationOAuthClient *pkgoauth.Client
+	// servers of muster's namespace. organizationOAuthClients carry those
+	// with the authorization servers of servers outside it, one client for
+	// each guarded transport (egress.Clients): a namespace's calls, and the
+	// metadata its client caches, go through the transport of its own
+	// private hosts (see oauthClientFor).
+	oauthClient              *pkgoauth.Client
+	organizationOAuthClients *egress.Clients[*pkgoauth.Client]
 
 	// pins holds the operator-configured authorization servers by issuer
 	// key. A stored pin is never modified: a reader that took one sees its
@@ -155,16 +157,16 @@ func WithClientCredentialStorer(cs ClientCredentialStorer) ClientOption {
 // to inject Valkey-backed implementations.
 func NewClient(clientID, publicURL, callbackPath, cimdScopes string, opts ...ClientOption) *Client {
 	c := &Client{
-		clientID:                clientID,
-		publicURL:               publicURL,
-		callbackPath:            callbackPath,
-		cimdScopes:              cimdScopes,
-		tokenStore:              NewTokenStore(),
-		stateStore:              NewStateStore(),
-		credStore:               NewClientCredentialStore(),
-		oauthClient:             pkgoauth.NewClient(pkgoauth.WithHTTPClient(protocolHTTPClient(egress.Platform))),
-		organizationOAuthClient: pkgoauth.NewClient(pkgoauth.WithHTTPClient(protocolHTTPClient(egress.Organization))),
-		pins:                    make(map[string]*IssuerPin),
+		clientID:                 clientID,
+		publicURL:                publicURL,
+		callbackPath:             callbackPath,
+		cimdScopes:               cimdScopes,
+		tokenStore:               NewTokenStore(),
+		stateStore:               NewStateStore(),
+		credStore:                NewClientCredentialStore(),
+		oauthClient:              pkgoauth.NewClient(pkgoauth.WithHTTPClient(protocolHTTPClient(egress.Platform))),
+		organizationOAuthClients: egress.NewClients(newProtocolClient),
+		pins:                     make(map[string]*IssuerPin),
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -179,15 +181,22 @@ func protocolHTTPClient(rt http.RoundTripper) *http.Client {
 	return client
 }
 
+// newProtocolClient is the client of the protocol operations on rt.
+func newProtocolClient(rt http.RoundTripper) *pkgoauth.Client {
+	return pkgoauth.NewClient(pkgoauth.WithHTTPClient(protocolHTTPClient(rt)))
+}
+
 // oauthClientFor returns the client of the protocol operations (metadata,
 // registration, code exchange, refresh, revocation) with the authorization
-// server behind an issuer key: an organization's key (api.IsTenantIssuerKey)
-// goes through the guarded transport, as the organization chose the server.
+// server behind an issuer key: an organization's key goes through the
+// guarded transport of the key's namespace, as the organization chose the
+// server.
 func (c *Client) oauthClientFor(issuerKey string) *pkgoauth.Client {
-	if api.IsTenantIssuerKey(issuerKey) {
-		return c.organizationOAuthClient
+	namespace, _ := api.SplitIssuerKey(issuerKey)
+	if namespace == "" {
+		return c.oauthClient
 	}
-	return c.oauthClient
+	return c.organizationOAuthClients.For(namespace)
 }
 
 // GetTokenStore returns the token store for external access.

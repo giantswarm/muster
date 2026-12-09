@@ -306,3 +306,28 @@ func TestClient_TenantSignIn_RefusesAnInternalAuthorizationServer(t *testing.T) 
 		t.Fatalf("muster's namespace: %v", err)
 	}
 }
+
+// A host listed for public-agents carries the sign-in of a server of
+// public-agents only. The second sign-in, from org-a to the same issuer, is
+// refused: no client that public-agents used answers it, not even with the
+// metadata it already holds.
+func TestClient_TenantSignIn_PrivateHostOfOneNamespace(t *testing.T) {
+	as := newDCRTestServer(t)
+	as.advertiseCIMD = true
+	as.advertiseDCR = true
+	_, urls := egresstest.RouteFor(t, []string{"public-agents"}, as.server)
+	client := newTenantTestClient(t)
+	challenge := func(namespace string) AuthChallengeParams {
+		params := tenantChallenge(api.IssuerKey(namespace, urls[0]))
+		params.ServerName = namespace + "/pagerduty"
+		return params
+	}
+
+	if _, _, err := client.GenerateAuthURL(context.Background(), challenge("public-agents")); err != nil {
+		t.Fatalf("public-agents: %v", err)
+	}
+	_, _, err := client.GenerateAuthURL(context.Background(), challenge("org-a"))
+	if err == nil || !strings.Contains(err.Error(), "restricted address") {
+		t.Fatalf("org-a: GenerateAuthURL = %v, want the refusal of a host listed for public-agents only", err)
+	}
+}

@@ -651,8 +651,18 @@ muster:
     # Platform-managed exceptions: hostnames of organization destinations
     # that may resolve to RFC 1918 or RFC 4193 addresses and may be reached
     # over plain http. Loopback and link-local stay refused. Exact hostnames,
-    # no port, no wildcard. Example: [mcp.internal.example.com]
-    privateHosts: []  # @schema item: string
+    # no port, no wildcard; an IP address as the server's URL writes it. A
+    # plain hostname holds for the servers of every namespace muster guards.
+    # An entry {host, namespaces} holds for the servers of those namespaces
+    # only: an in-cluster host listed for one namespace's connectors is then
+    # not reachable by the connectors every organization writes in its own
+    # namespace. muster refuses an entry whose namespaces list is empty.
+    # Example:
+    #   privateHosts:
+    #     - mcp.internal.example.com
+    #     - host: pagerduty.tools.svc.cluster.local
+    #       namespaces: [public-agents]
+    privateHosts: []  # @schema item: [string, object] ; itemRequired: [host, namespaces] ; itemProperties: {host: {type: string, minLength: 1}, namespaces: {type: array, minItems: 1, items: {type: string, maxLength: 63, pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"}}}
     # The proxy of muster's outbound calls: HTTPS_PROXY, HTTP_PROXY and
     # NO_PROXY of the muster container. Empty sets none. Organizations'
     # calls tunnel to the IP address muster checked, so a proxy that admits

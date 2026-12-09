@@ -94,8 +94,9 @@ func normalizeServerURL(raw string) (string, error) {
 // a loopback host, as muster's own baseUrl may be in development, a
 // Kubernetes Service's cluster DNS name (isClusterServiceHost), as the
 // platform's own tool servers are reached in the cluster, or a host the
-// installation lists as a private destination of organizations
-// (outbound.privateHosts), which may be reached over plain http.
+// installation lists as a private destination of every guarded namespace
+// (a plain entry of outbound.privateHosts), which may be reached over plain
+// http. An entry scoped to namespaces does not count.
 func validatePrincipalAudienceURL(raw string, privateHosts []string) error {
 	if _, err := normalizeServerURL(raw); err != nil {
 		return err
@@ -117,7 +118,7 @@ func validatePrincipalAudienceURL(raw string, privateHosts []string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("%q is not an https URL (http is allowed for localhost, 127.0.0.1, ::1, a Service's <name>.<namespace>.svc or <name>.<namespace>.svc.cluster.local and a host of outbound.privateHosts only)", raw)
+	return fmt.Errorf("%q is not an https URL (http is allowed for localhost, 127.0.0.1, ::1, a Service's <name>.<namespace>.svc or <name>.<namespace>.svc.cluster.local and a host that outbound.privateHosts lists for every namespace only)", raw)
 }
 
 // isClusterServiceHost reports whether host, lower-case, is a Kubernetes

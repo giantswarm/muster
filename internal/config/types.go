@@ -76,8 +76,10 @@ type OutboundConfig struct {
 	// organization destinations that may resolve to RFC 1918 and RFC 4193
 	// addresses and may be reached over plain http. Loopback, link-local and
 	// unspecified addresses stay refused. Exact hostnames, no port, no
-	// wildcard. An MCPServer's writer cannot add to it.
-	PrivateHosts []string `yaml:"privateHosts,omitempty"`
+	// wildcard. A plain hostname holds for every guarded namespace; an entry
+	// {host, namespaces} for the servers of those namespaces only
+	// (PrivateHost). An MCPServer's writer cannot add to it.
+	PrivateHosts []PrivateHost `yaml:"privateHosts,omitempty"`
 
 	// InterceptingProxyCAFile is the path of the PEM-encoded CA of a
 	// TLS-intercepting proxy. It is an explicit opt-in: such a proxy
@@ -884,9 +886,10 @@ type OAuthServerConfig struct {
 	// token for it. See PrincipalAudienceConfig.
 	PrincipalAudiences []PrincipalAudienceConfig `yaml:"principalAudiences,omitempty"`
 
-	// OutboundPrivateHosts mirrors outbound.privateHosts: a principal
-	// audience's URL may be plain http for one of them. Populated at wiring
-	// time, never from YAML.
+	// OutboundPrivateHosts mirrors the plain entries of
+	// outbound.privateHosts, those for every guarded namespace: a principal
+	// audience's URL may be plain http for one of them. An entry scoped to
+	// namespaces does not count. Populated at wiring time, never from YAML.
 	OutboundPrivateHosts []string `yaml:"-"`
 
 	// ExtraCAFile mirrors the process-level --extra-ca-file flag. mcp-oauth's

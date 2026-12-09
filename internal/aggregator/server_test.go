@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/egress/egresstest"
 	oauthstore "github.com/giantswarm/muster/v5/internal/oauth/store"
 	"github.com/giantswarm/muster/v5/internal/server"
 
+	"github.com/giantswarm/mcp-oauth/outbound"
 	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
@@ -928,18 +930,18 @@ func TestDiscoverProtectedResourceMetadata_Override(t *testing.T) {
 	// issuer and its own entry in the shared metadata cache.
 	newASServer := func(t *testing.T, advertisedIssuer func(ownURL string) string) *httptest.Server {
 		t.Helper()
-		var issuer string
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var server *httptest.Server
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/.well-known/oauth-authorization-server" {
 				http.NotFound(w, r)
 				return
 			}
+			issuer := advertisedIssuer(server.URL)
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprintf(w, `{"issuer":%q,"authorization_endpoint":%q,"token_endpoint":%q,"code_challenge_methods_supported":["S256"]}`,
 				issuer, issuer+"/authorize", issuer+"/token")
 		}))
 		t.Cleanup(server.Close)
-		issuer = advertisedIssuer(server.URL)
 		return server
 	}
 
@@ -977,6 +979,22 @@ func TestDiscoverProtectedResourceMetadata_Override(t *testing.T) {
 		_, err := discoverProtectedResourceMetadata(context.Background(), "backend", "https://mcp.example.com/v1/mcp", override)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "authorizationServer override")
+	})
+
+	// A server outside muster's namespace verifies its pin through the
+	// transport of its namespace's private hosts, and the document that
+	// public-agents fetched from a host listed for it does not answer org-a.
+	t.Run("override verification follows the server's namespace", func(t *testing.T) {
+		var routed string
+		asServer := newASServer(t, func(string) string { return routed })
+		_, urls := egresstest.RouteFor(t, []string{"public-agents"}, asServer)
+		routed = urls[0]
+		override := &api.MCPServerAuthAuthorizationServer{Issuer: routed}
+
+		_, err := discoverProtectedResourceMetadata(t.Context(), "public-agents/pagerduty", "https://mcp.example.com/v1/mcp", override)
+		require.NoError(t, err)
+		_, err = discoverProtectedResourceMetadata(t.Context(), "org-a/pagerduty", "https://mcp.example.com/v1/mcp", override)
+		require.ErrorIs(t, err, outbound.ErrRefusedDestination)
 	})
 }
 
