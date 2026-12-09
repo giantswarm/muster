@@ -56,6 +56,9 @@ func TestInstallationRulesEnvtest(t *testing.T) {
 		// muster.mcpServerSelector: {matchExpressions: [{key: muster.giantswarm.io/served, operator: NotIn, values: ["false"]}]}
 		// as the chart renders it (helm/muster/tests/mcpserver_installation_rules_test.yaml).
 		"servedObject": `'!((has(object.metadata.labels) && "muster.giantswarm.io/served" in object.metadata.labels) && object.metadata.labels["muster.giantswarm.io/served"] in ["false"])'`,
+		// The index in the name of a binding of muster.mcpServerNamespaceSelectors;
+		// the test applies the policy only.
+		"i": "0",
 	})
 	policy := &admissionregistrationv1.ValidatingAdmissionPolicy{}
 	require.NoError(t, yaml.UnmarshalStrict([]byte(docs[0]), policy))
