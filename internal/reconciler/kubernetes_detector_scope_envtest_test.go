@@ -14,12 +14,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	kubernetesclient "github.com/giantswarm/muster/v5/internal/client/kubernetes"
+	"github.com/giantswarm/muster/v5/internal/config"
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
 
-// TestDetectorReconcilesANamespaceWhoseSelectionChangesEnvtest: with a
-// namespace selector that reads labels, the detector reconciles every server
-// of a namespace whose labels move it in or out of the selection, and of a
+// TestDetectorReconcilesANamespaceWhoseSelectionChangesEnvtest: with
+// namespace selectors that read labels, the detector reconciles every server
+// of a namespace whose labels move it in or out of the selection of any
+// entry, and of a
 // namespace a server of muster's namespace starts or stops shadowing; a
 // label change of a server that moves it in or out of the server selector is
 // reconciled too.
@@ -40,7 +42,7 @@ func TestDetectorReconcilesANamespaceWhoseSelectionChangesEnvtest(t *testing.T) 
 	ctx := t.Context()
 	c, err := kubernetesclient.New(cfg)
 	require.NoError(t, err)
-	for _, ns := range []string{testMusterNamespace, "team-a"} {
+	for _, ns := range []string{testMusterNamespace, "team-a", "team-b"} {
 		require.NoError(t, c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}))
 	}
 	server := func(namespace, name string) *musterv1alpha1.MCPServer {
@@ -50,10 +52,14 @@ func TestDetectorReconcilesANamespaceWhoseSelectionChangesEnvtest(t *testing.T) 
 		}
 	}
 	require.NoError(t, c.Create(ctx, server("team-a", "github")))
+	require.NoError(t, c.Create(ctx, server("team-b", "github")))
 
 	d, err := NewKubernetesDetector(cfg, testMusterNamespace)
 	require.NoError(t, err)
-	d.WatchMCPServerScope(labels.SelectorFromSet(labels.Set{"team": "true"}), labels.SelectorFromSet(labels.Set{"served": "true"}))
+	d.WatchMCPServerScope(config.NamespaceSelectors{
+		labels.SelectorFromSet(labels.Set{"team": "true"}),
+		labels.SelectorFromSet(labels.Set{"shared": "true"}),
+	}, labels.SelectorFromSet(labels.Set{"served": "true"}))
 	require.NoError(t, d.AddResourceType(ResourceTypeMCPServer))
 	changes := make(chan ChangeEvent, 64)
 	require.NoError(t, d.Start(ctx, changes))
@@ -81,6 +87,14 @@ func TestDetectorReconcilesANamespaceWhoseSelectionChangesEnvtest(t *testing.T) 
 		ns.Labels = map[string]string{"team": "true"}
 		require.NoError(t, c.Update(ctx, &ns))
 		expect(t, OperationUpdate, "team-a", "github")
+	})
+
+	t.Run("a namespace labelled into the selection of another entry", func(t *testing.T) {
+		var ns corev1.Namespace
+		require.NoError(t, c.Get(ctx, ctrlclient.ObjectKey{Name: "team-b"}, &ns))
+		ns.Labels = map[string]string{"shared": "true"}
+		require.NoError(t, c.Update(ctx, &ns))
+		expect(t, OperationUpdate, "team-b", "github")
 	})
 
 	t.Run("a server of muster's namespace that shadows the namespace", func(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/config"
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
 
@@ -27,7 +28,7 @@ func TestDetectorScopesTheWatchPerResourceType(t *testing.T) {
 	assert.Equal(t, []string{testMusterNamespace}, namespaceKeys(opts.DefaultNamespaces))
 	assert.Nil(t, opts.ByObject, "off by default: MCPServer objects stay in muster's namespace")
 
-	d.WatchMCPServerScope(labels.SelectorFromSet(labels.Set{"team": "a"}), nil)
+	d.WatchMCPServerScope(config.NamespaceSelectors{labels.SelectorFromSet(labels.Set{"team": "a"})}, nil)
 	opts = d.cacheOptions()
 	assert.Equal(t, []string{testMusterNamespace}, namespaceKeys(opts.DefaultNamespaces), "Workflow objects stay in muster's namespace")
 	require.Len(t, opts.ByObject, 1)

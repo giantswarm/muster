@@ -304,6 +304,24 @@ admitted object's labels, for a ValidatingAdmissionPolicy match condition.
 {{- if $terms -}}{{- join " && " $terms -}}{{- else -}}true{{- end -}}
 {{- end }}
 
+{{/*
+Refuses muster.mcpServerNamespaceSelectors set together with
+muster.mcpServerNamespaceSelector, and an entry of the list with neither
+matchLabels nor matchExpressions, which would select every namespace. muster
+refuses both at start too.
+*/}}
+{{- define "muster.checkMCPServerNamespaceSelectors" -}}
+{{- if and .Values.muster.mcpServerNamespaceSelectors (not (kindIs "invalid" .Values.muster.mcpServerNamespaceSelector)) -}}
+{{- fail "muster.mcpServerNamespaceSelector and muster.mcpServerNamespaceSelectors are both set: set one of them" -}}
+{{- end -}}
+{{- range $i, $entry := .Values.muster.mcpServerNamespaceSelectors -}}
+{{- $entry = $entry | default dict -}}
+{{- if not (or $entry.matchLabels $entry.matchExpressions) -}}
+{{- fail (printf "muster.mcpServerNamespaceSelectors[%d] has no matchLabels and no matchExpressions: it would select every namespace" $i) -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
 {{- define "muster.mcpServerInstallationRulesName" -}}
 {{- printf "%s-mcpserver-installation-rules" (include "muster.fullname" .) -}}
 {{- end }}

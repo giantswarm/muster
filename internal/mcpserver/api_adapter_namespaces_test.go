@@ -17,6 +17,7 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/client"
+	"github.com/giantswarm/muster/v5/internal/config"
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
 
@@ -114,7 +115,7 @@ func TestAdapterServesMustersNamespaceByDefault(t *testing.T) {
 func TestAdapterKeysServersByNamespaceAndName(t *testing.T) {
 	c := twoGitHubs()
 	adapter := NewAdapterWithClient(c, "agent-platform")
-	adapter.SetScope(Scope{Namespaces: labels.Everything()})
+	adapter.SetScope(Scope{Namespaces: config.NamespaceSelectors{labels.Everything()}})
 
 	servers, err := adapter.ListMCPServers(t.Context())
 	require.NoError(t, err)
@@ -154,7 +155,7 @@ func TestAdapterServesTheSelectedNamespaces(t *testing.T) {
 	adapter := NewAdapterWithClient(c, "agent-platform")
 	selector, err := labels.Parse("agent-platform.giantswarm.io/organization")
 	require.NoError(t, err)
-	adapter.SetScope(Scope{Namespaces: selector})
+	adapter.SetScope(Scope{Namespaces: config.NamespaceSelectors{selector}})
 
 	assert.ElementsMatch(t, []string{"github", "agents-a-x7k2p/github"}, listedKeys(t, adapter))
 	namespaces, err := adapter.ServedNamespaces(t.Context())
@@ -171,6 +172,73 @@ func TestAdapterServesTheSelectedNamespaces(t *testing.T) {
 	assert.True(t, api.IsNotFound(err), "a namespace that does not exist is not served: %v", err)
 }
 
+// TestAdapterServesTheNamespacesAnyEntrySelects: with a list of namespace
+// selectors, the servers of muster's namespace and of every namespace that at
+// least one entry selects are listed and got by their key; those of a
+// namespace that no entry selects are unknown.
+func TestAdapterServesTheNamespacesAnyEntrySelects(t *testing.T) {
+	c := threeGitHubs()
+	c.servers = append(c.servers, musterv1alpha1.MCPServer{
+		ObjectMeta: metav1.ObjectMeta{Name: "github", Namespace: "public-agents", UID: types.UID("uid-public-agents")},
+		Spec:       musterv1alpha1.MCPServerSpec{Type: "streamable-http", URL: "https://mcp.example.com/public-agents"},
+	})
+	c.namespaces = []corev1.Namespace{
+		namespace("agent-platform", map[string]string{"kubernetes.io/metadata.name": "agent-platform"}),
+		namespace("agents-a-x7k2p", map[string]string{"kubernetes.io/metadata.name": "agents-a-x7k2p", "agent-platform.giantswarm.io/organization": "a"}),
+		namespace("public-agents", map[string]string{"kubernetes.io/metadata.name": "public-agents"}),
+		namespace("org-a", map[string]string{"kubernetes.io/metadata.name": "org-a", "giantswarm.io/organization": "a"}),
+	}
+	organizations, err := labels.Parse("agent-platform.giantswarm.io/organization")
+	require.NoError(t, err)
+	public := labels.SelectorFromSet(labels.Set{"kubernetes.io/metadata.name": "public-agents"})
+	adapter := NewAdapterWithClient(c, "agent-platform")
+	adapter.SetScope(Scope{Namespaces: config.NamespaceSelectors{organizations, public}})
+
+	assert.ElementsMatch(t, []string{"github", "agents-a-x7k2p/github", "public-agents/github"}, listedKeys(t, adapter))
+
+	for _, key := range []string{"github", "agents-a-x7k2p/github", "public-agents/github"} {
+		_, err := adapter.GetMCPServer(t.Context(), key)
+		assert.NoError(t, err, key)
+	}
+	_, err = adapter.GetMCPServer(t.Context(), "org-a/github")
+	assert.True(t, api.IsNotFound(err), "a namespace that no entry selects is not served: %v", err)
+}
+
+// relabellingClient changes the namespaces after each Namespace list, as the
+// labels of a namespace change while muster lists them.
+type relabellingClient struct {
+	*namespacedClient
+	relabel func(namespaces []corev1.Namespace)
+}
+
+func (c *relabellingClient) List(ctx context.Context, list ctrlclient.ObjectList, opts ...ctrlclient.ListOption) error {
+	err := c.namespacedClient.List(ctx, list, opts...)
+	c.relabel(c.namespaces)
+	return err
+}
+
+// TestAdapterServesANamespaceThatMovesBetweenEntries: a namespace whose labels
+// move it from one entry to another while muster lists the namespaces stays
+// served. A listing that missed it would stop its servers and sweep their
+// stored sign-ins.
+func TestAdapterServesANamespaceThatMovesBetweenEntries(t *testing.T) {
+	c := twoGitHubs()
+	c.namespaces = []corev1.Namespace{
+		namespace("agent-platform", nil),
+		namespace("org-a", map[string]string{"pool": "b"}),
+	}
+	moving := &relabellingClient{namespacedClient: c, relabel: func(namespaces []corev1.Namespace) {
+		namespaces[1].Labels = map[string]string{"pool": "a"}
+	}}
+	adapter := NewAdapterWithClient(moving, "agent-platform")
+	adapter.SetScope(Scope{Namespaces: config.NamespaceSelectors{
+		labels.SelectorFromSet(labels.Set{"pool": "a"}),
+		labels.SelectorFromSet(labels.Set{"pool": "b"}),
+	}})
+
+	assert.ElementsMatch(t, []string{"github", "org-a/github"}, listedKeys(t, adapter))
+}
+
 // TestAdapterServesTheSelectedServers: a server selector applies in muster's
 // namespace and in the selected namespaces alike.
 func TestAdapterServesTheSelectedServers(t *testing.T) {
@@ -178,7 +246,7 @@ func TestAdapterServesTheSelectedServers(t *testing.T) {
 	c.servers[0].Labels = map[string]string{"muster.giantswarm.io/served": "true"}
 	c.servers[2].Labels = map[string]string{"muster.giantswarm.io/served": "true"}
 	adapter := NewAdapterWithClient(c, "agent-platform")
-	adapter.SetScope(Scope{Namespaces: labels.Everything(), Servers: labels.SelectorFromSet(labels.Set{"muster.giantswarm.io/served": "true"})})
+	adapter.SetScope(Scope{Namespaces: config.NamespaceSelectors{labels.Everything()}, Servers: labels.SelectorFromSet(labels.Set{"muster.giantswarm.io/served": "true"})})
 
 	assert.ElementsMatch(t, []string{"github", "agents-a-x7k2p/github"}, listedKeys(t, adapter))
 	_, err := adapter.GetMCPServer(t.Context(), "org-a/github")

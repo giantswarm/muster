@@ -377,6 +377,52 @@
                     ],
                     "additionalProperties": true
                 },
+                "mcpServerNamespaceSelectors": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                            "matchExpressions": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "key",
+                                        "operator"
+                                    ],
+                                    "additionalProperties": false,
+                                    "properties": {
+                                        "key": {
+                                            "type": "string"
+                                        },
+                                        "operator": {
+                                            "type": "string",
+                                            "enum": [
+                                                "In",
+                                                "NotIn",
+                                                "Exists",
+                                                "DoesNotExist"
+                                            ]
+                                        },
+                                        "values": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            "matchLabels": {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                },
                 "mcpServerSelector": {
                     "type": [
                         "object",

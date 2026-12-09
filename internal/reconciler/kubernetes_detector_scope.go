@@ -9,24 +9,25 @@ import (
 	toolscache "k8s.io/client-go/tools/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/giantswarm/muster/v5/internal/config"
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 	"github.com/giantswarm/muster/v5/pkg/logging"
 )
 
 // WatchMCPServerScope sets the MCPServer objects muster serves (the
-// configuration's mcpServerNamespaceSelector and mcpServerSelector). With a
-// namespace selector the detector watches MCPServer objects of every
-// namespace, and, when the selector reads labels, Namespace objects too: a
-// namespace whose labels change has each of its servers reconciled, so they
-// start or go as the selector now says. With a server selector, a change of
-// an object's labels that changes whether it is selected is reconciled. Call
-// it before Start.
-func (d *KubernetesDetector) WatchMCPServerScope(namespaces, servers labels.Selector) {
+// configuration's mcpServerNamespaceSelector or mcpServerNamespaceSelectors,
+// and mcpServerSelector). With a namespace selector the detector watches
+// MCPServer objects of every namespace, and, when the selectors read labels,
+// Namespace objects too: a namespace whose labels change whether any selector
+// selects it has each of its servers reconciled, so they start or go as the
+// selectors now say. With a server selector, a change of an object's labels
+// that changes whether it is selected is reconciled. Call it before Start.
+func (d *KubernetesDetector) WatchMCPServerScope(namespaces config.NamespaceSelectors, servers labels.Selector) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.mcpServerNamespaces = namespaces
 	d.mcpServerSelector = servers
-	d.mcpServersInAllNamespaces = namespaces != nil
+	d.mcpServersInAllNamespaces = namespaces.Any()
 }
 
 // WatchWorkflowNamespaces widens the watch of Workflow objects to the
@@ -40,7 +41,7 @@ func (d *KubernetesDetector) WatchWorkflowNamespaces(namespaces []string) {
 
 // watchesNamespaces reports whether the detector watches Namespace objects.
 func (d *KubernetesDetector) watchesNamespaces() bool {
-	return d.mcpServerNamespaces != nil && !d.mcpServerNamespaces.Empty()
+	return d.mcpServerNamespaces.Any() && !d.mcpServerNamespaces.Everything()
 }
 
 // setupNamespaceInformer watches Namespace objects whose labels decide
@@ -139,7 +140,7 @@ func (d *KubernetesDetector) reconcileNamespace(namespace string) {
 }
 
 // setupScopeInformers sets up the Namespace informer when the namespace
-// selector reads labels.
+// selectors read labels.
 func (d *KubernetesDetector) setupScopeInformers() error {
 	d.mu.RLock()
 	watch := d.watchesNamespaces()
