@@ -792,3 +792,34 @@ tests:
       - alertname: MusterApprovalOutageFallbackInUse
         eval_time: 50m
         exp_alerts: []
+
+  # muster-usage: the recorded calls keep the platform labels, the server, the
+  # tool and the outcome, and drop the scrape labels. 10 calls a minute read
+  # 50 per 5m window. Across a rollout the old pod's counter ends and the new
+  # pod's starts at 0: increase() is taken per pod before the sum, so the
+  # window after the rollout holds the new pod's 50 calls: not its counter's
+  # value, and no negative jump from the old pod's counter ending.
+  - interval: 1m
+    input_series:
+      - series: 'muster_downstream_tool_calls_total{cluster_id="test", installation="test", pipeline="stable", provider="capa", namespace="agent-platform", pod="muster-a", instance="10.0.0.1:9464", job="muster", mcpserver_name="mcp-kubernetes-test", tool="x_kubernetes_list", outcome="ok"}'
+        values: "0+10x20"
+      - series: 'muster_downstream_tool_calls_total{cluster_id="test", installation="test", pipeline="stable", provider="capa", namespace="agent-platform", pod="muster-b", instance="10.0.0.2:9464", job="muster", mcpserver_name="mcp-kubernetes-test", tool="x_kubernetes_list", outcome="ok"}'
+        values: "_x20 0+10x20"
+      - series: 'muster_downstream_tool_call_duration_seconds_bucket{cluster_id="test", installation="test", pipeline="stable", provider="capa", namespace="agent-platform", pod="muster-a", instance="10.0.0.1:9464", job="muster", mcpserver_name="mcp-kubernetes-test", tool="x_kubernetes_list", outcome="ok", le="1"}'
+        values: "0+4x20"
+    promql_expr_test:
+      - expr: muster:downstream_tool_calls:increase5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'muster:downstream_tool_calls:increase5m{cluster_id="test", installation="test", pipeline="stable", provider="capa", namespace="agent-platform", mcpserver_name="mcp-kubernetes-test", tool="x_kubernetes_list", outcome="ok"}'
+            value: 50
+      - expr: muster:downstream_tool_call_duration_seconds_bucket:increase5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'muster:downstream_tool_call_duration_seconds_bucket:increase5m{cluster_id="test", installation="test", pipeline="stable", provider="capa", namespace="agent-platform", mcpserver_name="mcp-kubernetes-test", tool="x_kubernetes_list", outcome="ok", le="1"}'
+            value: 20
+      - expr: muster:downstream_tool_calls:increase5m
+        eval_time: 25m
+        exp_samples:
+          - labels: 'muster:downstream_tool_calls:increase5m{cluster_id="test", installation="test", pipeline="stable", provider="capa", namespace="agent-platform", mcpserver_name="mcp-kubernetes-test", tool="x_kubernetes_list", outcome="ok"}'
+            value: 50
