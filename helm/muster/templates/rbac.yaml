@@ -86,16 +86,21 @@ rules:
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["get", "list", "watch", "create", "update", "patch"]
-  {{- with .Values.muster.mcpServerNamespaceSelector }}
-  {{- if or .matchLabels .matchExpressions }}
+  {{- $namespaceSelectors := .Values.muster.mcpServerNamespaceSelectors | default list }}
+  {{- with .Values.muster.mcpServerNamespaceSelector }}{{- $namespaceSelectors = append $namespaceSelectors . }}{{- end }}
+  {{- $readsNamespaces := false }}
+  {{- range $namespaceSelectors }}
+  {{- if kindIs "map" . }}{{- if or .matchLabels .matchExpressions }}{{- $readsNamespaces = true }}{{- end }}{{- end }}
+  {{- end }}
+  {{- if $readsNamespaces }}
 
-  # Namespaces - mcpServerNamespaceSelector selects the namespaces whose
-  # MCPServers muster serves by their labels. An empty selector selects every
-  # namespace without reading any.
+  # Namespaces - mcpServerNamespaceSelector, or the entries of
+  # mcpServerNamespaceSelectors, select the namespaces whose MCPServers muster
+  # serves by their labels. The single selector {} selects every namespace
+  # without reading any.
   - apiGroups: [""]
     resources: ["namespaces"]
     verbs: ["get", "list", "watch"]
-  {{- end }}
   {{- end }}
   {{- if .Values.mcpServerSecretReferences.enabled }}
 

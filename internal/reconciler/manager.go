@@ -224,7 +224,7 @@ func (m *Manager) setupChangeDetector() error {
 		if err != nil {
 			return fmt.Errorf("failed to create Kubernetes detector: %w", err)
 		}
-		detector.WatchMCPServerScope(m.config.MCPServerNamespaceSelector, m.config.MCPServerSelector)
+		detector.WatchMCPServerScope(m.config.MCPServerNamespaces, m.config.MCPServerSelector)
 		m.changeDetector = detector
 
 	default:

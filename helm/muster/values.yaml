@@ -419,6 +419,21 @@ muster:
   # to every person who must keep seeing the servers for everyone.
   mcpServerNamespaceSelector: null  # @schema type: [object, null] ; additionalProperties: true
 
+  # The same namespaces as a list of label selectors, ORed as the peers of a
+  # NetworkPolicy rule: muster serves the MCPServers of every namespace that
+  # at least one entry selects, with every consequence of
+  # mcpServerNamespaceSelector above (the dex provider, RBAC on mcpservers,
+  # muster reads Namespace objects). Each entry needs matchLabels or
+  # matchExpressions: an empty entry would select every namespace, so the
+  # chart and muster refuse it. An empty list selects none, as null does
+  # above. Set this list or mcpServerNamespaceSelector, not both. Example:
+  #   mcpServerNamespaceSelectors:
+  #     - matchExpressions:
+  #         - {key: agent-platform.giantswarm.io/organization, operator: Exists}
+  #     - matchLabels:
+  #         kubernetes.io/metadata.name: public-agents
+  mcpServerNamespaceSelectors: []  # @schema item: object ; itemProperties: {matchLabels: {type: object, additionalProperties: {type: string}}, matchExpressions: {type: array, items: {type: object, required: [key, operator], properties: {key: {type: string}, operator: {type: string, enum: [In, NotIn, Exists, DoesNotExist]}, values: {type: array, items: {type: string}}}}}}
+
   # The MCPServer objects muster serves, in its namespace and in the selected
   # ones, as a label selector on their labels: null, every one.
   mcpServerSelector: null  # @schema type: [object, null] ; additionalProperties: true

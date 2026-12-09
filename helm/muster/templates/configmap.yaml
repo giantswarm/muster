@@ -235,9 +235,14 @@ data:
           {{- end }}
           {{- end }}
         {{- end }}
+    {{- include "muster.checkMCPServerNamespaceSelectors" . }}
     {{- if not (kindIs "invalid" .Values.muster.mcpServerNamespaceSelector) }}
     mcpServerNamespaceSelector:
       {{- toYaml .Values.muster.mcpServerNamespaceSelector | nindent 6 }}
+    {{- end }}
+    {{- with .Values.muster.mcpServerNamespaceSelectors }}
+    mcpServerNamespaceSelectors:
+      {{- toYaml . | nindent 6 }}
     {{- end }}
     {{- if not (kindIs "invalid" .Values.muster.mcpServerSelector) }}
     mcpServerSelector:

@@ -362,6 +362,42 @@ tests:
           path: data["config.yaml"]
           pattern: "\nmcpServerNamespaceSelector:\n  matchLabels:\n    agent-platform.giantswarm.io/organization: acme\nmcpServerSelector:\n  matchExpressions:\n  - key: tier\n    operator: In\n    values:\n    - gold\n"
 
+  - it: renders the namespace selector list
+    set:
+      muster.mcpServerNamespaceSelectors:
+        - matchExpressions:
+            - key: agent-platform.giantswarm.io/organization
+              operator: Exists
+        - matchLabels:
+            kubernetes.io/metadata.name: public-agents
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "\nmcpServerNamespaceSelectors:\n  - matchExpressions:\n    - key: agent-platform.giantswarm.io/organization\n      operator: Exists\n  - matchLabels:\n      kubernetes.io/metadata.name: public-agents\n"
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "mcpServerNamespaceSelector:"
+
+  - it: refuses an entry of the namespace selector list that would select every namespace
+    set:
+      muster.mcpServerNamespaceSelectors:
+        - matchLabels:
+            kubernetes.io/metadata.name: public-agents
+        - {}
+    asserts:
+      - failedTemplate:
+          errorMessage: "muster.mcpServerNamespaceSelectors[1] has no matchLabels and no matchExpressions: it would select every namespace"
+
+  - it: refuses the namespace selector and the list together
+    set:
+      muster.mcpServerNamespaceSelector: {}
+      muster.mcpServerNamespaceSelectors:
+        - matchLabels:
+            kubernetes.io/metadata.name: public-agents
+    asserts:
+      - failedTemplate:
+          errorMessage: "muster.mcpServerNamespaceSelector and muster.mcpServerNamespaceSelectors are both set: set one of them"
+
   - it: names the admission policy binding muster requires
     asserts:
       - matchRegex:

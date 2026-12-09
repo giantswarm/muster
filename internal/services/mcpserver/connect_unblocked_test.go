@@ -25,6 +25,7 @@ import (
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/callerwrite"
 	"github.com/giantswarm/muster/v5/internal/client"
+	"github.com/giantswarm/muster/v5/internal/config"
 	"github.com/giantswarm/muster/v5/internal/mcpserver"
 	"github.com/giantswarm/muster/v5/internal/server"
 	"github.com/giantswarm/muster/v5/internal/services"
@@ -184,7 +185,7 @@ func TestCallerVisibilityDoesNotWaitForABackendConnect(t *testing.T) {
 		{ObjectMeta: metav1.ObjectMeta{Name: "billing", Namespace: "team-b"}},
 	}}
 	adapter := mcpserver.NewAdapterWithClient(objects, "muster")
-	adapter.SetScope(mcpserver.Scope{Namespaces: labels.Everything()})
+	adapter.SetScope(mcpserver.Scope{Namespaces: config.NamespaceSelectors{labels.Everything()}})
 	rejected := callerJWT(t, "mallory")
 	visibility := mcpserver.NewVisibility(adapter, rbacFactory(rejected, "muster", "team-a"), "", "muster")
 
