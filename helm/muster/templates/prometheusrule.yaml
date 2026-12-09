@@ -291,4 +291,27 @@ spec:
           labels:
             severity: warning
             topic: muster
+    # Recording rules for the Dev Portal's Usage views
+    # (docs/explanation/observability.md#recorded-usage-series). They read
+    # muster's dispatch counter and duration histogram over up to 30 days, and
+    # on the raw series every rollout and eviction adds a new pod's series that
+    # each query then sums away again: 752 bucket series at a time on one
+    # installation, 181,584 over 30 days, 5 s per histogram query in Mimir.
+    # These keep the labels the views group and filter on and drop the scrape
+    # labels, so the series count stays what is live.
+    #
+    # increase() over one evaluation interval: summing a recorded series over
+    # a window (sum_over_time) gives the window's increase, across muster
+    # restarts too, since increase() handles each pod's counter resets before
+    # the sum. Summing the counters first would not. The 5m interval and window
+    # must stay equal: a longer window double-counts, a shorter one drops calls.
+    - name: muster-usage
+      interval: 5m
+      rules:
+        - record: muster:downstream_tool_calls:increase5m
+          expr: |-
+            sum by ({{ $byServer }}, tool, outcome) (increase(muster_downstream_tool_calls_total[5m]))
+        - record: muster:downstream_tool_call_duration_seconds_bucket:increase5m
+          expr: |-
+            sum by ({{ $byServer }}, tool, outcome, le) (increase(muster_downstream_tool_call_duration_seconds_bucket[5m]))
 {{- end }}

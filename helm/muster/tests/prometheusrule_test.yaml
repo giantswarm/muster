@@ -38,7 +38,7 @@ tests:
     asserts:
       - lengthEqual:
           path: spec.groups
-          count: 2
+          count: 3
       - equal:
           path: spec.groups[0].name
           value: muster
@@ -54,6 +54,32 @@ tests:
       - equal:
           path: spec.groups[0].rules[2].alert
           value: MusterToolCallErrorRate
+
+  # The Usage views' recorded series: one group on a 5m interval, each rule an
+  # increase() over that same 5m (a different window double-counts or drops
+  # calls), aggregated without the scrape labels.
+  - it: records the usage series on a 5m interval with a 5m window
+    set:
+      muster.observability.metrics.prometheus.prometheusRule.enabled: true
+    asserts:
+      - equal:
+          path: spec.groups[2].name
+          value: muster-usage
+      - equal:
+          path: spec.groups[2].interval
+          value: 5m
+      - equal:
+          path: spec.groups[2].rules[0].record
+          value: muster:downstream_tool_calls:increase5m
+      - matchRegex:
+          path: spec.groups[2].rules[0].expr
+          pattern: '^sum by \(cluster_id, installation, pipeline, provider, namespace, mcpserver_name, tool, outcome\) \(increase\(muster_downstream_tool_calls_total\[5m\]\)\)$'
+      - equal:
+          path: spec.groups[2].rules[1].record
+          value: muster:downstream_tool_call_duration_seconds_bucket:increase5m
+      - matchRegex:
+          path: spec.groups[2].rules[1].expr
+          pattern: '^sum by \(cluster_id, installation, pipeline, provider, namespace, mcpserver_name, tool, outcome, le\) \(increase\(muster_downstream_tool_call_duration_seconds_bucket\[5m\]\)\)$'
 
   # The contract with internal/aggregator: the downstream counter, its
   # mcpserver_name label, and outcome="error" as the only failure counted

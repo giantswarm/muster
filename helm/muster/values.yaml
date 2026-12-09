@@ -1353,7 +1353,9 @@ muster:
         # a group of their own, the tool approval alerts
         # (MusterApprovalUnavailable, MusterApprovalStoreDown,
         # MusterApprovalHighDeclineOrExpiryRatio,
-        # MusterApprovalOutageFallbackInUse). Fires
+        # MusterApprovalOutageFallbackInUse), plus the muster-usage
+        # recording rules the Dev Portal's Usage views read
+        # (docs/explanation/observability.md#recorded-usage-series). Fires
         # on muster's own muster_mcpserver_state /
         # muster_mcpserver_state_transitions_total /
         # muster_downstream_tool_calls_total / muster_approval_* metrics, so the
