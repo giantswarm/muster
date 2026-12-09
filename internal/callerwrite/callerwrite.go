@@ -14,13 +14,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 
@@ -43,15 +46,48 @@ type ClientFactory func(bearerToken string) (ctrlclient.Client, error)
 // NewKubernetesClientFactory returns a factory deriving per-call clients from
 // the given base REST config: same apiserver host and CA, all ambient
 // credentials stripped, the caller's bearer as the only authentication.
+//
+// Every client shares one REST mapper, built from the base config on first
+// use. Without it each per-call client starts with an empty mapper and
+// downloads and parses the apiserver's whole API discovery before its first
+// request, which a listing pays once per connector-admin review.
+//
+// The mapper discovers as the base identity (muster's ServiceAccount): it
+// reads API group and resource metadata, never objects, and every request a
+// client sends, the SelfSubjectAccessReview included, still carries only the
+// caller's bearer, so the apiserver authorizes the caller. This needs the
+// base identity to be allowed discovery, as Kubernetes' default
+// system:discovery binding allows every authenticated subject; where a
+// cluster's RBAC narrows that, discovery fails for every caller alike rather
+// than per caller.
+//
+// The mapper resolves a kind on first use and caches it. A kind it does not
+// know, such as a CRD installed later, makes it discover again; a discovery
+// error fails that request and the next use tries again. A mapper that cannot
+// be built at all leaves each client its own, as before the sharing.
 func NewKubernetesClientFactory(base *rest.Config) ClientFactory {
 	scheme := runtime.NewScheme()
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 	utilruntime.Must(musterv1alpha1.AddToScheme(scheme))
 
+	sharedMapper := sync.OnceValues(func() (meta.RESTMapper, error) {
+		httpClient, err := rest.HTTPClientFor(base)
+		if err != nil {
+			return nil, fmt.Errorf("build the discovery client: %w", err)
+		}
+		return apiutil.NewDynamicRESTMapper(base, httpClient)
+	})
+
 	return func(bearerToken string) (ctrlclient.Client, error) {
 		cfg := rest.AnonymousClientConfig(base)
 		cfg.BearerToken = bearerToken
-		return ctrlclient.New(cfg, ctrlclient.Options{Scheme: scheme})
+		opts := ctrlclient.Options{Scheme: scheme}
+		// A mapper that cannot be built leaves the client its own, which
+		// discovers on its own with the caller's bearer.
+		if mapper, err := sharedMapper(); err == nil {
+			opts.Mapper = mapper
+		}
+		return ctrlclient.New(cfg, opts)
 	}
 }
 

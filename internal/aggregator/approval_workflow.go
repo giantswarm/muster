@@ -8,13 +8,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/giantswarm/muster/v5/internal/api"
-	"github.com/giantswarm/muster/v5/internal/clock"
 )
 
 // A workflow asks once, up front. Before a run starts, every step's tool --
@@ -472,40 +469,4 @@ func (a *AggregatorServer) workflowStepSettings(ctx context.Context, l *approval
 	}
 	visitSubs(workflow.OnFailure)
 	return settings
-}
-
-// workflowReportTTL is how long a definition read for reporting is reused:
-// listings are frequent and must not read every workflow each time. What a
-// run does is decided on a fresh read (gateWorkflow); only the report can be
-// this much behind a changed definition.
-const workflowReportTTL = 30 * time.Second
-
-// reportedWorkflows caches definitions read for reporting.
-type reportedWorkflows struct {
-	mu      sync.Mutex
-	entries map[string]reportedWorkflow
-}
-
-type reportedWorkflow struct {
-	workflow *api.Workflow
-	err      error
-	readAt   time.Time
-}
-
-// reportedWorkflow reads a workflow's definition for reporting, at most once
-// per workflowReportTTL.
-func (a *AggregatorServer) reportedWorkflow(name string) (*api.Workflow, error) {
-	cache := &a.workflowReports
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
-	now := clock.Now()
-	if entry, ok := cache.entries[name]; ok && now.Sub(entry.readAt) < workflowReportTTL {
-		return entry.workflow, entry.err
-	}
-	workflow, err := lookupWorkflow(name)
-	if cache.entries == nil {
-		cache.entries = map[string]reportedWorkflow{}
-	}
-	cache.entries[name] = reportedWorkflow{workflow: workflow, err: err, readAt: now}
-	return workflow, err
 }
