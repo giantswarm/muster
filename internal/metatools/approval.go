@@ -42,18 +42,22 @@ func connectorServers(tool mcp.Tool) []string {
 
 // connectorAdminLookup returns, for one request, whether the caller is a
 // connector admin of a server tool: of its server, or of every member of a
-// family tool. Each server is reviewed at most once per request. nil when
-// the MCPServer manager cannot tell (then no tool reports it); a tool that
-// is not a server tool reports nothing either. A review that fails counts
-// as not a connector admin.
+// family tool. Kubernetes RBAC decides per namespace, so each namespace is
+// reviewed at most once per request, however many of its servers the
+// request names (a fleet tool names one per installation). nil when the
+// MCPServer manager cannot tell (then no tool reports it); a tool that is
+// not a server tool reports nothing either. A review that fails counts as
+// not a connector admin.
 func connectorAdminLookup(ctx context.Context) func(tool mcp.Tool) *bool {
 	reviewer, ok := api.GetMCPServerManager().(api.MCPServerConnectorAdmin)
 	if !ok {
 		return nil
 	}
+	// Keyed by the server key's namespace; "" is muster's own.
 	memo := map[string]bool{}
 	isAdmin := func(server string) bool {
-		if admin, done := memo[server]; done {
+		namespace, _ := api.SplitMCPServerKey(server)
+		if admin, done := memo[namespace]; done {
 			return admin
 		}
 		admin, err := reviewer.IsConnectorAdmin(ctx, server)
@@ -61,7 +65,7 @@ func connectorAdminLookup(ctx context.Context) func(tool mcp.Tool) *bool {
 			logging.Debug("metatools", "connector admin of %s unknown, reported as not: %v", server, err)
 			admin = false
 		}
-		memo[server] = admin
+		memo[namespace] = admin
 		return admin
 	}
 	return func(tool mcp.Tool) *bool {
