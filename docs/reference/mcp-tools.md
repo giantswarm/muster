@@ -1221,8 +1221,9 @@ Check if a workflow is available for execution (all required tools are present).
 
 **Arguments:**
 - `name` (string, required) - Name of the workflow to check
+- `namespace` (string, optional) - Namespace of an organization's workflow; muster's when omitted
 
-**Returns:** Availability status with details about missing tools or dependencies
+**Returns:** `name`, `available` and, for an organization's workflow, its `namespace`. A workflow is available when every tool its steps call is, and every workflow it nests exists and is available. A nested workflow counts where the run finds it: the child of a `workflow:` step in the namespace of the workflow whose step it is, the workflow of a `workflow_<name>` tool step in muster's namespace.
 
 **Example Request:**
 ```json
