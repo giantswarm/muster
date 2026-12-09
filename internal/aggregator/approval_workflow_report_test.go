@@ -251,6 +251,8 @@ func TestReportedWorkflows_AFinishedRefreshStartsNoOther(t *testing.T) {
 	_, err = cache.get("triage", lookups.lookup)
 	require.NoError(t, err)
 	assert.Equal(t, 1, held.count())
+	// Run it, so its clock.Track is done.
+	held.runAll()
 }
 
 // A background read that does not return holds one goroutine for its name
