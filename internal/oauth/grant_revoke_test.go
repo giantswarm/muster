@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/egress/egresstest"
 	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 )
 
@@ -207,13 +208,14 @@ func TestDeleteByIssuerForUser_SessionScopedIssuerRevokesNothing(t *testing.T) {
 func TestDeleteByIssuerForUser_TenantKeyRevokesAtTheIssuer(t *testing.T) {
 	var issuer string
 	as := &revocationAS{advertise: true}
-	srv := httptest.NewTLSServer(as.handler(t, &issuer))
+	srv := httptest.NewServer(as.handler(t, &issuer))
 	defer srv.Close()
-	issuer = srv.URL
+	// An organization reaches its issuer as a private destination.
+	_, urls := egresstest.Route(t, srv)
+	issuer = urls[0]
 	key := api.IssuerKey("org-a", issuer)
 
 	client := NewClient("https://muster.example.com/.well-known/oauth-client.json", "https://muster.example.com", "/oauth/proxy/callback", "openid")
-	client.organizationOAuthClient = pkgoauth.NewClient(pkgoauth.WithHTTPClient(srv.Client()))
 	defer client.Stop()
 	client.PinIssuer(key, IssuerPin{ClientID: "tenant-app", ClientSecret: "tenant-secret", SubjectScoped: true}, nil)
 	client.StoreToken("session-a", "alice", &pkgoauth.Token{AccessToken: "glpat_access", RefreshToken: "glrt_refresh", Issuer: key, Scope: "api"})

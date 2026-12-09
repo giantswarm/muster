@@ -10,7 +10,11 @@
 //     mcp-oauth's guarded outbound transport (github.com/giantswarm/mcp-oauth/outbound):
 //     internal addresses are refused after name resolution, the configured
 //     proxy is used, and only public https is sent unless the installation
-//     lists a private host (Options.PrivateHosts).
+//     lists a private host. A host listed for every guarded namespace
+//     (Options.PrivateHosts) holds for all of them; a host listed for some
+//     namespaces (Options.NamespacePrivateHosts) holds for their servers
+//     only. Each distinct set of private hosts has its own guarded
+//     transport, and a server gets the one of its namespace (For).
 //   - A server in muster's namespace, filesystem mode, and the operator's own
 //     endpoints (Dex, token exchange, broker targets) use the process transport
 //     (http.DefaultTransport, which carries --extra-ca-file and the proxy
@@ -26,18 +30,25 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/giantswarm/mcp-oauth/outbound"
 )
 
-// Options configures the guarded transport of organization destinations.
+// Options configures the guarded transports of organization destinations.
 type Options struct {
-	// PrivateHosts are the installation's exceptions: hostnames of
-	// organization destinations that may resolve to RFC 1918 and RFC 4193
-	// addresses and may be reached over plain http. Loopback, link-local and
-	// unspecified addresses stay refused.
+	// PrivateHosts are the installation's exceptions for the servers of
+	// every guarded namespace: hostnames of organization destinations that
+	// may resolve to RFC 1918 and RFC 4193 addresses and may be reached over
+	// plain http. Loopback, link-local and unspecified addresses stay
+	// refused.
 	PrivateHosts []string
+
+	// NamespacePrivateHosts are, by namespace, the exceptions for the
+	// servers of that namespace only, besides PrivateHosts.
+	NamespacePrivateHosts map[string][]string
 
 	// RootCAs verifies destination certificates; nil uses the system pool.
 	RootCAs *x509.CertPool
@@ -50,21 +61,84 @@ type Options struct {
 
 // Transports holds the transports of one muster process.
 type Transports struct {
+	// guarded is the guarded transport of PrivateHosts.
 	guarded http.RoundTripper
+	// byNamespace holds the guarded transport of each namespace whose
+	// private hosts are more than PrivateHosts.
+	byNamespace map[string]http.RoundTripper
 }
 
-// New builds the transports for opts. The guarded transport reads
-// HTTPS_PROXY, HTTP_PROXY and NO_PROXY now.
+// New builds the transports for opts: one guarded transport for each
+// distinct set of private hosts, so namespaces with the same hosts share
+// one. The guarded transports read HTTPS_PROXY, HTTP_PROXY and NO_PROXY now.
 func New(opts Options) (*Transports, error) {
-	guarded, err := outbound.NewTransport(outbound.Options{
-		PrivateHosts:        opts.PrivateHosts,
-		RootCAs:             opts.RootCAs,
-		InterceptingProxyCA: opts.InterceptingProxyCA,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("outbound transport: %w", err)
+	built := map[string]http.RoundTripper{}
+	build := func(lists ...[]string) (http.RoundTripper, error) {
+		hosts := hostSet(lists...)
+		key := strings.Join(hosts, " ")
+		if rt, ok := built[key]; ok {
+			return rt, nil
+		}
+		rt, err := outbound.NewTransport(outbound.Options{
+			PrivateHosts:        hosts,
+			RootCAs:             opts.RootCAs,
+			InterceptingProxyCA: opts.InterceptingProxyCA,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("outbound transport: %w", err)
+		}
+		built[key] = rt
+		return rt, nil
 	}
-	return &Transports{guarded: guarded}, nil
+
+	guarded, err := build(opts.PrivateHosts)
+	if err != nil {
+		return nil, err
+	}
+	t := &Transports{guarded: guarded}
+	for namespace, hosts := range opts.NamespacePrivateHosts {
+		// The empty namespace is the destinations no namespace chose
+		// (Organization): they keep PrivateHosts.
+		if namespace == "" {
+			return nil, errors.New("outbound transport: private hosts for an empty namespace")
+		}
+		rt, err := build(opts.PrivateHosts, hosts)
+		if err != nil {
+			return nil, err
+		}
+		if rt == guarded {
+			continue
+		}
+		if t.byNamespace == nil {
+			t.byNamespace = map[string]http.RoundTripper{}
+		}
+		t.byNamespace[namespace] = rt
+	}
+	return t, nil
+}
+
+// hostSet returns the distinct hosts of lists in the form the guard matches
+// them: lower-case, without one trailing dot, sorted.
+func hostSet(lists ...[]string) []string {
+	var hosts []string
+	for _, list := range lists {
+		for _, host := range list {
+			if key := strings.TrimSuffix(strings.ToLower(host), "."); key != "" {
+				hosts = append(hosts, key)
+			}
+		}
+	}
+	slices.Sort(hosts)
+	return slices.Compact(hosts)
+}
+
+// guardedFor returns the guarded transport of the servers of namespace: the
+// one built for the namespace's private hosts, else that of PrivateHosts.
+func (t *Transports) guardedFor(namespace string) http.RoundTripper {
+	if rt, ok := t.byNamespace[namespace]; ok {
+		return rt
+	}
+	return t.guarded
 }
 
 var (
@@ -85,34 +159,90 @@ func registered() *Transports {
 	return current
 }
 
-// errNotConfigured refuses an organization destination when no guarded
+// notConfigured refuses an organization destination when no guarded
 // transport is registered: it is never sent on the process transport.
-var errNotConfigured = errors.New("muster has no guarded outbound transport for organization destinations")
+var notConfigured http.RoundTripper = refusing{err: errors.New("muster has no guarded outbound transport for organization destinations")}
 
-// For returns Organization for a destination an organization chose,
-// Platform otherwise. api.ServerTransport and api.IssuerTransport tell them
-// apart by the server or issuer key.
-func For(organization bool) http.RoundTripper {
-	if organization {
-		return Organization
-	}
-	return Platform
-}
-
-// Organization is the guarded transport of the registered Transports, read at
-// each request, for the destinations of organizations and those nobody on the
-// platform chose (icons). Without registered Transports it refuses every
-// request.
-var Organization http.RoundTripper = organizationTransport{}
-
-type organizationTransport struct{}
-
-func (organizationTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+// guarded returns the guarded transport of the registered Transports for the
+// servers of namespace; "" is the destinations no namespace chose, which get
+// the private hosts of every namespace. Without registered Transports it is
+// notConfigured.
+func guarded(namespace string) http.RoundTripper {
 	t := registered()
 	if t == nil {
-		return refusing{err: errNotConfigured}.RoundTrip(req)
+		return notConfigured
 	}
-	return t.guarded.RoundTrip(req)
+	return t.guardedFor(namespace)
+}
+
+// transportOf returns the transport the destinations chosen in namespace get
+// now: Platform for muster's namespace (""), the namespace's guarded
+// transport otherwise.
+func transportOf(namespace string) http.RoundTripper {
+	if namespace == "" {
+		return Platform
+	}
+	return guarded(namespace)
+}
+
+// For returns the transport of a destination chosen in namespace: Platform
+// for muster's namespace (""), and for any other namespace the guarded
+// transport of its private hosts, those listed for every namespace and those
+// listed for it, read at each request. A namespace with no hosts of its own
+// gets the guarded transport of the hosts listed for every namespace, never
+// Platform. api.ServerTransport and api.IssuerTransport read the namespace
+// from the server or issuer key.
+func For(namespace string) http.RoundTripper {
+	if namespace == "" {
+		return Platform
+	}
+	return guardedTransport{namespace: namespace}
+}
+
+// Organization is the guarded transport of the private hosts listed for
+// every namespace, read at each request, for the destinations that no
+// namespace chose (icons, fetched without one). Without registered
+// Transports it refuses every request.
+var Organization http.RoundTripper = guardedTransport{}
+
+// guardedTransport is the guarded transport of a namespace, read at each
+// request: clients built before Register use the registered Transports.
+type guardedTransport struct{ namespace string }
+
+func (g guardedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return guarded(g.namespace).RoundTrip(req)
+}
+
+// Clients keeps one value, such as an OAuth client and the metadata it
+// caches, for each transport that the namespaces get, made on first use. A
+// client that caches what it fetched must not answer a namespace whose
+// transport could not have fetched it: namespaces with the same private
+// hosts share one value, and no other namespace does.
+type Clients[T any] struct {
+	newValue func(http.RoundTripper) T
+	mu       sync.Mutex
+	values   map[http.RoundTripper]T
+}
+
+// NewClients returns Clients whose values newValue makes on the transport
+// they serve.
+func NewClients[T any](newValue func(http.RoundTripper) T) *Clients[T] {
+	return &Clients[T]{newValue: newValue, values: map[http.RoundTripper]T{}}
+}
+
+// For returns the value of the transport that the destinations chosen in
+// namespace get now (For): Platform's for muster's namespace (""). The value
+// holds that transport itself, so a later Register gets new values.
+func (c *Clients[T]) For(namespace string) T {
+	rt := transportOf(namespace)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if value, ok := c.values[rt]; ok {
+		return value
+	}
+	value := c.newValue(rt)
+	c.values[rt] = value
+	return value
 }
 
 // Platform is the transport of the destinations the operator chose: the

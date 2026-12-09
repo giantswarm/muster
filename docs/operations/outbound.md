@@ -46,13 +46,51 @@ muster:
 
 A listed hostname may resolve to RFC 1918 and RFC 4193 addresses and may be
 reached over plain http. Loopback, link-local and unspecified addresses stay
-refused. Hostnames match exactly: no port, no wildcard.
+refused. Hostnames match exactly: no port, no wildcard. An IP address may be
+listed too.
+
+#### Private hosts of some namespaces only
+
+A plain hostname holds for the servers of every namespace muster guards. An
+entry with `host` and `namespaces` holds for the servers of the listed
+namespaces only:
+
+```yaml
+muster:
+  outbound:
+    privateHosts:
+      - mcp.internal.example.com
+      - host: pagerduty.tools.svc.cluster.local
+        namespaces: [public-agents]
+```
+
+Why: every organization admin may write a connector in its own namespace and
+point it at any host the guard lets through. An in-cluster host listed for one
+namespace's connectors, as plain entries list it, is reachable by every
+organization's connectors too. Some in-cluster tool servers check no caller
+and answer with their own backend keys, so an organization would get their
+tools without the platform's approval settings. List such a host for the
+namespace whose connectors need it.
+
+- muster chooses the guarded transport of a server by the server's namespace.
+  The server's endpoint and every call that follows from it (protected
+  resource and authorization server metadata, registration, token and
+  revocation endpoints) may reach the hosts listed for every namespace and
+  those listed for its own namespace, and no other private host.
+- A namespace that no entry names gets the hosts listed for every namespace.
+  Its servers stay on the guarded transport.
+- The icons of servers are fetched without a namespace: they get the hosts
+  listed for every namespace only.
+- Each entry with `namespaces` needs at least one namespace, and each
+  namespace is a DNS label: muster refuses to start otherwise, and the chart
+  refuses to render an empty list. muster's own namespace is not guarded, so
+  an entry for it changes nothing.
 
 An organization's destination inside the cluster is a private destination
 too: a tool server an organization principal reaches at a Service's DNS name
 (`principalAudiences`, `http://<name>.<namespace>.svc`) is refused until its
 hostname is listed here. A principal audience's URL may also be plain http for
-a listed host.
+a host listed for every namespace; an entry with `namespaces` does not count.
 
 ## No credential on a redirect to another origin
 
