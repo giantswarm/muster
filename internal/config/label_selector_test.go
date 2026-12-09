@@ -108,6 +108,21 @@ mcpServerNamespaceSelectors:
 			wantErr: "mcpServerNamespaceSelectors[1] selects every namespace",
 		},
 		{
+			name:    "a null entry",
+			yaml:    `mcpServerNamespaceSelectors: [null]`,
+			wantErr: "mcpServerNamespaceSelectors[0] selects every namespace",
+		},
+		{
+			name: "a bare entry beside a valid one",
+			yaml: `
+mcpServerNamespaceSelectors:
+  - matchLabels:
+      kubernetes.io/metadata.name: public-agents
+  -
+`,
+			wantErr: "mcpServerNamespaceSelectors[1] selects every namespace",
+		},
+		{
 			name: "an entry with empty matchLabels and matchExpressions",
 			yaml: `
 mcpServerNamespaceSelectors:

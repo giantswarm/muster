@@ -24,8 +24,10 @@ type MusterConfig struct {
 	// label selectors, ORed: a namespace is served when at least one entry
 	// selects it. Empty, none. An entry with no matchLabels and no
 	// matchExpressions is refused, and so is setting both this list and
-	// MCPServerNamespaceSelector (MCPServerNamespaces).
-	MCPServerNamespaceSelectors []LabelSelector `yaml:"mcpServerNamespaceSelectors,omitempty"`
+	// MCPServerNamespaceSelector (MCPServerNamespaces). The entries are
+	// pointers so that a null entry stays in the list to be refused: yaml.v3
+	// drops a null element of a slice of structs.
+	MCPServerNamespaceSelectors []*LabelSelector `yaml:"mcpServerNamespaceSelectors,omitempty"`
 	// MCPServerSelector selects, by their labels, the MCPServer objects
 	// muster serves in Namespace and in the selected namespaces: unset, every
 	// one.

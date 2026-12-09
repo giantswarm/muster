@@ -97,12 +97,13 @@ func (c *MusterConfig) MCPServerNamespaces() (NamespaceSelectors, error) {
 		return NamespaceSelectors{selector}, nil
 	}
 	var selectors NamespaceSelectors
-	for i := range c.MCPServerNamespaceSelectors {
-		selector, err := c.MCPServerNamespaceSelectors[i].Selector()
+	for i, entry := range c.MCPServerNamespaceSelectors {
+		selector, err := entry.Selector()
 		if err != nil {
 			return nil, fmt.Errorf("mcpServerNamespaceSelectors[%d]: %w", i, err)
 		}
-		if selector.Empty() {
+		// A null entry gives a nil selector, an empty one labels.Everything().
+		if selector == nil || selector.Empty() {
 			return nil, fmt.Errorf("mcpServerNamespaceSelectors[%d] selects every namespace: give it matchLabels or matchExpressions", i)
 		}
 		selectors = append(selectors, selector)

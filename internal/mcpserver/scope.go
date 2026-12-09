@@ -56,7 +56,10 @@ func (s Scope) servedNamespace(ctx context.Context, c ctrlclient.Reader, namespa
 }
 
 // servedNamespaces returns the test servedNamespace answers, with one list of
-// the namespaces each entry of Namespaces selects.
+// the namespaces. With one entry the API server filters the list by it; with
+// more, every namespace is listed and matched here: lists taken one per entry
+// could each miss a namespace whose labels move it from one entry to another
+// between them, and its servers would stop and their sign-ins be swept.
 func (s Scope) servedNamespaces(ctx context.Context, c ctrlclient.Reader, musterNamespace string) (func(string) bool, error) {
 	if !s.Namespaces.Any() {
 		return func(namespace string) bool { return namespace == musterNamespace }, nil
@@ -64,13 +67,18 @@ func (s Scope) servedNamespaces(ctx context.Context, c ctrlclient.Reader, muster
 	if s.Namespaces.Everything() {
 		return func(string) bool { return true }, nil
 	}
-	selected := map[string]bool{musterNamespace: true}
-	for _, selector := range s.Namespaces {
-		var list corev1.NamespaceList
-		if err := c.List(ctx, &list, ctrlclient.MatchingLabelsSelector{Selector: selector}); err != nil {
-			return nil, fmt.Errorf("list the namespaces a namespace selector selects (%s): %w", selector, err)
-		}
-		for i := range list.Items {
+	var opts []ctrlclient.ListOption
+	if len(s.Namespaces) == 1 {
+		opts = append(opts, ctrlclient.MatchingLabelsSelector{Selector: s.Namespaces[0]})
+	}
+	var list corev1.NamespaceList
+	if err := c.List(ctx, &list, opts...); err != nil {
+		return nil, fmt.Errorf("list the namespaces of the namespace selectors: %w", err)
+	}
+	selected := make(map[string]bool, len(list.Items)+1)
+	selected[musterNamespace] = true
+	for i := range list.Items {
+		if s.Namespaces.Matches(labels.Set(list.Items[i].Labels)) {
 			selected[list.Items[i].Name] = true
 		}
 	}

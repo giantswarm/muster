@@ -204,6 +204,41 @@ func TestAdapterServesTheNamespacesAnyEntrySelects(t *testing.T) {
 	assert.True(t, api.IsNotFound(err), "a namespace that no entry selects is not served: %v", err)
 }
 
+// relabellingClient changes the namespaces after each Namespace list, as the
+// labels of a namespace change while muster lists them.
+type relabellingClient struct {
+	*namespacedClient
+	relabel func(namespaces []corev1.Namespace)
+}
+
+func (c *relabellingClient) List(ctx context.Context, list ctrlclient.ObjectList, opts ...ctrlclient.ListOption) error {
+	err := c.namespacedClient.List(ctx, list, opts...)
+	c.relabel(c.namespaces)
+	return err
+}
+
+// TestAdapterServesANamespaceThatMovesBetweenEntries: a namespace whose labels
+// move it from one entry to another while muster lists the namespaces stays
+// served. A listing that missed it would stop its servers and sweep their
+// stored sign-ins.
+func TestAdapterServesANamespaceThatMovesBetweenEntries(t *testing.T) {
+	c := twoGitHubs()
+	c.namespaces = []corev1.Namespace{
+		namespace("agent-platform", nil),
+		namespace("org-a", map[string]string{"pool": "b"}),
+	}
+	moving := &relabellingClient{namespacedClient: c, relabel: func(namespaces []corev1.Namespace) {
+		namespaces[1].Labels = map[string]string{"pool": "a"}
+	}}
+	adapter := NewAdapterWithClient(moving, "agent-platform")
+	adapter.SetScope(Scope{Namespaces: config.NamespaceSelectors{
+		labels.SelectorFromSet(labels.Set{"pool": "a"}),
+		labels.SelectorFromSet(labels.Set{"pool": "b"}),
+	}})
+
+	assert.ElementsMatch(t, []string{"github", "org-a/github"}, listedKeys(t, adapter))
+}
+
 // TestAdapterServesTheSelectedServers: a server selector applies in muster's
 // namespace and in the selected namespaces alike.
 func TestAdapterServesTheSelectedServers(t *testing.T) {
