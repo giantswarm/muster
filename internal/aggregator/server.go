@@ -2890,13 +2890,15 @@ type ProtectedResourceMetadata struct {
 }
 
 // overrideMetadataClients serve the RFC 8414 §3.3 verification fetch for the
-// spec.auth.authorizationServer override: one for muster's namespace and one,
-// on the guarded transport, for organizations. One client each means one
-// metadata cache, shared across backends and across logins.
-var overrideMetadataClients = map[bool]*pkgoauth.Client{
-	false: pkgoauth.NewClient(pkgoauth.WithHTTPClient(metadataHTTPClient(egress.Platform))),
-	true:  pkgoauth.NewClient(pkgoauth.WithHTTPClient(metadataHTTPClient(egress.Organization))),
-}
+// spec.auth.authorizationServer override: one client for each transport the
+// namespaces get (egress.Clients), the process transport for muster's
+// namespace and a guarded one for each distinct set of private hosts. One
+// client each means one metadata cache, shared across backends and logins of
+// namespaces with the same transport only: a document fetched from a host
+// listed for one namespace never answers another.
+var overrideMetadataClients = egress.NewClients(func(rt http.RoundTripper) *pkgoauth.Client {
+	return pkgoauth.NewClient(pkgoauth.WithHTTPClient(metadataHTTPClient(rt)))
+})
 
 // metadataHTTPClient is the client of metadata fetches on rt.
 func metadataHTTPClient(rt http.RoundTripper) *http.Client {
@@ -2916,7 +2918,7 @@ func discoverProtectedResourceMetadata(ctx context.Context, serverKey, serverURL
 	httpClient := egress.NewClient(api.ServerTransport(serverKey))
 	httpClient.Timeout = 10 * time.Second
 	namespace, _ := api.SplitMCPServerKey(serverKey)
-	overrideMetadataClient := overrideMetadataClients[namespace != ""]
+	overrideMetadataClient := overrideMetadataClients.For(namespace)
 
 	if override != nil {
 		issuer := strings.TrimSuffix(override.Issuer, "/")

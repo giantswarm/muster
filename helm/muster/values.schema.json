@@ -1033,7 +1033,30 @@
                         "privateHosts": {
                             "type": "array",
                             "items": {
-                                "type": "string"
+                                "type": [
+                                    "string",
+                                    "object"
+                                ],
+                                "required": [
+                                    "host",
+                                    "namespaces"
+                                ],
+                                "additionalProperties": false,
+                                "properties": {
+                                    "host": {
+                                        "type": "string",
+                                        "minLength": 1
+                                    },
+                                    "namespaces": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string",
+                                            "maxLength": 63,
+                                            "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                                        },
+                                        "minItems": 1
+                                    }
+                                }
                             }
                         },
                         "proxy": {

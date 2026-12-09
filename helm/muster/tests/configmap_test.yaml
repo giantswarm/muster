@@ -654,6 +654,26 @@ tests:
           path: data["config.yaml"]
           pattern: 'outbound:\n\s+privateHosts:\n\s+- mcp.internal.example.com\n\s+interceptingProxyCAFile: "/etc/muster/intercepting-proxy-ca/ca.pem"'
 
+  - it: renders a private host scoped to namespaces beside a plain one into config.yaml
+    set:
+      muster.outbound.privateHosts:
+        - mcp.internal.example.com
+        - host: pagerduty.tools.svc.cluster.local
+          namespaces: [public-agents]
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'outbound:\n\s+privateHosts:\n\s+- mcp.internal.example.com\n\s+- host: pagerduty.tools.svc.cluster.local\n\s+namespaces:\n\s+- public-agents\n'
+
+  - it: refuses a private host entry with an empty namespaces list
+    set:
+      muster.outbound.privateHosts:
+        - host: pagerduty.tools.svc.cluster.local
+          namespaces: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "privateHosts/0/namespaces.: minItems"
+
   - it: renders no outbound section by default
     asserts:
       - notMatchRegex:

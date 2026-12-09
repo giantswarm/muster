@@ -11,6 +11,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/giantswarm/mcp-oauth/outbound"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -18,6 +19,8 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
+	"github.com/giantswarm/muster/v5/internal/config"
+	"github.com/giantswarm/muster/v5/internal/egress"
 	"github.com/giantswarm/muster/v5/internal/egress/egresstest"
 )
 
@@ -166,4 +169,37 @@ func permissiveProxy(t *testing.T) string {
 		}
 	}()
 	return listener.Addr().String()
+}
+
+// muster builds the guarded transports from outbound.privateHosts at start:
+// a host listed for public-agents is reached by the servers of public-agents
+// and refused for an organization's, and an entry that does not validate
+// stops the start.
+func TestRegisterOutbound_PrivateHostsOfANamespace(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+	// The test proxy reaches srv at a private address; muster's own
+	// transports replace the registration egresstest made.
+	_, urls := egresstest.Route(t, srv)
+	routed, err := url.Parse(urls[0])
+	require.NoError(t, err)
+
+	require.NoError(t, registerOutbound("", config.OutboundConfig{PrivateHosts: []config.PrivateHost{
+		{Host: routed.Hostname(), Namespaces: []string{"public-agents"}},
+	}}))
+	get := func(namespace string) error {
+		resp, err := egress.NewClient(egress.For(namespace)).Get(urls[0])
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		return err
+	}
+	require.NoError(t, get("public-agents"))
+	require.ErrorIs(t, get("org-a"), outbound.ErrRefusedDestination)
+
+	require.ErrorContains(t, registerOutbound("", config.OutboundConfig{PrivateHosts: []config.PrivateHost{
+		{Host: "mcp.internal.example.com:8080"},
+	}}), "outbound.privateHosts")
 }
