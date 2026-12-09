@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -15,7 +16,9 @@ import (
 )
 
 // connectorAdminManager is an MCPServer manager that answers
-// IsConnectorAdmin from a fixed set, counting the reviews.
+// IsConnectorAdmin per namespace, as Kubernetes RBAC does, from a fixed set
+// keyed by the server key's namespace ("" for muster's own), counting the
+// reviews per namespace.
 type connectorAdminManager struct {
 	api.MCPServerManagerHandler
 	admins  map[string]bool
@@ -24,11 +27,12 @@ type connectorAdminManager struct {
 }
 
 func (m *connectorAdminManager) IsConnectorAdmin(_ context.Context, server string) (bool, error) {
-	m.reviews[server]++
-	if m.failing[server] {
+	namespace, _ := api.SplitMCPServerKey(server)
+	m.reviews[namespace]++
+	if m.failing[namespace] {
 		return true, errors.New("review failed")
 	}
-	return m.admins[server], nil
+	return m.admins[namespace], nil
 }
 
 func approved(tool mcp.Tool, approval api.ToolApproval) mcp.Tool {
@@ -42,7 +46,7 @@ func approvalCatalogue() *mockMetaToolsHandler {
 	return &mockMetaToolsHandler{tools: []mcp.Tool{
 		approved(tagged("x_github_get_issue", toolset.ToolOrigin{Kind: toolset.OriginKindTool, Server: "github", Tool: "get_issue"}), allow),
 		approved(tagged("x_github_merge", toolset.ToolOrigin{Kind: toolset.OriginKindTool, Server: "github", Tool: "merge"}), ask),
-		approved(tagged("x_kubernetes_list_pods", toolset.ToolOrigin{Kind: toolset.OriginKindTool, Server: "kubernetes", Servers: []string{"k8s-a", "k8s-b"}, InstanceArg: "cluster", Tool: "list_pods"}), allow),
+		approved(tagged("x_kubernetes_list_pods", toolset.ToolOrigin{Kind: toolset.OriginKindTool, Server: "kubernetes", Servers: []string{"k8s-a", "team-b/k8s-b"}, InstanceArg: "cluster", Tool: "list_pods"}), allow),
 		approved(tagged("core_config_save", toolset.ToolOrigin{Kind: toolset.OriginKindCore}), api.ToolApproval{Setting: api.ApprovalSettingAsk, Source: api.ApprovalSourceBuiltin}),
 		tagged("workflow_triage", toolset.ToolOrigin{Kind: toolset.OriginKindWorkflow}),
 	}}
@@ -58,7 +62,7 @@ func registerConnectorAdmins(t *testing.T, admins, failing map[string]bool) *con
 
 func TestFilterTools_ReportsApprovalAndConnectorAdmin(t *testing.T) {
 	defer registerMockHandler(approvalCatalogue())()
-	manager := registerConnectorAdmins(t, map[string]bool{"github": true, "k8s-a": true}, nil)
+	manager := registerConnectorAdmins(t, map[string]bool{"": true}, nil)
 	p := NewProvider()
 
 	resp := listTools(t, p, map[string]any{"limit": 10})
@@ -79,12 +83,12 @@ func TestFilterTools_ReportsApprovalAndConnectorAdmin(t *testing.T) {
 	assert.Nil(t, byName["core_config_save"].ConnectorAdmin)
 	assert.Nil(t, byName["workflow_triage"].ConnectorAdmin)
 
-	assert.Equal(t, 1, manager.reviews["github"], "each server is reviewed once per request")
+	assert.Equal(t, map[string]int{"": 1, "team-b": 1}, manager.reviews, "each namespace is reviewed once per request")
 }
 
 func TestFilterTools_ApprovalWireFormat(t *testing.T) {
 	defer registerMockHandler(approvalCatalogue())()
-	registerConnectorAdmins(t, map[string]bool{"github": true}, nil)
+	registerConnectorAdmins(t, map[string]bool{"": true}, nil)
 	p := NewProvider()
 
 	result, err := p.ExecuteTool(withHeader("", false), "filter_tools", map[string]any{"pattern": "x_github_merge"})
@@ -100,7 +104,7 @@ func TestFilterTools_ApprovalWireFormat(t *testing.T) {
 
 func TestFilterTools_FailedReviewIsNoConnectorAdmin(t *testing.T) {
 	defer registerMockHandler(approvalCatalogue())()
-	registerConnectorAdmins(t, nil, map[string]bool{"github": true})
+	registerConnectorAdmins(t, nil, map[string]bool{"": true})
 	resp := filterTools(t, NewProvider(), map[string]any{"pattern": "x_github_get_issue"})
 	require.Len(t, resp.Tools, 1)
 	require.NotNil(t, resp.Tools[0].ConnectorAdmin)
@@ -118,7 +122,7 @@ func TestFilterTools_NoConnectorAdminWithoutAReviewer(t *testing.T) {
 
 func TestDescribeTool_ReportsApprovalAndConnectorAdmin(t *testing.T) {
 	defer registerMockHandler(approvalCatalogue())()
-	registerConnectorAdmins(t, map[string]bool{"github": false}, nil)
+	registerConnectorAdmins(t, map[string]bool{"": false}, nil)
 	p := NewProvider()
 
 	result, err := p.ExecuteTool(withHeader("", false), "describe_tool", map[string]any{"name": "x_github_merge"})
@@ -136,6 +140,29 @@ func TestDescribeTool_ReportsApprovalAndConnectorAdmin(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(result.Content[0].(string)), &resp))
 	assert.Nil(t, resp.Approval)
 	assert.Nil(t, resp.ConnectorAdmin)
+}
+
+// A fleet tool names one server per installation, all in one namespace:
+// describing it reviews that namespace once, not once per server.
+func TestDescribeTool_ReviewsAFleetToolsNamespaceOnce(t *testing.T) {
+	members := make([]string, 25)
+	for i := range members {
+		members[i] = fmt.Sprintf("mc-%02d-kubernetes", i)
+	}
+	allow := api.ToolApproval{Setting: api.ApprovalSettingAllow, Source: api.ApprovalSourceTool}
+	defer registerMockHandler(&mockMetaToolsHandler{tools: []mcp.Tool{
+		approved(tagged("x_kubernetes_get", toolset.ToolOrigin{Kind: toolset.OriginKindTool, Server: "kubernetes", Servers: members, InstanceArg: "management_cluster", Tool: "get"}), allow),
+	}})()
+	manager := registerConnectorAdmins(t, map[string]bool{"": true}, nil)
+
+	result, err := NewProvider().ExecuteTool(withHeader("", false), "describe_tool", map[string]any{"name": "x_kubernetes_get"})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	var resp DescribeToolResponse
+	require.NoError(t, json.Unmarshal([]byte(result.Content[0].(string)), &resp))
+	require.NotNil(t, resp.ConnectorAdmin)
+	assert.True(t, *resp.ConnectorAdmin)
+	assert.Equal(t, map[string]int{"": 1}, manager.reviews)
 }
 
 // filter_tools reports the governance mode, and only the mode, to every
