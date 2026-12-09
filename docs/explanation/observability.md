@@ -144,6 +144,22 @@ attribute is `mcpserver.name` — the same key the reconciler's
 internally, never dispatched, and therefore only appear in the
 boundary metrics above.
 
+### Recorded usage series
+
+With `muster.observability.metrics.prometheus.prometheusRule.enabled`, the
+rule group `muster-usage` records the dispatch metrics without the scrape
+labels (`pod`, `instance`, ...) every 5 minutes:
+
+| Recorded series | Labels | Value |
+|---|---|---|
+| `muster:downstream_tool_calls:increase5m` | platform labels, `namespace`, `mcpserver_name`, `tool`, `outcome` | calls in the 5 minutes before |
+| `muster:downstream_tool_call_duration_seconds_bucket:increase5m` | the same and `le` | bucket increase in the 5 minutes before |
+
+`sum_over_time(<series>[w])` is the window's increase, across muster
+restarts. The Dev Portal's Usage views read these where they exist and the raw
+series before that, so a long window costs what the live series cost rather
+than every pod muster ever ran.
+
 ### Progress relay metrics
 
 | OTel name                                  | Type           | Attributes | Prometheus export name                              |
