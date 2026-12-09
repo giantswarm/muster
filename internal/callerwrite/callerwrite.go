@@ -50,9 +50,21 @@ type ClientFactory func(bearerToken string) (ctrlclient.Client, error)
 // Every client shares one REST mapper, built from the base config on first
 // use. Without it each per-call client starts with an empty mapper and
 // downloads and parses the apiserver's whole API discovery before its first
-// request, which a listing pays once per connector-admin review. API
-// discovery is not per caller: it is open to every authenticated subject,
-// and only the caller's own request carries the caller's bearer.
+// request, which a listing pays once per connector-admin review.
+//
+// The mapper discovers as the base identity (muster's ServiceAccount): it
+// reads API group and resource metadata, never objects, and every request a
+// client sends, the SelfSubjectAccessReview included, still carries only the
+// caller's bearer, so the apiserver authorizes the caller. This needs the
+// base identity to be allowed discovery, as Kubernetes' default
+// system:discovery binding allows every authenticated subject; where a
+// cluster's RBAC narrows that, discovery fails for every caller alike rather
+// than per caller.
+//
+// The mapper resolves a kind on first use and caches it. A kind it does not
+// know, such as a CRD installed later, makes it discover again; a discovery
+// error fails that request and the next use tries again. A mapper that cannot
+// be built at all leaves each client its own, as before the sharing.
 func NewKubernetesClientFactory(base *rest.Config) ClientFactory {
 	scheme := runtime.NewScheme()
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
@@ -70,8 +82,8 @@ func NewKubernetesClientFactory(base *rest.Config) ClientFactory {
 		cfg := rest.AnonymousClientConfig(base)
 		cfg.BearerToken = bearerToken
 		opts := ctrlclient.Options{Scheme: scheme}
-		// A mapper that cannot be built leaves the client its own, as
-		// before: slower, never wrong.
+		// A mapper that cannot be built leaves the client its own, which
+		// discovers on its own with the caller's bearer.
 		if mapper, err := sharedMapper(); err == nil {
 			opts.Mapper = mapper
 		}
