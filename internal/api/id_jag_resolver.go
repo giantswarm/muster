@@ -18,9 +18,9 @@ type IDJAGResolver interface {
 
 // IDJAGMetadataError reports that a backend's metadata cannot serve an ID-JAG
 // exchange: its RFC 9728 protected resource metadata supplies no usable issuer
-// or resource, or its authorization server's RFC 8414 metadata does not offer
-// the JWT bearer grant. Every caller's exchange fails the same way until the
-// backend or the MCPServer changes.
+// or resource, or its authorization server's RFC 8414 metadata names another
+// issuer or does not offer the JWT bearer grant. Every caller's exchange fails
+// the same way until the backend or the MCPServer changes.
 type IDJAGMetadataError struct {
 	Err error
 }

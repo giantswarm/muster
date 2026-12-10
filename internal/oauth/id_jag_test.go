@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
+	"github.com/giantswarm/mcp-oauth/server"
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/muster/v5/internal/api"
@@ -52,7 +54,7 @@ func idJAGFixture(t *testing.T) (*TokenExchanger, *ExchangeRequest, *atomic.Int3
 		switch {
 		case strings.Contains(request.URL.Path, ".well-known"):
 			issuer := "https://" + request.URL.Host
-			answer = map[string]any{"issuer": issuer, "token_endpoint": issuer + "/token", "grant_types_supported": []string{"authorization_code", "urn:ietf:params:oauth:grant-type:jwt-bearer"}}
+			answer = map[string]any{"issuer": issuer, "token_endpoint": issuer + "/token", "grant_types_supported": []string{"authorization_code", server.GrantTypeJWTBearer}}
 		case request.URL.Host == "dex.test":
 			require.NoError(t, request.ParseForm())
 			require.Equal(t, "urn:ietf:params:oauth:grant-type:token-exchange", request.Form.Get("grant_type"))
@@ -339,7 +341,7 @@ func TestIDJAGDiscoveryRefusesPrivateAddressesByDefault(t *testing.T) {
 	exchanger := NewTokenExchangerWithOptions(TokenExchangerOptions{ClientAssertionSigner: fixture.clientAssertionSigner})
 	request.Config.IDJAG.Issuer = server.URL
 	_, err := exchanger.Exchange(t.Context(), request)
-	require.ErrorContains(t, err, "metadata discovery failed")
+	require.ErrorContains(t, err, "ID-JAG authorization server metadata discovery")
 	require.Zero(t, connections.Load(), "metadata discovery must reject private addresses before connecting")
 }
 
@@ -353,14 +355,34 @@ func TestIDJAGMissingClientKeyIsCredentialsFailure(t *testing.T) {
 	require.Equal(t, api.TokenExchangeFailureCredentials, api.ClassifyTokenExchangeError(err))
 }
 
-func TestIDJAGRequiresJWTBearerGrantInMetadata(t *testing.T) {
+func TestIDJAGResourceAuthorizationServerMetadata(t *testing.T) {
 	for name, test := range map[string]struct {
-		grantTypes []string
-		want       api.TokenExchangeFailureClass
+		metadata map[string]any
+		want     api.TokenExchangeFailureClass
 	}{
-		"listed":  {grantTypes: []string{"authorization_code", "urn:ietf:params:oauth:grant-type:jwt-bearer"}, want: api.TokenExchangeFailureNone},
-		"missing": {grantTypes: []string{"authorization_code", "refresh_token"}, want: api.TokenExchangeFailureMetadata},
-		"absent":  {want: api.TokenExchangeFailureMetadata},
+		"JWT bearer grant listed": {
+			metadata: map[string]any{"grant_types_supported": []string{"authorization_code", server.GrantTypeJWTBearer}},
+			want:     api.TokenExchangeFailureNone,
+		},
+		"JWT bearer grant missing": {
+			metadata: map[string]any{"grant_types_supported": []string{"authorization_code", "refresh_token"}},
+			want:     api.TokenExchangeFailureMetadata,
+		},
+		"grant_types_supported absent": {
+			want: api.TokenExchangeFailureMetadata,
+		},
+		"ID-JAG profile without the JWT bearer grant": {
+			metadata: map[string]any{"authorization_grant_profiles_supported": []string{server.GrantProfileIDJAG}},
+			want:     api.TokenExchangeFailureMetadata,
+		},
+		"issuer identifies another authorization server": {
+			metadata: map[string]any{"issuer": "https://other.test", "grant_types_supported": []string{server.GrantTypeJWTBearer}},
+			want:     api.TokenExchangeFailureMetadata,
+		},
+		"issuer differs by a trailing slash": {
+			metadata: map[string]any{"issuer": "https://backend.test/", "grant_types_supported": []string{server.GrantTypeJWTBearer}},
+			want:     api.TokenExchangeFailureMetadata,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			exchanger, request, _ := idJAGFixture(t)
@@ -372,7 +394,9 @@ func TestIDJAGRequiresJWTBearerGrantInMetadata(t *testing.T) {
 				if request.URL.Host != "backend.test" {
 					return base.RoundTrip(request)
 				}
-				body, err := json.Marshal(map[string]any{"issuer": "https://backend.test", "token_endpoint": "https://backend.test/token", "grant_types_supported": test.grantTypes})
+				document := map[string]any{"issuer": "https://backend.test", "token_endpoint": "https://backend.test/token"}
+				maps.Copy(document, test.metadata)
+				body, err := json.Marshal(document)
 				require.NoError(t, err)
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(body))), Request: request}, nil
 			})
