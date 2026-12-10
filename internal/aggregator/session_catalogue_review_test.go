@@ -144,12 +144,14 @@ func TestSessionCatalogue_DoesNotOutliveItsDocuments(t *testing.T) {
 	r.list("s1", "alice")
 	assert.Equal(t, builds+1, r.builds(), "at the document's expiry")
 
-	// The document leaves the store when that entry expires too.
+	// The document leaves the store while the session's hash, kept alive,
+	// still names it: the server's tools are not served, and the session is
+	// cached without them.
 	r.valkey.Del(blob)
 	*r.now = r.now.Add(5 * time.Second)
-	r.list("s1", "alice")
-	r.list("s1", "alice")
-	assert.Equal(t, builds+3, r.builds(), "a gone document: nothing kept")
+	assert.Equal(t, []string{"x_tools_ping"}, r.list("s1", "alice"))
+	assert.Equal(t, []string{"x_tools_ping"}, r.list("s1", "alice"))
+	assert.Equal(t, builds+2, r.builds(), "cached without the gone document")
 }
 
 // versionedServices answers a state and its count of changes per service.
@@ -233,4 +235,32 @@ func TestSessionCatalogue_SweepsExpiredEntries(t *testing.T) {
 	_, kept := c.entries["s1"]
 	c.mu.Unlock()
 	assert.False(t, kept)
+}
+
+// A build that outlives the build timeout, of a session that ended while it
+// ran, is not kept, though builds of other sessions landed meanwhile.
+func TestSessionCatalogue_ALongBuildOfAnEndedSessionIsNotKept(t *testing.T) {
+	r := newCatalogueRig(t)
+	held, release := r.store.holdBuilds(t)
+	done := make(chan []string)
+	go func() { done <- r.list("s1", "alice") }()
+	<-held
+	r.agg.sessionCatalogue.forget("s1")
+	*r.now = r.now.Add(2 * sessionCatalogueBuildTimeout)
+
+	// Another session's build lands, and sweeps.
+	other := make(chan []string)
+	go func() { other <- r.list("s2", "bob") }()
+	<-held
+	release()
+	<-other
+	<-done
+
+	c := r.agg.sessionCatalogue
+	c.mu.Lock()
+	_, kept := c.entries["s1"]
+	_, otherKept := c.entries["s2"]
+	c.mu.Unlock()
+	assert.False(t, kept, "the ended session")
+	assert.True(t, otherKept)
 }

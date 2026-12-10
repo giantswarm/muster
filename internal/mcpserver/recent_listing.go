@@ -43,6 +43,8 @@ type recentListing struct {
 	waiting func()
 	// refreshed is called when a read kept its answer (tests).
 	refreshed func()
+	// readFailed is called when a background read failed (tests).
+	readFailed func()
 }
 
 // recentListingMaxStale bounds how old a listing may be and still be
@@ -73,13 +75,7 @@ func (a *Adapter) RecentMCPServers(ctx context.Context) ([]api.MCPServerInfo, er
 			if age >= recentListingTTL {
 				// The read outlives this caller; its answer is kept for
 				// the next ones.
-				read := r.flights.DoChan("list", a.readRecent(ctx))
-				go func() {
-					if result := <-read; result.Err != nil {
-						logging.Warn("MCPServer", "Reading the MCPServers again for the approval reports failed, the listing of %s ago is answered until a read succeeds (up to %s): %v",
-							age.Round(time.Second), recentListingMaxStale, result.Err)
-					}
-				}()
+				r.flights.DoChan("list", a.readRecentInBackground(ctx))
 			}
 			return infos, nil
 		}
@@ -104,6 +100,24 @@ func (a *Adapter) RecentMCPServers(ctx context.Context) ([]api.MCPServerInfo, er
 		return slices.Clone(infos), nil
 	case <-ctx.Done():
 		return nil, fmt.Errorf("list MCPServers: %w", ctx.Err())
+	}
+}
+
+// readRecentInBackground is readRecent started for callers answered with the
+// listing they have, which nobody waits for: a failure is logged, once per
+// read however many callers it served.
+func (a *Adapter) readRecentInBackground(ctx context.Context) func() (any, error) {
+	read := a.readRecent(ctx)
+	return func() (any, error) {
+		infos, err := read()
+		if err != nil {
+			logging.Warn("MCPServer", "Reading the MCPServers again for the approval reports failed; the listing they have is answered until a read succeeds, for up to %s: %v",
+				recentListingMaxStale, err)
+			if hook := a.recent.readFailed; hook != nil {
+				hook()
+			}
+		}
+		return infos, err
 	}
 }
 

@@ -192,7 +192,7 @@ func (a *AggregatorServer) buildSessionCatalogue(ctx context.Context, stamper oa
 		tools:     tools,
 		assembly:  assembly,
 		caps:      read.Stamp,
-		cacheable: err == nil && read.ExpiresIn > 0 && assembly.current,
+		cacheable: err == nil && assembly.current,
 	}
 	if read.ExpiresIn != oauthstore.NoDocumentExpiry {
 		built.docsExpireAt = readAt.Add(read.ExpiresIn)
@@ -262,13 +262,15 @@ func safeBuild(ctx context.Context, sessionID string, build func(context.Context
 func (c *sessionCatalogue) land(ctx context.Context, flightKey sessionCatalogueFlightKey, flight *sessionCatalogueFlight, startedAt time.Time, built sessionCatalogueBuild) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// Whether the session ended since the build started is read while this
+	// flight still keeps its end from being swept.
+	endedAt, ended := c.ended[flightKey.sessionID]
 	delete(c.flights, flightKey)
 	flight.tools, flight.ok = built.tools, !built.failed
 	defer close(flight.done)
 
 	now := c.now()
 	c.sweepLocked(now)
-	endedAt, ended := c.ended[flightKey.sessionID]
 	if !built.cacheable || (ended && !endedAt.Before(startedAt)) {
 		countCatalogueLookup(ctx, catalogueUncacheable)
 		delete(c.entries, flightKey.sessionID)
@@ -299,16 +301,21 @@ func (c *sessionCatalogue) land(ctx context.Context, flightKey sessionCatalogueF
 	}
 }
 
-// sweepLocked drops the entries past their expiry and the session ends no
-// build in flight can still predate. Caller holds c.mu.
+// sweepLocked drops the entries past their expiry, and the ends of sessions
+// with no build in flight: a build that started before its session ended,
+// however long it runs, still finds the end when it lands. Caller holds c.mu.
 func (c *sessionCatalogue) sweepLocked(now time.Time) {
 	for sessionID, e := range c.entries {
 		if !now.Before(e.expiresAt) {
 			delete(c.entries, sessionID)
 		}
 	}
-	for sessionID, endedAt := range c.ended {
-		if now.Sub(endedAt) > sessionCatalogueBuildTimeout {
+	building := map[string]bool{}
+	for key := range c.flights {
+		building[key.sessionID] = true
+	}
+	for sessionID := range c.ended {
+		if !building[sessionID] {
 			delete(c.ended, sessionID)
 		}
 	}
