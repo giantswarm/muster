@@ -242,6 +242,9 @@ type ServerInfo struct {
 	// session's next read (catalogue_freshness.go). Zero until a change was
 	// seen; kept for this process's lifetime.
 	rolledAt time.Time
+	// toolsVersion counts UpdateTools calls, so a session catalogue built
+	// from the old tool list is not served after the server's tools changed.
+	toolsVersion uint64
 }
 
 // rollCoalesce is how close two signs of a backend change have to be to count
@@ -285,6 +288,7 @@ func (s *ServerInfo) UpdateTools(tools []mcp.Tool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.Tools = tools
+	s.toolsVersion++
 }
 
 // Tool returns the server's own tool named name from its cached list.

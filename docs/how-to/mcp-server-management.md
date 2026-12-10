@@ -1211,6 +1211,17 @@ cached list from an earlier one. The log line names these triggers too:
 is a backend whose catalogue changed without a session being lost and that no
 session calls or reads meanwhile.
 
+Each replica keeps every session's assembled catalogue for the discovery
+meta-tools (`list_tools`, `filter_tools`, `describe_tool`, `list_core_tools`)
+and reuses it while nothing it was built from changed: the session's
+capability entries in the shared store (read on every call, so a sign-in,
+sign-out or re-listing on any replica shows at once), the servers registered
+and their state, tools, prefixes and backend changes, the workflows and core
+tools, and the caller's person and visible namespaces. Approval settings are
+resolved on every call and `call_tool` decides on live data.
+`MUSTER_SESSION_CATALOGUE_TTL` (default `30s`) bounds how long a catalogue is
+reused at most. Organization principals are not cached.
+
 ## Advanced Configuration
 
 ### Environment Variables for Stdio Servers
