@@ -627,10 +627,6 @@ func EstablishConnectionWithTokenExchange(
 	if delegated && serverInfo.AuthConfig.TokenExchange.IDJAG != nil {
 		return nil, fmt.Errorf("ID-JAG delegation requires Dex delegation support")
 	}
-	idJAG, err := resolveIDJAG(ctx, serverInfo)
-	if err != nil {
-		return nil, err
-	}
 	var idToken, userID string
 	if delegated {
 		idToken, userID = caller.Token, delegatedCacheKey(sessionID, serverInfo.Name)
@@ -685,7 +681,6 @@ func EstablishConnectionWithTokenExchange(
 		serverInfo.AuthConfig.RequiredAudiences,
 	)
 	exchangeConfig.ServerName = serverInfo.Name
-	exchangeConfig.IDJAG = idJAG
 	if err != nil {
 		// Log the error but continue without the audiences - they should already be
 		// validated at CRD admission, but handle gracefully if not.
@@ -704,8 +699,9 @@ func EstablishConnectionWithTokenExchange(
 	}
 
 	// Perform the token exchange.
-	backendToken, err := api.ExchangeBackendToken(
+	backendToken, err := exchangeBackendToken(
 		ctx,
+		serverInfo,
 		oauthHandler,
 		idToken,
 		userID,
