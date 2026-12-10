@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
 	"github.com/giantswarm/mcp-oauth/providers/tokencache"
+	"github.com/giantswarm/mcp-oauth/server"
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/giantswarm/muster/v5/internal/api"
@@ -16,7 +18,7 @@ import (
 
 func validateIDJAGRequest(request *ExchangeRequest) error {
 	configuration := request.Config
-	if err := api.ValidateIDJAG(&api.MCPServerAuth{Type: api.MCPServerAuthTypeOAuth, TokenExchange: configuration}); err != nil {
+	if err := api.ValidateResolvedIDJAG(&api.MCPServerAuth{Type: api.MCPServerAuthTypeOAuth, TokenExchange: configuration}); err != nil {
 		return err
 	}
 	source := configuration.IDJAGSource
@@ -74,8 +76,11 @@ func (e *TokenExchanger) exchangeIDJAG(ctx context.Context, request *ExchangeReq
 }
 
 // discoverResourceAuthorizationServer reads the Resource Authorization Server's
-// metadata and requires its issuer to equal the configured one
-// (draft-ietf-oauth-identity-assertion-authz-grant-06 section 9.5).
+// metadata and requires its issuer to equal the resolved one
+// (draft-ietf-oauth-identity-assertion-authz-grant-06 section 9.5) and its
+// grant_types_supported to list the JWT bearer grant (section 7.2). An absent
+// grant_types_supported means authorization_code and implicit only
+// (RFC 8414 section 2), so it is refused too.
 func (e *TokenExchanger) discoverResourceAuthorizationServer(ctx context.Context, issuer string) (*pkgoauth.Metadata, error) {
 	metadata, err := e.idJAGMetadataClient.DiscoverMetadata(ctx, issuer)
 	if err != nil {
@@ -83,6 +88,9 @@ func (e *TokenExchanger) discoverResourceAuthorizationServer(ctx context.Context
 	}
 	if metadata.Issuer != issuer {
 		return nil, fmt.Errorf("ID-JAG metadata issuer must match exactly")
+	}
+	if !slices.Contains(metadata.GrantTypesSupported, server.GrantTypeJWTBearer) {
+		return nil, &api.IDJAGMetadataError{Err: fmt.Errorf("authorization server %s does not list %s in grant_types_supported", issuer, server.GrantTypeJWTBearer)}
 	}
 	return metadata, nil
 }

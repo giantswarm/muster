@@ -541,18 +541,20 @@ spec:
                               backend that registered muster under another client ID.
                             type: string
                           issuer:
-                            description: Issuer is the exact backend issuer, including
-                              any trailing slash.
+                            description: |-
+                              Issuer is the exact backend issuer, including any trailing slash. When
+                              unset, it is the only authorization server listed in the backend's
+                              RFC 9728 protected resource metadata, which must be on the backend's
+                              origin. When set, it pins the issuer: the metadata must list it.
                             pattern: ^https://
                             type: string
                           resource:
-                            description: Resource is the RFC 8707 identifier served
-                              by this backend.
+                            description: |-
+                              Resource is the RFC 8707 identifier served by this backend. When unset,
+                              it is the resource named in the backend's RFC 9728 protected resource
+                              metadata. When set, it pins the resource: the metadata must name it.
                             pattern: ^https://
                             type: string
-                        required:
-                        - issuer
-                        - resource
                         type: object
                       scopes:
                         description: |-

@@ -272,6 +272,12 @@ func (a *APIAdapter) Register() {
 	api.RegisterAggregator(a)
 	api.RegisterServerToolResolver(a)
 	api.RegisterMCPEventPoller(a)
+	api.RegisterIDJAGResolver(a)
+}
+
+// ResolveIDJAG implements api.IDJAGResolver.
+func (a *APIAdapter) ResolveIDJAG(ctx context.Context, serverKey, serverURL string, grant *api.IDJAGConfig) (*api.IDJAGConfig, error) {
+	return aggregator.ResolveIDJAG(ctx, serverKey, serverURL, grant)
 }
 
 // PollMCPEvents implements api.MCPEventPoller: an events/poll answered as

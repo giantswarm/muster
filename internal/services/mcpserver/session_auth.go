@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -82,6 +83,11 @@ func (s *Service) settleSessionAuth(ctx context.Context, authErr *mcpserver.Auth
 //     server is Failed for that error with no retry, as an exchange that got
 //     it would leave it.
 //
+// An ID-JAG server's issuer and resource are first resolved from its RFC 9728
+// metadata, as a caller's exchange resolves them: metadata that got no answer
+// is an unavailable endpoint, metadata that cannot supply them is the
+// server's failure.
+//
 // A muster without an OAuth handler that can probe makes no exchange either,
 // so there is nothing to wait for and it returns nil.
 func (s *Service) probeTokenEndpoint(ctx context.Context, credentials *api.ClientCredentials) error {
@@ -102,7 +108,10 @@ func (s *Service) probeTokenEndpoint(ctx context.Context, credentials *api.Clien
 	// hangs must not hold the start past the server's own timeout.
 	probeCtx, cancel := s.getRemoteInitContext(ctx)
 	defer cancel()
-	probeErr := prober.ProbeTokenEndpoint(probeCtx, &config)
+	probeErr := s.resolveIDJAG(probeCtx, &config)
+	if probeErr == nil {
+		probeErr = prober.ProbeTokenEndpoint(probeCtx, &config)
+	}
 
 	class := api.ClassifyTokenExchangeError(probeErr)
 	switch class {
@@ -112,6 +121,10 @@ func (s *Service) probeTokenEndpoint(ctx context.Context, credentials *api.Clien
 		return nil
 	case api.TokenExchangeFailureEndpoint:
 		s.setFailureReason(class)
+		var unavailable *api.TokenEndpointUnavailableError
+		if errors.As(probeErr, &unavailable) {
+			return unavailable
+		}
 		return &api.TokenEndpointUnavailableError{Endpoint: config.DexTokenEndpoint, Err: probeErr}
 	default:
 		s.setTokenEndpointProbeDue(false)
@@ -125,6 +138,25 @@ func (s *Service) probeTokenEndpoint(ctx context.Context, credentials *api.Clien
 		s.sessionAuthMutex.Unlock()
 		return fmt.Errorf("token exchange fails for every caller (%s): %w", class, probeErr)
 	}
+}
+
+// resolveIDJAG replaces the ID-JAG configuration of config, a copy of the
+// definition's, with the issuer and resource resolved from the server's
+// RFC 9728 metadata (api.IDJAGResolver).
+func (s *Service) resolveIDJAG(ctx context.Context, config *api.TokenExchangeConfig) error {
+	if config.IDJAG == nil {
+		return nil
+	}
+	resolver := api.GetIDJAGResolver()
+	if resolver == nil {
+		return &api.IDJAGMetadataError{Err: fmt.Errorf("no ID-JAG resolver is registered")}
+	}
+	resolved, err := resolver.ResolveIDJAG(ctx, s.GetName(), s.definition.URL, config.IDJAG)
+	if err != nil {
+		return err
+	}
+	config.IDJAG = resolved
+	return nil
 }
 
 // enterAwaitingSession runs the auth-required hook -- the aggregator's

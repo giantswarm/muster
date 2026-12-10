@@ -11,15 +11,17 @@ import (
 )
 
 func TestAPIAdapterRegistersTheServerToolResolver(t *testing.T) {
-	previousAggregator, previousResolver := api.GetAggregator(), api.GetServerToolResolver()
+	previousAggregator, previousResolver, previousIDJAGResolver := api.GetAggregator(), api.GetServerToolResolver(), api.GetIDJAGResolver()
 	t.Cleanup(func() {
 		api.RegisterAggregator(previousAggregator)
 		api.RegisterServerToolResolver(previousResolver)
+		api.RegisterIDJAGResolver(previousIDJAGResolver)
 	})
 
 	adapter := NewAPIAdapter(NewAggregatorService(aggregator.AggregatorConfig{Host: "localhost"}, nil, nil))
 	adapter.Register()
 	assert.Same(t, adapter, api.GetServerToolResolver())
+	assert.Same(t, adapter, api.GetIDJAGResolver())
 
 	_, ok := adapter.ResolveServerTool("", "fixture", "check")
 	assert.False(t, ok, "an aggregator that has not started serves no tool")

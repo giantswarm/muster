@@ -267,6 +267,15 @@ spec:
 | `connectorId` | `string` | No | ID of OIDC connector on remote Dex | Required for a person's exchange, which is refused without it. A delegated caller's exchange sends no `connector_id` ([Delegated callers](configuration.md#delegated-callers-delegation)), so a server only delegated callers reach may omit it. With `idJAG` it is optional: unset, no `connector_id` is sent and Dex (2.46.1-gs.9 or later) reads the connector from the subject token; set, Dex serves only people signed in through that connector |
 | `scopes` | `string` | No | Scopes to request for exchanged token | Default: `openid profile email groups` |
 | `clientCredentialsSecretRef` | `ClientCredentialsSecretRef` | No | Reference to secret containing OAuth client credentials | See below; in muster's namespace its writer must be able to `get` it ([Secret references](#secret-references)) |
+| `idJAG` | `IDJAGConfig` | No | Exchange a Dex-issued ID-JAG for an access token at the backend's authorization server ([Per-server ID-JAG authorization](../operations/id-jag.md)) | Needs `enabled`, type `oauth`, no `dexTokenEndpoint`, `expectedIssuer` or `clientCredentialsSecretRef`. `idJAG: {}` discovers everything |
+
+#### IDJAGConfig Fields
+
+| Field | Type | Required | Description | Constraints |
+|-------|------|----------|-------------|-------------|
+| `issuer` | `string` | No | Issuer of the backend's authorization server. Unset: the only entry of `authorization_servers` in the backend's RFC 9728 protected resource metadata, which must be on the backend's origin (scheme, host and port). Set: a pin the metadata must list | HTTPS. Set it when the metadata lists several authorization servers or one on another origin |
+| `resource` | `string` | No | RFC 8707 resource identifier of the backend. Unset: the `resource` of the backend's RFC 9728 metadata. Set: a pin the metadata must name unchanged | HTTPS |
+| `clientId` | `string` | No | Client ID muster authenticates as at the backend with `private_key_jwt` | Default: the URL of muster's ID-JAG Client ID Metadata Document |
 
 **Security Note**: muster validates that the exchanged token's `iss` claim matches `expectedIssuer` using constant-time comparison. This prevents token substitution attacks in proxied access scenarios. When `expectedIssuer` is not specified, the issuer is derived from `dexTokenEndpoint` by removing the `/token` suffix (backward compatible). Set `expectedIssuer` explicitly when accessing Dex through a proxy where the access URL differs from Dex's configured issuer.
 
@@ -392,7 +401,7 @@ A server with `auth.principalAudience` answers nothing without the principal's t
 
 ##### The Ready condition
 
-`status.conditions` carries one condition, `Ready`: `True` while the server is reachable (`Running`, `Connected`, `Auth Required`, `Awaiting Session`), `False` otherwise. The reason is the state in one word (`Connected`, `AwaitingSession`, `AuthRequired`, `Connecting`, `Disconnected`, `Suspended` for a deactivated server, `Failed`) or, for a server `Failed` by its token exchange, the class of the failure: `TokenExchangeCredentials` (the Secret or `invalid_client`), `TokenExchangeEndpoint` (the token endpoint does not answer; probed again on the reconnect backoff), `TokenExchangeConnector`; for a server whose `principalAudience` may not be sent to its URL, `PrincipalAudienceNotAllowed`. The message explains the state; for `Failed` with a retry scheduled it ends with the next attempt (`Next attempt at 2026-09-21T12:43:00Z.`); for `Awaiting Session` it names the mechanism, the token endpoint and connector, and when the last exchange succeeded:
+`status.conditions` carries one condition, `Ready`: `True` while the server is reachable (`Running`, `Connected`, `Auth Required`, `Awaiting Session`), `False` otherwise. The reason is the state in one word (`Connected`, `AwaitingSession`, `AuthRequired`, `Connecting`, `Disconnected`, `Suspended` for a deactivated server, `Failed`) or, for a server `Failed` by its token exchange, the class of the failure: `TokenExchangeCredentials` (the Secret or `invalid_client`), `TokenExchangeEndpoint` (the token endpoint does not answer; probed again on the reconnect backoff), `TokenExchangeConnector`, `TokenExchangeMetadata` (an `idJAG` backend's metadata names no usable issuer or resource, contradicts a pinned one, or its authorization server does not offer the JWT bearer grant); for a server whose `principalAudience` may not be sent to its URL, `PrincipalAudienceNotAllowed`. The message explains the state; for `Failed` with a retry scheduled it ends with the next attempt (`Next attempt at 2026-09-21T12:43:00Z.`); for `Awaiting Session` it names the mechanism, the token endpoint and connector, and when the last exchange succeeded:
 
 ```
 kubectl get mcpserver remote-mcp-kubernetes -o jsonpath='{.status.state}{"\n"}{.status.conditions[?(@.type=="Ready")].message}{"\n"}'
