@@ -38,7 +38,13 @@ func connectorApprovals(ctx context.Context) (approvals map[string]*api.MCPServe
 	if manager == nil {
 		return nil, nil, false, true
 	}
-	definitions, err := readThrottleRetried(ctx, func() ([]api.MCPServerInfo, error) { return manager.ListMCPServers(ctx) })
+	// The catalogue only reports the settings; a call is decided on a live
+	// read of its server (serverToolApproval), so a recent listing serves.
+	list := manager.ListMCPServers
+	if recent, ok := manager.(api.MCPServerRecentListing); ok {
+		list = recent.RecentMCPServers
+	}
+	definitions, err := readThrottleRetried(ctx, func() ([]api.MCPServerInfo, error) { return list(ctx) })
 	if err != nil {
 		if last, found := lastObservedListingWhileUnreachable(ctx, err); found {
 			definitions, err = last, nil
