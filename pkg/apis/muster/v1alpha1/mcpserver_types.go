@@ -682,8 +682,8 @@ type TokenExchangeConfig struct {
 	// none: it goes to the Dex that issued the delegated token, which verifies
 	// it with its own keys, so a server only delegated callers reach may leave
 	// it empty. With IDJAG it is optional: unset, no connector_id is sent and
-	// Dex reads the connector from the subject token (Dex 2.46.1-gs.9 or
-	// later); set, it limits the server to people of that connector.
+	// Dex reads the connector from the subject token; set, Dex serves only
+	// people signed in through that connector.
 	// Example: "cluster-a-dex"
 	// +kubebuilder:validation:Pattern="^[a-zA-Z][a-zA-Z0-9_-]*$"
 	ConnectorID string `json:"connectorId,omitempty" yaml:"connectorId,omitempty"`
