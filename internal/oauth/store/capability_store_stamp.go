@@ -22,10 +22,9 @@ type CapabilityStamp [sha256.Size]byte
 type StampedCapabilities struct {
 	Capabilities map[string]*Capabilities
 	Stamp        CapabilityStamp
-	// ExpiresIn is how long the documents the read named stay in the store
-	// at least (the shortest remaining TTL among them); zero when one of them
-	// is gone or holds no TTL left to rely on, and NoDocumentExpiry when the
-	// read named none.
+	// ExpiresIn is how long the documents the read served stay in the store
+	// at least (the shortest remaining TTL among them), NoDocumentExpiry when
+	// it served none. An entry whose document is gone is not served.
 	ExpiresIn time.Duration
 }
 
@@ -53,7 +52,9 @@ func (s *ValkeyCapabilityStore) Stamp(ctx context.Context, sessionID string) (Ca
 
 // GetAllStamped implements CapabilityStamper: GetAll and the stamp of the
 // hash it decoded, from the same HGETALL, and the remaining TTL of the
-// documents it named (one pipelined PTTL each, in one round trip).
+// documents it named (one pipelined PTTL each, in one round trip). An entry
+// whose document is gone from Valkey is left out, as on another replica,
+// even when this process still holds the document decoded.
 func (s *ValkeyCapabilityStore) GetAllStamped(ctx context.Context, sessionID string) (StampedCapabilities, error) {
 	fields, err := s.sessionFields(ctx, sessionID)
 	if err != nil {
@@ -63,23 +64,28 @@ func (s *ValkeyCapabilityStore) GetAllStamped(ctx context.Context, sessionID str
 	if len(fields) == 0 {
 		return read, nil
 	}
-	read.Capabilities, err = s.capabilitiesOf(ctx, sessionID, fields)
+	live, expiresIn, err := s.liveDocuments(ctx, fields)
 	if err != nil {
 		return StampedCapabilities{}, err
 	}
-	read.ExpiresIn, err = s.documentsExpireIn(ctx, fields)
+	read.ExpiresIn = expiresIn
+	read.Capabilities, err = s.capabilitiesOf(ctx, sessionID, live)
 	if err != nil {
 		return StampedCapabilities{}, err
 	}
 	return read, nil
 }
 
-// documentsExpireIn returns the shortest remaining TTL of the documents the
-// fields reference: zero when one is gone or holds no TTL, NoDocumentExpiry
-// when they reference none.
-func (s *ValkeyCapabilityStore) documentsExpireIn(ctx context.Context, fields map[string]string) (time.Duration, error) {
+// liveDocuments returns the fields without those whose document is gone from
+// Valkey, and the shortest remaining TTL of the documents the rest reference
+// (NoDocumentExpiry when they reference none). A document read after this
+// may still be gone by then; it is left out on decoding.
+func (s *ValkeyCapabilityStore) liveDocuments(ctx context.Context, fields map[string]string) (map[string]string, time.Duration, error) {
+	var (
+		refs []string
+		cmds valkey.Commands
+	)
 	seen := map[string]struct{}{}
-	var cmds valkey.Commands
 	for _, field := range fields {
 		if !isCapabilityRef(field) {
 			continue
@@ -89,24 +95,37 @@ func (s *ValkeyCapabilityStore) documentsExpireIn(ctx context.Context, fields ma
 			continue
 		}
 		seen[ref] = struct{}{}
+		refs = append(refs, ref)
 		cmds = append(cmds, s.client.B().Pttl().Key(s.blobKey(strings.TrimPrefix(ref, capabilityRefPrefix))).Build())
 	}
 	if len(cmds) == 0 {
-		return NoDocumentExpiry, nil
+		return fields, NoDocumentExpiry, nil
 	}
 	shortest := NoDocumentExpiry
-	for _, resp := range s.client.DoMulti(ctx, cmds...) {
+	gone := map[string]bool{}
+	for i, resp := range s.client.DoMulti(ctx, cmds...) {
 		ms, err := resp.AsInt64()
 		if err != nil {
-			return 0, fmt.Errorf("valkey PTTL capability document: %w", err)
+			return nil, 0, fmt.Errorf("valkey PTTL capability document: %w", err)
 		}
-		if ms < 0 {
-			// -2: gone; -1: no TTL, which a document never has.
-			return 0, nil
+		switch {
+		case ms == -2:
+			gone[refs[i]] = true
+		case ms >= 0:
+			shortest = min(shortest, time.Duration(ms)*time.Millisecond)
 		}
-		shortest = min(shortest, time.Duration(ms)*time.Millisecond)
+		// -1, no TTL, which a document is never written with, bounds nothing.
 	}
-	return shortest, nil
+	if len(gone) == 0 {
+		return fields, shortest, nil
+	}
+	live := make(map[string]string, len(fields))
+	for name, field := range fields {
+		if !isCapabilityRef(field) || !gone[fieldRef(field)] {
+			live[name] = field
+		}
+	}
+	return live, shortest, nil
 }
 
 // stampFields digests a session's hash, in field order.

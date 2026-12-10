@@ -92,10 +92,12 @@ func TestValkeyCapabilityStore_GetAllStamped(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, time.Minute, read.ExpiresIn, "the shortest")
 
+	// A document gone from Valkey, though still decoded in this process:
+	// its entry is left out, and the rest bound the read.
 	srv.Del(blobs[0])
-	s.decoded = newDocumentCache(1 << 20)
 	read, err = s.GetAllStamped(ctx, "s1")
 	require.NoError(t, err)
-	assert.Equal(t, time.Duration(0), read.ExpiresIn, "a document gone")
+	assert.Equal(t, time.Hour, read.ExpiresIn, "the remaining document")
 	assert.Len(t, read.Capabilities, 1)
+	assert.Equal(t, stamp, read.Stamp, "the hash still names it")
 }
