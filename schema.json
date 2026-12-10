@@ -1405,6 +1405,10 @@
             "name": {
               "description": "Name of the workflow",
               "type": "string"
+            },
+            "namespace": {
+              "description": "Namespace of an organization's workflow; muster's when omitted",
+              "type": "string"
             }
           },
           "required": [
