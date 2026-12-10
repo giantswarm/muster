@@ -16,7 +16,8 @@ OAuth server's configuration). A Workflow of an organization's namespace:
 - is seen by whoever sees the MCPServers of that namespace: the principal of
   the organization, and a person whom Kubernetes RBAC lets list
   `mcpservers` there (when muster serves the MCPServers of every namespace).
-  `core_workflow_list` shows its `namespace`; `core_workflow_get` takes one.
+  `core_workflow_list` shows its `namespace`; `core_workflow_get` and
+  `core_workflow_available` take one.
 - has its runs in that namespace, seen by the same callers in
   `core_workflow_run_list`, `_get`, `_cancel`, `_retry` and `_signal`.
 - starts children of its namespace's Workflows with `workflow:` steps.

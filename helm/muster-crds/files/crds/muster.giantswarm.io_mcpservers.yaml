@@ -501,8 +501,9 @@ spec:
                           Required for a person's exchange. A delegated caller's exchange sends
                           none: it goes to the Dex that issued the delegated token, which verifies
                           it with its own keys, so a server only delegated callers reach may leave
-                          it empty. With IDJAG it is optional: unset, each request names the
-                          connector the person signed in through, read from the Dex subject.
+                          it empty. With IDJAG it is optional: unset, no connector_id is sent and
+                          Dex reads the connector from the subject token; set, Dex serves only
+                          people signed in through that connector.
                           Example: "cluster-a-dex"
                         pattern: ^[a-zA-Z][a-zA-Z0-9_-]*$
                         type: string

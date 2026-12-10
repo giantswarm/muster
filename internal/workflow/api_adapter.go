@@ -231,26 +231,14 @@ func (a *Adapter) withAvailability(ctx context.Context, workflows []api.Workflow
 	return workflows
 }
 
-// GetWorkflow returns a specific workflow definition.
+// GetWorkflow returns a workflow of muster's namespace: one the core
+// catalogue serves as a workflow_<name> tool.
 //
 // Availability is computed against the process-global tool view (no session
 // context). Session-aware availability is computed in the tool-dispatch path
-// (handleGet / handleWorkflowAvailable) via getWorkflow.
+// (handleGet / handleWorkflowAvailable) via visibleWorkflow.
 func (a *Adapter) GetWorkflow(name string) (*api.Workflow, error) {
-	return a.getWorkflow(context.Background(), name)
-}
-
-// getWorkflow returns a specific workflow with availability evaluated for the
-// calling session carried by ctx.
-func (a *Adapter) getWorkflow(ctx context.Context, name string) (*api.Workflow, error) {
-	workflowCRD, err := a.client.GetWorkflow(ctx, name, a.namespace)
-	if err != nil {
-		return nil, api.NewWorkflowNotFoundError(name)
-	}
-
-	workflow := a.convertCRDToWorkflow(workflowCRD)
-	workflow.Available = a.isWorkflowAvailable(ctx, workflow)
-	return workflow, nil
+	return a.workflowIn(context.Background(), a.namespace, name)
 }
 
 // lookupWorkflow returns the definition of a workflow of namespace
@@ -963,8 +951,9 @@ func nestedWorkflowName(toolName string) (string, bool) {
 // Availability is transitive across nested workflows. Step tools are resolved
 // by kind:
 //   - Nested workflow execution tools (workflow_<name>) require that the
-//     referenced workflow exists AND is itself available: the check descends
-//     into it and reports its missing tools. The aggregator's by-prefix
+//     referenced workflow exists, where the run finds it (walkStepTools), AND
+//     is itself available: the check descends into it and reports its
+//     missing tools. The aggregator's by-prefix
 //     core-tool shortcut would otherwise report any workflow_<name> available
 //     even when the referenced workflow is missing or transitively broken.
 //   - All other step tools are resolved against the calling session's accessible
@@ -1030,23 +1019,30 @@ func (a *Adapter) findMissingTools(ctx context.Context, workflow *api.Workflow) 
 //     also recorded in knownMissing because a missing nested workflow is itself
 //     an unavailable tool.
 //
-// Nested workflows that exist are descended into. path holds the workflow names
-// currently on the recursion stack so cycles (A -> B -> A) stop descending
-// instead of looping forever; seen deduplicates the recorded tool names across
-// the whole tree.
+// A nested workflow is looked up where the run finds it: the child of a
+// workflow step in the namespace of the workflow whose step it is, as the
+// run starts it (startChild); the workflow of a workflow_<name> tool step in
+// muster's namespace, whose Workflows the core catalogue serves as those
+// tools.
+//
+// Nested workflows that exist are descended into. path holds the workflows
+// (namespace/name) currently on the recursion stack so cycles (A -> B -> A)
+// stop descending instead of looping forever; seen deduplicates the recorded
+// tool names across the whole tree.
 func (a *Adapter) walkStepTools(ctx context.Context, workflow *api.Workflow, path, seen map[string]struct{}, ordered *[]string, knownMissing map[string]struct{}) {
-	// Gather every tool whose availability matters: the tools of the steps
-	// and sub-steps wherever they are, and the workflow_<name> of every
-	// child workflow a step starts.
-	var tools []string
+	// Gather every step whose availability matters: the steps and sub-steps
+	// that call a tool wherever they are, and every step that starts a child
+	// workflow, as its workflow_<name>.
+	var steps []api.WorkflowToolStep
 	_ = api.VisitToolSteps(workflow, func(s api.WorkflowToolStep) error {
 		if s.Tool != "" {
-			tools = append(tools, s.Tool)
+			steps = append(steps, s)
 		}
 		return nil
 	})
 
-	for _, tool := range tools {
+	for _, step := range steps {
+		tool := step.Tool
 		name, isNested := nestedWorkflowName(tool)
 		if !isNested {
 			if _, dup := seen[tool]; dup {
@@ -1057,8 +1053,12 @@ func (a *Adapter) walkStepTools(ctx context.Context, workflow *api.Workflow, pat
 			continue
 		}
 
+		namespace := a.namespace
+		if step.Child {
+			namespace = a.namespaceOf(workflow.Namespace)
+		}
 		// A referenced workflow that does not exist is itself a missing tool.
-		nestedCRD, err := a.client.GetWorkflow(ctx, name, a.namespace)
+		nestedCRD, err := a.client.GetWorkflow(ctx, name, namespace)
 		if err != nil {
 			if _, dup := seen[tool]; dup {
 				continue
@@ -1071,12 +1071,24 @@ func (a *Adapter) walkStepTools(ctx context.Context, workflow *api.Workflow, pat
 
 		// Stop descending on a cycle; the offending edge is left to whichever
 		// level first detected a missing tool (if any).
-		if _, onPath := path[name]; onPath {
+		key := namespace + "/" + name
+		if _, onPath := path[key]; onPath {
 			continue
 		}
-		path[name] = struct{}{}
+		path[key] = struct{}{}
 		a.walkStepTools(ctx, a.convertCRDToWorkflow(nestedCRD), path, seen, ordered, knownMissing)
-		delete(path, name)
+		delete(path, key)
+	}
+}
+
+// namespaceArg is the argument of the tools that read one workflow naming
+// an organization's namespace.
+func namespaceArg() api.ArgMetadata {
+	return api.ArgMetadata{
+		Name:        api.FieldNamespace,
+		Type:        api.ArgTypeString,
+		Required:    false,
+		Description: "Namespace of an organization's workflow; muster's when omitted",
 	}
 }
 
@@ -1120,12 +1132,7 @@ func (a *Adapter) GetTools() []api.ToolMetadata {
 					Required:    true,
 					Description: "Name of the workflow",
 				},
-				{
-					Name:        api.FieldNamespace,
-					Type:        api.ArgTypeString,
-					Required:    false,
-					Description: "Namespace of an organization's workflow; muster's when omitted",
-				},
+				namespaceArg(),
 			},
 		},
 		{
@@ -1296,6 +1303,7 @@ func (a *Adapter) GetTools() []api.ToolMetadata {
 					Required:    true,
 					Description: "Name of the workflow",
 				},
+				namespaceArg(),
 			},
 		},
 	}
@@ -1627,18 +1635,21 @@ func (a *Adapter) handleWorkflowAvailable(ctx context.Context, args map[string]i
 		}, nil
 	}
 
-	workflow, err := a.getWorkflow(ctx, name)
+	namespace, _ := args[api.FieldNamespace].(string)
+	workflow, err := a.visibleWorkflow(ctx, namespace, name)
 	if err != nil {
 		return &api.CallToolResult{
 			Content: []interface{}{err.Error()},
 			IsError: true,
 		}, nil
 	}
-	available := a.isWorkflowAvailable(ctx, workflow)
 
 	result := map[string]interface{}{
 		api.FieldName: name,
-		"available":   available,
+		"available":   workflow.Available,
+	}
+	if workflow.Namespace != "" {
+		result[api.FieldNamespace] = workflow.Namespace
 	}
 
 	return &api.CallToolResult{

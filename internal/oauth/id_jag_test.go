@@ -21,7 +21,6 @@ import (
 
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/config"
@@ -46,6 +45,7 @@ func idJAGFixture(t *testing.T) (*TokenExchanger, *ExchangeRequest, *atomic.Int3
 	require.NoError(t, err)
 	calls := &atomic.Int32{}
 	assertions := map[string]bool{}
+	var exchange *ExchangeRequest
 	transport := idJAGTransport(func(request *http.Request) (*http.Response, error) {
 		var answer any
 		switch {
@@ -59,7 +59,9 @@ func idJAGFixture(t *testing.T) (*TokenExchanger, *ExchangeRequest, *atomic.Int3
 			require.Equal(t, oidc.TokenTypeIDToken, request.Form.Get("subject_token_type"))
 			require.Equal(t, "https://backend.test", request.Form.Get("audience"))
 			require.Equal(t, "https://backend.test/mcp", request.Form.Get("resource"))
-			require.Equal(t, "local", request.Form.Get("connector_id"))
+			require.Equal(t, exchange.Config.ConnectorID, request.Form.Get("connector_id"))
+			_, sent := request.Form["connector_id"]
+			require.Equal(t, exchange.Config.ConnectorID != "", sent)
 			require.Empty(t, request.Form.Get("actor_token"))
 			clientID, clientSecret, ok := request.BasicAuth()
 			require.True(t, ok)
@@ -110,12 +112,12 @@ func idJAGFixture(t *testing.T) (*TokenExchanger, *ExchangeRequest, *atomic.Int3
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(body))), Request: request}, nil
 	})
 	exchanger := NewTokenExchangerWithOptions(TokenExchangerOptions{AllowPrivateIP: true, HTTPClient: &http.Client{Transport: transport}, ClientAssertionSigner: key})
-	request := &ExchangeRequest{UserID: "alice", SubjectToken: idJAGSubject(t, "alice"), Config: &api.TokenExchangeConfig{
+	exchange = &ExchangeRequest{UserID: "alice", SubjectToken: idJAGSubject(t, "alice"), Config: &api.TokenExchangeConfig{
 		Enabled: true, ConnectorID: "local", Scopes: "openid email", ServerName: "platform/backend",
 		IDJAGSource: &api.IDJAGSource{Issuer: "https://dex.test", TokenEndpoint: "https://dex.test/token", ClientID: "muster-dex", ClientSecret: "dex-secret"},
 		IDJAG:       &api.IDJAGConfig{Issuer: "https://backend.test", Resource: "https://backend.test/mcp", ClientID: "muster"},
 	}}
-	return exchanger, request, calls
+	return exchanger, exchange, calls
 }
 
 func TestIDJAGWireContractAndCache(t *testing.T) {
@@ -178,23 +180,9 @@ func TestIDJAGReacquiresAfterExpiry(t *testing.T) {
 	})
 }
 
-// dexSubject is the sub Dex issues to userID signing in through connectorID:
-// its IDTokenSubject message (user_id 1, conn_id 2), protobuf-encoded and
-// base64url without padding.
-func dexSubject(userID, connectorID string) string {
-	var b []byte
-	b = protowire.AppendTag(b, 1, protowire.BytesType)
-	b = protowire.AppendString(b, userID)
-	b = protowire.AppendTag(b, 2, protowire.BytesType)
-	b = protowire.AppendString(b, connectorID)
-	return base64.RawURLEncoding.EncodeToString(b)
-}
-
-func TestIDJAGSendsTheSubjectsConnectorWhenNoneIsConfigured(t *testing.T) {
+func TestIDJAGSendsNoConnectorWhenNoneIsConfigured(t *testing.T) {
 	exchanger, request, calls := idJAGFixture(t)
-	subject := dexSubject("alice", "local")
 	request.Config.ConnectorID = ""
-	request.UserID, request.SubjectToken = subject, idJAGSubject(t, subject)
 	result, err := exchanger.Exchange(t.Context(), request)
 	require.NoError(t, err)
 	require.Equal(t, "backend-token-1", result.AccessToken)
@@ -203,11 +191,10 @@ func TestIDJAGSendsTheSubjectsConnectorWhenNoneIsConfigured(t *testing.T) {
 
 func TestIDJAGRejectsUnboundRequests(t *testing.T) {
 	for name, change := range map[string]func(*ExchangeRequest){
-		"resource absent":       func(request *ExchangeRequest) { request.Config.IDJAG.Resource = "" },
-		"server absent":         func(request *ExchangeRequest) { request.Config.ServerName = "" },
-		"different subject":     func(request *ExchangeRequest) { request.UserID = "bob" },
-		"different Dex client":  func(request *ExchangeRequest) { request.Config.IDJAGSource.ClientID = "another-client" },
-		"no connector anywhere": func(request *ExchangeRequest) { request.Config.ConnectorID = "" },
+		"resource absent":      func(request *ExchangeRequest) { request.Config.IDJAG.Resource = "" },
+		"server absent":        func(request *ExchangeRequest) { request.Config.ServerName = "" },
+		"different subject":    func(request *ExchangeRequest) { request.UserID = "bob" },
+		"different Dex client": func(request *ExchangeRequest) { request.Config.IDJAGSource.ClientID = "another-client" },
 		"delegation": func(request *ExchangeRequest) {
 			request.Config.Delegation = &api.TokenExchangeDelegation{ActorToken: "actor"}
 		},

@@ -1,0 +1,136 @@
+name: "workflow-subscription-run-starts-a-child-of-its-namespace"
+protocol_version: "2026-07-28"
+description: "A Workflow in an organization's namespace whose workflow step starts a child Workflow of the same namespace is available, and the run an occurrence of its subscription starts, acting as the organization's principal, starts the child there: the child is looked up in the parent's namespace, not in muster's."
+category: "behavioral"
+concept: "workflow"
+tags: ["workflow", "run", "child", "subscription", "mcp-events", "organizations", "principal", "kubernetes"]
+timeout: "5m"
+
+# Given: organization "board" with a server "items" whose event
+#        "item_changed" occurs per board, polled every second; in its
+#        namespace a Workflow "claim-item" that claims an item, and a
+#        Workflow "triage" subscribed to x_org-board_items_item_changed whose
+#        workflow step starts claim-item. Muster's namespace has no
+#        claim-item.
+# When:  the subscription observes.
+# Then:  triage is available to the principal.
+# When:  item A changes.
+# Then:  triage's run, in the organization's namespace, started claim-item
+#        there as its child; both completed, and A was claimed once.
+
+pre_configuration:
+  mode: kubernetes
+  organizations:
+    - name: "board"
+      toolset: ["preset:full", "server:items"]
+  mcp_servers:
+    - name: "items"
+      namespace: "board"
+      config:
+        type: "streamable-http"
+        tools:
+          - name: "claim"
+            description: "Claims an item"
+            input_schema: { type: "object", properties: { item: { type: "string" } } }
+            responses: [ { response: { claimed: true } } ]
+        events:
+          - name: "item_changed"
+            description: "An item of a board changed"
+            next_poll_ms: 1000
+            occurrences: []
+  resources:
+    - namespace: "org-board"
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Workflow"
+        metadata: { name: "claim-item" }
+        spec:
+          args:
+            item: { type: "string", required: true }
+          steps:
+            - id: "claim"
+              tool: "x_org-board_items_claim"
+              args: { item: "{{ .input.item }}" }
+    - namespace: "org-board"
+      manifest:
+        apiVersion: "muster.giantswarm.io/v1alpha1"
+        kind: "Workflow"
+        metadata: { name: "triage" }
+        spec:
+          args:
+            item: { type: "string", required: true }
+          subscriptions:
+            - event: "x_org-board_items_item_changed"
+              arguments: { board: "b1" }
+              subject: "{{ .event.data.key }}"
+              args: { item: "{{ .event.data.key }}" }
+          steps:
+            - id: "claim"
+              workflow: "claim-item"
+              args: { item: "{{ .input.item }}" }
+
+steps:
+  - id: "observing"
+    as_principal: "board"
+    tool: "core_workflow_get"
+    args: { name: "triage", namespace: "org-board" }
+    expected:
+      success: true
+      wait_for_state: "90s"
+      json_path:
+        workflow.namespace: "org-board"
+        workflow.available: true
+        subscriptions.0.condition: "observing"
+
+  - id: "available-to-the-principal"
+    as_principal: "board"
+    tool: "core_workflow_available"
+    args: { name: "triage", namespace: "org-board" }
+    expected:
+      success: true
+      json_path:
+        namespace: "org-board"
+        available: true
+
+  - id: "item-changes"
+    tool: "test_emit_mock_events"
+    args:
+      server: "items"
+      event: "item_changed"
+      occurrences:
+        - { id: "e1", data: { board: "b1", key: "A" } }
+    expected: { success: true }
+
+  - id: "parent-completed"
+    as_principal: "board"
+    tool: "core_workflow_run_list"
+    args: { workflow_name: "triage" }
+    expected:
+      success: true
+      wait_for_state: "60s"
+      json_path:
+        runs.0.subject: "A"
+        runs.0.namespace: "org-board"
+        runs.0.started_by: "client:board-principal"
+        runs.0.status: "completed"
+
+  - id: "child-of-the-organizations-namespace"
+    as_principal: "board"
+    tool: "core_workflow_run_list"
+    args: { workflow_name: "claim-item" }
+    expected:
+      success: true
+      json_path:
+        runs.0.namespace: "org-board"
+        runs.0.started_by: "client:board-principal"
+        runs.0.status: "completed"
+      contains: ["parent_run_id"]
+
+  - id: "claimed-once"
+    tool: "test_get_mock_calls"
+    args: { server: "items", tool: "claim" }
+    expected:
+      success: true
+      json_path:
+        count: 1
+        calls.0.arguments.item: "A"
