@@ -2,13 +2,17 @@ package server
 
 import (
 	"crypto/x509"
+	"fmt"
 	"log/slog"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	oauth "github.com/giantswarm/mcp-oauth"
+	"github.com/giantswarm/mcp-oauth/providers/mock"
 	oauthserver "github.com/giantswarm/mcp-oauth/server"
+	"github.com/giantswarm/mcp-oauth/storage/memory"
 
 	"github.com/giantswarm/muster/v5/internal/config"
 )
@@ -128,16 +132,31 @@ func TestBuildOAuthServerOptions_NoErrorWhenFieldsAbsent(t *testing.T) {
 func TestBuildOAuthServerOptions_ClientSecretFailureLimitIsOptIn(t *testing.T) {
 	t.Parallel()
 
-	cfg := config.OAuthServerConfig{BaseURL: "https://muster.example.com"}
-	without, cleanupWithout, err := buildOAuthServerOptions(cfg, nil, nil, nil)
-	require.NoError(t, err)
-	t.Cleanup(cleanupWithout)
-	cfg.ClientSecretFailureLimit = true
-	with, cleanupWith, err := buildOAuthServerOptions(cfg, nil, nil, nil)
-	require.NoError(t, err)
-	t.Cleanup(cleanupWith)
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("enabled=%v", enabled), func(t *testing.T) {
+			t.Parallel()
+			cfg := config.OAuthServerConfig{BaseURL: "https://muster.example.com", ClientSecretFailureLimit: enabled}
+			opts, cleanup, err := buildOAuthServerOptions(cfg, nil, nil, nil)
+			require.NoError(t, err)
+			t.Cleanup(cleanup)
+			store := memory.New()
+			t.Cleanup(store.Stop)
+			srv, err := oauth.NewServerWithCombined(mock.NewProvider(), store, &oauth.ServerConfig{Issuer: "https://muster.example.com"}, slog.Default(), opts...)
+			require.NoError(t, err)
 
-	require.Len(t, with, len(without)+1, "clientSecretFailureLimit adds the failure limit option")
+			refused := false
+			for range 20 {
+				done, ok := srv.BeginClientSecretChecks("192.0.2.1", "broker-client", 1)
+				if !ok {
+					refused = true
+					break
+				}
+				done(true)
+			}
+
+			require.Equal(t, enabled, refused, "checks refused after 20 failures")
+		})
+	}
 }
 
 func TestToTrustedIssuer_MapsAllFields(t *testing.T) {
