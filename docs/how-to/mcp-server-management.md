@@ -816,7 +816,7 @@ any safe list, the removed `servers` shape, or any key other than `mode`,
 
 | Mode | Agents are asked |
 |---|---|
-| both | before every floor: muster's `core_mcpserver_create`, `_connect`, `_set_approval`, `core_workflow_create`, `_update`, `_delete`; per role, agentManager `set_agent_approval`, `set_organization_connector`, `add_organization_member`, `set_organization_model`, `set_organization_egress_policy`, `replace_organization_credential`; connectorManager `mcpserver_create`, `_connect`, `_set_approval`; toolchainManager `approve_source`; modelManager `add_backend`; plus `roleFloors`. A floor name asks on every governed server whatever its role. |
+| both | before every floor: muster's `core_mcpserver_create`, `_connect`, `_set_approval`, `core_workflow_create`, `_update`, `_delete`; per role, agentManager `set_agent_approval`, `set_organization_connector`, `add_organization_member`, `set_organization_model`, `set_organization_egress_policy`, `replace_organization_credential`; connectorManager `create_connector`, `update_connector`, `set_connector_approval`; toolchainManager `approve_source`; modelManager `add_backend`; plus `roleFloors`. A floor name asks on every governed server whatever its role. |
 | `governed` (default, also with no readable configuration) | additionally before every tool of a governed server not on its safe list (new or renamed tools included) and every core tool except muster's reads (`core_*_list`, `_get`, `_validate`, `_detect`, `_status`, `_available`, `_execution_*`, `core_events`, `core_auth_*`; starting, cancelling or signalling a durable run asks). Workflow steps resolve the same way. |
 | `trusted` | floors only |
 

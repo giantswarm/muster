@@ -83,7 +83,7 @@ var coreSafeTools = []string{
 var builtinRoleFloors = map[string][]string{
 	GovernanceRoleAgentManager: {"set_agent_approval", "set_organization_connector", "add_organization_member",
 		"set_organization_model", "set_organization_egress_policy", "replace_organization_credential"},
-	GovernanceRoleConnectorManager: {"mcpserver_create", "mcpserver_connect", "mcpserver_set_approval"},
+	GovernanceRoleConnectorManager: {"create_connector", "update_connector", "set_connector_approval"},
 	GovernanceRoleToolchainManager: {"approve_source"},
 	GovernanceRoleModelManager:     {"add_backend"},
 }

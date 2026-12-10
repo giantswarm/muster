@@ -310,7 +310,7 @@ on a safe list) instead of muster crash-looping. Kept equal to
 internal/api/governance.go by TestChartBuiltinRoleFloorsMatch.
 */}}
 {{- define "muster.governance.builtinRoleFloors" -}}
-{"agentManager":["set_agent_approval","set_organization_connector","add_organization_member","set_organization_model","set_organization_egress_policy","replace_organization_credential"],"clusterManager":[],"connectorManager":["mcpserver_create","mcpserver_connect","mcpserver_set_approval"],"infrastructure":[],"modelManager":["add_backend"],"sessionManager":[],"skillManager":[],"toolchainManager":["approve_source"],"vmManager":[],"workspaceManager":[]}
+{"agentManager":["set_agent_approval","set_organization_connector","add_organization_member","set_organization_model","set_organization_egress_policy","replace_organization_credential"],"clusterManager":[],"connectorManager":["create_connector","update_connector","set_connector_approval"],"infrastructure":[],"modelManager":["add_backend"],"sessionManager":[],"skillManager":[],"toolchainManager":["approve_source"],"vmManager":[],"workspaceManager":[]}
 {{- end -}}
 
 {{/*
