@@ -182,3 +182,36 @@ func TestIDJAGExchangeUsesDiscoveredIssuerAndResource(t *testing.T) {
 	require.Contains(t, logs.String(), "action=token_exchange outcome=success")
 	require.Contains(t, logs.String(), "details=issuer="+downstream.URL)
 }
+
+func TestIDJAGMetadataContradictingPinIsAuditedExchangeFailure(t *testing.T) {
+	var downstream *httptest.Server
+	downstream = httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if strings.Contains(request.URL.Path, ".well-known") {
+			_, _ = fmt.Fprintf(writer, `{"resource":%q,"authorization_servers":[%q]}`, downstream.URL+"/mcp", downstream.URL)
+			return
+		}
+		writer.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(downstream.Close)
+	trustBackend(t, downstream)
+
+	var logs bytes.Buffer
+	logging.InitForCLI(logging.LevelInfo, &logs)
+	t.Cleanup(func() { logging.InitForCLI(logging.LevelInfo, io.Discard) })
+
+	handler := &idJAGRecordingTokenHandler{idJAGLoginMirror: &idJAGLoginMirror{newMockOAuthHandler(true)}}
+	api.RegisterOAuthHandler(handler)
+	t.Cleanup(func() { api.RegisterOAuthHandler(nil) })
+	issuer := "https://muster.test"
+	subject := unsignedJWT(t, map[string]any{"sub": "alice", "exp": time.Now().Add(time.Hour).Unix()})
+	handler.StoreLoginIDToken("session", "alice", issuer, subject, time.Now().Add(time.Hour))
+	aggregator := &AggregatorServer{config: AggregatorConfig{OAuthServer: OAuthServerConfig{Enabled: true, Config: config.OAuthServerConfig{BaseURL: issuer}}}}
+	info := &ServerInfo{Name: "backend", URL: downstream.URL + "/mcp", AuthConfig: &api.MCPServerAuth{Type: "oauth", TokenExchange: &api.TokenExchangeConfig{Enabled: true, IDJAG: &api.IDJAGConfig{Resource: downstream.URL + "/other"}}}}
+	ctx := api.WithSessionID(api.WithSubject(t.Context(), "alice"), "session")
+
+	_, err := EstablishConnectionWithTokenExchange(ctx, aggregator, info, issuer)
+	require.Equal(t, api.TokenExchangeFailureMetadata, api.ClassifyTokenExchangeError(err), "%v", err)
+	require.Empty(t, handler.configs, "no exchange is made")
+	require.Contains(t, logs.String(), "action=token_exchange outcome=failure")
+	require.Contains(t, logs.String(), "does not match the backend's RFC 9728 metadata resource")
+}

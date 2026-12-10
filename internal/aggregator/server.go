@@ -3351,10 +3351,6 @@ func (a *AggregatorServer) exchangeTokenAndCreateClient(
 	if delegated && serverInfo.AuthConfig.TokenExchange.IDJAG != nil {
 		return nil, time.Time{}, "", fmt.Errorf("ID-JAG delegation requires Dex delegation support")
 	}
-	idJAG, err := resolveIDJAG(ctx, serverInfo)
-	if err != nil {
-		return nil, time.Time{}, "", err
-	}
 	var idToken, userID string
 	if delegated {
 		idToken, userID = caller.Token, delegatedCacheKey(sessionID, serverName)
@@ -3396,7 +3392,6 @@ func (a *AggregatorServer) exchangeTokenAndCreateClient(
 		serverInfo.AuthConfig.RequiredAudiences,
 	)
 	exchangeConfig.ServerName = serverName
-	exchangeConfig.IDJAG = idJAG
 	if err != nil {
 		logging.WarnWithAttrs("Aggregator", "Failed to format audience scopes (continuing without audiences)",
 			slog.String("server", serverName),
@@ -3409,8 +3404,8 @@ func (a *AggregatorServer) exchangeTokenAndCreateClient(
 		}
 	}
 
-	backendToken, err := api.ExchangeBackendToken(
-		ctx, oauthHandler, idToken, userID, &exchangeConfig.TokenExchangeConfig,
+	backendToken, err := exchangeBackendToken(
+		ctx, serverInfo, oauthHandler, idToken, userID, &exchangeConfig.TokenExchangeConfig,
 	)
 	if delegated {
 		logDelegatedExchange(caller, sessionID, serverName, err)

@@ -19,6 +19,21 @@ func resolveIDJAG(ctx context.Context, info *ServerInfo) (*api.IDJAGConfig, erro
 	return ResolveIDJAG(ctx, info.Name, info.URL, info.AuthConfig.TokenExchange.IDJAG)
 }
 
+// exchangeBackendToken exchanges the subject token for the server's token. An
+// ID-JAG server's issuer and resource are first resolved into configuration
+// (resolveIDJAG), so a resolution failure takes the exchange failure's path:
+// the server's state, the event and the audit.
+func exchangeBackendToken(ctx context.Context, info *ServerInfo, handler api.OAuthHandler, subjectToken, userID string, configuration *api.TokenExchangeConfig) (*api.OAuthToken, error) {
+	idJAG, err := resolveIDJAG(ctx, info)
+	if err != nil {
+		return nil, err
+	}
+	if idJAG != nil {
+		configuration.IDJAG = idJAG
+	}
+	return api.ExchangeBackendToken(ctx, handler, subjectToken, userID, configuration)
+}
+
 // ResolveIDJAG reads the backend's RFC 9728 protected resource metadata, as
 // the MCP authorization specification requires of a client, and returns a copy
 // of grant with the issuer and resource taken from it. A configured issuer or
