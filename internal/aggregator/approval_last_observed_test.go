@@ -19,6 +19,7 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/clock"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 // outageManager is a manager whose live reads fail with readErr and which
@@ -170,7 +171,7 @@ func TestGate_UnreachableAPIServerKeepsAgentSettingsAndFloors(t *testing.T) {
 	rig, platform := governedRig(t, api.GovernanceGoverned)
 	withOutage(t, connectionRefused(), []string{"github", "agent-manager", "kagent"})
 
-	blocked := boundAgent(rig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "tool:x_github_get_issue", Setting: api.ApprovalBlock}}})
+	blocked := boundAgent(rig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "tool:x_github_get_issue", Setting: toolapproval.ApprovalBlock}}})
 	_, err := rig.server.CallToolInternal(blocked, "x_github_get_issue", map[string]any{})
 	require.EqualError(t, err, "tool not found: x_github_get_issue")
 	assert.Zero(t, rig.client.count("get_issue"))

@@ -11,6 +11,7 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/toolset"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 // registerApprovals registers an MCPServer manager that knows the given
@@ -65,12 +66,12 @@ func TestApplyApprovals(t *testing.T) {
 	ctx := context.Background()
 
 	registerApprovals(t, map[string]*api.MCPServerApproval{
-		"github": {Rule: api.ApprovalAsk, Tools: map[string]string{
-			"get_issue": api.ApprovalAllow, "delete_repository": api.ApprovalBlock, "odd": "Deny",
+		"github": {Rule: toolapproval.ApprovalAsk, Tools: map[string]string{
+			"get_issue": toolapproval.ApprovalAllow, "delete_repository": toolapproval.ApprovalBlock, "odd": "Deny",
 		}},
 		"pagerduty": nil,
-		"k8s-a":     {Rule: api.ApprovalAllow, Tools: map[string]string{"delete_pod": api.ApprovalBlock, "drain": api.ApprovalBlock}},
-		"k8s-b":     {Rule: api.ApprovalAllow, Tools: map[string]string{"delete_pod": api.ApprovalAsk, "drain": api.ApprovalBlock}},
+		"k8s-a":     {Rule: toolapproval.ApprovalAllow, Tools: map[string]string{"delete_pod": toolapproval.ApprovalBlock, "drain": toolapproval.ApprovalBlock}},
+		"k8s-b":     {Rule: toolapproval.ApprovalAllow, Tools: map[string]string{"delete_pod": toolapproval.ApprovalAsk, "drain": toolapproval.ApprovalBlock}},
 	})
 
 	tools := a.applyApprovals(ctx, []mcp.Tool{
@@ -132,7 +133,7 @@ func TestApplyApprovals(t *testing.T) {
 func TestApplyApprovals_SettingsUnreadable(t *testing.T) {
 	a := &AggregatorServer{registry: NewServerRegistry("x")}
 	manager := registerApprovals(t, map[string]*api.MCPServerApproval{
-		"github": {Tools: map[string]string{"delete_repository": api.ApprovalBlock}},
+		"github": {Tools: map[string]string{"delete_repository": toolapproval.ApprovalBlock}},
 	})
 	manager.err = errors.New("apiserver unavailable")
 
@@ -172,7 +173,7 @@ func TestCallToolInternal_RefusesBlockedTools(t *testing.T) {
 	t.Run("a blocked tool is refused as not found and never reaches the server", func(t *testing.T) {
 		server, client := newServer(t)
 		registerApprovals(t, map[string]*api.MCPServerApproval{
-			"github": {Tools: map[string]string{"delete_repository": api.ApprovalBlock}},
+			"github": {Tools: map[string]string{"delete_repository": toolapproval.ApprovalBlock}},
 		})
 		_, err := server.CallToolInternal(ctx, "x_github_delete_repository", map[string]any{})
 		require.EqualError(t, err, "tool not found: x_github_delete_repository")
@@ -199,7 +200,7 @@ func TestCallToolInternal_RefusesBlockedTools(t *testing.T) {
 		client.lastName = ""
 
 		manager.servers["github"] = api.MCPServerInfo{Name: "github", Approval: &api.MCPServerApproval{
-			Tools: map[string]string{"delete_repository": api.ApprovalBlock},
+			Tools: map[string]string{"delete_repository": toolapproval.ApprovalBlock},
 		}}
 		_, err = server.CallToolInternal(ctx, "x_github_delete_repository", map[string]any{})
 		require.Error(t, err)
@@ -225,7 +226,7 @@ func TestCallToolInternal_RefusesBlockedTools(t *testing.T) {
 		require.NoError(t, server.RegisterServer(ctx, ServerRegistration{Name: "k8s-b", Family: family}, clientB))
 		_ = server.registry.GetAllTools()
 		registerApprovals(t, map[string]*api.MCPServerApproval{
-			"k8s-a": {Tools: map[string]string{"delete_pod": api.ApprovalBlock}},
+			"k8s-a": {Tools: map[string]string{"delete_pod": toolapproval.ApprovalBlock}},
 			"k8s-b": nil,
 		})
 
@@ -248,7 +249,7 @@ func TestListToolsForContext_HidesBlockedTools(t *testing.T) {
 	}}}
 	require.NoError(t, server.RegisterServer(ctx, ServerRegistration{Name: "github"}, client))
 	registerApprovals(t, map[string]*api.MCPServerApproval{
-		"github": {Rule: api.ApprovalAsk, Tools: map[string]string{"delete_repository": api.ApprovalBlock}},
+		"github": {Rule: toolapproval.ApprovalAsk, Tools: map[string]string{"delete_repository": toolapproval.ApprovalBlock}},
 	})
 
 	tools := server.ListToolsForContext(ctx)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/toolset"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 // githubUID is the UID the agent rigs give the github MCPServer.
@@ -55,8 +56,8 @@ func TestAgentSettings_GrantLiftsTheConnectorsAsk(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := agentRig(t)
 			settings := &api.AgentApproval{Entries: []api.AgentApprovalEntry{
-				{Entry: "server:github", Setting: api.ApprovalAllow},
-				{Entry: "tool:x_github_merge_pull_request", Setting: api.ApprovalAllow},
+				{Entry: "server:github", Setting: toolapproval.ApprovalAllow},
+				{Entry: "tool:x_github_merge_pull_request", Setting: toolapproval.ApprovalAllow},
 			}, Grants: tc.grants}
 			ctx := boundAgent(rig, settings)
 			result, err := rig.server.CallToolInternal(ctx, "x_github_merge_pull_request", map[string]any{"pr": 1.0})
@@ -77,9 +78,9 @@ func TestAgentSettings_GrantLiftsTheConnectorsAsk(t *testing.T) {
 func TestAgentSettings_TightenAndBlock(t *testing.T) {
 	rig := agentRig(t)
 	ctx := boundAgent(rig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{
-		{Entry: "tool:x_github_get_issue", Setting: api.ApprovalAsk},
-		{Entry: "tool:x_github_merge_pull_request", Setting: api.ApprovalBlock},
-		{Entry: "tool:x_github_delete_repository", Setting: api.ApprovalAllow},
+		{Entry: "tool:x_github_get_issue", Setting: toolapproval.ApprovalAsk},
+		{Entry: "tool:x_github_merge_pull_request", Setting: toolapproval.ApprovalBlock},
+		{Entry: "tool:x_github_delete_repository", Setting: toolapproval.ApprovalAllow},
 	}, Grants: []api.AgentApprovalGrant{{Entry: "tool:x_github_delete_repository", Server: "github", UID: githubUID, Tools: []string{"delete_repository"}}}})
 
 	_, err := rig.server.CallToolInternal(ctx, "x_github_merge_pull_request", map[string]any{})
@@ -126,7 +127,7 @@ func TestAgentSettings_MessageUsesTheDisplayName(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := agentRig(t)
 			ctx := boundAgent(rig, &api.AgentApproval{AgentDisplayName: tc.display, Entries: []api.AgentApprovalEntry{
-				{Entry: "tool:x_github_get_issue", Setting: api.ApprovalAsk},
+				{Entry: "tool:x_github_get_issue", Setting: toolapproval.ApprovalAsk},
 			}})
 			result, err := rig.server.CallToolInternal(ctx, "x_github_get_issue", map[string]any{"id": 1.0})
 			require.NoError(t, err)
@@ -144,8 +145,8 @@ func TestAgentSettings_MessageUsesTheDisplayName(t *testing.T) {
 func TestAgentSettings_DefaultAndSpecificity(t *testing.T) {
 	rig := agentRig(t)
 	ctx := boundAgent(rig, &api.AgentApproval{
-		Entries: []api.AgentApprovalEntry{{Entry: "server:github", Setting: api.ApprovalBlock}, {Entry: "tool:x_github_get_issue", Setting: api.ApprovalAllow}},
-		Default: api.ApprovalAsk,
+		Entries: []api.AgentApprovalEntry{{Entry: "server:github", Setting: toolapproval.ApprovalBlock}, {Entry: "tool:x_github_get_issue", Setting: toolapproval.ApprovalAllow}},
+		Default: toolapproval.ApprovalAsk,
 	})
 	result, err := rig.server.CallToolInternal(ctx, "x_github_get_issue", map[string]any{})
 	require.NoError(t, err)
@@ -153,7 +154,7 @@ func TestAgentSettings_DefaultAndSpecificity(t *testing.T) {
 	_, err = rig.server.CallToolInternal(ctx, "x_github_merge_pull_request", map[string]any{})
 	require.EqualError(t, err, "tool not found: x_github_merge_pull_request")
 
-	ctx = boundAgent(rig, &api.AgentApproval{Default: api.ApprovalAsk})
+	ctx = boundAgent(rig, &api.AgentApproval{Default: toolapproval.ApprovalAsk})
 	result, err = rig.server.CallToolInternal(ctx, "x_github_get_issue", map[string]any{})
 	require.NoError(t, err)
 	approvalIDOf(t, result)
@@ -166,10 +167,10 @@ func TestAgentSettings_GrantNeverLiftsGovernance(t *testing.T) {
 	manager := api.GetMCPServerManager().(*stubMCPServerManager)
 	info := manager.servers["agent-manager"]
 	info.UID = "uid-am"
-	info.Approval = &api.MCPServerApproval{Rule: api.ApprovalAsk}
+	info.Approval = &api.MCPServerApproval{Rule: toolapproval.ApprovalAsk}
 	manager.servers["agent-manager"] = info
 	ctx := boundAgent(rig, &api.AgentApproval{
-		Entries: []api.AgentApprovalEntry{{Entry: "server:agent-manager", Setting: api.ApprovalAllow}},
+		Entries: []api.AgentApprovalEntry{{Entry: "server:agent-manager", Setting: toolapproval.ApprovalAllow}},
 		Grants:  []api.AgentApprovalGrant{{Entry: "server:agent-manager", Server: "agent-manager", UID: "uid-am", Tools: []string{"update_agent", "add_organization_member", "list_agents"}}},
 	})
 	for _, tool := range []string{"update_agent", "add_organization_member"} {
@@ -186,14 +187,14 @@ func TestAgentSettings_GrantNeverLiftsGovernance(t *testing.T) {
 // An agent's settings reach core tools (only tightening) and workflow runs.
 func TestAgentSettings_CoreToolsAndWorkflows(t *testing.T) {
 	rig := agentRig(t)
-	ctx := boundAgent(rig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "tool:core_service_list", Setting: api.ApprovalBlock}}})
+	ctx := boundAgent(rig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "tool:core_service_list", Setting: toolapproval.ApprovalBlock}}})
 	assert.Equal(t, api.ApprovalSettingBlock, coreToolApproval(ctx, "core_service_list", nil).Setting)
 	assert.NotEqual(t, api.ApprovalSettingBlock, coreToolApproval(ctx, "core_service_get", nil).Setting, "an unlisted core tool keeps what governance gives it")
 	tools := rig.server.applyApprovals(ctx, []mcp.Tool{approvalCoreTool("core_service_list", toolset.OriginKindCore), approvalCoreTool("core_service_get", toolset.OriginKindCore)})
 	require.Len(t, tools, 1)
 	assert.Equal(t, "core_service_get", tools[0].Name)
 
-	asks := boundAgent(rig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "workflow:release", Setting: api.ApprovalAsk}}})
+	asks := boundAgent(rig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "workflow:release", Setting: toolapproval.ApprovalAsk}}})
 	got := withAgentWorkflowSetting(asks, api.ToolApproval{Setting: api.ApprovalSettingAllow, Source: api.ApprovalSourceUnreviewed}, "release")
 	assert.Equal(t, api.ApprovalSettingAsk, got.Setting)
 	assert.Equal(t, "workflow:release", got.Entry)
@@ -206,8 +207,8 @@ func TestAgentSettings_CoreToolsAndWorkflows(t *testing.T) {
 func TestAgentSettings_ReportingKeepsTheAgentsBlocks(t *testing.T) {
 	rig := agentRig(t)
 	report := api.WithAgentApproval(rig.ctx, &api.AgentApproval{Reporting: true, Entries: []api.AgentApprovalEntry{
-		{Entry: "tool:x_github_get_issue", Setting: api.ApprovalBlock},
-		{Entry: "tool:x_github_merge_pull_request", Setting: api.ApprovalAllow},
+		{Entry: "tool:x_github_get_issue", Setting: toolapproval.ApprovalBlock},
+		{Entry: "tool:x_github_merge_pull_request", Setting: toolapproval.ApprovalAllow},
 	}, Grants: []api.AgentApprovalGrant{mergeGrant}})
 	listed := []mcp.Tool{approvalSoloTool("github", "get_issue"), approvalSoloTool("github", "merge_pull_request"), approvalSoloTool("github", "delete_repository")}
 	tools := rig.server.applyApprovals(report, listed)

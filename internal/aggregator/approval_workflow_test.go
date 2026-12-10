@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 // fakeWorkflows is a workflow handler whose runs dispatch their steps
@@ -195,7 +196,7 @@ func TestWorkflowGate_DispatchTimeChecks(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, rig.store.Decide(context.Background(), approvalIDOf(t, result), true, alice))
 		rig.workflows.beforeSteps = func() {
-			rig.setGitHub(&api.MCPServerApproval{Rule: api.ApprovalAsk, Tools: map[string]string{"get_issue": api.ApprovalAllow, "merge_pull_request": api.ApprovalBlock}})
+			rig.setGitHub(&api.MCPServerApproval{Rule: toolapproval.ApprovalAsk, Tools: map[string]string{"get_issue": toolapproval.ApprovalAllow, "merge_pull_request": toolapproval.ApprovalBlock}})
 		}
 		_, err = rig.run(t, "workflow_release", map[string]any{"pr": 7.0})
 		require.ErrorContains(t, err, "step merge: tool not found: x_github_merge_pull_request")
@@ -205,7 +206,7 @@ func TestWorkflowGate_DispatchTimeChecks(t *testing.T) {
 	t.Run("asks in a run not approved up front", func(t *testing.T) {
 		rig := newWorkflowRig(t)
 		rig.workflows.beforeSteps = func() {
-			rig.setGitHub(&api.MCPServerApproval{Rule: api.ApprovalAsk, Tools: map[string]string{"get_issue": api.ApprovalAsk}})
+			rig.setGitHub(&api.MCPServerApproval{Rule: toolapproval.ApprovalAsk, Tools: map[string]string{"get_issue": toolapproval.ApprovalAsk}})
 		}
 		_, err := rig.run(t, "workflow_readonly", map[string]any{})
 		require.ErrorContains(t, err, "asks before it runs (ask from tool) and this run was not approved up front")
@@ -261,8 +262,8 @@ func TestWorkflowGate_FamilyStepTakesTheStrictestMember(t *testing.T) {
 	}
 	_ = rig.server.registry.GetAllTools()
 	manager := api.GetMCPServerManager().(*stubMCPServerManager)
-	manager.servers["k8s-a"] = api.MCPServerInfo{Name: "k8s-a", Type: "streamable-http", Approval: &api.MCPServerApproval{Rule: api.ApprovalAllow}}
-	manager.servers["k8s-b"] = api.MCPServerInfo{Name: "k8s-b", Type: "streamable-http", Approval: &api.MCPServerApproval{Rule: api.ApprovalAsk}}
+	manager.servers["k8s-a"] = api.MCPServerInfo{Name: "k8s-a", Type: "streamable-http", Approval: &api.MCPServerApproval{Rule: toolapproval.ApprovalAllow}}
+	manager.servers["k8s-b"] = api.MCPServerInfo{Name: "k8s-b", Type: "streamable-http", Approval: &api.MCPServerApproval{Rule: toolapproval.ApprovalAsk}}
 	rig.workflows.defs["pods"] = &api.Workflow{Name: "pods", Args: map[string]api.ArgDefinition{"cluster": {Type: "string"}}, Steps: []api.WorkflowStep{
 		{ID: "list", Tool: "x_kubernetes_list_pods", Args: map[string]any{"cluster": "{{cluster}}"}},
 	}}

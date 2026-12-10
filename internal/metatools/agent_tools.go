@@ -11,6 +11,7 @@ import (
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/toolset"
 	"github.com/giantswarm/muster/v5/pkg/logging"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 // ArgAgentTools is the reporting-only argument of filter_tools and
@@ -55,10 +56,10 @@ var agentToolsSchema = map[string]any{
 			"items": map[string]any{"oneOf": []any{
 				map[string]any{"type": schemaTypeString},
 				map[string]any{"type": "object", "minProperties": 1, "maxProperties": 1,
-					"additionalProperties": map[string]any{"type": schemaTypeString, "enum": []string{api.ApprovalAllow, api.ApprovalAsk, api.ApprovalBlock}}},
+					"additionalProperties": map[string]any{"type": schemaTypeString, "enum": []string{toolapproval.ApprovalAllow, toolapproval.ApprovalAsk, toolapproval.ApprovalBlock}}},
 			}},
 		},
-		"default": map[string]any{"type": schemaTypeString, "enum": []string{api.ApprovalAllow, api.ApprovalAsk, api.ApprovalBlock}},
+		"default": map[string]any{"type": schemaTypeString, "enum": []string{toolapproval.ApprovalAllow, toolapproval.ApprovalAsk, toolapproval.ApprovalBlock}},
 		"grants": map[string]any{
 			"type": "array",
 			"items": map[string]any{"type": "object", "properties": map[string]any{
