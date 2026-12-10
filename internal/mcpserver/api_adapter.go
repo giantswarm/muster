@@ -259,6 +259,10 @@ type Adapter struct {
 	// observed remembers the last definition read of each server
 	// (last_observed.go).
 	observed observedServers
+
+	// recent keeps the last listing for the readers that report from it
+	// (recent_listing.go).
+	recent recentListing
 }
 
 // mcpServerWriter is the write surface the mutation handlers go through. The
@@ -425,17 +429,23 @@ func (a *Adapter) Close() error {
 
 // ListMCPServers returns all MCP server definitions
 func (a *Adapter) ListMCPServers(ctx context.Context) ([]api.MCPServerInfo, error) {
+	result, _, err := a.listAndObserve(ctx)
+	return result, err
+}
+
+// listAndObserve lists the served servers and remembers them as observed;
+// changed is whether the listing itself counted a change (replaceAll).
+func (a *Adapter) listAndObserve(ctx context.Context) (result []api.MCPServerInfo, changed bool, err error) {
 	startedAt := a.observed.clockNow()
 	servers, err := a.listServed(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	result := make([]api.MCPServerInfo, 0, len(servers))
+	result = make([]api.MCPServerInfo, 0, len(servers))
 	for i := range servers {
 		result = append(result, a.toInfo(&servers[i]))
 	}
-	a.observed.replaceAll(result, startedAt)
-	return result, nil
+	return result, a.observed.replaceAll(result, startedAt), nil
 }
 
 // ServedNamespaces returns the namespaces that hold a served MCPServer

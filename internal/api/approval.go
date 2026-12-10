@@ -219,6 +219,17 @@ type MCPServerLastObserved interface {
 	LastObservedMCPServers() (infos []MCPServerInfo, oldest time.Time, ok bool)
 }
 
+// MCPServerRecentListing is the optional capability of an MCPServer manager
+// that lists the servers from a listing it keeps for a few seconds and drops
+// on every change to a definition it sees. Only what reports settings reads
+// it (a catalogue's approvals); what decides a call reads the server live.
+type MCPServerRecentListing interface {
+	// RecentMCPServers returns the servers as ListMCPServers does, from a
+	// recent listing. The approvals the servers point to are shared: callers
+	// read them and never change them.
+	RecentMCPServers(ctx context.Context) ([]MCPServerInfo, error)
+}
+
 // LastObservedMCPServers returns the registered manager's last observed
 // definitions of all servers; ok is false without a manager offering them
 // or while it observed none.
