@@ -550,13 +550,15 @@ func ShouldUseTokenExchange(serverInfo *ServerInfo) bool {
 	return config.Enabled && (config.DexTokenEndpoint != "" || config.IDJAG != nil)
 }
 
-// tokenExchangeAuditDetails names where muster obtained subject's token: the
-// ID-JAG issuer and the Dex connector the request named, else the Dex token
-// endpoint and the configured connector.
-func tokenExchangeAuditDetails(config *api.TokenExchangeConfig, subject string) string {
+// tokenExchangeAuditDetails names where muster obtained a token: the ID-JAG
+// issuer and the configured connector, if any (without one Dex reads it from
+// the subject token), else the Dex token endpoint and the configured connector.
+func tokenExchangeAuditDetails(config *api.TokenExchangeConfig) string {
 	if config.IDJAG != nil {
-		connectorID, _ := config.IDJAGConnectorID(subject)
-		return fmt.Sprintf("issuer=%s connector=%s", config.IDJAG.Issuer, connectorID)
+		if config.ConnectorID == "" {
+			return "issuer=" + config.IDJAG.Issuer
+		}
+		return fmt.Sprintf("issuer=%s connector=%s", config.IDJAG.Issuer, config.ConnectorID)
 	}
 	return fmt.Sprintf("endpoint=%s connector=%s", config.DexTokenEndpoint, config.ConnectorID)
 }
@@ -726,7 +728,7 @@ func EstablishConnectionWithTokenExchange(
 			Subject: logging.TruncateIdentifier(sub),
 			UserID:  logging.TruncateIdentifier(userID),
 			Target:  serverInfo.Name,
-			Details: tokenExchangeAuditDetails(serverInfo.AuthConfig.TokenExchange, userID),
+			Details: tokenExchangeAuditDetails(serverInfo.AuthConfig.TokenExchange),
 			Error:   err.Error(),
 		})
 
@@ -747,7 +749,7 @@ func EstablishConnectionWithTokenExchange(
 		Subject: logging.TruncateIdentifier(sub),
 		UserID:  logging.TruncateIdentifier(userID),
 		Target:  serverInfo.Name,
-		Details: tokenExchangeAuditDetails(serverInfo.AuthConfig.TokenExchange, userID),
+		Details: tokenExchangeAuditDetails(serverInfo.AuthConfig.TokenExchange),
 	})
 
 	// Extract the exchanged token's expiry for proactive pool refresh.

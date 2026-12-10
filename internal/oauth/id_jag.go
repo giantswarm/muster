@@ -49,10 +49,6 @@ func (e *TokenExchanger) exchangeIDJAG(ctx context.Context, request *ExchangeReq
 	}
 	configuration := request.Config.IDJAG
 	source := request.Config.IDJAGSource
-	connectorID, err := request.Config.IDJAGConnectorID(request.UserID)
-	if err != nil {
-		return nil, err
-	}
 	clientID, err := e.resolveIDJAGClientID(configuration)
 	if err != nil {
 		return nil, err
@@ -65,7 +61,7 @@ func (e *TokenExchanger) exchangeIDJAG(ctx context.Context, request *ExchangeReq
 	response, err := oidc.NewIDJAGClient(oidc.TokenExchangeClientOptions{HTTPClient: client, AllowPrivateIP: e.allowPrivateIP}).Exchange(ctx, oidc.IDJAGRequest{
 		TokenExchange: oidc.TokenExchangeRequest{
 			TokenEndpoint: source.TokenEndpoint, SubjectToken: request.SubjectToken, SubjectTokenType: oidc.TokenTypeIDToken,
-			ConnectorID: connectorID, Scope: request.Config.Scopes, ClientID: source.ClientID, ClientSecret: source.ClientSecret,
+			ConnectorID: request.Config.ConnectorID, Scope: request.Config.Scopes, ClientID: source.ClientID, ClientSecret: source.ClientSecret,
 		},
 		Issuer: configuration.Issuer, TokenEndpoint: metadata.TokenEndpoint, Resource: configuration.Resource,
 		ClientID: clientID, ClientAssertionSigner: signer, ClientAssertionKeyID: keyID,
