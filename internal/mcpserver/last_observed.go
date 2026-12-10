@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/giantswarm/muster/v5/internal/api"
@@ -18,6 +19,10 @@ type observedServers struct {
 	byKey map[string]observedServer
 	// now is the clock; nil is clock.Now.
 	now func() time.Time
+	// changes counts the definitions seen to change: a server read for the
+	// first time, with another UID or generation, or found deleted. The
+	// recent listing (recent_listing.go) is dropped when it moves.
+	changes atomic.Uint64
 }
 
 func (o *observedServers) clockNow() time.Time {
@@ -40,6 +45,9 @@ func (o *observedServers) record(key string, info api.MCPServerInfo) {
 	if o.byKey == nil {
 		o.byKey = make(map[string]observedServer)
 	}
+	if known, ok := o.byKey[key]; !ok || known.info.UID != info.UID || known.info.Generation != info.Generation {
+		o.changes.Add(1)
+	}
 	o.byKey[key] = observedServer{info: info, at: o.clockNow()}
 }
 
@@ -47,6 +55,9 @@ func (o *observedServers) record(key string, info api.MCPServerInfo) {
 func (o *observedServers) forget(key string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if _, ok := o.byKey[key]; ok {
+		o.changes.Add(1)
+	}
 	delete(o.byKey, key)
 }
 

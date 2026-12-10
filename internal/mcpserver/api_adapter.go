@@ -259,6 +259,10 @@ type Adapter struct {
 	// observed remembers the last definition read of each server
 	// (last_observed.go).
 	observed observedServers
+
+	// recent keeps the last listing for the readers that report from it
+	// (recent_listing.go).
+	recent recentListing
 }
 
 // mcpServerWriter is the write surface the mutation handlers go through. The
