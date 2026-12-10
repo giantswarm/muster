@@ -146,11 +146,10 @@ func TestTokenExchangeMethod(t *testing.T) {
 }
 
 func TestTokenExchangeAuditDetailsNameTheConnectorSent(t *testing.T) {
-	const githubSubject = "CgcxMjM0NTY3EgZnaXRodWI" // Dex sub of user 1234567 through connector "github"
 	idJAG := &api.TokenExchangeConfig{Enabled: true, IDJAG: &api.IDJAGConfig{Issuer: "https://backend.example.com"}}
-	require.Equal(t, "issuer=https://backend.example.com connector=github", tokenExchangeAuditDetails(idJAG, githubSubject))
+	require.Equal(t, "issuer=https://backend.example.com", tokenExchangeAuditDetails(idJAG))
 	idJAG.ConnectorID = "employees"
-	require.Equal(t, "issuer=https://backend.example.com connector=employees", tokenExchangeAuditDetails(idJAG, githubSubject))
+	require.Equal(t, "issuer=https://backend.example.com connector=employees", tokenExchangeAuditDetails(idJAG))
 	exchange := &api.TokenExchangeConfig{Enabled: true, DexTokenEndpoint: "https://dex.example.com/token", ConnectorID: "remote"}
-	require.Equal(t, "endpoint=https://dex.example.com/token connector=remote", tokenExchangeAuditDetails(exchange, githubSubject))
+	require.Equal(t, "endpoint=https://dex.example.com/token connector=remote", tokenExchangeAuditDetails(exchange))
 }
