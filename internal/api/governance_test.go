@@ -43,7 +43,7 @@ func TestGovernance_ServerEntry(t *testing.T) {
 		{name: "model floor", server: "model-manager", tool: "add_backend", governed: askFloor, trusted: askFloor, applyG: true, applyT: true},
 		{name: "unknown server", server: "github", tool: "merge_pull_request"},
 		{name: "floor name on an unnamed server of a held role: asked on governed", server: "other-models", tool: "add_backend", governed: askGovernance, applyG: true},
-		{name: "look-alike of a floor of a role nobody holds", server: "other-vms", tool: "mcpserver_create", ref: true},
+		{name: "look-alike of a floor of a role nobody holds", server: "other-vms", tool: "create_connector", ref: true},
 		{name: "generic name on another server", server: "other-vms", tool: "create_vm"},
 	} {
 		got, applies, refused := governed.ServerEntry(tc.server, tc.tool)
