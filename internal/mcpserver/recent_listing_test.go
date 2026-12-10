@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/client"
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 )
@@ -34,16 +35,19 @@ type countingClient struct {
 func (c *countingClient) IsKubernetesMode() bool { return true }
 
 func (c *countingClient) ListMCPServers(context.Context, string) ([]musterv1alpha1.MCPServer, error) {
+	// The answer is what the servers were when the request was sent, as an
+	// API server's would be: a change made while it is held is not in it.
+	c.mu.Lock()
+	servers, err := append([]musterv1alpha1.MCPServer(nil), c.servers...), c.listErr
+	c.mu.Unlock()
 	c.lists.Add(1)
 	if c.release != nil {
 		<-c.release
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.listErr != nil {
-		return nil, c.listErr
+	if err != nil {
+		return nil, err
 	}
-	return append([]musterv1alpha1.MCPServer(nil), c.servers...), nil
+	return servers, nil
 }
 
 func (c *countingClient) GetMCPServer(_ context.Context, name, _ string) (*musterv1alpha1.MCPServer, error) {
@@ -96,6 +100,8 @@ func TestRecentMCPServers_AConcurrentBurstReadsOnce(t *testing.T) {
 	fake.release = make(chan struct{})
 
 	const burst = 10
+	var joined atomic.Int32
+	adapter.recent.waiting = func() { joined.Add(1) }
 	var wg sync.WaitGroup
 	results := make([]int, burst)
 	errs := make([]error, burst)
@@ -105,9 +111,9 @@ func TestRecentMCPServers_AConcurrentBurstReadsOnce(t *testing.T) {
 			results[i], errs[i] = len(servers), err
 		})
 	}
-	// Callers that arrive after the shared read ended find its answer kept,
-	// so the count holds however the burst interleaves with it.
-	require.Eventually(t, func() bool { return fake.lists.Load() == 1 }, time.Second, time.Millisecond)
+	// Every caller waits on the read before it is let go, so none can
+	// find its answer kept: one listing means they shared it.
+	require.Eventually(t, func() bool { return joined.Load() == burst }, time.Second, time.Millisecond)
 	close(fake.release)
 	wg.Wait()
 
@@ -134,9 +140,9 @@ func TestRecentMCPServers_ReusesTheListingWithinItsTTL(t *testing.T) {
 	assert.Equal(t, int32(2), fake.lists.Load())
 }
 
-// A definition the reconciler reads with a new generation (an approval
-// setting changed) drops the listing, so the next catalogue reports it at
-// once; a read that finds nothing changed (the approval gate reads the
+// A change that arrives after the listing was kept: a definition the
+// reconciler reads with a new generation (an approval setting changed) drops
+// the listing, so the next catalogue reports it at once; a read that finds nothing changed (the approval gate reads the
 // server on every call) keeps it.
 func TestRecentMCPServers_AChangedDefinitionDropsTheListing(t *testing.T) {
 	adapter, fake, _ := recentTestAdapter(t)
@@ -247,4 +253,94 @@ func TestRecentMCPServers_HandsOutACopy(t *testing.T) {
 	second, err := adapter.RecentMCPServers(t.Context())
 	require.NoError(t, err)
 	assert.NotEqual(t, "changed", second[0].Name)
+}
+
+// A change seen while the shared read is held is not in that read's answer
+// (the API server answered before it): the listing is kept as older than the
+// change, and the next caller reads again.
+func TestRecentMCPServers_AChangeDuringTheReadIsNotMissed(t *testing.T) {
+	adapter, fake, now := recentTestAdapter(t)
+	_, err := adapter.GetMCPServer(t.Context(), "github")
+	require.NoError(t, err)
+	fake.release = make(chan struct{})
+
+	read := make(chan error, 1)
+	go func() {
+		_, err := adapter.RecentMCPServers(t.Context())
+		read <- err
+	}()
+	require.Eventually(t, func() bool { return fake.lists.Load() == 1 }, time.Second, time.Millisecond)
+
+	// The reconciler reads the changed server while the listing is held.
+	*now = now.Add(time.Second)
+	fake.setGeneration("github", 2)
+	_, err = adapter.GetMCPServer(t.Context(), "github")
+	require.NoError(t, err)
+	close(fake.release)
+	require.NoError(t, <-read)
+
+	fake.release = nil
+	servers, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), fake.lists.Load(), "the listing older than the change is read again")
+	assert.Equal(t, int64(2), generationOf(servers, "github"))
+}
+
+// A change only a live listing sees (another reader listed the servers, then
+// the reconciler read the server with nothing left to compare) still drops
+// the recent listing.
+func TestRecentMCPServers_AChangeSeenByALiveListingDropsIt(t *testing.T) {
+	adapter, fake, _ := recentTestAdapter(t)
+	_, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+
+	fake.setGeneration("github", 2)
+	_, err = adapter.ListMCPServers(t.Context())
+	require.NoError(t, err)
+	_, err = adapter.GetMCPServer(t.Context(), "github")
+	require.NoError(t, err)
+
+	servers, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), generationOf(servers, "github"))
+}
+
+// A deletion only a live listing sees drops the recent listing too.
+func TestRecentMCPServers_ADeletionSeenByALiveListingDropsIt(t *testing.T) {
+	adapter, fake, _ := recentTestAdapter(t)
+	_, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+
+	fake.mu.Lock()
+	fake.servers = fake.servers[:1]
+	fake.mu.Unlock()
+	_, err = adapter.ListMCPServers(t.Context())
+	require.NoError(t, err)
+	_, err = adapter.GetMCPServer(t.Context(), "gitlab")
+	require.Error(t, err)
+
+	servers, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, servers, 1)
+}
+
+// A clock that moved back does not make a listing look fresh.
+func TestRecentMCPServers_AClockMovedBackReadsAgain(t *testing.T) {
+	adapter, fake, now := recentTestAdapter(t)
+	_, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+
+	*now = now.Add(-time.Second)
+	_, err = adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), fake.lists.Load())
+}
+
+func generationOf(servers []api.MCPServerInfo, name string) int64 {
+	for _, server := range servers {
+		if server.Name == name {
+			return server.Generation
+		}
+	}
+	return 0
 }
