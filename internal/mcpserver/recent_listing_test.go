@@ -136,7 +136,7 @@ func TestRecentMCPServers_AConcurrentBurstReadsOnce(t *testing.T) {
 	assert.Equal(t, int32(1), fake.lists.Load())
 }
 
-// Within the TTL the listing is reused; past it, it is read again.
+// Within the TTL the listing is reused without a read.
 func TestRecentMCPServers_ReusesTheListingWithinItsTTL(t *testing.T) {
 	adapter, fake, now := recentTestAdapter(t)
 
@@ -144,11 +144,57 @@ func TestRecentMCPServers_ReusesTheListingWithinItsTTL(t *testing.T) {
 		_, err := adapter.RecentMCPServers(t.Context())
 		require.NoError(t, err)
 	}
-	assert.Equal(t, int32(1), fake.lists.Load())
-
-	*now = now.Add(recentListingTTL)
+	*now = now.Add(recentListingTTL - time.Nanosecond)
 	_, err := adapter.RecentMCPServers(t.Context())
 	require.NoError(t, err)
+	assert.Equal(t, int32(1), fake.lists.Load())
+}
+
+// Past the TTL a caller gets the listing it has at once, while it is read
+// again in the background: the next callers get the new one. A caller does
+// not wait for an API-server list (about a second on an installation) only
+// because the backstop expired.
+func TestRecentMCPServers_PastItsTTLAnswersAtOnceAndReadsAgain(t *testing.T) {
+	adapter, fake, now := recentTestAdapter(t)
+	_, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+
+	fake.mu.Lock()
+	fake.servers = append(fake.servers, recentTestServer("gitea"))
+	fake.mu.Unlock()
+	fake.release = make(chan struct{})
+	refreshed := make(chan struct{})
+	adapter.recent.refreshed = func() { close(refreshed) }
+	*now = now.Add(recentListingTTL)
+
+	// The read is held: the caller is answered without it.
+	servers, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, servers, 2, "the listing it has")
+
+	close(fake.release)
+	<-refreshed
+	servers, err = adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, servers, 3, "the listing read in the background")
+	assert.Equal(t, int32(2), fake.lists.Load())
+}
+
+// Past recentListingMaxStale the listing is not answered: the caller waits
+// for a read.
+func TestRecentMCPServers_PastMaxStaleWaitsForARead(t *testing.T) {
+	adapter, fake, now := recentTestAdapter(t)
+	_, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+
+	fake.mu.Lock()
+	fake.servers = append(fake.servers, recentTestServer("gitea"))
+	fake.mu.Unlock()
+	*now = now.Add(recentListingMaxStale)
+
+	servers, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, servers, 3)
 	assert.Equal(t, int32(2), fake.lists.Load())
 }
 
