@@ -112,7 +112,7 @@ func validateIdentityCheckConnectors(cfg config.OAuthServerConfig) error {
 // Identity implements api.BrowserIdentity: the person who signed in at
 // muster's identity provider.
 func (s *OAuthHTTPServer) Identity(ctx context.Context, returnURL *url.URL, code, codeVerifier string) (api.SignInIdentity, error) {
-	subject, err := s.oauthServer.RedeemIdentityCode(ctx, code, returnURL, codeVerifier)
+	subject, err := s.oauthServer.ExchangeIdentityCode(ctx, code, returnURL, codeVerifier)
 	if err != nil {
 		return api.SignInIdentity{}, err
 	}
