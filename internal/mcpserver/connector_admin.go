@@ -11,6 +11,7 @@ import (
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 var _ api.MCPServerConnectorAdmin = (*Adapter)(nil)
@@ -44,7 +45,7 @@ func withoutBlockedNames(server api.MCPServerInfo, admin bool) api.MCPServerInfo
 	}
 	approval := &api.MCPServerApproval{Rule: server.Approval.Rule}
 	for tool, setting := range server.Approval.Tools {
-		if setting == api.ApprovalBlock {
+		if setting == toolapproval.ApprovalBlock {
 			continue
 		}
 		if approval.Tools == nil {

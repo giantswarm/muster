@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
+
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 // An agent's approval settings: the entries of its tool list that carry
@@ -114,7 +116,7 @@ func (a *AgentApproval) Validate() error {
 		if g.Entry == AgentDefaultEntry {
 			setting = a.Default
 		}
-		if setting != ApprovalAllow {
+		if setting != toolapproval.ApprovalAllow {
 			return fmt.Errorf("approval grant for %q names no entry with Allow", g.Entry)
 		}
 	}
@@ -122,7 +124,7 @@ func (a *AgentApproval) Validate() error {
 }
 
 func validWrittenSetting(value string) bool {
-	return value == ApprovalAllow || value == ApprovalAsk || value == ApprovalBlock
+	return value == toolapproval.ApprovalAllow || value == toolapproval.ApprovalAsk || value == toolapproval.ApprovalBlock
 }
 
 // AgentTarget is what an agent entry is matched against: a server's tool
@@ -474,7 +476,7 @@ func ContextWithToolApprovalHeader(ctx context.Context, value string) context.Co
 	}
 	settings, err := ParseToolApprovalHeader(value)
 	if err != nil {
-		settings = &AgentApproval{Default: ApprovalAsk}
+		settings = &AgentApproval{Default: toolapproval.ApprovalAsk}
 	}
 	return WithAgentApproval(ctx, settings)
 }

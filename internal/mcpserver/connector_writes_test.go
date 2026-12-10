@@ -14,6 +14,7 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/client/filesystem"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 func call(t *testing.T, adapter *Adapter, tool string, args map[string]interface{}) (string, bool) {
@@ -46,7 +47,7 @@ func TestCreateRequiresApprovalSettings(t *testing.T) {
 	require.False(t, isErr)
 	require.Len(t, c.createdObjs, 1)
 	require.NotNil(t, c.createdObjs[0].Spec.Approval)
-	assert.Equal(t, api.ApprovalAsk, c.createdObjs[0].Spec.Approval.Rule, "a server not listed yet gets the preset's rule")
+	assert.Equal(t, toolapproval.ApprovalAsk, c.createdObjs[0].Spec.Approval.Rule, "a server not listed yet gets the preset's rule")
 
 	_, isErr = call(t, adapter, "mcpserver_create", remoteServerArgs(map[string]interface{}{"name": "pd", "approval": map[string]interface{}{
 		"rule": "Allow", "tools": map[string]interface{}{"delete": "Block"},
@@ -57,7 +58,7 @@ func TestCreateRequiresApprovalSettings(t *testing.T) {
 
 	_, isErr = call(t, adapter, "mcpserver_create", remoteServerArgs(map[string]interface{}{"name": "closed", "approval": map[string]interface{}{"rule": "Block"}}))
 	require.False(t, isErr, "a Block rule hides every tool without its own entry")
-	assert.Equal(t, api.ApprovalBlock, c.createdObjs[2].Spec.Approval.Rule)
+	assert.Equal(t, toolapproval.ApprovalBlock, c.createdObjs[2].Spec.Approval.Rule)
 
 	text, isErr = call(t, adapter, "mcpserver_create", remoteServerArgs(map[string]interface{}{"name": "bad", "approval": map[string]interface{}{"rule": "Deny"}}))
 	require.True(t, isErr)

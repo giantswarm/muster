@@ -10,6 +10,7 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/toolset"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 // withKubernetesFamily registers two instances of the kubernetes family,
@@ -42,36 +43,36 @@ func reportWorkflow(t *testing.T, rig *workflowRig, name string, step api.Workfl
 // gate resolves it: the named instance's setting, or the strictest instance's
 // when the step leaves the instance to the run; never as unavailable.
 func TestWorkflowReport_FamilyStep(t *testing.T) {
-	ask := api.ResolveConnectorApproval(&api.MCPServerApproval{Rule: api.ApprovalAsk}, "list_pods")
-	allow := api.ResolveConnectorApproval(&api.MCPServerApproval{Rule: api.ApprovalAllow}, "list_pods")
+	ask := api.ResolveConnectorApproval(&api.MCPServerApproval{Rule: toolapproval.ApprovalAsk}, "list_pods")
+	allow := api.ResolveConnectorApproval(&api.MCPServerApproval{Rule: toolapproval.ApprovalAllow}, "list_pods")
 
 	t.Run("every instance Allow reports Allow", func(t *testing.T) {
 		rig := newWorkflowRig(t)
-		withKubernetesFamily(t, rig, api.ApprovalAllow, api.ApprovalAllow)
+		withKubernetesFamily(t, rig, toolapproval.ApprovalAllow, toolapproval.ApprovalAllow)
 		got := reportWorkflow(t, rig, "pods", api.WorkflowStep{ID: "list", Tool: "x_kubernetes_list_pods", Args: map[string]any{}})
 		assert.Equal(t, allow, got)
 	})
 	t.Run("one instance Ask reports the strictest instance", func(t *testing.T) {
 		rig := newWorkflowRig(t)
-		withKubernetesFamily(t, rig, api.ApprovalAllow, api.ApprovalAsk)
+		withKubernetesFamily(t, rig, toolapproval.ApprovalAllow, toolapproval.ApprovalAsk)
 		got := reportWorkflow(t, rig, "pods", api.WorkflowStep{ID: "list", Tool: "x_kubernetes_list_pods", Args: map[string]any{"cluster": "{{cluster}}"}})
 		assert.Equal(t, ask, got)
 	})
 	t.Run("a step naming its instance reports that instance", func(t *testing.T) {
 		rig := newWorkflowRig(t)
-		withKubernetesFamily(t, rig, api.ApprovalAllow, api.ApprovalAsk)
+		withKubernetesFamily(t, rig, toolapproval.ApprovalAllow, toolapproval.ApprovalAsk)
 		assert.Equal(t, allow, reportWorkflow(t, rig, "pods-a", api.WorkflowStep{ID: "list", Tool: "x_kubernetes_list_pods", Args: map[string]any{"cluster": "k8s-a"}}))
 		assert.Equal(t, ask, reportWorkflow(t, rig, "pods-b", api.WorkflowStep{ID: "list", Tool: "x_kubernetes_list_pods", Args: map[string]any{"cluster": "k8s-b"}}))
 	})
 	t.Run("a step naming an instance that does not offer the tool stays unavailable", func(t *testing.T) {
 		rig := newWorkflowRig(t)
-		withKubernetesFamily(t, rig, api.ApprovalAllow, api.ApprovalAllow)
+		withKubernetesFamily(t, rig, toolapproval.ApprovalAllow, toolapproval.ApprovalAllow)
 		got := reportWorkflow(t, rig, "pods-c", api.WorkflowStep{ID: "list", Tool: "x_kubernetes_list_pods", Args: map[string]any{"cluster": "k8s-c"}})
 		assert.Equal(t, api.ToolApproval{Setting: api.ApprovalSettingAsk, Source: api.ApprovalSourceUnavailable}, got)
 	})
 	t.Run("an unknown step tool stays unavailable", func(t *testing.T) {
 		rig := newWorkflowRig(t)
-		withKubernetesFamily(t, rig, api.ApprovalAllow, api.ApprovalAllow)
+		withKubernetesFamily(t, rig, toolapproval.ApprovalAllow, toolapproval.ApprovalAllow)
 		got := reportWorkflow(t, rig, "unknown", api.WorkflowStep{ID: "any", Tool: "x_unknown_anything", Args: map[string]any{}})
 		assert.Equal(t, api.ToolApproval{Setting: api.ApprovalSettingAsk, Source: api.ApprovalSourceUnavailable}, got)
 	})
@@ -85,9 +86,9 @@ func TestWorkflowReport_FamilyStepAgreesWithTheGate(t *testing.T) {
 		ruleA, ruleB string
 		wantAsk      bool
 	}{
-		{"both Allow", api.ApprovalAllow, api.ApprovalAllow, false},
-		{"one Ask", api.ApprovalAllow, api.ApprovalAsk, true},
-		{"both Ask", api.ApprovalAsk, api.ApprovalAsk, true},
+		{"both Allow", toolapproval.ApprovalAllow, toolapproval.ApprovalAllow, false},
+		{"one Ask", toolapproval.ApprovalAllow, toolapproval.ApprovalAsk, true},
+		{"both Ask", toolapproval.ApprovalAsk, toolapproval.ApprovalAsk, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			rig := newWorkflowRig(t)
