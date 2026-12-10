@@ -627,9 +627,6 @@ func EstablishConnectionWithTokenExchange(
 	if delegated && serverInfo.AuthConfig.TokenExchange.IDJAG != nil {
 		return nil, fmt.Errorf("ID-JAG delegation requires Dex delegation support")
 	}
-	if err := validateIDJAGResourceMetadata(ctx, serverInfo); err != nil {
-		return nil, err
-	}
 	var idToken, userID string
 	if delegated {
 		idToken, userID = caller.Token, delegatedCacheKey(sessionID, serverInfo.Name)
@@ -702,8 +699,9 @@ func EstablishConnectionWithTokenExchange(
 	}
 
 	// Perform the token exchange.
-	backendToken, err := api.ExchangeBackendToken(
+	backendToken, err := exchangeBackendToken(
 		ctx,
+		serverInfo,
 		oauthHandler,
 		idToken,
 		userID,
@@ -728,7 +726,7 @@ func EstablishConnectionWithTokenExchange(
 			Subject: logging.TruncateIdentifier(sub),
 			UserID:  logging.TruncateIdentifier(userID),
 			Target:  serverInfo.Name,
-			Details: tokenExchangeAuditDetails(serverInfo.AuthConfig.TokenExchange),
+			Details: tokenExchangeAuditDetails(&exchangeConfig.TokenExchangeConfig),
 			Error:   err.Error(),
 		})
 
@@ -749,7 +747,7 @@ func EstablishConnectionWithTokenExchange(
 		Subject: logging.TruncateIdentifier(sub),
 		UserID:  logging.TruncateIdentifier(userID),
 		Target:  serverInfo.Name,
-		Details: tokenExchangeAuditDetails(serverInfo.AuthConfig.TokenExchange),
+		Details: tokenExchangeAuditDetails(&exchangeConfig.TokenExchangeConfig),
 	})
 
 	// Extract the exchanged token's expiry for proactive pool refresh.
