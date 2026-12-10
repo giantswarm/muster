@@ -22,8 +22,9 @@ func (e *TokenExchanger) probeIDJAG(ctx context.Context, configuration *api.Toke
 	switch api.ClassifyTokenExchangeError(probeError) {
 	case api.TokenExchangeFailureNone:
 	case api.TokenExchangeFailureConnector:
-		// Without a configured connector each request names the person's own,
-		// so an unknown empty connector only shows that Dex answered.
+		// Without connectorId an ID-JAG request sends no connector_id and Dex
+		// reads the connector from the subject token. This probe is a regular
+		// exchange, which names no connector, so the refusal shows that Dex answered.
 		if configuration.ConnectorID != "" {
 			return probeError
 		}
