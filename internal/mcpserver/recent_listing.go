@@ -38,6 +38,8 @@ type recentListing struct {
 	// changes is observedServers.changes when the read began.
 	changes uint64
 	flights singleflight.Group
+	// waiting is called when a caller has joined the shared read (tests).
+	waiting func()
 }
 
 // RecentMCPServers implements api.MCPServerRecentListing: the served
@@ -50,7 +52,7 @@ func (a *Adapter) RecentMCPServers(ctx context.Context) ([]api.MCPServerInfo, er
 	now := a.observed.clockNow()
 	changes := a.observed.changes.Load()
 	r.mu.Lock()
-	if r.infos != nil && r.changes == changes && now.Sub(r.readAt) < recentListingTTL {
+	if r.infos != nil && r.changes == changes && !now.Before(r.readAt) && now.Sub(r.readAt) < recentListingTTL {
 		infos := slices.Clone(r.infos)
 		r.mu.Unlock()
 		return infos, nil
@@ -63,16 +65,26 @@ func (a *Adapter) RecentMCPServers(ctx context.Context) ([]api.MCPServerInfo, er
 		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recentListingTimeout)
 		defer cancel()
 		startedAt := a.observed.clockNow()
+		// The count before the read: a change seen while it runs may be
+		// missing from its answer, so it leaves the count past this one and
+		// the listing is read again. A change the listing counted itself is
+		// in its answer.
 		before := a.observed.changes.Load()
-		infos, err := a.ListMCPServers(readCtx)
+		infos, changed, err := a.listAndObserve(readCtx)
 		if err != nil {
 			return nil, err
+		}
+		if changed {
+			before++
 		}
 		r.mu.Lock()
 		r.infos, r.readAt, r.changes = infos, startedAt, before
 		r.mu.Unlock()
 		return infos, nil
 	})
+	if r.waiting != nil {
+		r.waiting()
+	}
 	select {
 	case result := <-read:
 		if result.Err != nil {

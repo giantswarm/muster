@@ -20,8 +20,9 @@ type observedServers struct {
 	// now is the clock; nil is clock.Now.
 	now func() time.Time
 	// changes counts the definitions seen to change: a server read for the
-	// first time, with another UID or generation, or found deleted. The
-	// recent listing (recent_listing.go) is dropped when it moves.
+	// first time, with another UID or generation, or found deleted, by a
+	// single read or by a listing. The recent listing (recent_listing.go) is
+	// dropped when it moves.
 	changes atomic.Uint64
 }
 
@@ -78,7 +79,10 @@ func (o *observedServers) get(key string) (*api.MCPServerInfo, time.Time, bool) 
 // no longer served. startedAt is when the listing's read began: a definition
 // recorded after it (a single read that finished meanwhile) is newer than the
 // listing and is kept.
-func (o *observedServers) replaceAll(infos []api.MCPServerInfo, startedAt time.Time) {
+//
+// It reports whether it counted a change: the servers listed differ from the
+// ones remembered before in key, UID or generation.
+func (o *observedServers) replaceAll(infos []api.MCPServerInfo, startedAt time.Time) (changed bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	now := o.clockNow()
@@ -95,7 +99,27 @@ func (o *observedServers) replaceAll(infos []api.MCPServerInfo, startedAt time.T
 		}
 		next[key] = observedServer{info: info, at: now}
 	}
+	changed = definitionsDiffer(o.byKey, next)
+	if changed {
+		o.changes.Add(1)
+	}
 	o.byKey = next
+	return changed
+}
+
+// definitionsDiffer reports whether two sets of remembered definitions name
+// other servers, or a server with another UID or generation.
+func definitionsDiffer(before, after map[string]observedServer) bool {
+	if len(before) != len(after) {
+		return true
+	}
+	for key, b := range before {
+		a, ok := after[key]
+		if !ok || a.info.UID != b.info.UID || a.info.Generation != b.info.Generation {
+			return true
+		}
+	}
+	return false
 }
 
 // all returns copies of every remembered definition and the oldest read.
