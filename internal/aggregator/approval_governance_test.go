@@ -2,7 +2,9 @@ package aggregator
 
 import (
 	"context"
+	"reflect"
 	"testing"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
@@ -158,5 +160,8 @@ func TestGovernance_ListingsReportForTheCaller(t *testing.T) {
 func TestGovernance_UnmatchedSafeListIsReported(t *testing.T) {
 	rig, _ := governedRig(t, api.GovernanceGoverned)
 	rig.server.applyApprovals(rig.ctx, []mcp.Tool{approvalSoloTool("agent-manager", "list_agents")})
-	assert.Equal(t, map[string][]string{"agent-manager": {"unknown_read"}}, rig.server.UnmatchedSafeLists())
+	// The check runs in the background of the listing.
+	require.Eventually(t, func() bool {
+		return reflect.DeepEqual(map[string][]string{"agent-manager": {"unknown_read"}}, rig.server.UnmatchedSafeLists())
+	}, 5*time.Second, time.Millisecond)
 }

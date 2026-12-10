@@ -79,7 +79,7 @@ func connectorApprovals(ctx context.Context) (approvals map[string]*api.MCPServe
 // what is reported; a call is refused at dispatch).
 func (a *AggregatorServer) applyApprovals(ctx context.Context, tools []mcp.Tool) []mcp.Tool {
 	out := a.resolveApprovals(ctx, tools)
-	a.checkSafeLists(ctx)
+	a.checkSafeListsInBackground(ctx)
 	reason := a.approvalUnavailable(ctx)
 	if _, isPrincipal := api.OrganizationPrincipalFromContext(ctx); isPrincipal {
 		// A principal's call that asks is refused (principalCannotBeAsked).
