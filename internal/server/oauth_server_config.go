@@ -208,7 +208,15 @@ func buildOAuthServerOptions(cfg config.OAuthServerConfig, logger *slog.Logger, 
 		oauth.WithSecurityEventRateLimiter(securityLimiter),
 		oauth.WithClientRegistrationRateLimiter(registrationLimiter),
 		oauth.WithMetadataFetchRateLimiter(metadataLimiter),
+		// A client secret check is a bcrypt comparison, ~60 ms of CPU: a
+		// burst of token exchanges by one broker client would otherwise
+		// exhaust muster's CPU quota. Secrets shorter than 32 characters are
+		// never cached (mcp-oauth), and seedBrokerClients refuses them.
+		oauthserver.WithClientSecretCache(0, 0),
 	)
+	if cfg.ClientSecretFailureLimit {
+		opts = append(opts, oauthserver.WithClientSecretFailureLimit(0, 0))
+	}
 	cleanup := sync.OnceFunc(func() {
 		ipLimiter.Stop()
 		userLimiter.Stop()
@@ -256,6 +264,12 @@ func validateBrokerTarget(audience string, target config.BrokerTargetConfig, tru
 	return nil
 }
 
+// MinBrokerClientSecretLength is the shortest broker client secret muster
+// seeds: 32 random bytes in base64 are 43 or 44 characters. A shorter secret
+// may be human-chosen, and the OAuth server caches checked secrets by their
+// SHA-256 (mcp-oauth never caches one this short either).
+const MinBrokerClientSecretLength = 32
+
 // seedBrokerClients ensures each configured confidential broker client exists
 // in the OAuth server's store, recreating its record from the same id+secret on
 // every startup. mcp-oauth stores a broker client's record (id -> bcrypt secret
@@ -264,8 +278,8 @@ func validateBrokerTarget(audience string, target config.BrokerTargetConfig, tru
 // client record gone, so every exchange returns invalid_client. Seeding makes a
 // wipe self-heal.
 //
-// Best-effort: a missing secret handler (non-Kubernetes mode) or an unresolvable
-// secret is logged and skipped rather than failing startup -- the broker would
+// Best-effort: a missing secret handler (non-Kubernetes mode), an unresolvable
+// secret or one shorter than MinBrokerClientSecretLength is logged and skipped rather than failing startup -- the broker would
 // surface the missing client later, and crashing muster over a transient secret
 // read helps no one.
 func seedBrokerClients(ctx context.Context, srv *oauth.Server, broker config.TokenExchangeBrokerConfig, logger *slog.Logger) {
@@ -317,6 +331,11 @@ func seedBrokerClients(ctx context.Context, srv *oauth.Server, broker config.Tok
 		}
 		if clientSecret == "" {
 			logger.Warn("Skipping broker client seed: empty client secret", "client_id", clientID)
+			continue
+		}
+		if len(clientSecret) < MinBrokerClientSecretLength {
+			logger.Error("Skipping broker client seed: client secret too short; generate one with `openssl rand -base64 32`",
+				"client_id", clientID, "length", len(clientSecret), "minimum", MinBrokerClientSecretLength)
 			continue
 		}
 

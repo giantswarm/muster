@@ -512,6 +512,7 @@ When discovering a backend, missing resources, same-origin aliases and cross-ori
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
+| `clientSecretFailureLimit` | `bool` | `false` | Refuses a confidential client's secret checks that are not cached with 429 once a source has failed 10 checks of that client's secret, refilling one a second. muster takes the source from the connection's address: behind a shared proxy every client shares one source, and anyone who knows a client ID can keep that client's uncached checks refused. Checked secrets are cached for 5 minutes either way. |
 | `trustedProxyCIDRs` | `[]string` | `[]` | CIDRs from which `X-Forwarded-Proto` and `X-Forwarded-Host` headers are trusted for DPoP htu URL reconstruction. Required when muster runs behind a reverse proxy that terminates TLS. |
 
 #### RFC 8693 Token Exchange
@@ -684,7 +685,7 @@ The broker reports the effective downstream scopes in its response. If Dex omits
 |-------|------|---------|-------------|
 | `clientAudiences` | `map[string][]string` | `{}` | Per-client audience allowlist: broker client ID → audiences it may request. A miss returns `invalid_target`. |
 | `targets` | `map[string]BrokerTargetConfig` | `{}` | Audience name (e.g. a cluster name) → downstream target: a Dex exchange (`dexTokenEndpoint`) or the release of the person's own grant (`grantIssuer`). |
-| `brokerClients` | `map[string]BrokerClientConfig` | `{}` | Confidential broker clients seeded at startup, keyed by client id: `clientCredentialsSecretRef` (a Kubernetes Secret with `client-id`/`client-secret`) or `clientSecretFile` (a file holding the secret, for deployments without a Kubernetes Secret store), plus optional informational `scopes`. |
+| `brokerClients` | `map[string]BrokerClientConfig` | `{}` | Confidential broker clients seeded at startup, keyed by client id: `clientCredentialsSecretRef` (a Kubernetes Secret with `client-id`/`client-secret`) or `clientSecretFile` (a file holding the secret, for deployments without a Kubernetes Secret store), plus optional informational `scopes`. The secret must have at least 32 characters (`openssl rand -base64 32`): muster logs an error, does not seed a shorter one, and still starts. Replace a shorter secret before upgrading: a client already in Valkey keeps working, uncached, but with the in-memory store or a new Valkey the client is gone and its token requests fail with `invalid_client`. |
 | `allowPrivateIP` | `bool` | `false` | Deprecated: lets a target's token endpoint be a private IP literal (`https://10.0.0.1/token`). A hostname needs no setting: the broker dials any address a target's hostname resolves to. Name each endpoint by hostname, then remove it. Still accepted; logs a startup warning. |
 
 **BrokerTargetConfig fields (Dex exchange target):**

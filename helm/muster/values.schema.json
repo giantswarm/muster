@@ -547,6 +547,9 @@
                                         "type": "string"
                                     }
                                 },
+                                "clientSecretFailureLimit": {
+                                    "type": "boolean"
+                                },
                                 "delegation": {
                                     "type": "object",
                                     "additionalProperties": false,

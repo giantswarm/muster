@@ -223,6 +223,9 @@ data:
           trustedProxyCIDRs:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          {{- if .Values.muster.oauth.server.clientSecretFailureLimit }}
+          clientSecretFailureLimit: true
+          {{- end }}
           {{- with .Values.muster.oauth.server.resourceIdentifier }}
           resourceIdentifier: {{ . | quote }}
           {{- end }}

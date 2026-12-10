@@ -213,6 +213,7 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | muster.oauth.server.principalAudiences | list | `[]` |  |
 | muster.oauth.server.tokenExchangeBroker | object | `{}` |  |
 | muster.oauth.server.trustedProxyCIDRs | list | `[]` |  |
+| muster.oauth.server.clientSecretFailureLimit | bool | `false` |  |
 | muster.oauth.server.resourceIdentifier | string | `""` |  |
 | muster.observability.otel.endpoint | string | `""` |  |
 | muster.observability.otel.protocol | string | `"grpc"` |  |

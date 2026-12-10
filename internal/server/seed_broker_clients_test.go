@@ -51,7 +51,7 @@ func TestSeedBrokerClients(t *testing.T) {
 	ctx := context.Background()
 	const (
 		clientID = "broker-client-id"
-		secret   = "broker-client-secret"
+		secret   = "kB7rQ2xN9vLm4TzW8pYc1HdF6sJg3EaU0oRiVnXtZqM"
 	)
 
 	t.Run("seeds client from secret", func(t *testing.T) {
@@ -97,5 +97,77 @@ func TestSeedBrokerClients(t *testing.T) {
 	t.Run("empty config is a no-op", func(t *testing.T) {
 		srv := newTestOAuthServer(t)
 		seedBrokerClients(ctx, srv, config.TokenExchangeBrokerConfig{}, slog.Default())
+	})
+
+	t.Run("refuses a secret shorter than the minimum", func(t *testing.T) {
+		srv := newTestOAuthServer(t)
+		short := secret[:MinBrokerClientSecretLength-1]
+		prev := api.GetSecretCredentialsHandler()
+		api.RegisterSecretCredentialsHandler(&stubSecretHandler{
+			creds: &api.ClientCredentials{ClientID: clientID, ClientSecret: short},
+		})
+		t.Cleanup(func() { api.RegisterSecretCredentialsHandler(prev) })
+
+		seedBrokerClients(ctx, srv, config.TokenExchangeBrokerConfig{
+			DefaultSecretNamespace: "agent-platform",
+			BrokerClients: map[string]config.BrokerClientConfig{
+				clientID: {ClientCredentialsSecretRef: &config.BrokerSecretRefConfig{Name: "muster-broker-clients"}},
+			},
+		}, slog.Default())
+
+		if err := srv.ValidateClientCredentials(ctx, clientID, short); err == nil {
+			t.Error("a broker client with a short secret was seeded")
+		}
+	})
+
+	t.Run("keeps a client already stored with a short secret", func(t *testing.T) {
+		srv := newTestOAuthServer(t)
+		short := secret[:MinBrokerClientSecretLength-1]
+		// Seeded before the minimum existed, as an installation's Valkey still holds it.
+		if _, err := srv.EnsureConfidentialClient(ctx, clientID, short, nil); err != nil {
+			t.Fatalf("EnsureConfidentialClient: %v", err)
+		}
+		prev := api.GetSecretCredentialsHandler()
+		api.RegisterSecretCredentialsHandler(&stubSecretHandler{
+			creds: &api.ClientCredentials{ClientID: clientID, ClientSecret: short},
+		})
+		t.Cleanup(func() { api.RegisterSecretCredentialsHandler(prev) })
+
+		seedBrokerClients(ctx, srv, config.TokenExchangeBrokerConfig{
+			DefaultSecretNamespace: "agent-platform",
+			BrokerClients: map[string]config.BrokerClientConfig{
+				clientID: {ClientCredentialsSecretRef: &config.BrokerSecretRefConfig{Name: "muster-broker-clients"}},
+			},
+		}, slog.Default())
+
+		if err := srv.ValidateClientCredentials(ctx, clientID, short); err != nil {
+			t.Errorf("the stored client stopped working: %v", err)
+		}
+	})
+
+	t.Run("loses a short-secret client when the in-memory store restarts", func(t *testing.T) {
+		short := secret[:MinBrokerClientSecretLength-1]
+		prev := api.GetSecretCredentialsHandler()
+		api.RegisterSecretCredentialsHandler(&stubSecretHandler{
+			creds: &api.ClientCredentials{ClientID: clientID, ClientSecret: short},
+		})
+		t.Cleanup(func() { api.RegisterSecretCredentialsHandler(prev) })
+		broker := config.TokenExchangeBrokerConfig{
+			DefaultSecretNamespace: "agent-platform",
+			BrokerClients: map[string]config.BrokerClientConfig{
+				clientID: {ClientCredentialsSecretRef: &config.BrokerSecretRefConfig{Name: "muster-broker-clients"}},
+			},
+		}
+		before := newTestOAuthServer(t)
+		if _, err := before.EnsureConfidentialClient(ctx, clientID, short, nil); err != nil {
+			t.Fatalf("EnsureConfidentialClient: %v", err)
+		}
+
+		restarted := newTestOAuthServer(t) // a new in-memory store, as after a pod restart
+		seedBrokerClients(ctx, restarted, broker, slog.Default())
+
+		if err := restarted.ValidateClientCredentials(ctx, clientID, short); err == nil {
+			t.Error("a short-secret client was seeded again after the restart")
+		}
 	})
 }
