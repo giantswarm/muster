@@ -169,6 +169,17 @@ func ValidateAdvertisedResource(declared, serverURL string) error {
 	return nil
 }
 
+// ValidateAdvertisedAuthorizationServer checks that an issuer listed in a
+// resource's RFC 9728 authorization_servers, with no operator pin, is on the
+// MCP server's origin: the resource then vouches only for an authorization
+// server it serves itself.
+func ValidateAdvertisedAuthorizationServer(issuer, serverURL string) error {
+	if err := sameOrigin(issuer, serverURL); err != nil {
+		return fmt.Errorf("advertised authorization server: %w", err)
+	}
+	return nil
+}
+
 // ProtectedResourceMetadataURLs returns the RFC 9728 well-known URLs to probe
 // for an MCP server, most specific first: the path-inserted form the MCP
 // specification mandates, then the root form for a server that serves one

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -20,10 +21,12 @@ import (
 	"time"
 
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
+	"github.com/giantswarm/mcp-oauth/server"
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/config"
+	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 )
 
 type idJAGTransport func(*http.Request) (*http.Response, error)
@@ -51,7 +54,7 @@ func idJAGFixture(t *testing.T) (*TokenExchanger, *ExchangeRequest, *atomic.Int3
 		switch {
 		case strings.Contains(request.URL.Path, ".well-known"):
 			issuer := "https://" + request.URL.Host
-			answer = map[string]any{"issuer": issuer, "token_endpoint": issuer + "/token"}
+			answer = map[string]any{"issuer": issuer, "token_endpoint": issuer + "/token", "grant_types_supported": []string{"authorization_code", server.GrantTypeJWTBearer}}
 		case request.URL.Host == "dex.test":
 			require.NoError(t, request.ParseForm())
 			require.Equal(t, "urn:ietf:params:oauth:grant-type:token-exchange", request.Form.Get("grant_type"))
@@ -338,7 +341,7 @@ func TestIDJAGDiscoveryRefusesPrivateAddressesByDefault(t *testing.T) {
 	exchanger := NewTokenExchangerWithOptions(TokenExchangerOptions{ClientAssertionSigner: fixture.clientAssertionSigner})
 	request.Config.IDJAG.Issuer = server.URL
 	_, err := exchanger.Exchange(t.Context(), request)
-	require.ErrorContains(t, err, "metadata discovery failed")
+	require.ErrorContains(t, err, "ID-JAG authorization server metadata discovery")
 	require.Zero(t, connections.Load(), "metadata discovery must reject private addresses before connecting")
 }
 
@@ -350,4 +353,58 @@ func TestIDJAGMissingClientKeyIsCredentialsFailure(t *testing.T) {
 	require.Zero(t, calls.Load())
 	err = exchanger.probeIDJAG(t.Context(), request.Config)
 	require.Equal(t, api.TokenExchangeFailureCredentials, api.ClassifyTokenExchangeError(err))
+}
+
+func TestIDJAGResourceAuthorizationServerMetadata(t *testing.T) {
+	for name, test := range map[string]struct {
+		metadata map[string]any
+		want     api.TokenExchangeFailureClass
+	}{
+		"JWT bearer grant listed": {
+			metadata: map[string]any{"grant_types_supported": []string{"authorization_code", server.GrantTypeJWTBearer}},
+			want:     api.TokenExchangeFailureNone,
+		},
+		"JWT bearer grant missing": {
+			metadata: map[string]any{"grant_types_supported": []string{"authorization_code", "refresh_token"}},
+			want:     api.TokenExchangeFailureMetadata,
+		},
+		"grant_types_supported absent": {
+			want: api.TokenExchangeFailureMetadata,
+		},
+		"ID-JAG profile without the JWT bearer grant": {
+			metadata: map[string]any{"authorization_grant_profiles_supported": []string{server.GrantProfileIDJAG}},
+			want:     api.TokenExchangeFailureMetadata,
+		},
+		"issuer identifies another authorization server": {
+			metadata: map[string]any{"issuer": "https://other.test", "grant_types_supported": []string{server.GrantTypeJWTBearer}},
+			want:     api.TokenExchangeFailureMetadata,
+		},
+		"issuer differs by a trailing slash": {
+			metadata: map[string]any{"issuer": "https://backend.test/", "grant_types_supported": []string{server.GrantTypeJWTBearer}},
+			want:     api.TokenExchangeFailureMetadata,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			exchanger, request, _ := idJAGFixture(t)
+			base := exchanger.idJAGHTTPClient.Transport
+			transport := idJAGTransport(func(request *http.Request) (*http.Response, error) {
+				if request.Method == http.MethodPost {
+					return &http.Response{StatusCode: 400, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"error":"invalid_grant"}`)), Request: request}, nil
+				}
+				if request.URL.Host != "backend.test" {
+					return base.RoundTrip(request)
+				}
+				document := map[string]any{"issuer": "https://backend.test", "token_endpoint": "https://backend.test/token"}
+				maps.Copy(document, test.metadata)
+				body, err := json.Marshal(document)
+				require.NoError(t, err)
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(body))), Request: request}, nil
+			})
+			exchanger.idJAGHTTPClient = &http.Client{Transport: transport}
+			exchanger.idJAGMetadataClient = pkgoauth.NewClient(pkgoauth.WithHTTPClient(exchanger.idJAGHTTPClient))
+			exchanger.client = oidc.NewTokenExchangeClientWithOptions(oidc.TokenExchangeClientOptions{AllowPrivateIP: true, HTTPClient: exchanger.idJAGHTTPClient})
+			err := exchanger.probeIDJAG(t.Context(), request.Config)
+			require.Equal(t, test.want, api.ClassifyTokenExchangeError(err), "%v", err)
+		})
+	}
 }

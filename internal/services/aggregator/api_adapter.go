@@ -271,6 +271,12 @@ func (a *APIAdapter) DeregisterServer(name string) error {
 func (a *APIAdapter) Register() {
 	api.RegisterAggregator(a)
 	api.RegisterServerToolResolver(a)
+	api.RegisterIDJAGResolver(a)
+}
+
+// ResolveIDJAG implements api.IDJAGResolver.
+func (a *APIAdapter) ResolveIDJAG(ctx context.Context, serverKey, serverURL string, grant *api.IDJAGConfig) (*api.IDJAGConfig, error) {
+	return aggregator.ResolveIDJAG(ctx, serverKey, serverURL, grant)
 }
 
 // ResolveServerTool implements api.ServerToolResolver.
