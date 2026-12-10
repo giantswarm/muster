@@ -9,9 +9,9 @@ require (
 	github.com/Masterminds/sprig/v3 v3.3.0
 	github.com/alicebob/miniredis/v2 v2.41.0
 	github.com/aws/aws-sdk-go-v2 v1.49.1
-	github.com/aws/aws-sdk-go-v2/config v1.33.29
-	github.com/aws/aws-sdk-go-v2/credentials v1.21.10
-	github.com/aws/aws-sdk-go-v2/service/sts v1.56.0
+	github.com/aws/aws-sdk-go-v2/config v1.33.30
+	github.com/aws/aws-sdk-go-v2/credentials v1.21.11
+	github.com/aws/aws-sdk-go-v2/service/sts v1.56.1
 	github.com/briandowns/spinner v1.23.2
 	github.com/chzyer/readline v1.5.1
 	github.com/cyberphone/json-canonicalization v0.0.0-20261011152517-32a48195b9b2
