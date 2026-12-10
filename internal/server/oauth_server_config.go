@@ -213,8 +213,10 @@ func buildOAuthServerOptions(cfg config.OAuthServerConfig, logger *slog.Logger, 
 		// exhaust muster's CPU quota. Secrets shorter than 32 characters are
 		// never cached (mcp-oauth), and seedBrokerClients refuses them.
 		oauthserver.WithClientSecretCache(0, 0),
-		oauthserver.WithClientSecretFailureLimit(0, 0),
 	)
+	if cfg.ClientSecretFailureLimit {
+		opts = append(opts, oauthserver.WithClientSecretFailureLimit(0, 0))
+	}
 	cleanup := sync.OnceFunc(func() {
 		ipLimiter.Stop()
 		userLimiter.Stop()

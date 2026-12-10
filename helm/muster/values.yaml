@@ -1289,6 +1289,13 @@ muster:
       # behind a reverse proxy. Example: ["10.0.0.0/8", "172.16.0.0/12"]
       trustedProxyCIDRs: []
 
+      # Refuse a client's uncached secret checks from a source with 429 after
+      # 10 failed checks, refilling one a second. muster takes the source from
+      # the connection's address: behind a shared proxy every client shares
+      # it, and anyone who knows a client ID can keep that client's uncached
+      # checks refused. Enable it only where that trade-off is acceptable.
+      clientSecretFailureLimit: false
+
       # Canonical URI identifying this muster instance as an RFC 8707 resource server.
       # When set, access tokens carry this value in their aud claim and tokens bound
       # to a different resource are rejected, preventing replay across resource servers

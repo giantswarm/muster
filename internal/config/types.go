@@ -855,6 +855,14 @@ type OAuthServerConfig struct {
 	// Required when muster runs behind a reverse proxy that terminates TLS.
 	TrustedProxyCIDRs []string `yaml:"trustedProxyCIDRs,omitempty"`
 
+	// ClientSecretFailureLimit refuses a confidential client's uncached
+	// secret checks from a source with 429 once that source has failed
+	// 10 checks of the client's secret, refilling one a second. muster takes
+	// the source from the connection's address, so behind a shared proxy
+	// every client shares one source, and anyone who knows a client ID can
+	// keep that client's uncached checks refused. Off by default.
+	ClientSecretFailureLimit bool `yaml:"clientSecretFailureLimit,omitempty"`
+
 	// ResourceIdentifier is the canonical URI that identifies this muster instance
 	// as an RFC 8707 resource server. When set, access tokens carry this value in
 	// their aud claim and tokens bound to a different resource are rejected, preventing

@@ -125,6 +125,21 @@ func TestBuildOAuthServerOptions_NoErrorWhenFieldsAbsent(t *testing.T) {
 	require.NotEmpty(t, opts)
 }
 
+func TestBuildOAuthServerOptions_ClientSecretFailureLimitIsOptIn(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.OAuthServerConfig{BaseURL: "https://muster.example.com"}
+	without, cleanupWithout, err := buildOAuthServerOptions(cfg, nil, nil, nil)
+	require.NoError(t, err)
+	t.Cleanup(cleanupWithout)
+	cfg.ClientSecretFailureLimit = true
+	with, cleanupWith, err := buildOAuthServerOptions(cfg, nil, nil, nil)
+	require.NoError(t, err)
+	t.Cleanup(cleanupWith)
+
+	require.Len(t, with, len(without)+1, "clientSecretFailureLimit adds the failure limit option")
+}
+
 func TestToTrustedIssuer_MapsAllFields(t *testing.T) {
 	t.Parallel()
 
