@@ -169,13 +169,13 @@ func ValidateAdvertisedResource(declared, serverURL string) error {
 	return nil
 }
 
-// ValidateDiscoveredIssuer checks that an authorization server issuer taken
-// from a resource's own metadata, with no operator pin, is on the MCP server's
-// origin: the resource then vouches only for an authorization server it serves
-// itself.
-func ValidateDiscoveredIssuer(issuer, serverURL string) error {
+// ValidateAdvertisedAuthorizationServer checks that an issuer listed in a
+// resource's RFC 9728 authorization_servers, with no operator pin, is on the
+// MCP server's origin: the resource then vouches only for an authorization
+// server it serves itself.
+func ValidateAdvertisedAuthorizationServer(issuer, serverURL string) error {
 	if err := sameOrigin(issuer, serverURL); err != nil {
-		return fmt.Errorf("discovered issuer: %w", err)
+		return fmt.Errorf("advertised authorization server: %w", err)
 	}
 	return nil
 }

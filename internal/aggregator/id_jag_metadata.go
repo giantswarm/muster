@@ -64,7 +64,7 @@ func resolveIDJAGIssuer(pinned, serverURL string, metadata *ProtectedResourceMet
 	if err := api.ValidateIDJAGIssuer(issuer); err != nil {
 		return "", fmt.Errorf("discovered %w", err)
 	}
-	if err := pkgoauth.ValidateDiscoveredIssuer(issuer, serverURL); err != nil {
+	if err := pkgoauth.ValidateAdvertisedAuthorizationServer(issuer, serverURL); err != nil {
 		return "", fmt.Errorf("ID-JAG issuer is not on the backend's origin, pin it with idJAG.issuer: %w", err)
 	}
 	return issuer, nil

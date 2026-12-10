@@ -199,13 +199,26 @@ func (c *Client) doDiscoverMetadata(ctx context.Context, issuer string) (*Metada
 // slash means the same server. The `iss` value comes from the authorization
 // server itself, which must send the identifier it publishes.
 func verifyIssuerIdentity(requested, advertised string) error {
-	if advertised == "" {
-		return fmt.Errorf("AS metadata for %q carries no issuer (RFC 8414 §3.3)", requested)
-	}
-	if strings.TrimSuffix(advertised, "/") != strings.TrimSuffix(requested, "/") {
-		return fmt.Errorf("AS metadata issuer mismatch: fetched for %q but the document reports %q (RFC 8414 §3.3)", requested, advertised)
+	if strings.TrimSuffix(advertised, "/") != strings.TrimSuffix(requested, "/") || advertised == "" {
+		return &IssuerIdentityError{Requested: requested, Advertised: advertised}
 	}
 	return nil
+}
+
+// IssuerIdentityError reports authorization server metadata whose `issuer`
+// is absent or does not identify the issuer it was retrieved for
+// (RFC 8414 section 3.3). The authorization server answered, so retrying
+// the same document gives the same result.
+type IssuerIdentityError struct {
+	Requested  string
+	Advertised string
+}
+
+func (e *IssuerIdentityError) Error() string {
+	if e.Advertised == "" {
+		return fmt.Sprintf("AS metadata for %q carries no issuer (RFC 8414 §3.3)", e.Requested)
+	}
+	return fmt.Sprintf("AS metadata issuer mismatch: fetched for %q but the document reports %q (RFC 8414 §3.3)", e.Requested, e.Advertised)
 }
 
 // fetchMetadata fetches metadata from a specific URL.
