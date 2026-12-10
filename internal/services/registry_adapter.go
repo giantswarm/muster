@@ -50,6 +50,16 @@ func (r *RegistryAdapter) Register() {
 	api.RegisterServiceRegistry(r)
 }
 
+// StateVersion implements api.StateVersioned for a service that counts its
+// state changes (every BaseService).
+func (a *serviceInfoAdapter) StateVersion() (uint64, bool) {
+	versioned, ok := a.service.(interface{ StateVersion() uint64 })
+	if !ok {
+		return 0, false
+	}
+	return versioned.StateVersion(), true
+}
+
 // serviceInfoAdapter adapts a Service to implement api.ServiceInfo and
 // api.ConfigurableService.
 type serviceInfoAdapter struct {

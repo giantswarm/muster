@@ -12,6 +12,7 @@ type BaseService struct {
 	serviceType   ServiceType
 	dependencies  []string
 	state         ServiceState
+	stateVersion  uint64
 	health        HealthStatus
 	lastError     error
 	stateChangeCb StateChangeCallback
@@ -26,6 +27,14 @@ func NewBaseService(name string, serviceType ServiceType, dependencies []string)
 		state:        StateUnknown,
 		health:       HealthUnknown,
 	}
+}
+
+// StateVersion counts the service's state changes: two reads with the same
+// version saw no change of state in between, even one that was undone.
+func (b *BaseService) StateVersion() uint64 {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.stateVersion
 }
 
 // GetName returns the service name
@@ -76,6 +85,9 @@ func (b *BaseService) UpdateState(newState ServiceState, health HealthStatus, er
 	b.mu.Lock()
 	oldState := b.state
 	b.state = newState
+	if oldState != newState {
+		b.stateVersion++
+	}
 	b.health = health
 	b.lastError = err
 	callback := b.stateChangeCb

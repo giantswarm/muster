@@ -50,3 +50,27 @@ func TestApplyApprovals_DoesNotWaitForTheSafeListCheck(t *testing.T) {
 	close(store.release)
 	require.Eventually(t, func() bool { return !r.agg.safeLists.running.Load() }, 5*time.Second, time.Millisecond)
 }
+
+// panickingGetStore panics on every single-entry read.
+type panickingGetStore struct{ *gatedCapStore }
+
+func (s *panickingGetStore) Get(context.Context, string, string) (*oauthstore.Capabilities, error) {
+	panic("store bug")
+}
+
+// A check that panics is logged and ends; it does not take the process down,
+// and the next listing can start one again.
+func TestApplyApprovals_ASafeListCheckThatPanicsEnds(t *testing.T) {
+	r := newCatalogueRig(t)
+	r.signIn(t, "s1", "github", "list_repos")
+	api.RegisterGovernance(api.Governance{Readable: true, Servers: []api.GovernedServer{
+		{Server: "github", Role: api.GovernanceRoleAgentManager, Safe: []string{"list_repos"}},
+	}})
+	t.Cleanup(func() { api.RegisterGovernance(api.Governance{}) })
+	r.agg.capabilityStore = &panickingGetStore{gatedCapStore: r.store}
+	var started atomic.Int32
+	r.agg.safeLists.started = func() { started.Add(1) }
+
+	r.list("s1", "alice")
+	require.Eventually(t, func() bool { return started.Load() == 1 && !r.agg.safeLists.running.Load() }, 5*time.Second, time.Millisecond)
+}

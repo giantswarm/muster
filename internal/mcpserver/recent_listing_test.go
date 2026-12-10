@@ -180,8 +180,8 @@ func TestRecentMCPServers_PastItsTTLAnswersAtOnceAndReadsAgain(t *testing.T) {
 	assert.Equal(t, int32(2), fake.lists.Load())
 }
 
-// Past recentListingMaxStale the listing is not answered: the caller waits
-// for a read.
+// A listing a minute old is not answered: the caller waits for a read. A
+// definition change the watch missed shows within a minute.
 func TestRecentMCPServers_PastMaxStaleWaitsForARead(t *testing.T) {
 	adapter, fake, now := recentTestAdapter(t)
 	_, err := adapter.RecentMCPServers(t.Context())
@@ -190,7 +190,7 @@ func TestRecentMCPServers_PastMaxStaleWaitsForARead(t *testing.T) {
 	fake.mu.Lock()
 	fake.servers = append(fake.servers, recentTestServer("gitea"))
 	fake.mu.Unlock()
-	*now = now.Add(recentListingMaxStale)
+	*now = now.Add(time.Minute)
 
 	servers, err := adapter.RecentMCPServers(t.Context())
 	require.NoError(t, err)

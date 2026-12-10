@@ -71,6 +71,10 @@ var httpStatusPattern = regexp.MustCompile(`(?i)\b(?:status(?: code)?:?|returned
 // - Upstream load balancers to detect the disconnect
 const RestartGracePeriod = 200 * time.Millisecond
 
+// The session catalogue cache tells a server that went down and came back
+// from one that never changed by this count (api.StateVersioned).
+var _ interface{ StateVersion() uint64 } = (*Service)(nil)
+
 // Service implements the Service interface for MCP server management
 // The MCP client now handles both process management AND MCP communication
 type Service struct {
