@@ -23,6 +23,7 @@ import (
 	"github.com/giantswarm/muster/v5/internal/approval"
 	oauthstore "github.com/giantswarm/muster/v5/internal/oauth/store"
 	"github.com/giantswarm/muster/v5/pkg/logging"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 var (
@@ -76,7 +77,7 @@ func newGateRig(t *testing.T) *gateRig {
 	require.NoError(t, server.RegisterServer(ctx, ServerRegistration{Name: "github"}, client))
 	_ = server.registry.GetAllTools()
 	registerApprovals(t, map[string]*api.MCPServerApproval{
-		"github": {Rule: api.ApprovalAsk, Tools: map[string]string{"get_issue": api.ApprovalAllow, "delete_repository": api.ApprovalBlock}},
+		"github": {Rule: toolapproval.ApprovalAsk, Tools: map[string]string{"get_issue": toolapproval.ApprovalAllow, "delete_repository": toolapproval.ApprovalBlock}},
 	})
 	store := approval.NewMemoryStore()
 	api.RegisterApprovalStore(store)
@@ -531,7 +532,7 @@ func lineWith(logs, needle string) string {
 // calls and workflows; a Block beats any floor.
 func TestGate_BlockRule(t *testing.T) {
 	rig := newGateRig(t)
-	rig.setSettings(t, &api.MCPServerApproval{Rule: api.ApprovalBlock, Tools: map[string]string{"get_issue": api.ApprovalAllow}})
+	rig.setSettings(t, &api.MCPServerApproval{Rule: toolapproval.ApprovalBlock, Tools: map[string]string{"get_issue": toolapproval.ApprovalAllow}})
 
 	_, err := rig.server.CallToolInternal(rig.ctx, "x_github_merge_pull_request", map[string]any{})
 	require.EqualError(t, err, "tool not found: x_github_merge_pull_request")
@@ -571,7 +572,7 @@ func TestGate_SignInBeforeApproval(t *testing.T) {
 	ctx := context.Background()
 	// The session knows the server's tools but is not signed in to it.
 	require.NoError(t, a.capabilityStore.Set(ctx, answerSession, answerServer, &oauthstore.Capabilities{Tools: []mcp.Tool{{Name: "op"}}}))
-	registerApprovals(t, map[string]*api.MCPServerApproval{answerServer: {Rule: api.ApprovalAsk}})
+	registerApprovals(t, map[string]*api.MCPServerApproval{answerServer: {Rule: toolapproval.ApprovalAsk}})
 	store := approval.NewMemoryStore()
 	api.RegisterApprovalStore(store)
 	api.RegisterBrowserIdentity(&stubBrowserIdentity{})

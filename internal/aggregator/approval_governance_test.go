@@ -10,6 +10,7 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/toolset"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 // governedRig is the gate rig plus agent-manager and kagent's session route,
@@ -33,7 +34,7 @@ func governedRig(t *testing.T, mode string) (*gateRig, *countingMCPClient) {
 	require.NoError(t, rig.server.RegisterServer(ctx, ServerRegistration{Name: "kagent"}, kagent))
 	_ = rig.server.registry.GetAllTools()
 	manager := api.GetMCPServerManager().(*stubMCPServerManager)
-	allowAll := &api.MCPServerApproval{Rule: api.ApprovalAllow}
+	allowAll := &api.MCPServerApproval{Rule: toolapproval.ApprovalAllow}
 	manager.servers["agent-manager"] = api.MCPServerInfo{Name: "agent-manager", Type: "streamable-http", Approval: allowAll}
 	manager.servers["kagent"] = api.MCPServerInfo{Name: "kagent", Type: "streamable-http", Approval: allowAll}
 	return rig, platform

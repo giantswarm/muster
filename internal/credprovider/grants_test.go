@@ -19,6 +19,7 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/pkg/logging"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 const (
@@ -202,7 +203,7 @@ func TestStoreDropsAnAgentsGrants(t *testing.T) {
 	ctx := context.Background()
 	grant := api.AgentApprovalGrant{Entry: "tool:x", Server: "github", UID: "u"}
 	settings := func() *api.AgentApproval {
-		return &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "tool:x", Setting: api.ApprovalAllow}}, Grants: []api.AgentApprovalGrant{grant}}
+		return &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "tool:x", Setting: toolapproval.ApprovalAllow}}, Grants: []api.AgentApprovalGrant{grant}}
 	}
 	for _, tc := range storeCases(t) {
 		t.Run(tc.name, func(t *testing.T) {
@@ -246,13 +247,13 @@ func TestStoreDropsAnAgentsGrants(t *testing.T) {
 // An actor's requests carry the agent and its settings only from a binding
 // an approval sender wrote.
 func TestBindingApprovalNeedsTheSender(t *testing.T) {
-	settings := &api.AgentApproval{Default: api.ApprovalAsk}
+	settings := &api.AgentApproval{Default: toolapproval.ApprovalAsk}
 	assert.Nil(t, bindingApproval(&Binding{Agent: "kagent/a", Approval: settings}))
 	assert.Nil(t, bindingApproval(&Binding{ApprovalSender: true}))
 	got := bindingApproval(&Binding{ApprovalSender: true, Agent: "kagent/a", Approval: settings})
 	require.NotNil(t, got)
 	assert.Equal(t, "kagent/a", got.Agent)
-	assert.Equal(t, api.ApprovalAsk, got.Default)
+	assert.Equal(t, toolapproval.ApprovalAsk, got.Default)
 	assert.False(t, got.Reporting)
 }
 

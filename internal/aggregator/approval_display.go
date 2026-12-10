@@ -12,6 +12,7 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/approval"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 // What the approval page shows is worked out here, from the target's own
@@ -117,7 +118,7 @@ func (a *AggregatorServer) presetDisplay(ctx context.Context, server, preset str
 	if existing {
 		tools, _ = a.ServerTools(ctx, server)
 	}
-	expanded, err := api.ExpandApprovalPreset(preset, tools)
+	expanded, err := toolapproval.ExpandApprovalPreset(preset, tools)
 	if err != nil {
 		return []api.ApprovalArgument{{Key: "preset", Label: "Preset", Value: preset + " (unknown: the call will fail)"}}
 	}
