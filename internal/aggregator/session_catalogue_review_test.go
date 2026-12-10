@@ -248,12 +248,11 @@ func TestSessionCatalogue_ALongBuildOfAnEndedSessionIsNotKept(t *testing.T) {
 	r.agg.sessionCatalogue.forget("s1")
 	*r.now = r.now.Add(2 * sessionCatalogueBuildTimeout)
 
-	// Another session's build lands, and sweeps.
-	other := make(chan []string)
-	go func() { other <- r.list("s2", "bob") }()
-	<-held
+	// Another session's build lands first, and sweeps; s1's is still held
+	// (it read s.hold before the test was told so).
+	r.store.hold = nil
+	r.list("s2", "bob")
 	release()
-	<-other
 	<-done
 
 	c := r.agg.sessionCatalogue
