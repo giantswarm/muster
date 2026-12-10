@@ -43,7 +43,7 @@ func TestGovernance_ServerEntry(t *testing.T) {
 		{name: "model floor", server: "model-manager", tool: "add_backend", governed: askFloor, trusted: askFloor, applyG: true, applyT: true},
 		{name: "unknown server", server: "github", tool: "merge_pull_request"},
 		{name: "floor name on an unnamed server of a held role: asked on governed", server: "other-models", tool: "add_backend", governed: askGovernance, applyG: true},
-		{name: "look-alike of a floor of a role nobody holds", server: "other-vms", tool: "mcpserver_create", ref: true},
+		{name: "look-alike of a floor of a role nobody holds", server: "other-vms", tool: "create_connector", ref: true},
 		{name: "generic name on another server", server: "other-vms", tool: "create_vm"},
 	} {
 		got, applies, refused := governed.ServerEntry(tc.server, tc.tool)
@@ -55,6 +55,48 @@ func TestGovernance_ServerEntry(t *testing.T) {
 		assert.Equal(t, tc.applyT, applies, "trusted: "+tc.name)
 		assert.Equal(t, tc.ref, refused, "trusted: "+tc.name)
 	}
+}
+
+// connector-manager governed with role connectorManager: adding, repointing
+// or re-approving a connector asks in both modes, its other writes ask on
+// Governed only, and its reads run unasked.
+func TestGovernance_ConnectorManagerFloors(t *testing.T) {
+	withConnectorManager := func(mode string) Governance {
+		g := platform(mode)
+		g.Servers = append(g.Servers, GovernedServer{Server: "connector-manager", Role: GovernanceRoleConnectorManager,
+			Safe: []string{"get_info", "list_connectors", "get_connector"}})
+		return g
+	}
+	governed, trusted := withConnectorManager(GovernanceGoverned), withConnectorManager(GovernanceTrusted)
+	require.NoError(t, governed.Validate())
+	for _, tc := range []struct {
+		tool              string
+		governed, trusted ToolApproval
+		applyG, applyT    bool
+	}{
+		{tool: "create_connector", governed: askFloor, trusted: askFloor, applyG: true, applyT: true},
+		{tool: "update_connector", governed: askFloor, trusted: askFloor, applyG: true, applyT: true},
+		{tool: "set_connector_approval", governed: askFloor, trusted: askFloor, applyG: true, applyT: true},
+		{tool: "delete_connector", governed: askGovernance, applyG: true},
+		{tool: "suspend_connector", governed: askGovernance, applyG: true},
+		{tool: "restart_connector", governed: askGovernance, applyG: true},
+		{tool: "list_connectors"},
+		{tool: "get_connector"},
+	} {
+		got, applies, refused := governed.ServerEntry("connector-manager", tc.tool)
+		assert.Equal(t, tc.governed, got, "governed: "+tc.tool)
+		assert.Equal(t, tc.applyG, applies, "governed: "+tc.tool)
+		assert.False(t, refused, "governed: "+tc.tool)
+		got, applies, refused = trusted.ServerEntry("connector-manager", tc.tool)
+		assert.Equal(t, tc.trusted, got, "trusted: "+tc.tool)
+		assert.Equal(t, tc.applyT, applies, "trusted: "+tc.tool)
+		assert.False(t, refused, "trusted: "+tc.tool)
+	}
+	_, _, refused := trusted.ServerEntry("other-connectors", "create_connector")
+	assert.False(t, refused, "an unnamed second instance of a held role is not refused")
+	got, applies, _ := governed.ServerEntry("other-connectors", "create_connector")
+	assert.Equal(t, askGovernance, got)
+	assert.True(t, applies)
 }
 
 // Without a readable configuration the governed default applies to muster's
