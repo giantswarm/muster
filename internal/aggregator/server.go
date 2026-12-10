@@ -293,6 +293,9 @@ type AggregatorServer struct {
 	// core is the aggregator's own tools -- core_* and workflow_<name> --
 	// built from the providers once and kept until a definition changes.
 	core *coreCatalogue
+	// sessionCatalogue caches each session's catalogue before approvals
+	// (session_catalogue.go); nil builds it on every listing.
+	sessionCatalogue *sessionCatalogue
 
 	// adminServer is the optional admin web UI listener. Nil when disabled.
 	adminServer *admin.Server
@@ -921,6 +924,7 @@ func NewAggregatorServer(ctx context.Context, aggConfig AggregatorConfig, errorC
 		valkeyKeyPrefix:   stores.keyPrefix,
 		valkeyEncryptor:   stores.encryptor,
 		core:              newCoreCatalogue(),
+		sessionCatalogue:  newSessionCatalogue(),
 		approval:          newApprovalSettings(aggConfig, stores),
 		completions:       newCompletions(stores),
 		requestStates:     requestStates,
@@ -3180,6 +3184,7 @@ func (a *AggregatorServer) tearDownSession(ctx context.Context, sessionID string
 				slog.String("error", err.Error()))
 		}
 	}
+	a.sessionCatalogue.forget(sessionID)
 	if a.connPool != nil {
 		a.connPool.EvictSession(sessionID)
 	}
@@ -3744,13 +3749,15 @@ func (a *AggregatorServer) ListToolsForContext(ctx context.Context) []mcp.Tool {
 		a.adoptSubjectGrantsWithin(ctx, sessionID, getUserSubjectFromContext(ctx), wait)
 	}
 
-	mcpServerTools := a.GetToolsForSession(ctx, sessionID, wait)
-	coreTools, workflowSteps := a.coreTools()
-
-	allTools := make([]mcp.Tool, 0, len(mcpServerTools)+len(coreTools))
-	allTools = append(allTools, mcpServerTools...)
-	allTools = append(allTools, coreTools...)
-	deriveWorkflowReadOnlyHints(allTools, workflowSteps)
+	allTools, cached := a.cachedSessionTools(ctx, sessionID, wait)
+	if !cached {
+		mcpServerTools := a.GetToolsForSession(ctx, sessionID, wait)
+		coreTools, workflowSteps := a.coreTools()
+		allTools = make([]mcp.Tool, 0, len(mcpServerTools)+len(coreTools))
+		allTools = append(allTools, mcpServerTools...)
+		allTools = append(allTools, coreTools...)
+		deriveWorkflowReadOnlyHints(allTools, workflowSteps)
+	}
 	if isPrincipal {
 		allTools = a.principalTools(principal, allTools)
 	}
@@ -3761,8 +3768,7 @@ func (a *AggregatorServer) ListToolsForContext(ctx context.Context) []mcp.Tool {
 
 	logging.DebugWithAttrs("Aggregator", "ListToolsForContext: returning tools",
 		slog.Int("total", len(allTools)),
-		slog.Int("mcpServer", len(mcpServerTools)),
-		slog.Int("core", len(coreTools)),
+		slog.Bool("cached", cached),
 		slog.Float64("duration_s", time.Since(start).Seconds()),
 		slog.String("sessionID", logging.TruncateIdentifier(sessionID)))
 
