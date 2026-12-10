@@ -16,6 +16,7 @@ import (
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/credprovider"
 	"github.com/giantswarm/muster/v5/pkg/logging"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 // The Session binding's settings reach every request of the actor through
@@ -45,7 +46,7 @@ func TestActorBearerHandlerCarriesTheAgentsSettings(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		require.Equal(t, http.StatusOK, rec.Code)
 	}
-	settings := &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "tool:x_github_get_issue", Setting: api.ApprovalBlock}}, Grants: []api.AgentApprovalGrant{mergeGrant}}
+	settings := &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "tool:x_github_get_issue", Setting: toolapproval.ApprovalBlock}}, Grants: []api.AgentApprovalGrant{mergeGrant}}
 
 	require.NoError(t, store.Put(context.Background(), actor, credprovider.Binding{Subject: "alice", Session: "kagent/s1",
 		Providers: []string{credprovider.MusterProvider}, ApprovalSender: true, Sender: "am", Agent: "kagent/alert-review", Approval: settings}, time.Hour))
@@ -107,18 +108,18 @@ func TestAgentSettings_MutantsKilled(t *testing.T) {
 	t.Run("equally specific entries: the stricter wins in either order", func(t *testing.T) {
 		rig := agentRig(t)
 		for _, entries := range [][]api.AgentApprovalEntry{
-			{{Entry: "server:github", Setting: api.ApprovalAllow}, {Entry: "server:github-alias", Setting: api.ApprovalAsk}},
-			{{Entry: "server:github", Setting: api.ApprovalAsk}, {Entry: "server:github-alias", Setting: api.ApprovalAllow}},
+			{{Entry: "server:github", Setting: toolapproval.ApprovalAllow}, {Entry: "server:github-alias", Setting: toolapproval.ApprovalAsk}},
+			{{Entry: "server:github", Setting: toolapproval.ApprovalAsk}, {Entry: "server:github-alias", Setting: toolapproval.ApprovalAllow}},
 		} {
 			target := api.AgentTarget{Kind: api.AgentTargetTool, Server: "github", Family: "github-alias", Original: "get_issue", Exposed: "x_github_get_issue"}
 			setting, _ := (&api.AgentApproval{Entries: entries}).Decide(context.Background(), target)
-			assert.Equal(t, api.ApprovalAsk, setting, "%v", entries)
+			assert.Equal(t, toolapproval.ApprovalAsk, setting, "%v", entries)
 		}
 		_ = rig
 	})
 	t.Run("reporting settings never decide a call", func(t *testing.T) {
 		rig := agentRig(t)
-		ctx := api.WithAgentApproval(rig.ctx, &api.AgentApproval{Reporting: true, Entries: []api.AgentApprovalEntry{{Entry: "tool:x_github_get_issue", Setting: api.ApprovalBlock}}})
+		ctx := api.WithAgentApproval(rig.ctx, &api.AgentApproval{Reporting: true, Entries: []api.AgentApprovalEntry{{Entry: "tool:x_github_get_issue", Setting: toolapproval.ApprovalBlock}}})
 		result, err := rig.server.CallToolInternal(ctx, "x_github_get_issue", map[string]any{})
 		require.NoError(t, err)
 		assert.False(t, result.IsError)
@@ -126,7 +127,7 @@ func TestAgentSettings_MutantsKilled(t *testing.T) {
 	})
 	t.Run("a core tool the agent blocks is refused at the call", func(t *testing.T) {
 		rig := agentRig(t)
-		ctx := boundAgent(rig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "tool:core_service_list", Setting: api.ApprovalBlock}}})
+		ctx := boundAgent(rig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "tool:core_service_list", Setting: toolapproval.ApprovalBlock}}})
 		_, _, err := rig.server.gateCoreTool(ctx, "core_service_list", map[string]any{})
 		require.EqualError(t, err, "tool not found: core_service_list")
 	})
@@ -145,13 +146,13 @@ func TestAgentSettings_MutantsKilled(t *testing.T) {
 	})
 	t.Run("an agent's Ask on a workflow asks once up front", func(t *testing.T) {
 		rig := newWorkflowRig(t)
-		ctx := boundAgent(rig.gateRig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "workflow:readonly", Setting: api.ApprovalAsk}}})
+		ctx := boundAgent(rig.gateRig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "workflow:readonly", Setting: toolapproval.ApprovalAsk}}})
 		result, err := rig.server.CallToolInternal(ctx, "workflow_readonly", map[string]any{})
 		require.NoError(t, err)
 		approvalIDOf(t, result)
 		assert.Empty(t, rig.workflows.ran, "a workflow whose steps all run asks for the agent's own Ask")
 
-		blocked := boundAgent(rig.gateRig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "workflow:readonly", Setting: api.ApprovalBlock}}})
+		blocked := boundAgent(rig.gateRig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "workflow:readonly", Setting: toolapproval.ApprovalBlock}}})
 		_, err = rig.server.CallToolInternal(blocked, "workflow_readonly", map[string]any{})
 		require.EqualError(t, err, "tool not found: workflow_readonly")
 	})
@@ -166,10 +167,10 @@ func TestAgentSettings_EntriesMatchCanonicalNames(t *testing.T) {
 	target := rig.server.serverAgentTarget("github", "get_issue", "some_alias_name", nil)
 	assert.Equal(t, names[0], target.Exposed, "the canonical name, not the alias")
 	assert.Contains(t, target.Aliases, "some_alias_name")
-	setting, _ := (&api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "tool:" + names[0], Setting: api.ApprovalBlock}}}).Decide(context.Background(), target)
-	assert.Equal(t, api.ApprovalBlock, setting)
-	setting, _ = (&api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "tool:some_alias_name", Setting: api.ApprovalBlock}}}).Decide(context.Background(), target)
-	assert.Equal(t, api.ApprovalBlock, setting)
+	setting, _ := (&api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "tool:" + names[0], Setting: toolapproval.ApprovalBlock}}}).Decide(context.Background(), target)
+	assert.Equal(t, toolapproval.ApprovalBlock, setting)
+	setting, _ = (&api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "tool:some_alias_name", Setting: toolapproval.ApprovalBlock}}}).Decide(context.Background(), target)
+	assert.Equal(t, toolapproval.ApprovalBlock, setting)
 	_ = mcp.Tool{}
 }
 
@@ -180,7 +181,7 @@ func TestAgentSettings_GrantedCallIsAudited(t *testing.T) {
 	logging.InitForCLI(logging.LevelInfo, &buf)
 	t.Cleanup(func() { logging.InitForCLI(logging.LevelInfo, io.Discard) })
 	rig := agentRig(t)
-	ctx := boundAgent(rig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: mergeGrant.Entry, Setting: api.ApprovalAllow}}, Grants: []api.AgentApprovalGrant{mergeGrant}})
+	ctx := boundAgent(rig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: mergeGrant.Entry, Setting: toolapproval.ApprovalAllow}}, Grants: []api.AgentApprovalGrant{mergeGrant}})
 	result, err := rig.server.CallToolInternal(ctx, "x_github_merge_pull_request", map[string]any{})
 	require.NoError(t, err)
 	require.False(t, result.IsError)
@@ -196,7 +197,7 @@ func TestAgentSettings_GrantedCallIsAudited(t *testing.T) {
 func TestAgentSettings_FloorDecidedToolsKeepTheirExplanation(t *testing.T) {
 	rig, _ := governedRig(t, api.GovernanceGoverned)
 	report := api.WithAgentApproval(rig.ctx, &api.AgentApproval{Reporting: true, Entries: []api.AgentApprovalEntry{
-		{Entry: "tool:x_agent-manager_update_agent", Setting: api.ApprovalAllow},
+		{Entry: "tool:x_agent-manager_update_agent", Setting: toolapproval.ApprovalAllow},
 	}})
 	tools := rig.server.applyApprovals(report, []mcp.Tool{
 		approvalSoloTool("agent-manager", "update_agent"),

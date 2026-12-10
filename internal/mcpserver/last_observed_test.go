@@ -15,6 +15,7 @@ import (
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/client"
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 // flakyClient answers GetMCPServer with server, or with err when set.
@@ -38,7 +39,7 @@ func (c *flakyClient) GetMCPServer(context.Context, string, string) (*musterv1al
 func TestAdapter_RemembersTheLastObservedDefinition(t *testing.T) {
 	fake := &flakyClient{server: &musterv1alpha1.MCPServer{
 		ObjectMeta: metav1.ObjectMeta{Name: "github", Namespace: "muster", UID: "uid-1"},
-		Spec:       musterv1alpha1.MCPServerSpec{Type: "streamable-http", Approval: &musterv1alpha1.MCPServerApproval{Rule: api.ApprovalAsk}},
+		Spec:       musterv1alpha1.MCPServerSpec{Type: "streamable-http", Approval: &musterv1alpha1.MCPServerApproval{Rule: toolapproval.ApprovalAsk}},
 	}}
 	adapter := NewAdapterWithClient(fake, "muster")
 
@@ -56,7 +57,7 @@ func TestAdapter_RemembersTheLastObservedDefinition(t *testing.T) {
 	assert.False(t, observedAt.IsZero())
 	assert.Equal(t, "uid-1", info.UID)
 	require.NotNil(t, info.Approval)
-	assert.Equal(t, api.ApprovalAsk, info.Approval.Rule)
+	assert.Equal(t, toolapproval.ApprovalAsk, info.Approval.Rule)
 
 	fake.err = apierrors.NewNotFound(schema.GroupResource{Resource: "mcpservers"}, "github")
 	_, err = adapter.GetMCPServer(context.Background(), "github")

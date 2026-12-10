@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 // legacyExecute runs a write the way the tests written before the connector
@@ -26,7 +27,7 @@ func legacyWrite(tool string, args map[string]interface{}) (string, map[string]i
 		if _, ok := args["preset"]; !ok {
 			if _, ok := args["approval"]; !ok {
 				args = maps.Clone(args)
-				args["preset"] = api.ApprovalPresetAllowAll
+				args["preset"] = toolapproval.ApprovalPresetAllowAll
 			}
 		}
 	case "mcpserver_update":

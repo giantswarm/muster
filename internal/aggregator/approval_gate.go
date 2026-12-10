@@ -19,6 +19,7 @@ import (
 	"github.com/giantswarm/muster/v5/internal/clock"
 	"github.com/giantswarm/muster/v5/internal/config"
 	"github.com/giantswarm/muster/v5/pkg/logging"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 // Enforcement of the effective approval (approval.go resolves and reports
@@ -278,7 +279,7 @@ func (a *AggregatorServer) bindPreset(ctx context.Context, args map[string]any) 
 	}
 	server, _ := args["name"].(string)
 	tools, _ := a.ServerTools(ctx, server)
-	expanded, err := api.ExpandApprovalPreset(preset, tools)
+	expanded, err := toolapproval.ExpandApprovalPreset(preset, tools)
 	if err != nil {
 		return args
 	}

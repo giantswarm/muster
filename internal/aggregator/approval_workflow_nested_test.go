@@ -10,6 +10,7 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/toolset"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 // withParent adds "parent", which calls "readonly" (two Allow steps).
@@ -27,7 +28,7 @@ func TestWorkflowGate_NestedWorkflowsOwnSetting(t *testing.T) {
 	t.Run("Block refuses the parent up front", func(t *testing.T) {
 		rig := newWorkflowRig(t)
 		withParent(rig)
-		ctx := boundAgent(rig.gateRig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "workflow:readonly", Setting: api.ApprovalBlock}}})
+		ctx := boundAgent(rig.gateRig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "workflow:readonly", Setting: toolapproval.ApprovalBlock}}})
 		_, err := rig.server.CallToolInternal(ctx, "workflow_parent", map[string]any{})
 		require.ErrorContains(t, err, "workflow parent cannot run: step tool not found: workflow_readonly")
 		assert.Empty(t, rig.workflows.ran)
@@ -36,7 +37,7 @@ func TestWorkflowGate_NestedWorkflowsOwnSetting(t *testing.T) {
 	t.Run("Ask makes the parent ask once", func(t *testing.T) {
 		rig := newWorkflowRig(t)
 		withParent(rig)
-		ctx := boundAgent(rig.gateRig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "workflow:readonly", Setting: api.ApprovalAsk}}})
+		ctx := boundAgent(rig.gateRig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "workflow:readonly", Setting: toolapproval.ApprovalAsk}}})
 		result, err := rig.server.CallToolInternal(ctx, "workflow_parent", map[string]any{})
 		require.NoError(t, err)
 		id := approvalIDOf(t, result)
@@ -53,7 +54,7 @@ func TestWorkflowGate_NestedWorkflowsOwnSetting(t *testing.T) {
 		settings := &api.AgentApproval{}
 		ctx := boundAgent(rig.gateRig, settings)
 		rig.workflows.beforeSteps = func() {
-			settings.Entries = []api.AgentApprovalEntry{{Entry: "workflow:readonly", Setting: api.ApprovalBlock}}
+			settings.Entries = []api.AgentApprovalEntry{{Entry: "workflow:readonly", Setting: toolapproval.ApprovalBlock}}
 		}
 		_, err := rig.server.CallToolInternal(ctx, "workflow_parent", map[string]any{})
 		require.ErrorContains(t, err, "step child: tool not found: workflow_readonly")
@@ -65,7 +66,7 @@ func TestWorkflowGate_NestedWorkflowsOwnSetting(t *testing.T) {
 		settings := &api.AgentApproval{}
 		ctx := boundAgent(rig.gateRig, settings)
 		rig.workflows.beforeSteps = func() {
-			settings.Entries = []api.AgentApprovalEntry{{Entry: "workflow:readonly", Setting: api.ApprovalAsk}}
+			settings.Entries = []api.AgentApprovalEntry{{Entry: "workflow:readonly", Setting: toolapproval.ApprovalAsk}}
 		}
 		_, err := rig.server.CallToolInternal(ctx, "workflow_parent", map[string]any{})
 		require.ErrorContains(t, err, "step tool workflow_readonly asks before it runs")
@@ -79,8 +80,8 @@ func TestWorkflowGate_NestedWorkflowsOwnSetting(t *testing.T) {
 // for its settings).
 func TestWorkflowReport_NestedWorkflowsOwnSetting(t *testing.T) {
 	for _, tt := range []struct{ entry, want string }{
-		{api.ApprovalAsk, api.ApprovalSettingAsk},
-		{api.ApprovalBlock, api.ApprovalSettingBlock},
+		{toolapproval.ApprovalAsk, api.ApprovalSettingAsk},
+		{toolapproval.ApprovalBlock, api.ApprovalSettingBlock},
 	} {
 		t.Run(tt.entry, func(t *testing.T) {
 			rig := newWorkflowRig(t)

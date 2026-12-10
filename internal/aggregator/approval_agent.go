@@ -7,6 +7,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 // An agent's approval settings (api.AgentApproval) come with a request of a
@@ -66,7 +67,7 @@ func (a *AggregatorServer) withAgentSetting(ctx context.Context, admin api.ToolA
 	setting, entry := settings.Decide(ctx, a.serverAgentTarget(server, original, exposed, tool))
 	var grant api.AgentApprovalGrant
 	granted := false
-	if setting == api.ApprovalAllow {
+	if setting == toolapproval.ApprovalAllow {
 		grant, granted = settings.Granted(entry, server, uid, original)
 	}
 	effective := api.ApplyAgentSetting(admin, setting, entry, granted)

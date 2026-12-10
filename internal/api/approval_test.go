@@ -6,6 +6,8 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 func TestResolveConnectorApproval(t *testing.T) {
@@ -28,37 +30,37 @@ func TestResolveConnectorApproval(t *testing.T) {
 		},
 		{
 			name:     "rule allow applies to a tool without an entry",
-			approval: &MCPServerApproval{Rule: ApprovalAllow},
+			approval: &MCPServerApproval{Rule: toolapproval.ApprovalAllow},
 			tool:     "get",
 			want:     ToolApproval{Setting: ApprovalSettingAllow, Source: ApprovalSourceConnector, New: true},
 		},
 		{
 			name:     "rule ask applies to a tool without an entry",
-			approval: &MCPServerApproval{Rule: ApprovalAsk, Tools: map[string]string{"other": ApprovalAllow}},
+			approval: &MCPServerApproval{Rule: toolapproval.ApprovalAsk, Tools: map[string]string{"other": toolapproval.ApprovalAllow}},
 			tool:     "get",
 			want:     ToolApproval{Setting: ApprovalSettingAsk, Source: ApprovalSourceConnector, New: true},
 		},
 		{
 			name:     "a tool entry wins over the rule (allow under ask)",
-			approval: &MCPServerApproval{Rule: ApprovalAsk, Tools: map[string]string{"get": ApprovalAllow}},
+			approval: &MCPServerApproval{Rule: toolapproval.ApprovalAsk, Tools: map[string]string{"get": toolapproval.ApprovalAllow}},
 			tool:     "get",
 			want:     ToolApproval{Setting: ApprovalSettingAllow, Source: ApprovalSourceTool},
 		},
 		{
 			name:     "a tool entry wins over the rule (ask under allow)",
-			approval: &MCPServerApproval{Rule: ApprovalAllow, Tools: map[string]string{"merge": ApprovalAsk}},
+			approval: &MCPServerApproval{Rule: toolapproval.ApprovalAllow, Tools: map[string]string{"merge": toolapproval.ApprovalAsk}},
 			tool:     "merge",
 			want:     ToolApproval{Setting: ApprovalSettingAsk, Source: ApprovalSourceTool},
 		},
 		{
 			name:     "block on a tool",
-			approval: &MCPServerApproval{Rule: ApprovalAllow, Tools: map[string]string{"delete": ApprovalBlock}},
+			approval: &MCPServerApproval{Rule: toolapproval.ApprovalAllow, Tools: map[string]string{"delete": toolapproval.ApprovalBlock}},
 			tool:     "delete",
 			want:     ToolApproval{Setting: ApprovalSettingBlock, Source: ApprovalSourceTool},
 		},
 		{
 			name:     "an unknown tool value counts as ask",
-			approval: &MCPServerApproval{Rule: ApprovalAllow, Tools: map[string]string{"get": "Deny"}},
+			approval: &MCPServerApproval{Rule: toolapproval.ApprovalAllow, Tools: map[string]string{"get": "Deny"}},
 			tool:     "get",
 			want:     ToolApproval{Setting: ApprovalSettingAsk, Source: ApprovalSourceTool},
 		},
@@ -76,19 +78,19 @@ func TestResolveConnectorApproval(t *testing.T) {
 		},
 		{
 			name:     "a Block rule blocks every tool without its own entry",
-			approval: &MCPServerApproval{Rule: ApprovalBlock, Tools: map[string]string{"get": ApprovalAllow}},
+			approval: &MCPServerApproval{Rule: toolapproval.ApprovalBlock, Tools: map[string]string{"get": toolapproval.ApprovalAllow}},
 			tool:     "new_tool",
 			want:     ToolApproval{Setting: ApprovalSettingBlock, Source: ApprovalSourceConnector, New: true},
 		},
 		{
 			name:     "a tool's own entry wins over a Block rule",
-			approval: &MCPServerApproval{Rule: ApprovalBlock, Tools: map[string]string{"get": ApprovalAllow}},
+			approval: &MCPServerApproval{Rule: toolapproval.ApprovalBlock, Tools: map[string]string{"get": toolapproval.ApprovalAllow}},
 			tool:     "get",
 			want:     ToolApproval{Setting: ApprovalSettingAllow, Source: ApprovalSourceTool},
 		},
 		{
 			name:     "tool names match exactly",
-			approval: &MCPServerApproval{Rule: ApprovalAllow, Tools: map[string]string{"Delete": ApprovalBlock}},
+			approval: &MCPServerApproval{Rule: toolapproval.ApprovalAllow, Tools: map[string]string{"Delete": toolapproval.ApprovalBlock}},
 			tool:     "delete",
 			want:     ToolApproval{Setting: ApprovalSettingAllow, Source: ApprovalSourceConnector, New: true},
 		},
@@ -125,7 +127,7 @@ func TestBuiltinApproval(t *testing.T) {
 	}
 }
 
-func TestExpandApprovalPreset(t *testing.T) {
+func TestResolveConnectorApprovalOfExpandedPreset(t *testing.T) {
 	yes, no := true, false
 	tools := []mcp.Tool{
 		{Name: "get_issue", Annotations: mcp.ToolAnnotation{ReadOnlyHint: &yes}},
@@ -133,44 +135,10 @@ func TestExpandApprovalPreset(t *testing.T) {
 		{Name: "unannotated"},
 	}
 
-	t.Run("recommended asks for every tool not annotated read-only", func(t *testing.T) {
-		got, err := ExpandApprovalPreset(ApprovalPresetRecommended, tools)
-		require.NoError(t, err)
-		assert.Equal(t, &MCPServerApproval{Rule: ApprovalAsk, Tools: map[string]string{
-			"get_issue":          ApprovalAllow,
-			"merge_pull_request": ApprovalAsk,
-			"unannotated":        ApprovalAsk,
-		}}, got)
-	})
-	t.Run("allow-all", func(t *testing.T) {
-		got, err := ExpandApprovalPreset(ApprovalPresetAllowAll, tools)
-		require.NoError(t, err)
-		assert.Equal(t, &MCPServerApproval{Rule: ApprovalAllow, Tools: map[string]string{
-			"get_issue": ApprovalAllow, "merge_pull_request": ApprovalAllow, "unannotated": ApprovalAllow,
-		}}, got)
-	})
-	t.Run("ask-all", func(t *testing.T) {
-		got, err := ExpandApprovalPreset(ApprovalPresetAskAll, tools)
-		require.NoError(t, err)
-		assert.Equal(t, &MCPServerApproval{Rule: ApprovalAsk, Tools: map[string]string{
-			"get_issue": ApprovalAsk, "merge_pull_request": ApprovalAsk, "unannotated": ApprovalAsk,
-		}}, got)
-	})
-	t.Run("a server without tools gets the rule alone", func(t *testing.T) {
-		got, err := ExpandApprovalPreset(ApprovalPresetRecommended, nil)
-		require.NoError(t, err)
-		assert.Equal(t, &MCPServerApproval{Rule: ApprovalAsk}, got)
-	})
-	t.Run("an unknown preset lists the three", func(t *testing.T) {
-		_, err := ExpandApprovalPreset("Recommended", tools)
-		require.Error(t, err)
-		for _, p := range ApprovalPresets() {
-			assert.Contains(t, err.Error(), p)
-		}
-	})
 	t.Run("the expansion is explicit and never re-evaluated", func(t *testing.T) {
-		got, err := ExpandApprovalPreset(ApprovalPresetRecommended, tools)
+		expanded, err := toolapproval.ExpandApprovalPreset(toolapproval.ApprovalPresetRecommended, tools)
 		require.NoError(t, err)
+		got := &MCPServerApproval{Rule: expanded.Rule, Tools: expanded.Tools}
 		// The server flips its hint later: what was stored still decides.
 		yes2 := true
 		tools[1].Annotations.ReadOnlyHint = &yes2

@@ -16,6 +16,7 @@ import (
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 // The connector write tools, split so each can be governed on its own:
@@ -135,7 +136,7 @@ func connectorWriteTools() []api.ToolMetadata {
 
 func presetArg() api.ArgMetadata {
 	return api.ArgMetadata{Name: "preset", Type: api.ArgTypeString, Required: false,
-		Description: "One of " + strings.Join(api.ApprovalPresets(), ", ") + "; not with approval"}
+		Description: "One of " + strings.Join(toolapproval.ApprovalPresets(), ", ") + "; not with approval"}
 }
 
 func approvalArg() api.ArgMetadata {
@@ -144,8 +145,8 @@ func approvalArg() api.ArgMetadata {
 		Schema: map[string]interface{}{
 			api.SchemaKeyType: string(api.ArgTypeObject),
 			"properties": map[string]interface{}{
-				"rule":  map[string]interface{}{api.SchemaKeyType: "string", "enum": []string{api.ApprovalAllow, api.ApprovalAsk, api.ApprovalBlock}},
-				"tools": map[string]interface{}{api.SchemaKeyType: "object", api.SchemaKeyAdditionalProperties: map[string]interface{}{api.SchemaKeyType: "string", "enum": []string{api.ApprovalAllow, api.ApprovalAsk, api.ApprovalBlock}}},
+				"rule":  map[string]interface{}{api.SchemaKeyType: "string", "enum": []string{toolapproval.ApprovalAllow, toolapproval.ApprovalAsk, toolapproval.ApprovalBlock}},
+				"tools": map[string]interface{}{api.SchemaKeyType: "object", api.SchemaKeyAdditionalProperties: map[string]interface{}{api.SchemaKeyType: "string", "enum": []string{toolapproval.ApprovalAllow, toolapproval.ApprovalAsk, toolapproval.ApprovalBlock}}},
 			},
 			api.SchemaKeyAdditionalProperties: false,
 		}}
@@ -168,11 +169,11 @@ func approvalFromArgs(args map[string]any, required bool, tools func() []mcp.Too
 		return refuse("pass either preset or approval, not both")
 	case hasPreset:
 		name, _ := preset.(string)
-		expanded, err := api.ExpandApprovalPreset(name, tools())
+		expanded, err := toolapproval.ExpandApprovalPreset(name, tools())
 		if err != nil {
 			return refuse(err.Error())
 		}
-		return &musterv1alpha1.MCPServerApproval{Rule: expanded.Rule, Tools: expanded.Tools}, nil
+		return expanded, nil
 	case hasApproval:
 		object, ok := raw.(map[string]any)
 		if !ok {
@@ -188,7 +189,7 @@ func approvalFromArgs(args map[string]any, required bool, tools func() []mcp.Too
 			switch key {
 			case "rule":
 				rule, _ := value.(string)
-				if rule != api.ApprovalAllow && rule != api.ApprovalAsk && rule != api.ApprovalBlock {
+				if rule != toolapproval.ApprovalAllow && rule != toolapproval.ApprovalAsk && rule != toolapproval.ApprovalBlock {
 					return refuse("approval.rule must be Allow, Ask or Block")
 				}
 				approval.Rule = rule
@@ -200,7 +201,7 @@ func approvalFromArgs(args map[string]any, required bool, tools func() []mcp.Too
 				approval.Tools = make(map[string]string, len(entries))
 				for tool, setting := range entries {
 					s, _ := setting.(string)
-					if s != api.ApprovalAllow && s != api.ApprovalAsk && s != api.ApprovalBlock {
+					if s != toolapproval.ApprovalAllow && s != toolapproval.ApprovalAsk && s != toolapproval.ApprovalBlock {
 						return refuse(fmt.Sprintf("approval.tools.%s must be Allow, Ask or Block", tool))
 					}
 					approval.Tools[tool] = s
@@ -211,7 +212,7 @@ func approvalFromArgs(args map[string]any, required bool, tools func() []mcp.Too
 		}
 		return approval, nil
 	case required:
-		return refuse("core_mcpserver_create needs the server's approval settings: pass preset (" + strings.Join(api.ApprovalPresets(), ", ") + ") or approval {rule, tools}")
+		return refuse("core_mcpserver_create needs the server's approval settings: pass preset (" + strings.Join(toolapproval.ApprovalPresets(), ", ") + ") or approval {rule, tools}")
 	}
 	return nil, nil
 }
