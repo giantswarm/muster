@@ -58,7 +58,7 @@ pre_configuration:
         accepted_typ_headers: [""]
     clients:
       - client_id: "devportal"
-        client_secret: "devportal-secret"
+        client_secret: "devportal-secret-0123456789abcdefghijklmnopq"
         audiences: ["github"]
     grant_targets:
       github:
@@ -92,7 +92,7 @@ steps:
       subject_token_ref: "alice-id-token"
       audience: "github"
       client_id: "devportal"
-      client_secret: "devportal-secret"
+      client_secret: "devportal-secret-0123456789abcdefghijklmnopq"
     expected:
       success: false
       contains:
@@ -140,7 +140,7 @@ steps:
       subject_token_ref: "alice-id-token"
       audience: "github"
       client_id: "devportal"
-      client_secret: "devportal-secret"
+      client_secret: "devportal-secret-0123456789abcdefghijklmnopq"
     expected:
       success: true
       contains:
@@ -155,7 +155,7 @@ steps:
       subject_token_ref: "impostor-id-token"
       audience: "github"
       client_id: "devportal"
-      client_secret: "devportal-secret"
+      client_secret: "devportal-secret-0123456789abcdefghijklmnopq"
     expected:
       success: false
       contains:
