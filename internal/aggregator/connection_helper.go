@@ -627,7 +627,8 @@ func EstablishConnectionWithTokenExchange(
 	if delegated && serverInfo.AuthConfig.TokenExchange.IDJAG != nil {
 		return nil, fmt.Errorf("ID-JAG delegation requires Dex delegation support")
 	}
-	if err := validateIDJAGResourceMetadata(ctx, serverInfo); err != nil {
+	idJAG, err := resolveIDJAG(ctx, serverInfo)
+	if err != nil {
 		return nil, err
 	}
 	var idToken, userID string
@@ -684,6 +685,7 @@ func EstablishConnectionWithTokenExchange(
 		serverInfo.AuthConfig.RequiredAudiences,
 	)
 	exchangeConfig.ServerName = serverInfo.Name
+	exchangeConfig.IDJAG = idJAG
 	if err != nil {
 		// Log the error but continue without the audiences - they should already be
 		// validated at CRD admission, but handle gracefully if not.
@@ -728,7 +730,7 @@ func EstablishConnectionWithTokenExchange(
 			Subject: logging.TruncateIdentifier(sub),
 			UserID:  logging.TruncateIdentifier(userID),
 			Target:  serverInfo.Name,
-			Details: tokenExchangeAuditDetails(serverInfo.AuthConfig.TokenExchange),
+			Details: tokenExchangeAuditDetails(&exchangeConfig.TokenExchangeConfig),
 			Error:   err.Error(),
 		})
 
@@ -749,7 +751,7 @@ func EstablishConnectionWithTokenExchange(
 		Subject: logging.TruncateIdentifier(sub),
 		UserID:  logging.TruncateIdentifier(userID),
 		Target:  serverInfo.Name,
-		Details: tokenExchangeAuditDetails(serverInfo.AuthConfig.TokenExchange),
+		Details: tokenExchangeAuditDetails(&exchangeConfig.TokenExchangeConfig),
 	})
 
 	// Extract the exchanged token's expiry for proactive pool refresh.

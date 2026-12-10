@@ -38,6 +38,10 @@ const (
 	// TokenExchangeFailureConnector: the authorization server does not know
 	// the configured connector.
 	TokenExchangeFailureConnector TokenExchangeFailureClass = "TokenExchangeConnector"
+
+	// TokenExchangeFailureMetadata: the backend's metadata cannot serve an
+	// ID-JAG exchange (IDJAGMetadataError).
+	TokenExchangeFailureMetadata TokenExchangeFailureClass = "TokenExchangeMetadata"
 )
 
 // TokenExchangeCredentialsError reports that client credentials could not be
@@ -118,6 +122,10 @@ func ClassifyTokenExchangeError(err error) TokenExchangeFailureClass {
 	var unavailableErr *TokenEndpointUnavailableError
 	if errors.As(err, &unavailableErr) {
 		return TokenExchangeFailureEndpoint
+	}
+	var metadataErr *IDJAGMetadataError
+	if errors.As(err, &metadataErr) {
+		return TokenExchangeFailureMetadata
 	}
 	var idJAGFailure *oidc.IDJAGError
 	if errors.As(err, &idJAGFailure) {

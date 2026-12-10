@@ -22,7 +22,7 @@ func WithIDJAGProvider(provider config.DexConfig) ManagerOption {
 }
 
 func (m *Manager) resolveIDJAGSource(ctx context.Context, configuration *api.TokenExchangeConfig) (*api.TokenExchangeConfig, error) {
-	if err := api.ValidateIDJAG(&api.MCPServerAuth{Type: api.MCPServerAuthTypeOAuth, TokenExchange: configuration}); err != nil {
+	if err := api.ValidateResolvedIDJAG(&api.MCPServerAuth{Type: api.MCPServerAuthTypeOAuth, TokenExchange: configuration}); err != nil {
 		return nil, err
 	}
 	source := m.idJAGProvider

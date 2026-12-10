@@ -89,6 +89,13 @@ func TestReadyConditionExplainsEachState(t *testing.T) {
 			}}},
 			message: []string{"for an access token at issuer \"https://backend.example.com/\"; muster holds"},
 		},
+		"awaiting session, ID-JAG with a discovered issuer": {
+			state: musterv1alpha1.MCPServerStateAwaitingSession, status: metav1.ConditionTrue, reason: "AwaitingSession",
+			data: map[string]interface{}{"auth": &api.MCPServerAuth{TokenExchange: &api.TokenExchangeConfig{
+				Enabled: true, ConnectorID: "employees", IDJAG: &api.IDJAGConfig{},
+			}}},
+			message: []string{"for an access token at the authorization server named in the backend's protected resource metadata, for people signed in through connector \"employees\" only"},
+		},
 		"auth required": {
 			state: musterv1alpha1.MCPServerStateAuthRequired, status: metav1.ConditionTrue, reason: "AuthRequired",
 			message: []string{"signed in", "core_auth_login"},

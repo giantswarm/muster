@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
@@ -37,6 +38,10 @@ func (e *TokenExchanger) probeIDJAG(ctx context.Context, configuration *api.Toke
 		return err
 	}
 	metadata, err := e.discoverResourceAuthorizationServer(ctx, configuration.IDJAG.Issuer)
+	var metadataErr *api.IDJAGMetadataError
+	if errors.As(err, &metadataErr) {
+		return err
+	}
 	if err != nil {
 		return &api.TokenEndpointUnavailableError{Endpoint: configuration.IDJAG.Issuer, Err: err}
 	}

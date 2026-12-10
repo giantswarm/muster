@@ -18,7 +18,7 @@ The document is served with `Cache-Control: public, max-age=300`. The client ID 
 
 The Dex policy names this client ID in `audienceClientIDs` for each backend issuer, so the ID-JAG's `client_id` claim identifies the authenticated client (ID-JAG draft-06 section 4.4.1).
 
-Configure the backend's MCPServer explicitly:
+Configure the backend's MCPServer with an `idJAG` block. Muster discovers the issuer and resource from the backend's protected resource metadata (see [Discovery and pins](#discovery-and-pins)), so a backend that serves its own authorization server needs no more:
 
 ```yaml
 apiVersion: muster.giantswarm.io/v1alpha1
@@ -35,21 +35,34 @@ spec:
     tokenExchange:
       enabled: true
       scopes: mcp
-      idJAG:
-        issuer: https://authorization.example.com/
-        resource: https://api.example.com/mcp
+      idJAG: {}
 ```
 
-ID-JAG mode reuses `oauth.server.dex`, the Dex client to which the person's muster login ID token was issued. It discovers Dex's token endpoint from that installation configuration. Per-server Dex endpoints and credential references are refused, so an MCPServer cannot send muster's client secret elsewhere. Configure the Dex client's ID-JAG policy for the backend issuer and scopes. Omit `scopes` to use the IdP's default policy; otherwise name backend permissions explicitly. Existing definitions that already store OIDC scope defaults must update that field to the backend's scopes. Use the backend's advertised protected resource identifier, which may differ from its MCP transport URL. The client ID muster authenticates as, by default its metadata document URL, must match the ID-JAG's `client_id`, including any Dex audience-specific client mapping. The backend must use JWT access tokens when running mcp-oauth's ID-JAG server implementation.
+A backend whose authorization server is on another origin, or whose metadata lists several, needs the issuer pinned:
+
+```yaml
+      idJAG:
+        issuer: https://authorization.example.com/
+```
+
+ID-JAG mode reuses `oauth.server.dex`, the Dex client to which the person's muster login ID token was issued. It discovers Dex's token endpoint from that installation configuration. Per-server Dex endpoints and credential references are refused, so an MCPServer cannot send muster's client secret elsewhere. Configure the Dex client's ID-JAG policy for the backend issuer and scopes. Omit `scopes` to use the IdP's default policy; otherwise name backend permissions explicitly. Existing definitions that already store OIDC scope defaults must update that field to the backend's scopes. When pinning `resource`, use the backend's advertised protected resource identifier, which may differ from its MCP transport URL. The client ID muster authenticates as, by default its metadata document URL, must match the ID-JAG's `client_id`, including any Dex audience-specific client mapping. The backend must use JWT access tokens when running mcp-oauth's ID-JAG server implementation.
 
 Muster refreshes an expired or expiring login ID token before acquisition. It rejects a token from another issuer, subject or client and does not use a resource bearer as the Dex subject. ID-JAG mode does not accept delegated callers, forward the login token, request cross-client audience scopes or redeem an ID-JAG back at Dex.
 
 Authorization-server metadata discovery and token requests use the same SSRF-safe transport by default. For private issuers or token endpoints, list their hosts in `oauth.mcpClient.tokenExchange.allowPrivateIPTokenEndpointHosts`; custom CA and proxy settings follow the existing [outbound policy](outbound.md). The installation's Dex client secret is sent only to its own discovered token endpoint, never to the backend.
-
-Before acquiring a token, Muster uses RFC 9728 Protected Resource Metadata discovery on the backend. The configured `resource` must match the advertised resource unchanged, and the configured `issuer` must appear in `authorization_servers`, including any trailing slash. These fields constrain discovered metadata; they do not bypass MCP discovery. Backends without protected resource metadata cannot use this mode.
 
 The final access token is cached by person, namespaced MCPServer, source credential, configuration and installation key. The ID-JAG itself is never cached. The requested scopes name backend permissions, not OIDC identity claims; narrowing by either authorization server is preserved. Connections renew through their authenticated request headers at half the token's remaining lifetime or five minutes before expiry, whichever is later, without a backend refresh token. A backend 401 causes one acquisition bypassing the cached credential, with no fallback to forwarding.
 
 `muster_forwarded_tokens_total`, labelled `mcpserver_name`, counts outgoing requests with the person's identity token in `Authorization` or `X-Muster-Id-Token`, including legacy Dex exchanges. ID-JAG resource tokens do not increment it. Use a zero rate over a representative traffic window when checking whether a backend's callers have stopped forwarding.
 
 `idJAG`, `clientAssertionKeyVersion` and the metric are Muster configuration and instrumentation names. `issuer`, `resource`, `client_id`, `scope`, `private_key_jwt` and the JWT bearer grant come from the linked OAuth specifications. `connectorId` selects Dex's `connector_id` extension. It is optional: without it, requests send no `connector_id` and Dex reads the connector from the subject ID token, so people signed in through any connector are served. That needs Dex 2.46.1-gs.9 or later; an older Dex refuses the request with `missing_connector_id`. Dex refuses a connector other than the one the subject token was issued through, so set `connectorId` only to serve people signed in through that one connector. This mode requires Dex's ID-JAG support and matching issuer/client policy; it is not supported by every OAuth provider.
+
+## Discovery and pins
+
+Before every acquisition, muster reads the backend's [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) protected resource metadata, as the [MCP authorization specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) requires of a client. `issuer` and `resource` are optional; each one that is set is a pin on that metadata, never a way around it. Backends without protected resource metadata cannot use this mode.
+
+- `resource` unset: the metadata's `resource`, which must be present. Set: it must equal the metadata's `resource` unchanged. Either way the resource must be on the backend's origin and match the URL the metadata was retrieved from (RFC 9728 section 3.3).
+- `issuer` unset: the metadata must list exactly one authorization server, on the backend's own origin (scheme, host and port). A backend that lists several, or one on another origin, must have `issuer` pinned: a resource names the authorization server it trusts, but only the operator decides that muster sends that server a person's ID-JAG. Set: it must appear in `authorization_servers` exactly, including any trailing slash.
+- The issuer, discovered or pinned, must be an HTTPS issuer URL and never muster's own Dex. Its [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414) metadata must carry the same `issuer` and list `urn:ietf:params:oauth:grant-type:jwt-bearer` in `grant_types_supported`. An absent `grant_types_supported` means `authorization_code` and `implicit` only (RFC 8414 section 2), so it is refused too. mcp-oauth lists the JWT bearer grant when it accepts ID-JAGs.
+
+Metadata that cannot supply an issuer or resource, or contradicts a pin, fails every caller's exchange. When the token endpoint probe of a server in `Failed` hits it, the server stays `Failed` with reason `TokenExchangeMetadata` and is not retried until it restarts or its spec changes; metadata that cannot be fetched (no answer, an error status, no document at the well-known paths) is retried like an unavailable token endpoint (`TokenExchangeEndpoint`).
