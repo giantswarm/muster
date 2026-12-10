@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,4 +57,45 @@ func TestValkeyCapabilityStore_StampFollowsEveryWriteOfTheSession(t *testing.T) 
 
 	require.NoError(t, replica.Delete(ctx, "s1"))
 	assert.Equal(t, empty, stamp(), "the session's end")
+}
+
+// GetAllStamped reads the entries and the stamp of exactly what it read, and
+// how long the documents it named stay in the store.
+func TestValkeyCapabilityStore_GetAllStamped(t *testing.T) {
+	ctx := context.Background()
+	s, srv := newValkeyCapabilityStoreForTest(t, time.Hour)
+
+	read, err := s.GetAllStamped(ctx, "s1")
+	require.NoError(t, err)
+	assert.Empty(t, read.Capabilities)
+	assert.Equal(t, NoDocumentExpiry, read.ExpiresIn, "no document named")
+
+	require.NoError(t, s.Set(ctx, "s1", "github", &Capabilities{Tools: []mcp.Tool{{Name: "list_repos"}}}))
+	require.NoError(t, s.Set(ctx, "s1", "gitlab", &Capabilities{Tools: []mcp.Tool{{Name: "list_projects"}}}))
+	stamp, err := s.Stamp(ctx, "s1")
+	require.NoError(t, err)
+	read, err = s.GetAllStamped(ctx, "s1")
+	require.NoError(t, err)
+	assert.Len(t, read.Capabilities, 2)
+	assert.Equal(t, stamp, read.Stamp)
+	assert.Equal(t, time.Hour, read.ExpiresIn)
+
+	var blobs []string
+	for _, key := range srv.Keys() {
+		if strings.Contains(key, "capblob:") {
+			blobs = append(blobs, key)
+		}
+	}
+	require.Len(t, blobs, 2)
+	srv.SetTTL(blobs[0], time.Minute)
+	read, err = s.GetAllStamped(ctx, "s1")
+	require.NoError(t, err)
+	assert.Equal(t, time.Minute, read.ExpiresIn, "the shortest")
+
+	srv.Del(blobs[0])
+	s.decoded = newDocumentCache(1 << 20)
+	read, err = s.GetAllStamped(ctx, "s1")
+	require.NoError(t, err)
+	assert.Equal(t, time.Duration(0), read.ExpiresIn, "a document gone")
+	assert.Len(t, read.Capabilities, 1)
 }

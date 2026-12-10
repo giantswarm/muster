@@ -37,7 +37,7 @@ func TestSessionCatalogue_ASignInOnAnotherReplicaShowsAtOnce(t *testing.T) {
 	r.signIn(t, "s1", "github", "list_repos")
 	r.list("s1", "alice")
 
-	r.signIn(t, "s1", "gitlab", "list_projects")
+	r.signInOn(t, r.replica, "s1", "gitlab", "list_projects")
 	assert.Equal(t, []string{"x_github_list_repos", "x_gitlab_list_projects", "x_tools_ping"}, r.list("s1", "alice"))
 }
 
@@ -60,7 +60,7 @@ func TestSessionCatalogue_ARelistingOnAnotherReplicaShowsAtOnce(t *testing.T) {
 	r.signIn(t, "s1", "github", "list_repos")
 	r.list("s1", "alice")
 
-	r.signIn(t, "s1", "github", "list_repos", "create_repo")
+	r.signInOn(t, r.replica, "s1", "github", "list_repos", "create_repo")
 	assert.Equal(t, []string{"x_github_create_repo", "x_github_list_repos", "x_tools_ping"}, r.list("s1", "alice"))
 }
 

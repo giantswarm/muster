@@ -10,6 +10,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/pkg/logging"
 )
 
 // recentListingTTL bounds how long a listing is reused when no change to a
@@ -48,8 +49,9 @@ type recentListing struct {
 // answered while it is read again in the background: past recentListingTTL a
 // caller gets the listing it has at once, and the next callers the new one
 // once the read lands. A change the adapter has seen is never answered from
-// an older listing; the age only bounds a change none of its reads saw.
-const recentListingMaxStale = 5 * time.Minute
+// an older listing; the age bounds a change none of its reads saw (a watch
+// that lags or broke), which a report shows up to a minute late.
+const recentListingMaxStale = time.Minute
 
 // RecentMCPServers implements api.MCPServerRecentListing: the served
 // MCPServer objects as a listing newer than every change to a definition the
@@ -71,7 +73,13 @@ func (a *Adapter) RecentMCPServers(ctx context.Context) ([]api.MCPServerInfo, er
 			if age >= recentListingTTL {
 				// The read outlives this caller; its answer is kept for
 				// the next ones.
-				r.flights.DoChan("list", a.readRecent(ctx))
+				read := r.flights.DoChan("list", a.readRecent(ctx))
+				go func() {
+					if result := <-read; result.Err != nil {
+						logging.Warn("MCPServer", "Reading the MCPServers again for the approval reports failed, the listing of %s ago is answered until a read succeeds (up to %s): %v",
+							age.Round(time.Second), recentListingMaxStale, result.Err)
+					}
+				}()
 			}
 			return infos, nil
 		}

@@ -17,24 +17,36 @@ import (
 	oauthstore "github.com/giantswarm/muster/v5/internal/oauth/store"
 )
 
-// gatedCapStore is the Valkey capability store counting the reads of a whole
-// session -- one per catalogue build -- and, while hold is set, holding each
-// such read after it was answered until the test lets it go.
+// gatedCapStore is the Valkey capability store counting the stamped reads
+// of a whole session -- one per catalogue build -- and, while hold is set,
+// holding each such read after it was answered until the test lets it go.
+// beforeRead runs before a stamped read, failRead fails it.
 type gatedCapStore struct {
 	*oauthstore.ValkeyCapabilityStore
-	reads   atomic.Int32
-	hold    chan struct{}
-	release chan struct{}
+	reads      atomic.Int32
+	hold       chan struct{}
+	release    chan struct{}
+	beforeRead func()
+	failRead   error
 }
 
-func (s *gatedCapStore) GetAll(ctx context.Context, sessionID string) (map[string]*oauthstore.Capabilities, error) {
-	caps, err := s.ValkeyCapabilityStore.GetAll(ctx, sessionID)
+func (s *gatedCapStore) GetAllStamped(ctx context.Context, sessionID string) (oauthstore.StampedCapabilities, error) {
+	if s.beforeRead != nil {
+		s.beforeRead()
+	}
 	s.reads.Add(1)
+	if s.failRead != nil {
+		// What a failed read returns beside its error is no promise: here
+		// the stamp of the store as it is, which a cache must not keep.
+		read, _ := s.ValkeyCapabilityStore.GetAllStamped(ctx, sessionID)
+		return oauthstore.StampedCapabilities{Stamp: read.Stamp, ExpiresIn: oauthstore.NoDocumentExpiry}, s.failRead
+	}
+	read, err := s.ValkeyCapabilityStore.GetAllStamped(ctx, sessionID)
 	if s.hold != nil {
 		s.hold <- struct{}{}
 		<-s.release
 	}
-	return caps, err
+	return read, err
 }
 
 // holdBuilds makes every build stop after its store read until the test
@@ -59,6 +71,7 @@ func (s *gatedCapStore) holdBuilds(t *testing.T) (held <-chan struct{}, release 
 // servers each session signs in to (github, gitlab), and a second store over
 // the same Valkey standing for another replica.
 type catalogueRig struct {
+	valkey  *miniredis.Miniredis
 	agg     *AggregatorServer
 	store   *gatedCapStore
 	replica *oauthstore.ValkeyCapabilityStore
@@ -111,17 +124,24 @@ func newCatalogueRig(t *testing.T) *catalogueRig {
 			AuthConfig:         &api.MCPServerAuth{ForwardToken: true},
 		}))
 	}
-	return &catalogueRig{agg: agg, store: store, replica: replica, states: states, now: &now}
+	return &catalogueRig{valkey: srv, agg: agg, store: store, replica: replica, states: states, now: &now}
 }
 
 // signIn records what server offered the session, as a sign-in does.
 func (r *catalogueRig) signIn(t *testing.T, sessionID, server string, tools ...string) {
 	t.Helper()
+	r.signInOn(t, r.store.ValkeyCapabilityStore, sessionID, server, tools...)
+}
+
+// signInOn is signIn through the given store: r.replica stands for a sign-in
+// another replica served.
+func (r *catalogueRig) signInOn(t *testing.T, store oauthstore.CapabilityStore, sessionID, server string, tools ...string) {
+	t.Helper()
 	caps := &oauthstore.Capabilities{}
 	for _, name := range tools {
 		caps.Tools = append(caps.Tools, mcp.Tool{Name: name})
 	}
-	require.NoError(t, r.store.Set(context.Background(), sessionID, server, caps))
+	require.NoError(t, store.Set(context.Background(), sessionID, server, caps))
 }
 
 // sessionCtx is a request of the session by the person.

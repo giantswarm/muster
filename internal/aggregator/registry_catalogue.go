@@ -14,7 +14,7 @@ import (
 
 // registryStamp is a digest of every registry input of a session's tool
 // assembly: which servers are registered, each one's service state and
-// client, the time its backend was last seen to change and its tool list's
+// count of state changes, its client, the time its backend was last seen to change and its tool list's
 // version, and the servers' prefixes and families (which every registration
 // and deregistration writes). Two assemblies over the same session view
 // and the same stamp produce the same tools.
@@ -90,7 +90,7 @@ func (r *ServerRegistry) catalogueStampLocked() registryStamp {
 	slices.Sort(names)
 	for _, name := range names {
 		info := r.servers[name]
-		status := info.GetStatus()
+		status, stateVersion, versioned := serviceStateOf(name)
 		info.mu.RLock()
 		hasClient := info.Client != nil
 		rolledAt, toolsVersion := info.rolledAt, info.toolsVersion
@@ -98,6 +98,12 @@ func (r *ServerRegistry) catalogueStampLocked() registryStamp {
 
 		putString(name)
 		putString(string(status))
+		if versioned {
+			putUint(1)
+			putUint(stateVersion)
+		} else {
+			putUint(0)
+		}
 		if hasClient {
 			putUint(1)
 		} else {
@@ -109,6 +115,24 @@ func (r *ServerRegistry) catalogueStampLocked() registryStamp {
 	var stamp registryStamp
 	h.Sum(stamp[:0])
 	return stamp
+}
+
+// serviceStateOf returns the server's service state and, when its service
+// counts them, the number of its state changes: a server that went down and
+// came back between two stamps has another count, though the same state.
+func serviceStateOf(name string) (state api.ServiceState, version uint64, versioned bool) {
+	services := api.GetServiceRegistry()
+	if services == nil {
+		return api.StateUnknown, 0, false
+	}
+	svc, ok := services.Get(name)
+	if !ok {
+		return api.StateUnknown, 0, false
+	}
+	if v, ok := svc.(api.StateVersioned); ok {
+		version, versioned = v.StateVersion()
+	}
+	return svc.GetState(), version, versioned
 }
 
 // CatalogueStamp returns the registry's stamp now.

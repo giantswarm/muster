@@ -1216,11 +1216,19 @@ meta-tools (`list_tools`, `filter_tools`, `describe_tool`, `list_core_tools`)
 and reuses it while nothing it was built from changed: the session's
 capability entries in the shared store (read on every call, so a sign-in,
 sign-out or re-listing on any replica shows at once), the servers registered
-and their state, tools, prefixes and backend changes, the workflows and core
-tools, and the caller's person and visible namespaces. Approval settings are
-resolved on every call and `call_tool` decides on live data.
-`MUSTER_SESSION_CATALOGUE_TTL` (default `30s`) bounds how long a catalogue is
-reused at most. Organization principals are not cached.
+and their state changes, tools, prefixes and backend changes, the workflows
+and core tools, and the caller's person and visible namespaces. A catalogue
+is reused for `MUSTER_SESSION_CATALOGUE_TTL` (default `30s`) at most, never
+past the expiry of a capability document it was built from, and for 64
+sessions per replica at most. Organization principals, and a muster without
+Valkey (the in-memory store), are not cached.
+
+The approval settings a listing reports are resolved on every call, and
+`call_tool` decides on live data. The connector settings among them come from
+a listing of the MCPServer objects kept for 10 seconds and dropped at once on
+a definition change the replica's watch sees; past the 10 seconds it is
+answered while it is read again, for up to a minute. A change the watch
+misses therefore shows in a listing's report within a minute.
 
 ## Advanced Configuration
 

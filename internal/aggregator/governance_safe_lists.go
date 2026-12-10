@@ -59,6 +59,11 @@ func (a *AggregatorServer) checkSafeListsInBackground(ctx context.Context) {
 	go func() {
 		defer a.safeLists.running.Store(false)
 		defer cancel()
+		defer func() {
+			if r := recover(); r != nil {
+				logging.Error("Governance", nil, "The safe-list check panicked: %v", r)
+			}
+		}()
 		a.checkSafeLists(checkCtx)
 	}()
 }
