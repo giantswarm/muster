@@ -65,6 +65,18 @@ func (c *countingClient) GetMCPServer(_ context.Context, name, _ string) (*muste
 	return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "mcpservers"}, name)
 }
 
+// recreate replaces a server with one of the same name and generation and a
+// new UID, as deleting and creating it again does.
+func (c *countingClient) recreate(name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := range c.servers {
+		if c.servers[i].Name == name {
+			c.servers[i].UID = types.UID("recreated-" + name)
+		}
+	}
+}
+
 func (c *countingClient) setGeneration(name string, generation int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -142,8 +154,8 @@ func TestRecentMCPServers_ReusesTheListingWithinItsTTL(t *testing.T) {
 
 // A change that arrives after the listing was kept: a definition the
 // reconciler reads with a new generation (an approval setting changed) drops
-// the listing, so the next catalogue reports it at once; a read that finds nothing changed (the approval gate reads the
-// server on every call) keeps it.
+// the listing, so the next catalogue reports it at once; a read that finds
+// nothing changed (the approval gate reads the server on every call) keeps it.
 func TestRecentMCPServers_AChangedDefinitionDropsTheListing(t *testing.T) {
 	adapter, fake, _ := recentTestAdapter(t)
 
@@ -343,4 +355,66 @@ func generationOf(servers []api.MCPServerInfo, name string) int64 {
 		}
 	}
 	return 0
+}
+
+// A server added and seen only by a live listing drops the recent listing.
+func TestRecentMCPServers_AnAdditionSeenByALiveListingDropsIt(t *testing.T) {
+	adapter, fake, _ := recentTestAdapter(t)
+	_, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+
+	fake.mu.Lock()
+	fake.servers = append(fake.servers, recentTestServer("jira"))
+	fake.mu.Unlock()
+	_, err = adapter.ListMCPServers(t.Context())
+	require.NoError(t, err)
+	_, err = adapter.GetMCPServer(t.Context(), "jira")
+	require.NoError(t, err)
+
+	servers, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, servers, 3)
+}
+
+// A server deleted and created again under its name, with the same
+// generation, is another server: the reconciler's read of it drops the
+// recent listing.
+func TestRecentMCPServers_ARecreatedServerReadDropsIt(t *testing.T) {
+	adapter, fake, _ := recentTestAdapter(t)
+	_, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+
+	fake.recreate("github")
+	_, err = adapter.GetMCPServer(t.Context(), "github")
+	require.NoError(t, err)
+
+	servers, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "recreated-github", uidOf(servers, "github"))
+}
+
+// The same when only a live listing sees the recreated server.
+func TestRecentMCPServers_ARecreatedServerListedDropsIt(t *testing.T) {
+	adapter, fake, _ := recentTestAdapter(t)
+	_, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+
+	fake.recreate("github")
+	_, err = adapter.ListMCPServers(t.Context())
+	require.NoError(t, err)
+	_, err = adapter.GetMCPServer(t.Context(), "github")
+	require.NoError(t, err)
+
+	servers, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "recreated-github", uidOf(servers, "github"))
+}
+
+func uidOf(servers []api.MCPServerInfo, name string) string {
+	for _, server := range servers {
+		if server.Name == name {
+			return server.UID
+		}
+	}
+	return ""
 }

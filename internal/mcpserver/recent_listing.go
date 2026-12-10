@@ -59,6 +59,11 @@ func (a *Adapter) RecentMCPServers(ctx context.Context) ([]api.MCPServerInfo, er
 	}
 	r.mu.Unlock()
 
+	// A caller that comes after a change can join a read that began before
+	// it and get the listing without the change, for that call only: the
+	// read leaves the count behind the change, so the next caller reads
+	// again. The listing only reports settings; call_tool decides on a live
+	// read of its server.
 	read := r.flights.DoChan("list", func() (any, error) {
 		// The read outlives a caller that leaves, so the callers still
 		// waiting and the next ones get its answer.
