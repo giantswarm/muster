@@ -80,9 +80,6 @@ spec:
             {{- if .Values.muster.extraCaFile.secret.name }}
             - --extra-ca-file={{ .Values.muster.extraCaFile.path }}
             {{- end }}
-            {{- with .Values.muster.observability.profiling.bindAddress }}
-            - --pprof-bind-address={{ . }}
-            {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.muster.aggregator.port }}
