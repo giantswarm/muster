@@ -80,6 +80,10 @@ type ServerRegistry struct {
 	serverFamilies map[string]*api.MCPServerFamily // server name -> declared family (nil if none)
 	nameMu         sync.RWMutex
 	musterPrefix   string
+	// nameVersion counts changes to serverPrefixes and serverFamilies, the
+	// naming inputs of every assembly (session_catalogue.go). Protected by
+	// nameMu.
+	nameVersion uint64
 
 	// familyMappings indexes every exposed family tool name back to the family
 	// name, required instance arg, and set of providing servers. An entry
@@ -324,11 +328,13 @@ func (r *ServerRegistry) SetServerPrefix(serverName, prefix string) {
 // setServerPrefixLocked sets the prefix for a server. Caller must hold nameMu.
 func (r *ServerRegistry) setServerPrefixLocked(serverName, prefix string) {
 	r.serverPrefixes[serverName] = api.MCPServerExposedPrefix(serverName, prefix)
+	r.nameVersion++
 }
 
 // setServerFamilyLocked records the family declared by a server (or removes
 // the entry when family is nil). Caller must hold nameMu.
 func (r *ServerRegistry) setServerFamilyLocked(serverName string, family *api.MCPServerFamily) {
+	r.nameVersion++
 	if family == nil || family.Name == "" {
 		delete(r.serverFamilies, serverName)
 		return
@@ -562,6 +568,7 @@ func (r *ServerRegistry) deregister(name string, requestedAt time.Time, keepSess
 	// gone".
 	r.nameMu.Lock()
 	delete(r.serverFamilies, name)
+	r.nameVersion++
 	for exposed, bucket := range r.familyMappings {
 		filtered := bucket.providers[:0]
 		for _, p := range bucket.providers {
@@ -742,6 +749,17 @@ type serverToolContribution struct {
 //   - Tools in a non-fallback family emit a single exposed tool per
 //     original tool name with a required instance-selector enum.
 func (r *ServerRegistry) assembleExposedTools(contributions []serverToolContribution) []mcp.Tool {
+	tools, pass := r.assembleExposedToolsPass(contributions)
+	r.applyRouting(pass)
+	return tools
+}
+
+// assembleExposedToolsPass is assembleExposedTools without its writes to the
+// routing tables: it returns them as a routingPass for the caller to apply
+// (applyRouting), now and again whenever the listing is served from the
+// session catalogue cache.
+func (r *ServerRegistry) assembleExposedToolsPass(contributions []serverToolContribution) ([]mcp.Tool, *routingPass) {
+	pass := &routingPass{}
 	r.nameMu.RLock()
 	familyFallback := r.familyFallbackStatusLocked()
 	r.nameMu.RUnlock()
@@ -785,7 +803,7 @@ func (r *ServerRegistry) assembleExposedTools(contributions []serverToolContribu
 		if c.family == nil || c.family.Name == "" || inFallbackFamily {
 			for _, tool := range c.tools {
 				exposedTool := tool
-				exposedTool.Name = r.ExposedToolName(c.serverName, tool.Name)
+				exposedTool.Name = pass.exposeTool(r, c.serverName, tool.Name)
 				toolset.SetToolOrigin(&exposedTool, toolset.ToolOrigin{Kind: toolset.OriginKindTool, Server: c.serverName, Tool: tool.Name})
 				soloTools = append(soloTools, exposedTool)
 			}
@@ -827,8 +845,8 @@ func (r *ServerRegistry) assembleExposedTools(contributions []serverToolContribu
 			logging.Warn("Aggregator",
 				"family %q tool %q already declares an input property named %q on at least one contributor; family.instanceArg collides — falling back to per-server prefixing for this tool",
 				key.family, key.toolName, entry.instanceArg)
-			soloTools = append(soloTools, r.perServerTools(entry.servers, entry.tools)...)
-			r.removeFamilyTool(r.familyExposedName(key.family, key.toolName))
+			soloTools = append(soloTools, r.perServerTools(pass, entry.servers, entry.tools)...)
+			pass.removed = append(pass.removed, r.familyExposedName(key.family, key.toolName))
 			continue
 		}
 		group, rest := toolset.SplitFamilyTool(entry.servers, entry.tools)
@@ -836,7 +854,7 @@ func (r *ServerRegistry) assembleExposedTools(contributions []serverToolContribu
 			logging.Warn("Aggregator",
 				"family %q tool %q accepts different arguments on servers %v than on %v; those fall back to per-server prefixing for this tool",
 				key.family, key.toolName, rest.Servers, group.Servers)
-			soloTools = append(soloTools, r.perServerTools(rest.Servers, rest.Tools)...)
+			soloTools = append(soloTools, r.perServerTools(pass, rest.Servers, rest.Tools)...)
 		}
 
 		sortedServers := append([]string(nil), group.Servers...)
@@ -866,9 +884,8 @@ func (r *ServerRegistry) assembleExposedTools(contributions []serverToolContribu
 		})
 	}
 
-	r.syncFamilyIndex(contributed, emissions)
-
-	return soloTools
+	pass.contributed, pass.emissions = contributed, emissions
+	return soloTools, pass
 }
 
 // familyEmission is one family-grouped tool as emitted by a single
@@ -1016,11 +1033,11 @@ func (r *ServerRegistry) syncFamilyIndex(contributed map[string]map[string]struc
 // fallback branches in assembleExposedTools so divergence-of-any-kind
 // handlers share one emission shape. Caller must NOT hold nameMu (because
 // ExposedToolName acquires it).
-func (r *ServerRegistry) perServerTools(servers []string, tools []mcp.Tool) []mcp.Tool {
+func (r *ServerRegistry) perServerTools(pass *routingPass, servers []string, tools []mcp.Tool) []mcp.Tool {
 	out := make([]mcp.Tool, len(servers))
 	for i, srv := range servers {
 		out[i] = tools[i]
-		out[i].Name = r.ExposedToolName(srv, tools[i].Name)
+		out[i].Name = pass.exposeTool(r, srv, tools[i].Name)
 	}
 	return out
 }
@@ -1035,16 +1052,6 @@ func (r *ServerRegistry) purgeFamilyFromIndexLocked(familyName string) {
 			delete(r.familyMappings, exposed)
 		}
 	}
-}
-
-// removeFamilyTool removes a single family-grouped routing entry by exposed
-// name. Used when per-tool divergence (e.g. diverging descriptions) is
-// detected and the previously-grouped exposed name must no longer route via
-// the family bucket. Caller must NOT hold nameMu.
-func (r *ServerRegistry) removeFamilyTool(exposedName string) {
-	r.nameMu.Lock()
-	defer r.nameMu.Unlock()
-	delete(r.familyMappings, exposedName)
 }
 
 // instanceArgCollides reports whether instanceArg matches a property name on

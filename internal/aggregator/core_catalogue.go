@@ -49,6 +49,8 @@ type coreCatalogue struct {
 	// gen counts invalidations. A rebuild that started before the latest
 	// one carries a stale result and builds again before it lands.
 	gen uint64
+	// version counts the catalogues that landed.
+	version uint64
 	// done is non-nil while a rebuild is in flight and closed when its
 	// result has landed.
 	done   chan struct{}
@@ -93,6 +95,24 @@ func (c *coreCatalogue) get(build coreCatalogueBuild) ([]mcp.Tool, map[string][]
 		c.startRebuild(build, "age")
 	}
 	return append([]mcp.Tool(nil), c.tools...), c.steps
+}
+
+// coreStamp identifies the core catalogue a session catalogue was built
+// with: the invalidations seen and the catalogues landed.
+type coreStamp struct {
+	gen, version uint64
+}
+
+// stamp returns the catalogue's stamp, and false while it has no valid
+// catalogue (the next get waits for a rebuild, so nothing built before may be
+// served). A nil catalogue builds on every get and never has a stamp.
+func (c *coreCatalogue) stamp() (coreStamp, bool) {
+	if c == nil {
+		return coreStamp{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return coreStamp{gen: c.gen, version: c.version}, c.valid
 }
 
 // invalidate makes the next get wait for a rebuild; a rebuild in flight
@@ -142,6 +162,7 @@ func (c *coreCatalogue) rebuild(build coreCatalogueBuild, trigger string, done c
 			continue
 		}
 		c.tools, c.steps = tools, steps
+		c.version++
 		c.builtAt = c.now()
 		c.valid = true
 		c.done = nil

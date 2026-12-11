@@ -22,8 +22,9 @@ import (
 // that bound the request — the third filter. A bound Session's request is
 // bounded by the toolset of its Session binding first and by the toolset its
 // header declares within that, so a header narrows the bound toolset and
-// never widens it. It is built once per meta-tool call and never cached
-// across requests, so two requests on the same session with different
+// never widens it. It is built once per meta-tool call -- the aggregator may
+// serve the session's catalogue under it from its cache, the toolsets are
+// applied on every call -- so two requests on the same session with different
 // X-Muster-Toolset headers see different catalogues.
 type scopedCatalogue struct {
 	// all is the session's catalogue before the toolset filter.

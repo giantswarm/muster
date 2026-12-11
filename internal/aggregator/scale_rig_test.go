@@ -70,6 +70,7 @@ func newScaleRig(t *testing.T) *scaleRig {
 		authMetrics:       NewAuthMetrics(),
 		downstreamMetrics: newDownstreamMetrics(),
 		core:              newCoreCatalogue(),
+		sessionCatalogue:  newSessionCatalogue(),
 	}
 
 	for _, s := range f.Servers {

@@ -183,23 +183,33 @@ func (s *ValkeyCapabilityStore) Get(ctx context.Context, sessionID, serverName s
 }
 
 func (s *ValkeyCapabilityStore) GetAll(ctx context.Context, sessionID string) (map[string]*Capabilities, error) {
-	cmd := s.client.B().Hgetall().Key(s.key(sessionID)).Build()
-	result := s.client.Do(ctx, cmd)
+	fields, err := s.sessionFields(ctx, sessionID)
+	if err != nil || len(fields) == 0 {
+		return nil, err
+	}
+	return s.capabilitiesOf(ctx, sessionID, fields)
+}
+
+// sessionFields reads the session's hash: one field per server, a reference
+// to a document or (written by an older muster) the document itself.
+func (s *ValkeyCapabilityStore) sessionFields(ctx context.Context, sessionID string) (map[string]string, error) {
+	result := s.client.Do(ctx, s.client.B().Hgetall().Key(s.key(sessionID)).Build())
 	if err := result.Error(); err != nil {
 		if valkey.IsValkeyNil(err) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("valkey HGETALL: %w", err)
 	}
-
 	fields, err := result.AsStrMap()
 	if err != nil {
 		return nil, fmt.Errorf("valkey HGETALL decode: %w", err)
 	}
-	if len(fields) == 0 {
-		return nil, nil
-	}
+	return fields, nil
+}
 
+// capabilitiesOf decodes a session's hash into its entries. A field whose
+// document is gone from Valkey, or that does not decode, is left out.
+func (s *ValkeyCapabilityStore) capabilitiesOf(ctx context.Context, sessionID string, fields map[string]string) (map[string]*Capabilities, error) {
 	refs := make([]string, 0, len(fields))
 	for _, field := range fields {
 		if isCapabilityRef(field) {

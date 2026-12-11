@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -34,6 +35,37 @@ type safeListReport struct {
 	unmatched map[string][]string
 	checkedAt map[string]time.Time
 	gauge     sync.Once
+	// running is set while a check runs in the background.
+	running atomic.Bool
+	// started is called when a background check starts (tests).
+	started func()
+}
+
+// safeListCheckTimeout bounds a background check.
+const safeListCheckTimeout = 30 * time.Second
+
+// checkSafeListsInBackground starts checkSafeLists in its own goroutine,
+// unless one runs already, and returns at once. The check only logs and
+// publishes a gauge, and reading a server's tools may read the capability
+// store, so a listing does not wait for it.
+func (a *AggregatorServer) checkSafeListsInBackground(ctx context.Context) {
+	if len(api.GetGovernance().Servers) == 0 || !a.safeLists.running.CompareAndSwap(false, true) {
+		return
+	}
+	if a.safeLists.started != nil {
+		a.safeLists.started()
+	}
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), safeListCheckTimeout)
+	go func() {
+		defer a.safeLists.running.Store(false)
+		defer cancel()
+		defer func() {
+			if r := recover(); r != nil {
+				logging.Error("Governance", nil, "The safe-list check panicked: %v", r)
+			}
+		}()
+		a.checkSafeLists(checkCtx)
+	}()
 }
 
 // checkSafeLists checks the governed servers' safe lists against the tools
