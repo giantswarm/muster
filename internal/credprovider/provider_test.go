@@ -128,6 +128,11 @@ func newTestProvider(t *testing.T, grants fakeGrants) (*Provider, *MemoryStore) 
 // returns a client presenting the given certificate.
 func serveTLS(t *testing.T, p *Provider, pki *testPKI, client tls.Certificate) credproviderpb.CredentialProviderClient {
 	t.Helper()
+	return credproviderpb.NewCredentialProviderClient(dialFetchSecret(t, p, pki, client))
+}
+
+func dialFetchSecret(t *testing.T, p *Provider, pki *testPKI, client tls.Certificate) *grpc.ClientConn {
+	t.Helper()
 	_, serverBundle := pki.leaf(t, "server", "muster.muster.svc", "")
 	cfg, err := serverTLSConfig(TLSFiles{ServerCredBundle: serverBundle, ClientCAFile: pki.caFile}, p.GatewayIdentity())
 	require.NoError(t, err)
@@ -146,7 +151,7 @@ func serveTLS(t *testing.T, p *Provider, pki *testPKI, client tls.Certificate) c
 	})))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
-	return credproviderpb.NewCredentialProviderClient(conn)
+	return conn
 }
 
 func TestFetchSecretAnswersTheBoundPerson(t *testing.T) {
@@ -157,8 +162,9 @@ func TestFetchSecretAnswersTheBoundPerson(t *testing.T) {
 	p, store := newTestProvider(t, grants)
 	pki := newTestPKI(t)
 	gateway, _ := pki.leaf(t, "gateway", "", testGateway)
-	client := serveTLS(t, p, pki, gateway)
-	ctx := context.Background()
+	conn := dialFetchSecret(t, p, pki, gateway)
+	client := credproviderpb.NewCredentialProviderClient(conn)
+	ctx := t.Context()
 	require.NoError(t, store.Put(ctx, testActor, Binding{Subject: "alice", Session: "kagent/s1", Providers: []string{"github"}}, time.Hour))
 
 	resp, err := client.FetchSecret(ctx, &credproviderpb.FetchSecretRequest{Uri: testGitURI, ActorSpiffeId: testActor})
@@ -170,6 +176,11 @@ func TestFetchSecretAnswersTheBoundPerson(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "ghu_alice", string(resp.GetOpaqueBytes()), "the API gets the bare token for \"Bearer \"")
 	assert.NotContains(t, string(resp.GetOpaqueBytes()), "ghr_secret", "the refresh token never leaves muster")
+
+	versionedResponse := new(credproviderpb.FetchSecretResponse)
+	require.NoError(t, conn.Invoke(ctx, "/substrate.credprovider.v1.CredentialProvider/FetchSecret",
+		&credproviderpb.FetchSecretRequest{Uri: testAPIURI, ActorSpiffeId: testActor}, versionedResponse))
+	require.Equal(t, resp.GetOpaqueBytes(), versionedResponse.GetOpaqueBytes())
 }
 
 func TestFetchSecretSendsTheProvidersGitUser(t *testing.T) {
