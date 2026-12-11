@@ -133,27 +133,6 @@ tests:
           path: spec.template.spec.containers[0].args
           content: "--debug"
 
-  - it: passes no pprof flag by default
-    template: templates/deployment.yaml
-    asserts:
-      - notContains:
-          path: spec.template.spec.containers[0].args
-          content: "--pprof-bind-address="
-
-  - it: passes the pprof bind address and opens no port for it
-    template: templates/deployment.yaml
-    set:
-      muster.observability.profiling.bindAddress: 127.0.0.1:6060
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].args
-          content: "--pprof-bind-address=127.0.0.1:6060"
-      - notContains:
-          path: spec.template.spec.containers[0].ports
-          content:
-            containerPort: 6060
-          any: true
-
   - it: always sets K8S_NODE_NAME via downward API
     template: templates/deployment.yaml
     asserts:

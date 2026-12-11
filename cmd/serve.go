@@ -9,7 +9,6 @@ import (
 	"time"
 
 	mcptoolkitmetrics "github.com/giantswarm/mcp-toolkit/telemetry/metrics"
-	"github.com/giantswarm/mcp-toolkit/telemetry/profiling"
 	"github.com/giantswarm/mcp-toolkit/telemetry/tracing"
 
 	"github.com/giantswarm/muster/v5/internal/app"
@@ -22,11 +21,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// telemetryShutdownTimeout bounds how long a deferred telemetry Shutdown
-// may block. 5s leaves slack inside kubelet's terminationGracePeriodSeconds
-// default of 30s for in-flight logs, spans and metric batches to drain
-// before SIGKILL.
-const telemetryShutdownTimeout = 5 * time.Second
+// otelShutdownTimeout bounds how long a deferred OTel Shutdown may
+// block. 5s leaves slack inside kubelet's terminationGracePeriodSeconds
+// default of 30s for in-flight logs, spans and metric batches to
+// drain before SIGKILL.
+const otelShutdownTimeout = 5 * time.Second
 
 // debug enables verbose logging across the application.
 // This helps troubleshoot connection issues and understand service behavior.
@@ -57,10 +56,6 @@ var (
 	// serveOAuthServerBaseURL is the base URL of the muster server (for OAuth issuer)
 	serveOAuthServerBaseURL string
 )
-
-// servePprofBindAddress is the address the /debug/pprof/ endpoints listen
-// on, separate from the MCP listener. Empty leaves profiling off.
-var servePprofBindAddress string
 
 // serveExtraCAFile is a PEM file appended to the system trust pool at startup.
 var serveExtraCAFile string
@@ -119,7 +114,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("init logging: %w", err)
 	}
-	defer shutdownTelemetry("logging", shutdownLogging)
+	defer otelShutdown("logging", shutdownLogging)
 
 	shutdownTracing, err := tracing.Init(ctx,
 		tracing.WithServiceName("muster"),
@@ -128,7 +123,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("init tracing: %w", err)
 	}
-	defer shutdownTelemetry("tracing", shutdownTracing)
+	defer otelShutdown("tracing", shutdownTracing)
 
 	shutdownMeter, err := mcptoolkitmetrics.Init(ctx,
 		mcptoolkitmetrics.WithServiceName("muster"),
@@ -138,13 +133,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("init meter: %w", err)
 	}
-	defer shutdownTelemetry("meter", shutdownMeter)
-
-	shutdownProfiling, err := profiling.Init(ctx, profiling.WithBindAddress(servePprofBindAddress))
-	if err != nil {
-		return fmt.Errorf("init profiling: %w", err)
-	}
-	defer shutdownTelemetry("profiling", shutdownProfiling)
+	defer otelShutdown("meter", shutdownMeter)
 
 	// The controllable clock's control endpoint, served only when the
 	// integration test harness selected one through MUSTER_TEST_CLOCK.
@@ -170,14 +159,14 @@ func runServe(cmd *cobra.Command, args []string) error {
 	return application.Run(ctx)
 }
 
-// shutdownTelemetry runs a telemetry Shutdown function with a bounded fresh
+// otelShutdown runs an OTel Shutdown function with a bounded fresh
 // context so SIGTERM-canceled parent contexts don't prevent in-flight
 // logs, spans or metric batches from draining.
-func shutdownTelemetry(name string, shutdown func(context.Context) error) {
-	sctx, cancel := context.WithTimeout(context.Background(), telemetryShutdownTimeout)
+func otelShutdown(name string, shutdown func(context.Context) error) {
+	sctx, cancel := context.WithTimeout(context.Background(), otelShutdownTimeout)
 	defer cancel()
 	if err := shutdown(sctx); err != nil {
-		slog.Warn("telemetry shutdown failed", "component", name, "error", err)
+		slog.Warn("otel shutdown failed", "component", name, "error", err)
 	}
 }
 
@@ -208,8 +197,6 @@ func init() {
 	// PEM file appended to the system trust pool at startup. Use for internal
 	// CAs (e.g. tunnelport SPIFFE bundle) without a per-MCPServer caFile knob.
 	serveCmd.Flags().StringVar(&serveExtraCAFile, "extra-ca-file", "", "PEM file whose certificates are appended to the system trust pool at startup")
-
-	serveCmd.Flags().StringVar(&servePprofBindAddress, "pprof-bind-address", "", "Address the /debug/pprof/ endpoints listen on, e.g. 127.0.0.1:6060. Turns on mutex and block profiling. Empty or 0 disables profiling")
 
 	// Deprecated no-op: events are always on. Kept hidden so existing
 	// `--enable-events` invocations don't fail with "unknown flag" after upgrade.

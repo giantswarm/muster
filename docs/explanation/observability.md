@@ -1,4 +1,4 @@
-# Observability — tracing, metrics, structured logs, profiles
+# Observability — tracing, metrics, structured logs
 
 muster emits OpenTelemetry traces and metrics for every MCP tool call,
 plus one structured log line per call carrying the same fields. All
@@ -368,41 +368,6 @@ Together they say which subject connected which server and what it ran
 there.
 
 When an OTLP endpoint is set, the log records go to the OTLP exporter and are also written as JSON to stderr, with `trace_id` and `span_id`. Thus `kubectl logs` shows the log, and the log stays available when the collector is down. `muster serve --silent` stops the stderr copy.
-
-## Profiles
-
-muster serves the Go runtime profiles in the pprof format under
-`/debug/pprof/` when `--pprof-bind-address` names an address. The
-endpoints are those of `net/http/pprof`, on a listener of their own,
-apart from the MCP endpoint and its OAuth protection. While they are
-served, mutex profiling (one contention event in 10) and block profiling
-(blocking events of one millisecond or more) are on. Empty or `0` leaves
-profiling off; that is the default.
-
-```yaml
-muster:
-  observability:
-    profiling:
-      bindAddress: "127.0.0.1:6060"
-```
-
-The handlers check no credentials: a goroutine dump shows the stack of
-every goroutine, and `/debug/pprof/cmdline` returns the process
-arguments. Keep the address on loopback and reach it with a port-forward.
-The chart opens no container port, Service port or network policy rule
-for it.
-
-```sh
-kubectl -n <namespace> port-forward deploy/muster 6060
-curl -s 'http://127.0.0.1:6060/debug/pprof/goroutine?debug=2' > goroutines.txt
-go tool pprof http://127.0.0.1:6060/debug/pprof/mutex
-go tool pprof http://127.0.0.1:6060/debug/pprof/block
-go tool pprof 'http://127.0.0.1:6060/debug/pprof/profile?seconds=30'
-```
-
-Take the goroutine dump while a slow call is in flight: the stack of the
-goroutine serving it shows what it waits on, a lock, a channel or a
-network read.
 
 ## Query catalog
 
