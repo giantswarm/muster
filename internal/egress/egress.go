@@ -87,11 +87,8 @@ func New(opts Options) (*Transports, error) {
 		if err != nil {
 			return nil, fmt.Errorf("outbound transport: %w", err)
 		}
-		// Traced once here: every request on a guarded transport is a client
-		// span, and For and Clients still get one value per set of hosts.
-		traced := Traced(rt)
-		built[key] = traced
-		return traced, nil
+		built[key] = rt
+		return rt, nil
 	}
 
 	guarded, err := build(opts.PrivateHosts)
@@ -164,7 +161,7 @@ func registered() *Transports {
 
 // notConfigured refuses an organization destination when no guarded
 // transport is registered: it is never sent on the process transport.
-var notConfigured = Traced(refusing{err: errors.New("muster has no guarded outbound transport for organization destinations")})
+var notConfigured http.RoundTripper = refusing{err: errors.New("muster has no guarded outbound transport for organization destinations")}
 
 // guarded returns the guarded transport of the registered Transports for the
 // servers of namespace; "" is the destinations no namespace chose, which get
@@ -251,7 +248,7 @@ func (c *Clients[T]) For(namespace string) T {
 // Platform is the transport of the destinations the operator chose: the
 // process transport, read at each request (--extra-ca-file replaces it at
 // start), with the cross-origin redirect rule applied.
-var Platform = Traced(platformTransport{})
+var Platform http.RoundTripper = platformTransport{}
 
 type platformTransport struct{}
 
