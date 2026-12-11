@@ -27,7 +27,7 @@ const (
 // production option chain end-to-end: build an MCPServer with mcpServerOptions,
 // register a tool handler, dispatch a tools/call through mcp-go's HandleMessage,
 // and assert the duration histogram observation carries an exemplar with the
-// tool-handler span's TraceID. The assertion fails if the mcp-go tracer
+// tool-handler span's TraceID. The assertion fails if mcpotel.WithServerTracing
 // is dropped from MCPServerOptions (no tool.<name> span is opened, so no span
 // is active during histogram.Record and the SDK's TraceBased exemplar filter
 // has no TraceID to attach).
@@ -68,7 +68,7 @@ func TestMCPServerOptions_HistogramExemplarAttachesToolHandlerSpan(t *testing.T)
 		}
 	}
 	require.NotEmpty(t, toolHandlerTraceID,
-		"expected mcp-go to emit a tool.<name> span; if it did not, the mcp-go tracer is not wired")
+		"expected mcp-go to emit a tool.<name> span; if it did not, mcpotel.WithServerTracing is not wired")
 
 	var rm metricdata.ResourceMetrics
 	require.NoError(t, reader.Collect(context.Background(), &rm))
@@ -91,7 +91,7 @@ func TestMCPServerOptions_HistogramExemplarAttachesToolHandlerSpan(t *testing.T)
 	}
 	require.True(t, sawExemplar,
 		"expected histogram exemplar carrying the tool-handler span TraceID — "+
-			"mcpServerOptions must register the mcp-go tracer so the span is live during histogram.Record")
+			"mcpServerOptions must register mcpotel.WithServerTracing so the span is live during histogram.Record")
 }
 
 func hexTraceID(b []byte) string {

@@ -7,20 +7,15 @@ can pivot between them.
 
 ## What muster contributes to a trace
 
-For every MCP tool call that reaches a backend over streamable HTTP or SSE,
-muster emits these spans:
+For every MCP tool call that reaches a backend, muster emits three spans:
 
 ```
-  span: POST /mcp               (Server, otelhttp: the HTTP request)
-    └── span: mcp.tools/call    (Server, mcp-go: the JSON-RPC request)
-          └── span: tool.<tool> (Internal, mcp-go: call_tool, x_kubernetes_list_pods, …)
-                ├── span: GET, HSET, …     (Client, valkey-go: each Valkey command)
-                ├── span: POST             (Client, otelhttp: token exchange, discovery, …)
-                └── span: mcp.tools/call   (Client, mcp-go: the request to the backend)
-                      └── span: POST       (Client, otelhttp: its HTTP request)
+  span: mcp.tools/call     (Server, mcp-go: the inbound request)
+    └── span: tool.<tool>  (Internal, mcp-go: call_tool, x_kubernetes_list_pods, …)
+          └── span: mcp.tools/call  (Client, mcp-go: the request to the backend)
 ```
 
-The attributes that name the call are:
+mcp-go opens all three spans. The attributes that name the call are:
 
 | Attribute | Spans | Value |
 |---|---|---|
@@ -28,18 +23,12 @@ The attributes that name the call are:
 | `muster.downstream.tool.name` | server, internal | The aggregator-exposed name of the tool that muster dispatched, for example `x_kubernetes_list_pods` |
 | `mcpserver.name` | server, internal, client | The MCPServer that the call reached |
 | `gen_ai.tool.name` | client | The tool name that the backend knows, for example `list_pods` |
-| `http.route` | HTTP server | The route that served the request, for example `/mcp` |
-| `server.address` | HTTP client | The host muster called, for example a Dex token endpoint |
 
 `gen_ai.tool.name` is the key of the OpenTelemetry GenAI semantic conventions for MCP. The conventions have no key for an MCP server name, so muster uses `mcpserver.name`, the same key as its metrics. `mcpserver.name` is also on the client spans of the handshake that a call opens.
 
-A Valkey span carries the command name, never its arguments: the stores write tokens. A command that does not reach Valkey is a failed span; the commands refused at once after it (the client's fail-fast window) are not sent and have none. Dials are `valkey.dial` spans.
-
-Every outbound HTTP request is a client span: the backends, their authorization servers, and the token exchanges with Dex. The long-lived GET a streamable HTTP or SSE connection keeps open for server messages is not traced, inbound or outbound, nor are `/healthz`, `/readyz` and `/metrics`.
-
 A workflow step opens a `workflow.step` span, and the step dispatch labels that span. The server span of a workflow call does not get the downstream attributes, because the steps reach more than one backend.
 
-W3C TraceContext and Baggage propagators are always installed, also when muster has no OTLP endpoint. The HTTP server span takes the caller's `traceparent`, so a caller's trace continues through muster to the backends.
+W3C TraceContext and Baggage propagators are always installed, also when muster has no OTLP endpoint. Thus inbound `traceparent` headers propagate to the backend calls.
 
 ## Configuration
 
@@ -295,21 +284,6 @@ minute: aggregate with `max`. A subscription `unobserved` or with a gap is
 one whose Workflows may miss events. See
 [Workflows started by events](components/workflow-events.md).
 
-### HTTP and Valkey metrics
-
-The instrumentation of muster's HTTP server, HTTP clients and Valkey client
-records the OpenTelemetry semantic-convention metrics:
-
-| OTel name | Attributes | Prometheus export name |
-|---|---|---|
-| `http.server.request.duration` | `http.request.method`, `http.route`, `http.response.status_code` | `http_server_request_duration_seconds` |
-| `http.client.request.duration` | `http.request.method`, `server.address`, `http.response.status_code` | `http_client_request_duration_seconds` |
-| `valkey_command_duration_seconds` (valkey-go) | `operation` (the command names) | `valkey_command_duration_seconds` |
-| `valkey_command_errors` (valkey-go) | `operation` | `valkey_command_errors_total` |
-
-`server.address` names each host muster calls, Dex token endpoints included:
-the slow destination of a slow listing shows here without a trace.
-
 ### MCP event metrics
 
 `muster_mcp_events_polls_total{event, outcome}` counts the polls of muster's
@@ -392,14 +366,6 @@ sum by (mcpserver_name) (rate(muster_downstream_tool_calls_total[5m]))
 topk(10, sum by (tool) (increase(muster_downstream_tool_calls_total[24h])))
 ```
 
-### Mimir — p95 of outbound HTTP per host
-
-```
-histogram_quantile(0.95,
-  sum by (server_address, le) (rate(http_client_request_duration_seconds_bucket[5m]))
-)
-```
-
 ### Mimir — p95 tool latency
 
 ```
@@ -439,11 +405,10 @@ After deploying with `muster.observability.otel.endpoint` set:
 
 1. Trigger an MCP tool call from a Claude Code session (any
    `x_kubernetes_*` or `x_prom_*` tool).
-2. Tempo: search by `service.name=muster`. Expect a `POST /mcp`
-   server span, its `mcp.tools/call` server span, a `tool.<tool>` child
-   and an `mcp.tools/call` client span with `gen_ai.tool.name` and
-   `mcpserver.name`, with Valkey and HTTP client spans where the call
-   reached them. Backend spans (if the backend emits any) join
+2. Tempo: search by `service.name=muster`. Expect an
+   `mcp.tools/call` server span, a `tool.<tool>` child and an
+   `mcp.tools/call` client span with `gen_ai.tool.name` and
+   `mcpserver.name`. Backend spans (if the backend emits any) join
    through `traceparent`.
 3. Mimir:
    `sum(rate(muster_tool_calls_total{outcome="ok"}[1m])) by (tool)` —
