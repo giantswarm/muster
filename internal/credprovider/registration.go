@@ -8,12 +8,13 @@ import (
 	"github.com/giantswarm/muster/v5/pkg/proto/credproviderpb"
 )
 
-const versionedProviderService = "substrate.credprovider.v1.CredentialProvider"
+// The v1 service uses the same protobuf field numbers and types as the legacy service.
+const substrateV1ServiceName = "substrate.credprovider.v1.CredentialProvider"
 
 func registerCredentialProvider(server *grpc.Server, provider credproviderpb.CredentialProviderServer) {
 	credproviderpb.RegisterCredentialProviderServer(server, provider)
 	server.RegisterService(&grpc.ServiceDesc{
-		ServiceName: versionedProviderService,
+		ServiceName: substrateV1ServiceName,
 		HandlerType: (*credproviderpb.CredentialProviderServer)(nil),
 		Methods: []grpc.MethodDesc{{
 			MethodName: "FetchSecret",
@@ -26,7 +27,7 @@ func registerCredentialProvider(server *grpc.Server, provider credproviderpb.Cre
 					return provider.FetchSecret(ctx, request)
 				}
 				return interceptor(ctx, request, &grpc.UnaryServerInfo{
-					Server: implementation, FullMethod: "/" + versionedProviderService + "/FetchSecret",
+					Server: implementation, FullMethod: "/" + substrateV1ServiceName + "/FetchSecret",
 				}, func(ctx context.Context, request any) (any, error) {
 					return provider.FetchSecret(ctx, request.(*credproviderpb.FetchSecretRequest))
 				})

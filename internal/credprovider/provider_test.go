@@ -128,10 +128,11 @@ func newTestProvider(t *testing.T, grants fakeGrants) (*Provider, *MemoryStore) 
 // returns a client presenting the given certificate.
 func serveTLS(t *testing.T, p *Provider, pki *testPKI, client tls.Certificate) credproviderpb.CredentialProviderClient {
 	t.Helper()
-	return credproviderpb.NewCredentialProviderClient(dialFetchSecret(t, p, pki, client))
+	return credproviderpb.NewCredentialProviderClient(newFetchSecretTestConn(t, p, pki, client))
 }
 
-func dialFetchSecret(t *testing.T, p *Provider, pki *testPKI, client tls.Certificate) *grpc.ClientConn {
+// newFetchSecretTestConn starts the mTLS listener and owns both ends of the connection until cleanup.
+func newFetchSecretTestConn(t *testing.T, p *Provider, pki *testPKI, client tls.Certificate) *grpc.ClientConn {
 	t.Helper()
 	_, serverBundle := pki.leaf(t, "server", "muster.muster.svc", "")
 	cfg, err := serverTLSConfig(TLSFiles{ServerCredBundle: serverBundle, ClientCAFile: pki.caFile}, p.GatewayIdentity())
@@ -162,7 +163,7 @@ func TestFetchSecretAnswersTheBoundPerson(t *testing.T) {
 	p, store := newTestProvider(t, grants)
 	pki := newTestPKI(t)
 	gateway, _ := pki.leaf(t, "gateway", "", testGateway)
-	conn := dialFetchSecret(t, p, pki, gateway)
+	conn := newFetchSecretTestConn(t, p, pki, gateway)
 	client := credproviderpb.NewCredentialProviderClient(conn)
 	ctx := t.Context()
 	require.NoError(t, store.Put(ctx, testActor, Binding{Subject: "alice", Session: "kagent/s1", Providers: []string{"github"}}, time.Hour))
@@ -238,7 +239,7 @@ func TestFetchSecretRefusals(t *testing.T) {
 	p, store := newTestProvider(t, grants)
 	pki := newTestPKI(t)
 	gateway, _ := pki.leaf(t, "gateway", "", testGateway)
-	conn := dialFetchSecret(t, p, pki, gateway)
+	conn := newFetchSecretTestConn(t, p, pki, gateway)
 	require.NoError(t, store.Put(ctx, testActor, Binding{Subject: "alice", Providers: []string{"github", "login"}}, time.Hour))
 	require.NoError(t, store.Put(ctx, other, Binding{Subject: "bob", Providers: []string{"github"}}, time.Hour))
 	require.NoError(t, store.Put(ctx, "spiffe://substrate-actor.local/actor/kagent/gitlab-only", Binding{Subject: "alice", Providers: []string{"gitlab"}}, time.Hour))
@@ -314,11 +315,11 @@ func TestFetchSecretRefusesCallersOtherThanTheGateway(t *testing.T) {
 
 	t.Run("another workload of the same trust bundle", func(t *testing.T) {
 		sandbox, _ := pki.leaf(t, "sandbox", "", "spiffe://cluster.local/ns/kagent/sa/agent")
-		requireFetchSecretStatus(t, dialFetchSecret(t, p, pki, sandbox), req, codes.Unavailable)
+		requireFetchSecretStatus(t, newFetchSecretTestConn(t, p, pki, sandbox), req, codes.Unavailable)
 	})
 	t.Run("the gateway's identity from another CA", func(t *testing.T) {
 		forged, _ := newTestPKI(t).leaf(t, "forged", "", testGateway)
-		requireFetchSecretStatus(t, dialFetchSecret(t, p, pki, forged), req, codes.Unavailable)
+		requireFetchSecretStatus(t, newFetchSecretTestConn(t, p, pki, forged), req, codes.Unavailable)
 	})
 	t.Run("no peer identity at all", func(t *testing.T) {
 		_, err := p.FetchSecret(context.Background(), req)
