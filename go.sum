@@ -148,8 +148,8 @@ github.com/fxamacker/cbor/v2 v2.9.1 h1:2rWm8B193Ll4VdjsJY28jxs70IdDsHRWgQYAI80+r
 github.com/fxamacker/cbor/v2 v2.9.1/go.mod h1:vM4b+DJCtHn+zz7h3FFp/hDAI9WNWCsZj23V5ytsSxQ=
 github.com/giantswarm/go-selfupdate v1.7.7 h1:VU9EUr+VRlnd/XRPNLy4SVnObdqwuXE7Fnz5mBE88SQ=
 github.com/giantswarm/go-selfupdate v1.7.7/go.mod h1:nqRW1Io8Ixo3x8tSnLKkpfenWn2PRf/Zcu548PZp780=
-github.com/giantswarm/k8senv v0.3.1-0.20261209235908-75529b6d4f62 h1:j8OH7FkqvvmCu7Jg1oIU4V9CH+xt8Lj+MtvoKLtc2aM=
-github.com/giantswarm/k8senv v0.3.1-0.20261209235908-75529b6d4f62/go.mod h1:Oz+MAo9vyrVeiDkB3g/EJovbj3WKab6Q0m+9l1g323Y=
+github.com/giantswarm/k8senv v0.3.1-0.20261211054026-80716f0c4d62 h1:RZ4prPDuxrH5S5hTcpXNKuH4YodlArSg8tCS7wtZcDk=
+github.com/giantswarm/k8senv v0.3.1-0.20261211054026-80716f0c4d62/go.mod h1:ZDdJ1KUvYQ0awdgi97Tyqml5Bnb0D+8MdHwdZnRC7VU=
 github.com/giantswarm/mcp-oauth v1.33.0 h1:FKZNukXq8zApkLKBTjJ9le2ksWOqPYbFUxUphR0RxiQ=
 github.com/giantswarm/mcp-oauth v1.33.0/go.mod h1:iOGOh7qqOWRVKLbN892apR0bsARVpDW08o1TkOG+fqU=
 github.com/giantswarm/mcp-toolkit v0.21.0 h1:hLRQqnLVHsiWhknr50UHGPJK7AzELjA/wyZIQ3PKLo8=
@@ -608,8 +608,8 @@ google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972 h1:
 google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972/go.mod h1:T2EZt+uhefg9Jhmovc6NLhtwf6cJnFAk1UDcWG5zS9k=
 google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 h1:+HvG6t+1Owr+0YLuHo6vnpgP1MvAqlpovMQ2QIMKNsg=
 google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972/go.mod h1:OaIUM3+LpYcK2GXM4FTmhWoIq371Owdr+Cc7/BsYHHc=
-google.golang.org/grpc v1.85.1 h1:Kr3YAQWURn2+s1MQ1P2VEfbUAID2sTnOByfgsilL1zg=
-google.golang.org/grpc v1.85.1/go.mod h1:0rQrOD58yjal/0EaVbGBANindixsCZNQPDV3VKtaKuQ=
+google.golang.org/grpc v1.86.0 h1:6fjQ2dP70r1tBE0hu+9JwTqJQFM4DtwWP/nh21yt97k=
+google.golang.org/grpc v1.86.0/go.mod h1:f7bX1I6BdLwkqJASE3AYJxCO7OojoaPuneadNRZujxg=
 google.golang.org/protobuf v1.36.12 h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fwxc=
 google.golang.org/protobuf v1.36.12/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=

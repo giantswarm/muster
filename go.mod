@@ -17,7 +17,7 @@ require (
 	github.com/cyberphone/json-canonicalization v0.0.0-20261011152517-32a48195b9b2
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/giantswarm/go-selfupdate v1.7.7
-	github.com/giantswarm/k8senv v0.3.1-0.20261209235908-75529b6d4f62
+	github.com/giantswarm/k8senv v0.3.1-0.20261211054026-80716f0c4d62
 	github.com/giantswarm/mcp-oauth v1.33.0
 	github.com/giantswarm/mcp-toolkit v0.21.0
 	github.com/giantswarm/mcp-toolkit/telemetry v0.3.0
@@ -51,7 +51,7 @@ require (
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0
-	google.golang.org/grpc v1.85.1
+	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
 	k8s.io/api v0.37.4

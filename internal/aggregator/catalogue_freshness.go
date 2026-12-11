@@ -125,27 +125,23 @@ func (a *AggregatorServer) sessionView(ctx context.Context, sessionID string, wa
 // anyway. A listing that fails leaves the entry served as it is. Within a
 // bounded Server ready wait the re-listings that have not finished by its
 // deadline go on in the background, on a context the request's end does not
-// cancel, and their entries are served as they are.
-func (a *AggregatorServer) freshenSessionView(ctx context.Context, sessionID string, caps map[string]*oauthstore.Capabilities, wait readyWait) {
+// cancel, and their entries are served as they are. It reports whether it
+// tried to re-list any entry: each attempt writes the session's entries.
+func (a *AggregatorServer) freshenSessionView(ctx context.Context, sessionID string, caps map[string]*oauthstore.Capabilities, wait readyWait) bool {
 	if a.capabilityStore == nil || len(caps) == 0 {
-		return
+		return false
 	}
+	a.dropRefusedEntries(ctx, caps)
 	var stale []string
 	for serverName, cached := range caps {
 		info, ok := a.registry.GetServerInfo(serverName)
-		// Capabilities survive restarts and changes to the MCPServer. A
-		// catalogue from before principalAudience was set is still private.
-		if principalOnlyRefusal(ctx, info) != nil {
-			delete(caps, serverName)
-			continue
-		}
 		if !ok || cached == nil || !info.RequiresSessionAuth() || info.IsDown() || !info.PredatesRoll(cached.ListedAt) {
 			continue
 		}
 		stale = append(stale, serverName)
 	}
 	if len(stale) == 0 {
-		return
+		return false
 	}
 	sort.Strings(stale)
 
@@ -194,6 +190,19 @@ func (a *AggregatorServer) freshenSessionView(ctx context.Context, sessionID str
 	served = true
 	maps.Copy(caps, relisted)
 	mu.Unlock()
+	return true
+}
+
+// dropRefusedEntries removes from caps the entries the caller may not be
+// served. Capabilities survive restarts and changes to the MCPServer: a
+// catalogue from before principalAudience was set is still private.
+func (a *AggregatorServer) dropRefusedEntries(ctx context.Context, caps map[string]*oauthstore.Capabilities) {
+	for serverName := range caps {
+		info, _ := a.registry.GetServerInfo(serverName)
+		if principalOnlyRefusal(ctx, info) != nil {
+			delete(caps, serverName)
+		}
+	}
 }
 
 // relistForRead re-lists one session's stale entry through the session's
