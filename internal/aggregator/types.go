@@ -242,6 +242,10 @@ type ServerInfo struct {
 	// toolsVersion counts UpdateTools calls, so a session catalogue built
 	// from the old tool list is not served after the server's tools changed.
 	toolsVersion uint64
+	// serial tells this registry entry from an earlier one under the same
+	// name, so a session catalogue built before the server was registered
+	// again is not served. Set once, before the entry is stored.
+	serial uint64
 }
 
 // rollCoalesce is how close two signs of a backend change have to be to count

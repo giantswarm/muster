@@ -80,10 +80,6 @@ type ServerRegistry struct {
 	serverFamilies map[string]*api.MCPServerFamily // server name -> declared family (nil if none)
 	nameMu         sync.RWMutex
 	musterPrefix   string
-	// nameVersion counts changes to serverPrefixes and serverFamilies, the
-	// naming inputs of every assembly (session_catalogue.go). Protected by
-	// nameMu.
-	nameVersion uint64
 
 	// familyMappings indexes every exposed family tool name back to the family
 	// name, required instance arg, and set of providing servers. An entry
@@ -91,6 +87,10 @@ type ServerRegistry struct {
 	// through to nameMapping. Keys are exposed names (e.g.
 	// x_kubernetes_list_pods). Protected by nameMu.
 	familyMappings map[string]*familyBucket
+
+	// serials counts the entries stored in servers (ServerInfo.serial).
+	// Protected by mu.
+	serials uint64
 
 	// resourceMappings indexes every exposed resource URI back to the servers
 	// providing it. Unlike tool and prompt names, resource URIs are frequently
@@ -328,13 +328,11 @@ func (r *ServerRegistry) SetServerPrefix(serverName, prefix string) {
 // setServerPrefixLocked sets the prefix for a server. Caller must hold nameMu.
 func (r *ServerRegistry) setServerPrefixLocked(serverName, prefix string) {
 	r.serverPrefixes[serverName] = api.MCPServerExposedPrefix(serverName, prefix)
-	r.nameVersion++
 }
 
 // setServerFamilyLocked records the family declared by a server (or removes
 // the entry when family is nil). Caller must hold nameMu.
 func (r *ServerRegistry) setServerFamilyLocked(serverName string, family *api.MCPServerFamily) {
-	r.nameVersion++
 	if family == nil || family.Name == "" {
 		delete(r.serverFamilies, serverName)
 		return
@@ -424,6 +422,8 @@ func (r *ServerRegistry) Register(ctx context.Context, registration ServerRegist
 		return fmt.Errorf("server %s already registered", registration.Name)
 	}
 	r.applyServerRegistrationLocked(registration.Name, registration.ToolPrefix, registration.Family)
+	r.serials++
+	info.serial = r.serials
 	r.servers[registration.Name] = info
 	r.mu.Unlock()
 
@@ -568,7 +568,6 @@ func (r *ServerRegistry) deregister(name string, requestedAt time.Time, keepSess
 	// gone".
 	r.nameMu.Lock()
 	delete(r.serverFamilies, name)
-	r.nameVersion++
 	for exposed, bucket := range r.familyMappings {
 		filtered := bucket.providers[:0]
 		for _, p := range bucket.providers {
@@ -1625,6 +1624,8 @@ func (r *ServerRegistry) RegisterPendingAuth(registration PendingAuthRegistratio
 
 	r.applyServerRegistrationLocked(registration.Name, registration.ToolPrefix, registration.Family)
 
+	r.serials++
+	info.serial = r.serials
 	r.servers[registration.Name] = info
 	r.notifyUpdate()
 

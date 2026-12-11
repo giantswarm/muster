@@ -42,8 +42,9 @@ const (
 // servers the caller may see, the stamp of the session's capability entries
 // the build read (each call reads the store's current stamp, so a sign-in, a
 // sign-out or a re-listing on any replica changes it), the core catalogue's
-// generation, and a digest of the registry (servers, service state changes,
-// tool lists, backend changes, prefixes and families). A cached catalogue is
+// generation, and a digest of the registry over the servers the caller sees
+// (servers, service state changes, tool lists, backend changes, prefixes and
+// families). A cached catalogue is
 // served only under an equal key and before any document it was built from
 // leaves the store, so it is always what a build would return now. Approvals
 // are not cached: they are resolved on every call from live settings.
@@ -166,22 +167,39 @@ func (a *AggregatorServer) cachedSessionTools(ctx context.Context, sessionID str
 		caps:       caps,
 		core:       core,
 	}
-	return c.get(ctx, a.registry, sessionID, key, func(buildCtx context.Context) sessionCatalogueBuild {
+	return c.get(ctx, a.registry, seesFunc(view), sessionID, key, func(buildCtx context.Context) sessionCatalogueBuild {
 		return a.buildSessionCatalogue(buildCtx, stamper, sessionID, view, wait, c.now)
 	})
 }
 
 // buildSessionCatalogue builds the session's catalogue before approvals, as
 // ListToolsForContext does without the cache, from one stamped read of the
-// session's entries.
+// session's entries. A build that re-listed entries wrote them itself: it
+// reads the session's entries once more, so it assembles and is stamped with
+// what the store holds after its own writes rather than being stale at once.
 func (a *AggregatorServer) buildSessionCatalogue(ctx context.Context, stamper oauthstore.CapabilityStamper, sessionID string, view api.ServerVisibility, wait readyWait, now func() time.Time) sessionCatalogueBuild {
 	readAt := now()
 	read, err := stamper.GetAllStamped(ctx, sessionID)
 	if err != nil {
 		logging.Warn("Aggregator", "Could not read the session's capabilities from the store: %v", err)
 	}
+	if a.freshenSessionView(ctx, sessionID, read.Capabilities, wait) && err == nil {
+		// An entry whose re-listing outlived the wait still predates its
+		// server's change in this read: the assembly is not current and the
+		// build is served, not cached.
+		// A failed read serves the first one with the re-listed entries,
+		// uncached.
+		rereadAt := now()
+		reread, rerr := stamper.GetAllStamped(ctx, sessionID)
+		if rerr != nil {
+			logging.Warn("Aggregator", "Could not read the session's capabilities from the store: %v", rerr)
+			err = rerr
+		} else {
+			readAt, read = rereadAt, reread
+			a.dropRefusedEntries(ctx, read.Capabilities)
+		}
+	}
 	caps := read.Capabilities
-	a.freshenSessionView(ctx, sessionID, caps, wait)
 	assembly := a.registry.AssembleSessionTools(caps, seesFunc(view))
 	coreTools, workflowSteps := a.coreTools()
 	tools := make([]mcp.Tool, 0, len(assembly.tools)+len(coreTools))
@@ -201,19 +219,20 @@ func (a *AggregatorServer) buildSessionCatalogue(ctx context.Context, stamper oa
 }
 
 // get serves the session's catalogue under key from the cache when the
-// registry still has the entry's stamp, replaying the entry's routing writes,
-// and otherwise joins or starts the build of it.
-func (c *sessionCatalogue) get(ctx context.Context, registry *ServerRegistry, sessionID string, key sessionCatalogueKey, build func(context.Context) sessionCatalogueBuild) ([]mcp.Tool, bool) {
+// registry, over the servers sees admits, still has the entry's stamp,
+// replaying the entry's routing writes, and otherwise joins or starts the
+// build of it.
+func (c *sessionCatalogue) get(ctx context.Context, registry *ServerRegistry, sees func(string) bool, sessionID string, key sessionCatalogueKey, build func(context.Context) sessionCatalogueBuild) ([]mcp.Tool, bool) {
 	c.mu.Lock()
 	entry := c.entries[sessionID]
 	fresh := entry != nil && entry.key == key && c.now().Before(entry.expiresAt)
 	c.mu.Unlock()
-	if fresh && registry.ReplayIfStamped(entry.registry, entry.pass) {
+	if fresh && registry.ReplayIfStamped(entry.registry, entry.pass, sees) {
 		countCatalogueLookup(ctx, catalogueHit)
 		return append([]mcp.Tool(nil), entry.tools...), true
 	}
 
-	flightKey := sessionCatalogueFlightKey{sessionID: sessionID, key: key, registry: registry.CatalogueStamp()}
+	flightKey := sessionCatalogueFlightKey{sessionID: sessionID, key: key, registry: registry.CatalogueStamp(sees)}
 	c.mu.Lock()
 	flight, joined := c.flights[flightKey]
 	if !joined {
@@ -322,7 +341,8 @@ func (c *sessionCatalogue) sweepLocked(now time.Time) {
 }
 
 // forget drops a session's cached catalogue and keeps a build of it in
-// flight from caching it again.
+// flight from caching it again. Only a build in flight needs the end: one
+// that starts later reads the session as it is then.
 func (c *sessionCatalogue) forget(sessionID string) {
 	if c == nil {
 		return
@@ -330,5 +350,10 @@ func (c *sessionCatalogue) forget(sessionID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.entries, sessionID)
-	c.ended[sessionID] = c.now()
+	for key := range c.flights {
+		if key.sessionID == sessionID {
+			c.ended[sessionID] = c.now()
+			return
+		}
+	}
 }
