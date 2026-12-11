@@ -76,6 +76,8 @@ With [`aggregator.credentialProvider`](configuration.md#credential-provider-for-
 | `/session-bindings?actor=<id>` `DELETE` | session bindings port, bearer required | Removes the caller's binding; a sender-written binding only with that sender's `X-Muster-Approval-Sender`. After one ends, the actor stays sealed for two binding TTLs (a bind without that sender is 409). 204, 403, 409 |
 | `substrate.credprovider.v1.CredentialProvider/FetchSecret` and `credprovider.CredentialProvider/FetchSecret` | gRPC, `listenAddress` (`:50051`), mutual TLS | Credential lookup restricted to the egress gateway's certificate |
 
+Substrate defines the versioned RPC in its [credential provider protobuf](https://github.com/agent-substrate/substrate/blob/v1.0.1/api/credprovider/v1/credprovider.proto). Both service names use the same request, response and authorization checks.
+
 ## Metrics
 
 muster's own Prometheus exporter is switched on with the standard OpenTelemetry environment
