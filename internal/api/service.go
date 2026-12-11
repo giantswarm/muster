@@ -4,6 +4,13 @@ import (
 	"time"
 )
 
+// StateVersioned is a ServiceInfo that counts its state changes, so a reader
+// can tell a state that changed and changed back from one that never changed.
+// ok is false when the service behind it keeps no count.
+type StateVersioned interface {
+	StateVersion() (version uint64, ok bool)
+}
+
 // ServiceInfo provides information about a service instance.
 // This interface defines the contract for accessing service metadata and state.
 //

@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -45,6 +48,32 @@ func NoServerVisibleWithError(reason error) ServerVisibility {
 // Err is the cause of a view that cannot authorize the caller.
 func (v ServerVisibility) Err() error {
 	return v.reasonError
+}
+
+// CacheKey identifies the view: two views with the same key see the same
+// servers for the same reason. A result computed for one view may be served
+// to a caller with another view only when their keys are equal.
+func (v ServerVisibility) CacheKey() string {
+	if !v.restricted {
+		return "all"
+	}
+	namespaces := make([]string, 0, len(v.namespaces))
+	for namespace, sees := range v.namespaces {
+		if sees {
+			namespaces = append(namespaces, namespace)
+		}
+	}
+	slices.Sort(namespaces)
+	var b strings.Builder
+	b.WriteString("restricted\x00")
+	b.WriteString(strconv.Quote(v.musterNamespace))
+	b.WriteString("\x00")
+	b.WriteString(strconv.Quote(v.Reason))
+	for _, namespace := range namespaces {
+		b.WriteString("\x00")
+		b.WriteString(strconv.Quote(namespace))
+	}
+	return b.String()
 }
 
 // ServersOfNamespacesVisible is the view of a caller who may list the

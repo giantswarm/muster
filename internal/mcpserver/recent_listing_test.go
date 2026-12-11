@@ -136,7 +136,7 @@ func TestRecentMCPServers_AConcurrentBurstReadsOnce(t *testing.T) {
 	assert.Equal(t, int32(1), fake.lists.Load())
 }
 
-// Within the TTL the listing is reused; past it, it is read again.
+// Within the TTL the listing is reused without a read.
 func TestRecentMCPServers_ReusesTheListingWithinItsTTL(t *testing.T) {
 	adapter, fake, now := recentTestAdapter(t)
 
@@ -144,11 +144,57 @@ func TestRecentMCPServers_ReusesTheListingWithinItsTTL(t *testing.T) {
 		_, err := adapter.RecentMCPServers(t.Context())
 		require.NoError(t, err)
 	}
-	assert.Equal(t, int32(1), fake.lists.Load())
-
-	*now = now.Add(recentListingTTL)
+	*now = now.Add(recentListingTTL - time.Nanosecond)
 	_, err := adapter.RecentMCPServers(t.Context())
 	require.NoError(t, err)
+	assert.Equal(t, int32(1), fake.lists.Load())
+}
+
+// Past the TTL a caller gets the listing it has at once, while it is read
+// again in the background: the next callers get the new one. A caller does
+// not wait for an API-server list (about a second on an installation) only
+// because the backstop expired.
+func TestRecentMCPServers_PastItsTTLAnswersAtOnceAndReadsAgain(t *testing.T) {
+	adapter, fake, now := recentTestAdapter(t)
+	_, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+
+	fake.mu.Lock()
+	fake.servers = append(fake.servers, recentTestServer("gitea"))
+	fake.mu.Unlock()
+	fake.release = make(chan struct{})
+	refreshed := make(chan struct{})
+	adapter.recent.refreshed = func() { close(refreshed) }
+	*now = now.Add(recentListingTTL)
+
+	// The read is held: the caller is answered without it.
+	servers, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, servers, 2, "the listing it has")
+
+	close(fake.release)
+	<-refreshed
+	servers, err = adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, servers, 3, "the listing read in the background")
+	assert.Equal(t, int32(2), fake.lists.Load())
+}
+
+// A listing a minute old is not answered: the caller waits for a read. A
+// definition change the watch missed shows within a minute.
+func TestRecentMCPServers_PastMaxStaleWaitsForARead(t *testing.T) {
+	adapter, fake, now := recentTestAdapter(t)
+	_, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+
+	fake.mu.Lock()
+	fake.servers = append(fake.servers, recentTestServer("gitea"))
+	fake.mu.Unlock()
+	*now = now.Add(time.Minute)
+
+	servers, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, servers, 3)
 	assert.Equal(t, int32(2), fake.lists.Load())
 }
 
@@ -417,4 +463,42 @@ func uidOf(servers []api.MCPServerInfo, name string) string {
 		}
 	}
 	return ""
+}
+
+// A failed background read is reported once, by the read itself, however
+// many callers were answered the listing they had while it ran.
+func TestRecentMCPServers_AFailedBackgroundReadIsReportedOnce(t *testing.T) {
+	adapter, fake, now := recentTestAdapter(t)
+	_, err := adapter.RecentMCPServers(t.Context())
+	require.NoError(t, err)
+
+	fake.mu.Lock()
+	fake.listErr = errors.New("the server is currently unable to handle the request")
+	fake.mu.Unlock()
+	fake.release = make(chan struct{})
+	var failures atomic.Int32
+	adapter.recent.readFailed = func() { failures.Add(1) }
+	*now = now.Add(recentListingTTL)
+
+	for range 5 {
+		servers, err := adapter.RecentMCPServers(t.Context())
+		require.NoError(t, err)
+		assert.Len(t, servers, 2, "the listing it has")
+	}
+
+	// A caller after a definition change joins the same read and gets its
+	// failure: by then the read has reported it.
+	joined := make(chan struct{})
+	adapter.recent.waiting = func() { close(joined) }
+	adapter.observed.changes.Add(1)
+	done := make(chan error, 1)
+	go func() {
+		_, err := adapter.RecentMCPServers(t.Context())
+		done <- err
+	}()
+	<-joined
+	close(fake.release)
+	require.Error(t, <-done)
+	assert.Equal(t, int32(2), fake.lists.Load(), "one shared read")
+	assert.Equal(t, int32(1), failures.Load())
 }
