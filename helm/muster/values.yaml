@@ -906,6 +906,11 @@ muster:
           # Valkey database number (0-15)
           db: 0
 
+          # Trace every Valkey command as a client span. Off by default: one
+          # discovery call sends dozens of commands. The command metrics are
+          # recorded either way.
+          tracing: false
+
           # Use an existing secret for Valkey password
           # The secret should contain key: valkey-password
           existingSecret: ""

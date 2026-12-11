@@ -863,6 +863,9 @@
                                                         }
                                                     }
                                                 },
+                                                "tracing": {
+                                                    "type": "boolean"
+                                                },
                                                 "url": {
                                                     "type": "string"
                                                 }
