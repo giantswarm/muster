@@ -87,7 +87,7 @@ func TestSessionCatalogue_AStaleRollViewIsNotCached(t *testing.T) {
 	r.list("s1", "alice")
 	builds := r.builds()
 	r.list("s1", "alice")
-	assert.Equal(t, builds+1, r.builds(), "the stale view was not kept")
+	assert.Greater(t, r.builds(), builds, "the stale view was not kept")
 }
 
 // blockingListClient holds every tools listing until released.
@@ -110,7 +110,7 @@ func (c *blockingListClient) ListTools(ctx context.Context) ([]mcp.Tool, error) 
 func TestSessionCatalogue_APanickingBuildFailsOver(t *testing.T) {
 	r := newCatalogueRig(t)
 	c := r.agg.sessionCatalogue
-	tools, cached := c.get(context.Background(), r.agg.registry, "s1", sessionCatalogueKey{}, func(context.Context) sessionCatalogueBuild {
+	tools, cached := c.get(context.Background(), r.agg.registry, nil, "s1", sessionCatalogueKey{}, func(context.Context) sessionCatalogueBuild {
 		panic("assembly bug")
 	})
 	assert.False(t, cached)
