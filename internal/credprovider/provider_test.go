@@ -128,6 +128,12 @@ func newTestProvider(t *testing.T, grants fakeGrants) (*Provider, *MemoryStore) 
 // returns a client presenting the given certificate.
 func serveTLS(t *testing.T, p *Provider, pki *testPKI, client tls.Certificate) credproviderpb.CredentialProviderClient {
 	t.Helper()
+	return credproviderpb.NewCredentialProviderClient(newFetchSecretTestConn(t, p, pki, client))
+}
+
+// newFetchSecretTestConn starts the mTLS listener and owns both ends of the connection until cleanup.
+func newFetchSecretTestConn(t *testing.T, p *Provider, pki *testPKI, client tls.Certificate) *grpc.ClientConn {
+	t.Helper()
 	_, serverBundle := pki.leaf(t, "server", "muster.muster.svc", "")
 	cfg, err := serverTLSConfig(TLSFiles{ServerCredBundle: serverBundle, ClientCAFile: pki.caFile}, p.GatewayIdentity())
 	require.NoError(t, err)
@@ -146,7 +152,7 @@ func serveTLS(t *testing.T, p *Provider, pki *testPKI, client tls.Certificate) c
 	})))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
-	return credproviderpb.NewCredentialProviderClient(conn)
+	return conn
 }
 
 func TestFetchSecretAnswersTheBoundPerson(t *testing.T) {
@@ -157,8 +163,9 @@ func TestFetchSecretAnswersTheBoundPerson(t *testing.T) {
 	p, store := newTestProvider(t, grants)
 	pki := newTestPKI(t)
 	gateway, _ := pki.leaf(t, "gateway", "", testGateway)
-	client := serveTLS(t, p, pki, gateway)
-	ctx := context.Background()
+	conn := newFetchSecretTestConn(t, p, pki, gateway)
+	client := credproviderpb.NewCredentialProviderClient(conn)
+	ctx := t.Context()
 	require.NoError(t, store.Put(ctx, testActor, Binding{Subject: "alice", Session: "kagent/s1", Providers: []string{"github"}}, time.Hour))
 
 	resp, err := client.FetchSecret(ctx, &credproviderpb.FetchSecretRequest{Uri: testGitURI, ActorSpiffeId: testActor})
@@ -170,6 +177,11 @@ func TestFetchSecretAnswersTheBoundPerson(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "ghu_alice", string(resp.GetOpaqueBytes()), "the API gets the bare token for \"Bearer \"")
 	assert.NotContains(t, string(resp.GetOpaqueBytes()), "ghr_secret", "the refresh token never leaves muster")
+
+	versionedResponse := new(credproviderpb.FetchSecretResponse)
+	require.NoError(t, conn.Invoke(ctx, "/substrate.credprovider.v1.CredentialProvider/FetchSecret",
+		&credproviderpb.FetchSecretRequest{Uri: testAPIURI, ActorSpiffeId: testActor}, versionedResponse))
+	require.Equal(t, resp.GetOpaqueBytes(), versionedResponse.GetOpaqueBytes())
 }
 
 func TestFetchSecretSendsTheProvidersGitUser(t *testing.T) {
@@ -206,7 +218,7 @@ func TestFetchSecretRefusals(t *testing.T) {
 		"alice": {testIssuer: {AccessToken: "ghu_alice"}, testLoginIssuer: {AccessToken: "ghu_login"}},
 		"bob":   {},
 	}
-	ctx := context.Background()
+	ctx := t.Context()
 	other := "spiffe://substrate-actor.local/actor/kagent/session-b"
 	unbound := "spiffe://substrate-actor.local/actor/kagent/session-c"
 	cases := []struct {
@@ -227,26 +239,37 @@ func TestFetchSecretRefusals(t *testing.T) {
 	p, store := newTestProvider(t, grants)
 	pki := newTestPKI(t)
 	gateway, _ := pki.leaf(t, "gateway", "", testGateway)
-	client := serveTLS(t, p, pki, gateway)
+	conn := newFetchSecretTestConn(t, p, pki, gateway)
 	require.NoError(t, store.Put(ctx, testActor, Binding{Subject: "alice", Providers: []string{"github", "login"}}, time.Hour))
 	require.NoError(t, store.Put(ctx, other, Binding{Subject: "bob", Providers: []string{"github"}}, time.Hour))
 	require.NoError(t, store.Put(ctx, "spiffe://substrate-actor.local/actor/kagent/gitlab-only", Binding{Subject: "alice", Providers: []string{"gitlab"}}, time.Hour))
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := client.FetchSecret(ctx, &credproviderpb.FetchSecretRequest{Uri: tc.uri, ActorSpiffeId: tc.actor})
-			require.Error(t, err)
-			assert.Equal(t, tc.code, status.Code(err), err.Error())
+			requireFetchSecretStatus(t, conn, &credproviderpb.FetchSecretRequest{Uri: tc.uri, ActorSpiffeId: tc.actor}, tc.code)
 		})
 	}
 
 	t.Run("an unbound Session after unbind", func(t *testing.T) {
-		_, err := client.FetchSecret(ctx, &credproviderpb.FetchSecretRequest{Uri: testGitURI, ActorSpiffeId: testActor})
-		require.NoError(t, err)
+		request := &credproviderpb.FetchSecretRequest{Uri: testGitURI, ActorSpiffeId: testActor}
+		requireFetchSecretStatus(t, conn, request, codes.OK)
 		require.NoError(t, store.Delete(ctx, testActor, "alice", ""))
-		_, err = client.FetchSecret(ctx, &credproviderpb.FetchSecretRequest{Uri: testGitURI, ActorSpiffeId: testActor})
-		assert.Equal(t, codes.PermissionDenied, status.Code(err))
+		requireFetchSecretStatus(t, conn, request, codes.PermissionDenied)
 	})
+}
+
+var fetchSecretMethods = [...]string{
+	credproviderpb.CredentialProvider_FetchSecret_FullMethodName,
+	"/substrate.credprovider.v1.CredentialProvider/FetchSecret",
+}
+
+// Both public RPC names must enforce the same credential access policy.
+func requireFetchSecretStatus(t *testing.T, conn *grpc.ClientConn, request *credproviderpb.FetchSecretRequest, want codes.Code) {
+	t.Helper()
+	for _, method := range fetchSecretMethods {
+		err := conn.Invoke(t.Context(), method, request, new(credproviderpb.FetchSecretResponse))
+		require.Equal(t, want, status.Code(err), "%s: %v", method, err)
+	}
 }
 
 func TestFetchSecretNoGrantNamesTheSignInOfAProviderAppOnly(t *testing.T) {
@@ -293,15 +316,11 @@ func TestFetchSecretRefusesCallersOtherThanTheGateway(t *testing.T) {
 
 	t.Run("another workload of the same trust bundle", func(t *testing.T) {
 		sandbox, _ := pki.leaf(t, "sandbox", "", "spiffe://cluster.local/ns/kagent/sa/agent")
-		_, err := serveTLS(t, p, pki, sandbox).FetchSecret(context.Background(), req)
-		require.Error(t, err)
-		assert.Equal(t, codes.Unavailable, status.Code(err), "the TLS handshake refuses it: %v", err)
+		requireFetchSecretStatus(t, newFetchSecretTestConn(t, p, pki, sandbox), req, codes.Unavailable)
 	})
 	t.Run("the gateway's identity from another CA", func(t *testing.T) {
 		forged, _ := newTestPKI(t).leaf(t, "forged", "", testGateway)
-		_, err := serveTLS(t, p, pki, forged).FetchSecret(context.Background(), req)
-		require.Error(t, err)
-		assert.Equal(t, codes.Unavailable, status.Code(err))
+		requireFetchSecretStatus(t, newFetchSecretTestConn(t, p, pki, forged), req, codes.Unavailable)
 	})
 	t.Run("no peer identity at all", func(t *testing.T) {
 		_, err := p.FetchSecret(context.Background(), req)
