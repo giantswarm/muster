@@ -263,6 +263,7 @@ var fetchSecretMethods = [...]string{
 	"/substrate.credprovider.v1.CredentialProvider/FetchSecret",
 }
 
+// Both public RPC names must enforce the same credential access policy.
 func requireFetchSecretStatus(t *testing.T, conn *grpc.ClientConn, request *credproviderpb.FetchSecretRequest, want codes.Code) {
 	t.Helper()
 	for _, method := range fetchSecretMethods {
