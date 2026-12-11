@@ -14,8 +14,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/peer"
-
-	"github.com/giantswarm/muster/v5/pkg/proto/credproviderpb"
 )
 
 // DefaultListenAddress is the FetchSecret listener's default address.
@@ -61,7 +59,7 @@ func Listen(ctx context.Context, addr string, files TLSFiles, p *Provider) (*Ser
 // Serve serves the provider on lis with creds until Stop.
 func Serve(lis net.Listener, creds credentials.TransportCredentials, p *Provider) *Server {
 	s := &Server{grpc: grpc.NewServer(grpc.Creds(creds)), lis: lis, done: make(chan struct{})}
-	credproviderpb.RegisterCredentialProviderServer(s.grpc, p)
+	registerCredentialProvider(s.grpc, p)
 	go func() {
 		defer close(s.done)
 		_ = s.grpc.Serve(lis)
