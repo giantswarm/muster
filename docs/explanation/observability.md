@@ -14,7 +14,7 @@ muster emits these spans:
   span: POST /mcp               (Server, otelhttp: the HTTP request)
     └── span: mcp.tools/call    (Server, mcp-go: the JSON-RPC request)
           └── span: tool.<tool> (Internal, mcp-go: call_tool, x_kubernetes_list_pods, …)
-                ├── span: GET, HSET, …     (Client, valkey-go: each Valkey command)
+                ├── span: GET, HSET, …     (Client, valkey-go: each Valkey command, with Valkey tracing on)
                 ├── span: POST             (Client, otelhttp: token exchange, discovery, …)
                 └── span: mcp.tools/call   (Client, mcp-go: the request to the backend)
                       └── span: POST       (Client, otelhttp: its HTTP request)
@@ -33,7 +33,7 @@ The attributes that name the call are:
 
 `gen_ai.tool.name` is the key of the OpenTelemetry GenAI semantic conventions for MCP. The conventions have no key for an MCP server name, so muster uses `mcpserver.name`, the same key as its metrics. `mcpserver.name` is also on the client spans of the handshake that a call opens.
 
-A Valkey span carries the command name, never its arguments: the stores write tokens. A command that does not reach Valkey is a failed span; the commands refused at once after it (the client's fail-fast window) are not sent and have none. Dials are `valkey.dial` spans.
+Valkey command spans are off by default, since one discovery call sends dozens of commands; `muster.oauth.server.storage.valkey.tracing: true` (config `tracing` under the Valkey storage) turns them on. The command metrics are recorded either way. A Valkey span carries the command name, never its arguments: the stores write tokens. A command that does not reach Valkey is a failed span; the commands refused at once after it (the client's fail-fast window) are not sent and have none. Dials are `valkey.dial` spans.
 
 Every outbound HTTP request is a client span: the backends, their authorization servers, and the token exchanges with Dex. The long-lived GET a streamable HTTP or SSE connection keeps open for server messages is not traced, inbound or outbound, nor are `/healthz`, `/readyz` and `/metrics`.
 

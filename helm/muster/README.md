@@ -183,6 +183,7 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | muster.oauth.server.storage.valkey.tls.enabled | bool | `false` |  |
 | muster.oauth.server.storage.valkey.keyPrefix | string | `"muster:"` |  |
 | muster.oauth.server.storage.valkey.db | int | `0` |  |
+| muster.oauth.server.storage.valkey.tracing | bool | `false` |  |
 | muster.oauth.server.storage.valkey.existingSecret | string | `""` |  |
 | muster.oauth.server.storage.valkey.existingSecretChecksum | string | `""` |  |
 | muster.oauth.server.storage.valkey.secretKeyPassword | string | `"valkey-password"` |  |
