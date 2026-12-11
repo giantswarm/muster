@@ -17,7 +17,7 @@ require (
 	github.com/cyberphone/json-canonicalization v0.0.0-20261011152517-32a48195b9b2
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/giantswarm/go-selfupdate v1.7.7
-	github.com/giantswarm/k8senv v0.3.1-0.20261201054011-8e05fe5381f0
+	github.com/giantswarm/k8senv v0.3.1-0.20261209235908-75529b6d4f62
 	github.com/giantswarm/mcp-oauth v1.33.0
 	github.com/giantswarm/mcp-toolkit v0.19.1
 	github.com/giantswarm/mcp-toolkit/telemetry v0.3.0
