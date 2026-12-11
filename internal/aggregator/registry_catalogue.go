@@ -3,6 +3,7 @@ package aggregator
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"maps"
 	"slices"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -13,11 +14,14 @@ import (
 )
 
 // registryStamp is a digest of every registry input of a session's tool
-// assembly: which servers are registered, each one's service state and
-// count of state changes, its client, the time its backend was last seen to change and its tool list's
-// version, and the servers' prefixes and families (which every registration
-// and deregistration writes). Two assemblies over the same session view
-// and the same stamp produce the same tools.
+// assembly over the servers a caller sees: which of them are registered,
+// each one's service state and count of state changes, its client, the time
+// its backend was last seen to change, its tool list's version, its entry's
+// serial (a registration under the same name is another entry), its prefix
+// and its family, and which families fall back to per-server names (a
+// server the caller does not see can make its family fall back). Two
+// assemblies over the same session view, the same visibility and the same
+// stamp produce the same tools.
 type registryStamp [sha256.Size]byte
 
 // routingPass is what one assembly writes to the registry's routing tables:
@@ -65,9 +69,10 @@ func (r *ServerRegistry) applyRouting(pass *routingPass) {
 	r.syncFamilyIndex(pass.contributed, pass.emissions)
 }
 
-// catalogueStampLocked returns the registry's stamp now. Caller must hold
-// r.mu (read or write) and not r.nameMu.
-func (r *ServerRegistry) catalogueStampLocked() registryStamp {
+// catalogueStampLocked returns the registry's stamp now over the servers
+// sees admits, every server when sees is nil. Caller must hold r.mu (read or
+// write) and not r.nameMu.
+func (r *ServerRegistry) catalogueStampLocked(sees func(string) bool) registryStamp {
 	h := sha256.New()
 	var buf [8]byte
 	putUint := func(v uint64) {
@@ -79,16 +84,31 @@ func (r *ServerRegistry) catalogueStampLocked() registryStamp {
 		h.Write([]byte(v))
 	}
 
-	r.nameMu.RLock()
-	putUint(r.nameVersion)
-	r.nameMu.RUnlock()
-
 	names := make([]string, 0, len(r.servers))
 	for name := range r.servers {
-		names = append(names, name)
+		if sees == nil || sees(name) {
+			names = append(names, name)
+		}
 	}
 	slices.Sort(names)
-	for _, name := range names {
+
+	r.nameMu.RLock()
+	fallback := slices.Sorted(maps.Keys(r.familyFallbackStatusLocked()))
+	prefixes := make([]string, len(names))
+	families := make([]api.MCPServerFamily, len(names))
+	for i, name := range names {
+		prefixes[i] = r.serverPrefixes[name]
+		if f := r.serverFamilies[name]; f != nil {
+			families[i] = *f
+		}
+	}
+	r.nameMu.RUnlock()
+	putUint(uint64(len(fallback)))
+	for _, family := range fallback {
+		putString(family)
+	}
+
+	for i, name := range names {
 		info := r.servers[name]
 		status, stateVersion, versioned := serviceStateOf(name)
 		info.mu.RLock()
@@ -97,6 +117,9 @@ func (r *ServerRegistry) catalogueStampLocked() registryStamp {
 		info.mu.RUnlock()
 
 		putString(name)
+		putString(prefixes[i])
+		putString(families[i].Name)
+		putString(families[i].InstanceArg)
 		putString(string(status))
 		if versioned {
 			putUint(1)
@@ -111,6 +134,7 @@ func (r *ServerRegistry) catalogueStampLocked() registryStamp {
 		}
 		putUint(uint64(rolledAt.UnixNano()))
 		putUint(toolsVersion)
+		putUint(info.serial)
 	}
 	var stamp registryStamp
 	h.Sum(stamp[:0])
@@ -135,11 +159,12 @@ func serviceStateOf(name string) (state api.ServiceState, version uint64, versio
 	return svc.GetState(), version, versioned
 }
 
-// CatalogueStamp returns the registry's stamp now.
-func (r *ServerRegistry) CatalogueStamp() registryStamp {
+// CatalogueStamp returns the registry's stamp now over the servers sees
+// admits, every server when sees is nil.
+func (r *ServerRegistry) CatalogueStamp(sees func(string) bool) registryStamp {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.catalogueStampLocked()
+	return r.catalogueStampLocked(sees)
 }
 
 // sessionAssembly is one assembly of a session's server tools, with what the
@@ -163,8 +188,11 @@ func (r *ServerRegistry) AssembleSessionTools(caps map[string]*oauthstore.Capabi
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	out := sessionAssembly{stamp: r.catalogueStampLocked(), current: true}
+	out := sessionAssembly{stamp: r.catalogueStampLocked(sees), current: true}
 	for serverName, c := range caps {
+		if sees != nil && !sees(serverName) {
+			continue
+		}
 		info, ok := r.servers[serverName]
 		if ok && c != nil && info.RequiresSessionAuth() && !info.IsDown() && info.PredatesRoll(c.ListedAt) {
 			out.current = false
@@ -184,13 +212,13 @@ func (r *ServerRegistry) AssembleSessionTools(caps map[string]*oauthstore.Capabi
 	return out
 }
 
-// ReplayIfStamped applies pass again when the registry's stamp is still
-// stamp, under the registry lock so no registry change lands between the
-// check and the writes, and reports whether it did.
-func (r *ServerRegistry) ReplayIfStamped(stamp registryStamp, pass *routingPass) bool {
+// ReplayIfStamped applies pass again when the registry's stamp over the
+// servers sees admits is still stamp, under the registry lock so no registry
+// change lands between the check and the writes, and reports whether it did.
+func (r *ServerRegistry) ReplayIfStamped(stamp registryStamp, pass *routingPass, sees func(string) bool) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if r.catalogueStampLocked() != stamp {
+	if r.catalogueStampLocked(sees) != stamp {
 		return false
 	}
 	r.applyRouting(pass)

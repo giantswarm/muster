@@ -18,7 +18,8 @@ import (
 )
 
 // gatedCapStore is the Valkey capability store counting the stamped reads
-// of a whole session -- one per catalogue build -- and, while hold is set,
+// of a whole session -- one per catalogue build, two for a build that
+// re-listed entries -- and, while hold is set,
 // holding each such read after it was answered until the test lets it go.
 // beforeRead runs before a stamped read, failRead fails it.
 type gatedCapStore struct {
