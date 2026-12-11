@@ -1212,6 +1212,10 @@ type ValkeyConfig struct {
 
 	// DB is the Valkey database number (default: 0).
 	DB int `yaml:"db,omitempty"`
+
+	// Tracing makes every Valkey command a client span (default: off). The
+	// command metrics are recorded either way.
+	Tracing bool `yaml:"tracing,omitempty"`
 }
 
 // ClientMetadataDocument is a Client ID Metadata Document with its JSON field

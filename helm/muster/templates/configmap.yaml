@@ -142,6 +142,9 @@ data:
               {{- if .Values.muster.oauth.server.storage.valkey.db }}
               db: {{ .Values.muster.oauth.server.storage.valkey.db }}
               {{- end }}
+              {{- if .Values.muster.oauth.server.storage.valkey.tracing }}
+              tracing: true
+              {{- end }}
               {{- if .Values.muster.oauth.server.storage.valkey.tls.enabled }}
               tlsEnabled: true
               {{- end }}
