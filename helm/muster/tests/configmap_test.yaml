@@ -679,3 +679,28 @@ tests:
       - notMatchRegex:
           path: data["config.yaml"]
           pattern: 'outbound:'
+
+  - it: traces Valkey commands only when asked
+    set: &valkeyStorage
+      muster.oauth.server.enabled: true
+      muster.oauth.server.baseUrl: "https://muster.example.com"
+      muster.oauth.server.dex.issuerUrl: "https://dex.example.com"
+      muster.oauth.server.dex.clientId: "muster"
+      muster.oauth.server.dex.clientSecret: "s"
+      muster.oauth.server.registrationToken: "r"
+      muster.oauth.server.encryptionKeyValue: "0123456789abcdef0123456789abcdef"
+      muster.oauth.server.storage.type: valkey
+      muster.oauth.server.storage.valkey.url: "valkey:6379"
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "tracing: true"
+
+  - it: renders the Valkey tracing switch when it is on
+    set:
+      <<: *valkeyStorage
+      muster.oauth.server.storage.valkey.tracing: true
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "valkey:\n(\\s+.*\n)*?\\s+tracing: true\n"

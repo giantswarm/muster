@@ -28,7 +28,7 @@ func recordSpans(t *testing.T) *tracetest.SpanRecorder {
 func TestNew_CommandIsAChildSpanWithoutArguments(t *testing.T) {
 	rec := recordSpans(t)
 	srv := miniredis.RunT(t)
-	client, err := New(config.ValkeyConfig{URL: srv.Addr()})
+	client, err := New(config.ValkeyConfig{URL: srv.Addr(), Tracing: true})
 	require.NoError(t, err)
 	t.Cleanup(client.Close)
 
@@ -50,7 +50,7 @@ func TestNew_CommandIsAChildSpanWithoutArguments(t *testing.T) {
 func TestNew_MissedCommandIsAFailedSpan(t *testing.T) {
 	rec := recordSpans(t)
 	srv := miniredis.RunT(t)
-	client, err := New(config.ValkeyConfig{URL: srv.Addr()})
+	client, err := New(config.ValkeyConfig{URL: srv.Addr(), Tracing: true})
 	require.NoError(t, err)
 	t.Cleanup(client.Close)
 	srv.Close()
@@ -63,6 +63,18 @@ func TestNew_MissedCommandIsAFailedSpan(t *testing.T) {
 
 	require.ErrorIs(t, client.Do(ctx, client.B().Get().Key("session").Build()).Error(), ErrUnavailable)
 	require.Len(t, commandSpans(rec, "GET"), 1)
+}
+
+// Without Tracing a command is no span: one discovery call sends dozens.
+func TestNew_NoCommandSpansByDefault(t *testing.T) {
+	rec := recordSpans(t)
+	srv := miniredis.RunT(t)
+	client, err := New(config.ValkeyConfig{URL: srv.Addr()})
+	require.NoError(t, err)
+	t.Cleanup(client.Close)
+
+	require.NoError(t, client.Do(t.Context(), client.B().Set().Key("session").Value("v").Build()).Error())
+	require.Empty(t, commandSpans(rec, "SET"))
 }
 
 func commandSpans(rec *tracetest.SpanRecorder, name string) []sdktrace.ReadOnlySpan {

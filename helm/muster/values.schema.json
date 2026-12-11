@@ -854,6 +854,9 @@
                                                 "secretKeyPassword": {
                                                     "type": "string"
                                                 },
+                                                "tracing": {
+                                                    "type": "boolean"
+                                                },
                                                 "tls": {
                                                     "type": "object",
                                                     "additionalProperties": false,
