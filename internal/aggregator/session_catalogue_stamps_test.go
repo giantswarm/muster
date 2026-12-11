@@ -2,6 +2,7 @@ package aggregator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -89,4 +90,27 @@ func TestSessionCatalogue_EndedSessionsAreNotKept(t *testing.T) {
 	ended := len(c.ended)
 	c.mu.Unlock()
 	assert.Zero(t, ended)
+}
+
+// A build whose read after its own re-listing fails serves what it read
+// before, with the re-listed entries, and caches nothing.
+func TestSessionCatalogue_AFailedReadAfterARelistingServesTheFirstRead(t *testing.T) {
+	r := newCatalogueRig(t)
+	r.signIn(t, "s1", "github", "list_repos")
+	r.agg.connPool.Put("s1", "github", &notifMockClient{tools: []mcp.Tool{{Name: "list_repos"}, {Name: "list_prs"}}})
+	info, ok := r.agg.registry.GetServerInfo("github")
+	require.True(t, ok)
+	require.True(t, info.MarkRolled())
+	reads := 0
+	r.store.beforeRead = func() {
+		if reads++; reads == 2 {
+			r.store.failRead = errors.New("valkey unavailable")
+		}
+	}
+
+	assert.Equal(t, []string{"x_github_list_prs", "x_github_list_repos", "x_tools_ping"}, r.list("s1", "alice"))
+	r.store.beforeRead, r.store.failRead = nil, nil
+	builds := r.builds()
+	r.list("s1", "alice")
+	assert.Greater(t, r.builds(), builds, "the build was not cached")
 }

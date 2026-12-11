@@ -187,12 +187,17 @@ func (a *AggregatorServer) buildSessionCatalogue(ctx context.Context, stamper oa
 		// An entry whose re-listing outlived the wait still predates its
 		// server's change in this read: the assembly is not current and the
 		// build is served, not cached.
-		readAt = now()
-		read, err = stamper.GetAllStamped(ctx, sessionID)
-		if err != nil {
-			logging.Warn("Aggregator", "Could not read the session's capabilities from the store: %v", err)
+		// A failed read serves the first one with the re-listed entries,
+		// uncached.
+		rereadAt := now()
+		reread, rerr := stamper.GetAllStamped(ctx, sessionID)
+		if rerr != nil {
+			logging.Warn("Aggregator", "Could not read the session's capabilities from the store: %v", rerr)
+			err = rerr
+		} else {
+			readAt, read = rereadAt, reread
+			a.dropRefusedEntries(ctx, read.Capabilities)
 		}
-		a.dropRefusedEntries(ctx, read.Capabilities)
 	}
 	caps := read.Capabilities
 	assembly := a.registry.AssembleSessionTools(caps, seesFunc(view))
