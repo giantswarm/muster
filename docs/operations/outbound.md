@@ -99,7 +99,8 @@ principal's namespace does, whether it sets `principalAudience` or not: the
 guard decides by host, not by URL. muster logs these hosts at start.
 
 A principal audience's `https` URL at a Service's DNS name resolves to an
-internal address as well and is refused until its hostname is listed here. A
+internal address as well and is refused until its hostname is listed here,
+unless `principalAudiences` also lists that host over plain http. A
 principal audience's URL may also be plain http for a host listed for every
 namespace; an entry with `namespaces` does not count.
 
