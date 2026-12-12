@@ -1,0 +1,44 @@
+name: principal-servers-served-whatever-the-namespace-selector
+description: "muster serves the MCP servers of an organization principal's namespace whatever its namespace selector says: with a selector that selects no namespace, the principal still finds and calls the servers of its own namespace."
+category: behavioral
+concept: service
+tags: ["organizations", "principal", "namespaces", "kubernetes"]
+
+# Given: organization selector-blind with its principal, a notes server in
+#        its namespace, and a namespace selector that selects no namespace.
+# When:  the principal lists its tools and calls the server.
+# Then:  the server is served and answers the principal.
+pre_configuration:
+  mode: kubernetes
+  organizations: [{name: selector-blind}]
+  main_config:
+    config:
+      mcpServerNamespaceSelector:
+        matchLabels:
+          muster.giantswarm.io/test-selects: "no-namespace"
+  mcp_servers:
+    - name: notes
+      namespace: selector-blind
+      config:
+        type: streamable-http
+        tools:
+          - name: read
+            description: Read a note
+            input_schema: {type: object, properties: {}}
+            responses:
+              - response: {note: hello}
+steps:
+  - id: "discover-as-principal"
+    as_principal: selector-blind
+    tool: test_call_meta_tool
+    args: {tool: list_tools, arguments: {limit: 100}}
+    expected:
+      success: true
+      wait_for_state: 30s
+      contains: ["x_org-selector-blind_notes_read"]
+  - id: "read-as-principal"
+    as_principal: selector-blind
+    tool: x_org-selector-blind_notes_read
+    expected:
+      success: true
+      contains: ["hello"]

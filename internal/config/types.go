@@ -14,7 +14,9 @@ type MusterConfig struct {
 	Kubernetes     bool                 `yaml:"kubernetes,omitempty"`     // Enable Kubernetes CRD mode (uses CRDs instead of filesystem)
 	WritesAsCaller WritesAsCallerConfig `yaml:"writesAsCaller,omitempty"` // Caller-identity writes: kubernetesAudience override
 	// MCPServerNamespaceSelector selects, in Kubernetes mode, the namespaces
-	// besides Namespace whose MCPServer objects muster serves: unset, none;
+	// besides Namespace whose MCPServer objects muster serves: unset, none
+	// (the organization principals' namespaces are served whatever it says,
+	// config.OrganizationNamespaces);
 	// empty ({}), every namespace; otherwise the namespaces whose labels
 	// match. Workflow objects, events and the broker's default Secret
 	// namespace stay in Namespace. A server outside Namespace is keyed and
@@ -540,9 +542,9 @@ type OAuthMCPClientConfig struct {
 	ExtraCAFile string `yaml:"-"`
 
 	// ServesOtherNamespaces is set when muster serves MCPServer objects of
-	// other namespaces (mcpServerNamespaceSelector or
-	// mcpServerNamespaceSelectors in Kubernetes mode): their
-	// servers sign in through the namespace callbacks. Populated at wiring
+	// other namespaces (mcpServerNamespaceSelector,
+	// mcpServerNamespaceSelectors or organizationPrincipals in Kubernetes
+	// mode): their servers sign in through the namespace callbacks. Populated at wiring
 	// time, never from YAML.
 	ServesOtherNamespaces bool `yaml:"-"`
 }

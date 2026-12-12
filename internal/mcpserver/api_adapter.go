@@ -236,7 +236,7 @@ type Adapter struct {
 	namespace string
 
 	// allNamespaces makes the adapter list and get MCPServer objects of every
-	// namespace, not only of namespace: scope.Namespaces has an entry.
+	// namespace, not only of namespace: scope.ServesOtherNamespaces.
 	allNamespaces bool
 
 	// scope selects the served objects (SetScope).
@@ -286,15 +286,16 @@ func NewAdapterWithClient(musterClient client.MusterClient, namespace string) *A
 }
 
 // SetScope sets the MCPServer objects the adapter serves. With an entry in
-// scope.Namespaces it lists MCPServer objects of every namespace, serves
-// those of the selected namespaces, and gets a server outside muster's
-// namespace by its key ("<namespace>/<name>", api.MCPServerKey).
+// scope.Namespaces or scope.Organizations it lists MCPServer objects of every
+// namespace, serves those of the selected and the organizations' namespaces,
+// and gets a server outside muster's namespace by its key
+// ("<namespace>/<name>", api.MCPServerKey).
 // core_mcpserver_create, update and delete still write in muster's namespace
 // only; the lifecycle tools (core_service_start, stop, restart) write on the
 // server's own object. An object scope.Servers does not select is unknown.
 func (a *Adapter) SetScope(scope Scope) {
 	a.scope = scope
-	a.allNamespaces = scope.Namespaces.Any()
+	a.allNamespaces = scope.ServesOtherNamespaces()
 }
 
 // listNamespace is the namespace ListMCPServers reads: muster's, or every
@@ -357,12 +358,13 @@ func (a *Adapter) toInfo(server *musterv1alpha1.MCPServer) api.MCPServerInfo {
 }
 
 // logUnservedOnce says once per object that muster ignores an MCPServer of a
-// namespace that no namespace selector selects.
+// namespace that no namespace selector selects and no organization principal
+// names.
 func (a *Adapter) logUnservedOnce(namespace, name string) {
 	if _, seen := a.unserved.LoadOrStore(namespace+"/"+name, struct{}{}); seen {
 		return
 	}
-	logging.Warn("MCPServer", "Ignoring MCPServer %s/%s: no namespace selector (mcpServerNamespaceSelector or mcpServerNamespaceSelectors) selects its namespace (muster's namespace is %q)",
+	logging.Warn("MCPServer", "Ignoring MCPServer %s/%s: no namespace selector (mcpServerNamespaceSelector or mcpServerNamespaceSelectors) selects its namespace and no organization principal names it (muster's namespace is %q)",
 		namespace, name, a.namespace)
 }
 

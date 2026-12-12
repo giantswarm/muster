@@ -406,7 +406,8 @@ muster:
   # a label selector (matchLabels, matchExpressions), like prometheus-operator's
   # serviceMonitorNamespaceSelector: null, none; {}, every namespace;
   # otherwise the namespaces whose labels match (muster then reads Namespace
-  # objects). A person then sees a server only when Kubernetes RBAC lets them
+  # objects). The namespaces of muster.oauth.server.organizationPrincipals
+  # are served whatever it says, by name. A person then sees a server only when Kubernetes RBAC lets them
   # list mcpservers in its namespace, and muster lists them with the person's
   # own Dex ID token, so muster's login asks for
   # writesAsCaller.kubernetesAudience. Needs muster.oauth.server with the dex
@@ -1203,6 +1204,12 @@ muster:
       # and client-secret unless clientIdKey and clientSecretKey say
       # otherwise): muster reads it to act as the principal itself. The chart
       # adds it to the protected Secrets, so no MCPServer can reference it.
+      # muster serves the MCPServers of each principal's namespace whatever
+      # muster.mcpServerNamespaceSelector says, by name (no Namespace read),
+      # and the admission policy on MCPServers gets a binding for them. As
+      # with a namespace selector, a person then sees a server only when RBAC
+      # lets them list mcpservers in its namespace, muster's included: bind
+      # that for every person who must keep seeing the servers for everyone.
       # Example:
       #   - organization: bumblebee
       #     namespace: org-bumblebee

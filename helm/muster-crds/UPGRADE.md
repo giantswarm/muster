@@ -87,3 +87,12 @@ objects:
 kubectl delete crd procedures.muster.giantswarm.io procedureruns.muster.giantswarm.io \
   triggers.muster.giantswarm.io queues.muster.giantswarm.io observations.muster.giantswarm.io
 ```
+
+## The muster chart in 6.0.0
+
+Upgrades of the muster application chart itself are described in the
+[installation guide](../../docs/operations/installation.md#upgrades-and-crds).
+In 6.0.0, an installation with organization principals and no namespace
+selector starts to decide who sees which MCP server by Kubernetes RBAC: see
+[Organization principals without a namespace selector](../../docs/operations/installation.md#organization-principals-without-a-namespace-selector-600)
+before you upgrade.

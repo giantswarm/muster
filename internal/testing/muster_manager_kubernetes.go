@@ -351,14 +351,8 @@ func (m *musterInstanceManager) applyModeConfig(mainConfig map[string]interface{
 		}
 		mainConfig["writesAsCaller"] = writes
 	}
-	if len(ik.organizationNamespaces) > 0 {
-		// Scope this instance to exactly the organizations its scenario owns.
-		mainConfig["mcpServerNamespaceSelector"] = map[string]interface{}{
-			"matchExpressions": []map[string]interface{}{{
-				"key": "kubernetes.io/metadata.name", "operator": "In", "values": ik.organizationNamespaces,
-			}},
-		}
-	}
+	// No namespace selector: muster serves the namespaces of its organization
+	// principals, which are exactly the organizations the scenario owns.
 }
 
 // applyDefinitions creates the definitions the harness rendered into

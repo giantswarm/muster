@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"regexp"
+	"slices"
 )
 
 // OrganizationPrincipalConfig binds an organization's principal: the Dex
@@ -46,6 +47,21 @@ type OrganizationPrincipalSecretRef struct {
 	ClientIDKey string `yaml:"clientIdKey,omitempty"`
 	// ClientSecretKey defaults to "client-secret".
 	ClientSecretKey string `yaml:"clientSecretKey,omitempty"`
+}
+
+// OrganizationNamespaces returns the namespaces of principals besides
+// musterNamespace, sorted, each once. muster serves the MCPServer objects of
+// each whatever the namespace selectors say, since an organization's principal
+// calls the servers of its namespace, and reads its Workflow objects.
+func OrganizationNamespaces(principals []OrganizationPrincipalConfig, musterNamespace string) []string {
+	var namespaces []string
+	for _, p := range principals {
+		if p.Namespace != "" && p.Namespace != musterNamespace {
+			namespaces = append(namespaces, p.Namespace)
+		}
+	}
+	slices.Sort(namespaces)
+	return slices.Compact(namespaces)
 }
 
 // kubernetesName is a DNS-1123 label: a namespace name, an organization name.

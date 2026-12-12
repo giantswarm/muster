@@ -147,21 +147,17 @@ func InitializeServices(cfg *Config) (*Services, error) {
 		namespace = "default"
 	}
 
-	// The selectors apply in Kubernetes mode only: filesystem mode has no
+	// The scope applies in Kubernetes mode only: filesystem mode has no
 	// namespaces and serves every definition it reads.
 	var scope mcpserverPkg.Scope
 	if musterClient.IsKubernetesMode() {
-		var err error
-		if scope.Namespaces, err = cfg.MusterConfig.MCPServerNamespaces(); err != nil {
+		if scope, err = mcpServerScope(cfg.MusterConfig, namespace); err != nil {
 			return nil, err
-		}
-		if scope.Servers, err = cfg.MusterConfig.MCPServerSelector.Selector(); err != nil {
-			return nil, fmt.Errorf("mcpServerSelector: %w", err)
 		}
 	}
 	// MCPServer objects of other namespaces are served only when a namespace
-	// selector is set.
-	mcpServersInAllNamespaces := scope.Namespaces.Any()
+	// selector or an organization principal names some.
+	servesOtherNamespaces := scope.ServesOtherNamespaces()
 
 	orchConfig := orchestrator.Config{
 		Aggregator:     cfg.MusterConfig.Aggregator,
@@ -242,10 +238,10 @@ func InitializeServices(cfg *Config) (*Services, error) {
 	}
 	mcpServerAdapter.Register()
 
-	// With MCPServer objects of every namespace, muster lists servers as the
+	// With MCPServer objects of other namespaces, muster lists servers as the
 	// caller: a person sees the servers of the namespaces where RBAC lets them
 	// list mcpservers (agent-permissions D9).
-	if mcpServersInAllNamespaces {
+	if servesOtherNamespaces {
 		if err := validateListsAsCaller(mergeOAuthServerConfig(cfg)); err != nil {
 			return nil, err
 		}
@@ -276,13 +272,13 @@ func InitializeServices(cfg *Config) (*Services, error) {
 	// Note: Service creation (including MCPServer services) is handled by the orchestrator
 	// during its Start() method. The orchestrator manages dependencies and lifecycle.
 
-	// With MCPServer objects of every namespace, the reconciler's informer
+	// With MCPServer objects of other namespaces, the reconciler's informer
 	// closes mcpServersListed once it has listed them; the aggregator then
 	// sweeps the sign-ins of organization namespaces whose servers went while
 	// muster was down. Without the reconciler nothing lists them, and nothing
 	// is swept at start.
 	var mcpServersListed chan struct{}
-	if mcpServersInAllNamespaces && cfg.ConfigPath != "" {
+	if servesOtherNamespaces && cfg.ConfigPath != "" {
 		mcpServersListed = make(chan struct{})
 	}
 
@@ -303,7 +299,7 @@ func InitializeServices(cfg *Config) (*Services, error) {
 		}
 		// Forwards --extra-ca-file for the token-exchange internal-deployment heuristic
 		mergedOAuthMCPClientConfig.ExtraCAFile = cfg.ExtraCAFile
-		mergedOAuthMCPClientConfig.ServesOtherNamespaces = mcpServersInAllNamespaces
+		mergedOAuthMCPClientConfig.ServesOtherNamespaces = servesOtherNamespaces
 
 		if err := registerGovernance(cfg.MusterConfig.Governance); err != nil {
 			return nil, err
@@ -421,15 +417,16 @@ func InitializeServices(cfg *Config) (*Services, error) {
 			Mode:           watchMode,
 			FilesystemPath: cfg.ConfigPath,
 			Namespace:      namespace,
-			// MCPServer objects in all namespaces when the setting is on;
-			// Workflow objects in muster's namespace and the organizations'.
-			MCPServerNamespaces: scope.Namespaces,
-			WorkflowNamespaces:  organizationNamespaces(),
-			MCPServerSelector:   scope.Servers,
-			Synced:              mcpServersListed,
-			WorkerCount:         2,
-			MaxRetries:          5,
-			Debug:               cfg.Debug,
+			// MCPServer objects in all namespaces with a namespace selector;
+			// MCPServer and Workflow objects in muster's namespace and the
+			// organizations'.
+			MCPServerNamespaces:    scope.Namespaces,
+			OrganizationNamespaces: scope.Organizations,
+			MCPServerSelector:      scope.Servers,
+			Synced:                 mcpServersListed,
+			WorkerCount:            2,
+			MaxRetries:             5,
+			Debug:                  cfg.Debug,
 		}
 
 		reconcileManager = reconciler.NewManager(reconcileConfig)
@@ -562,14 +559,15 @@ func mergeOAuthServerConfig(cfg *Config) config.OAuthServerConfig {
 
 // Note: MCPServer service creation moved to orchestrator for proper dependency management
 
-// validateListsAsCaller refuses a namespace selector (mcpServerNamespaceSelector
-// or mcpServerNamespaceSelectors) without muster's OAuth server on Dex: muster
-// lists servers with the session's Dex ID token, and the Kubernetes API accepts
-// no other (a Google token, or no token at all, would show every person no
-// server).
+// validateListsAsCaller refuses to serve MCPServers outside muster's namespace
+// (a namespace selector, mcpServerNamespaceSelector or
+// mcpServerNamespaceSelectors, or organizationPrincipals) without muster's
+// OAuth server on Dex: muster lists servers with the session's Dex ID token,
+// and the Kubernetes API accepts no other (a Google token, or no token at all,
+// would show every person no server).
 func validateListsAsCaller(serverCfg config.OAuthServerConfig) error {
 	if !serverCfg.Enabled || serverCfg.Provider != "dex" {
-		return fmt.Errorf("a namespace selector (mcpServerNamespaceSelector or mcpServerNamespaceSelectors) needs muster's OAuth server with the dex provider (aggregator.oauth.server.enabled and provider: dex): muster lists MCP servers with the session's Dex ID token")
+		return fmt.Errorf("serving MCPServers outside muster's namespace (mcpServerNamespaceSelector, mcpServerNamespaceSelectors or the namespaces of organizationPrincipals) needs muster's OAuth server with the dex provider (aggregator.oauth.server.enabled and provider: dex): muster lists MCP servers with the session's Dex ID token")
 	}
 	return nil
 }

@@ -358,6 +358,30 @@ store instead. The CRD carries `helm.sh/resource-policy: keep`, so an upgrade le
 records muster wrote in the cluster. Nothing reads them any more; once you no longer need them,
 `kubectl delete crd workflowexecutions.muster.giantswarm.io` removes both.
 
+#### Organization principals without a namespace selector (6.0.0)
+
+From 6.0.0, muster serves the MCPServers of every organization principal's namespace
+(`muster.oauth.server.organizationPrincipals`), whether or not `muster.mcpServerNamespaceSelector`
+or `muster.mcpServerNamespaceSelectors` selects it
+([Organization principals](../reference/configuration.md#organization-principals-organizationprincipals)).
+Before, an installation with organization principals and neither selector served none of the
+organizations' servers, so a principal could call none of them. Upgraded, such an installation
+serves servers outside muster's namespace for the first time, and muster decides
+[who sees which MCP server](../reference/configuration.md#who-sees-which-mcp-server) as it does
+with a selector:
+
+- A person sees a server only when Kubernetes RBAC lets them `list`
+  `mcpservers.muster.giantswarm.io` in its namespace, muster's own included. Before you upgrade,
+  bind that in muster's namespace for every person who must keep seeing its servers. agent-platform
+  does it with `musterMcpServerViewers`, which binds its `agent-platform:mcpserver-viewer` Role
+  there.
+- muster's login asks for `writesAsCaller.kubernetesAudience`, so that the API server accepts the
+  session's ID token. Where no server in muster's namespace asked for that audience before, every
+  session signs in to muster again once.
+
+An installation that already sets a namespace selector, or has no organization principals, sees
+no change.
+
 ## Configuration outside the chart
 
 All chart values under `muster.*` render into `config.yaml`; the same keys work in a file for
