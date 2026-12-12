@@ -322,6 +322,26 @@ refuses both at start too.
 {{- end -}}
 {{- end }}
 
+{{/*
+The namespaces of the organization principals besides muster's, sorted, each
+once, as a JSON list (config.OrganizationNamespaces): muster serves their
+MCPServers whatever the namespace selectors say, since each principal calls
+the servers of its namespace. None while muster's OAuth server is disabled:
+the configuration then carries no principal.
+*/}}
+{{- define "muster.organizationNamespaces" -}}
+{{- $namespaces := list -}}
+{{- if .Values.muster.oauth.server.enabled -}}
+{{- $musterNamespace := include "muster.namespace" . -}}
+{{- range .Values.muster.oauth.server.organizationPrincipals -}}
+{{- if and .namespace (ne (toString .namespace) $musterNamespace) -}}
+{{- $namespaces = append $namespaces (toString .namespace) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $namespaces | uniq | sortAlpha | toJson -}}
+{{- end }}
+
 {{- define "muster.mcpServerInstallationRulesName" -}}
 {{- printf "%s-mcpserver-installation-rules" (include "muster.fullname" .) -}}
 {{- end }}

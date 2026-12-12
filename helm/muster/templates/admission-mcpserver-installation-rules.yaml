@@ -29,10 +29,11 @@ Rules that look at other MCPServers (a server of muster's namespace taking
 another's exposed names) stay at runtime and show in the server's status.
 
 The bindings apply the policy only to the MCPServers muster serves: those of
-its namespace and of the namespaces muster.mcpServerNamespaceSelector selects,
-or each entry of muster.mcpServerNamespaceSelectors (one binding per entry),
-narrowed by muster.mcpServerSelector (also a match condition on the new
-labels). Only creates and spec changes are
+its namespace, of the organization principals' namespaces (one binding naming
+them, muster.organizationNamespaces) and of the namespaces
+muster.mcpServerNamespaceSelector selects, or each entry of
+muster.mcpServerNamespaceSelectors (one binding per entry), narrowed by
+muster.mcpServerSelector (also a match condition on the new labels). Only creates and spec changes are
 checked, so an object written before the policy can still be finalized.
 
 The file name sorts before encryption-key-secret.yaml, which Helm renders
@@ -200,6 +201,29 @@ spec:
     objectSelector:
       {{- toYaml . | nindent 6 }}
     {{- end }}
+{{- with include "muster.organizationNamespaces" . | fromJsonArray }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-organization-namespaces
+  labels:
+    {{- include "muster.labels" $ | nindent 4 }}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values:
+            {{- toYaml . | nindent 12 }}
+    {{- with $.Values.muster.mcpServerSelector }}
+    objectSelector:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+{{- end }}
 {{- if not (kindIs "invalid" .Values.muster.mcpServerNamespaceSelector) }}
 ---
 apiVersion: admissionregistration.k8s.io/v1

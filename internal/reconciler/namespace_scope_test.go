@@ -38,7 +38,7 @@ func TestDetectorScopesTheWatchPerResourceType(t *testing.T) {
 		assert.Empty(t, byObject.Namespaces, "an empty map caches all namespaces")
 	}
 
-	d.WatchWorkflowNamespaces([]string{"org-a"})
+	d.WatchOrganizationNamespaces([]string{"org-a"})
 	opts = d.cacheOptions()
 	require.Len(t, opts.ByObject, 2)
 	for obj, byObject := range opts.ByObject {
@@ -47,6 +47,34 @@ func TestDetectorScopesTheWatchPerResourceType(t *testing.T) {
 				"Workflow objects of the organizations' namespaces besides muster's")
 		}
 	}
+}
+
+// TestDetectorWatchesTheOrganizationsServers: without a namespace selector,
+// MCPServer objects are watched in muster's namespace and the organizations',
+// as their Workflow objects are; a namespace selector still widens the
+// MCPServer watch to every namespace.
+func TestDetectorWatchesTheOrganizationsServers(t *testing.T) {
+	d, err := NewKubernetesDetector(nil, testMusterNamespace)
+	require.NoError(t, err)
+	d.WatchOrganizationNamespaces([]string{"org-a", "org-b"})
+
+	opts := d.cacheOptions()
+	require.Len(t, opts.ByObject, 2)
+	for obj, byObject := range opts.ByObject {
+		assert.Equal(t, []string{testMusterNamespace, "org-a", "org-b"}, namespaceKeys(byObject.Namespaces), "%T", obj)
+	}
+	assert.True(t, d.watchesMCPServersOf("org-a"))
+	assert.False(t, d.watchesMCPServersOf("team-a"), "a namespace no organization principal names is not watched")
+
+	d.WatchMCPServerScope(config.NamespaceSelectors{labels.SelectorFromSet(labels.Set{"team": "a"})}, nil)
+	opts = d.cacheOptions()
+	require.Len(t, opts.ByObject, 2)
+	for obj, byObject := range opts.ByObject {
+		if _, ok := obj.(*musterv1alpha1.MCPServer); ok {
+			assert.Empty(t, byObject.Namespaces, "an empty map caches all namespaces")
+		}
+	}
+	assert.True(t, d.watchesMCPServersOf("team-a"))
 }
 
 func namespaceKeys[V any](m map[string]V) []string {

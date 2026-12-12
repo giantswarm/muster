@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -68,5 +69,24 @@ func TestValidateOrganizationPrincipals(t *testing.T) {
 				t.Fatalf("error = %v, want it to contain %q", err, tt.want)
 			}
 		})
+	}
+}
+
+// TestOrganizationNamespaces: the namespaces muster serves for its
+// organization principals are theirs besides muster's own, sorted, each once.
+func TestOrganizationNamespaces(t *testing.T) {
+	principals := []OrganizationPrincipalConfig{
+		{Organization: "wasp", Namespace: "org-wasp"},
+		{Organization: "muster", Namespace: "agent-platform"},
+		{Organization: "bumblebee", Namespace: "org-bumblebee"},
+		{Organization: "again", Namespace: "org-wasp"},
+		{Organization: "unbound"},
+	}
+	got := OrganizationNamespaces(principals, "agent-platform")
+	if want := []string{"org-bumblebee", "org-wasp"}; !slices.Equal(got, want) {
+		t.Errorf("OrganizationNamespaces = %v, want %v", got, want)
+	}
+	if got := OrganizationNamespaces(nil, "agent-platform"); len(got) != 0 {
+		t.Errorf("OrganizationNamespaces without principals = %v, want none", got)
 	}
 }

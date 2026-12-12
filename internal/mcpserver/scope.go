@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -22,9 +23,27 @@ type Scope struct {
 	// otherwise the namespaces whose labels at least one entry matches.
 	Namespaces config.NamespaceSelectors
 
+	// Organizations are the namespaces of the organization principals
+	// (config.OrganizationNamespaces), served whatever Namespaces says: an
+	// organization's principal calls the servers of its namespace. They are
+	// named, so muster reads no Namespace object for them.
+	Organizations []string
+
 	// Servers selects the served objects by their labels, in muster's
 	// namespace too: nil, every one.
 	Servers labels.Selector
+}
+
+// ServesOtherNamespaces reports whether servers outside muster's namespace
+// are served: a namespace selector or an organization principal names some.
+func (s Scope) ServesOtherNamespaces() bool {
+	return s.Namespaces.Any() || len(s.Organizations) > 0
+}
+
+// servesByName reports whether the servers of namespace are served without
+// reading its labels: muster's namespace and the organizations'.
+func (s Scope) servesByName(namespace, musterNamespace string) bool {
+	return namespace == musterNamespace || slices.Contains(s.Organizations, namespace)
 }
 
 // servesObject reports whether the object's labels match Servers.
@@ -33,10 +52,11 @@ func (s Scope) servesObject(server *musterv1alpha1.MCPServer) bool {
 }
 
 // servedNamespace reports whether the servers of namespace are served: those
-// of musterNamespace always, those of another namespace when an entry of
-// Namespaces selects it. A namespace that does not exist is not served.
+// of musterNamespace and of the organizations always, those of another
+// namespace when an entry of Namespaces selects it. A namespace that does not
+// exist is not served, unless it is named.
 func (s Scope) servedNamespace(ctx context.Context, c ctrlclient.Reader, namespace, musterNamespace string) (bool, error) {
-	if namespace == musterNamespace {
+	if s.servesByName(namespace, musterNamespace) {
 		return true, nil
 	}
 	if !s.Namespaces.Any() {
@@ -62,7 +82,7 @@ func (s Scope) servedNamespace(ctx context.Context, c ctrlclient.Reader, namespa
 // between them, and its servers would stop and their sign-ins be swept.
 func (s Scope) servedNamespaces(ctx context.Context, c ctrlclient.Reader, musterNamespace string) (func(string) bool, error) {
 	if !s.Namespaces.Any() {
-		return func(namespace string) bool { return namespace == musterNamespace }, nil
+		return func(namespace string) bool { return s.servesByName(namespace, musterNamespace) }, nil
 	}
 	if s.Namespaces.Everything() {
 		return func(string) bool { return true }, nil
@@ -75,12 +95,11 @@ func (s Scope) servedNamespaces(ctx context.Context, c ctrlclient.Reader, muster
 	if err := c.List(ctx, &list, opts...); err != nil {
 		return nil, fmt.Errorf("list the namespaces of the namespace selectors: %w", err)
 	}
-	selected := make(map[string]bool, len(list.Items)+1)
-	selected[musterNamespace] = true
+	selected := make(map[string]bool, len(list.Items))
 	for i := range list.Items {
 		if s.Namespaces.Matches(labels.Set(list.Items[i].Labels)) {
 			selected[list.Items[i].Name] = true
 		}
 	}
-	return func(namespace string) bool { return selected[namespace] }, nil
+	return func(namespace string) bool { return selected[namespace] || s.servesByName(namespace, musterNamespace) }, nil
 }
