@@ -22,18 +22,21 @@ import (
 )
 
 // registerOutbound builds and registers the transports of muster's outbound
-// calls (egress). The guarded transport of organizations' destinations
-// verifies against the system pool plus --extra-ca-file, and trusts a
-// TLS-intercepting proxy only when its CA is configured. A file that cannot
-// be read stops muster: a guard built without what the operator asked for
-// would fail every organization's call, or trust less than asked. So does a
-// private host entry that does not validate.
-func registerOutbound(extraCAFile string, cfg config.OutboundConfig) error {
-	if err := cfg.Validate(); err != nil {
+// calls (egress) from cfg's outbound section and its principal audiences
+// (principalAudienceHosts). The guarded transport of organizations'
+// destinations verifies against the system pool plus --extra-ca-file, and
+// trusts a TLS-intercepting proxy only when its CA is configured. A file that
+// cannot be read stops muster: a guard built without what the operator asked
+// for would fail every organization's call, or trust less than asked. So does
+// a private host entry that does not validate.
+func registerOutbound(extraCAFile string, cfg config.MusterConfig) error {
+	out := cfg.Outbound
+	if err := out.Validate(); err != nil {
 		return err
 	}
-	plain, byNamespace := cfg.PlainPrivateHosts(), cfg.NamespacePrivateHosts()
-	opts := egress.Options{PrivateHosts: plain, NamespacePrivateHosts: byNamespace}
+	plain, byNamespace := out.PlainPrivateHosts(), out.NamespacePrivateHosts()
+	services := principalAudienceHosts(cfg.Aggregator.OAuth.Server)
+	opts := egress.Options{PrivateHosts: plain, NamespacePrivateHosts: mergeHosts(byNamespace, services)}
 	if extraCAFile != "" {
 		pool, err := tlsutil.LoadCAPool(extraCAFile)
 		if err != nil {
@@ -41,8 +44,8 @@ func registerOutbound(extraCAFile string, cfg config.OutboundConfig) error {
 		}
 		opts.RootCAs = pool
 	}
-	if cfg.InterceptingProxyCAFile != "" {
-		pem, err := os.ReadFile(cfg.InterceptingProxyCAFile)
+	if out.InterceptingProxyCAFile != "" {
+		pem, err := os.ReadFile(out.InterceptingProxyCAFile)
 		if err != nil {
 			return fmt.Errorf("outbound.interceptingProxyCAFile: %w", err)
 		}
@@ -60,7 +63,43 @@ func registerOutbound(extraCAFile string, cfg config.OutboundConfig) error {
 	for _, namespace := range slices.Sorted(maps.Keys(byNamespace)) {
 		logging.Info("Bootstrap", "The servers of namespace %s may also reach the private hosts %v", namespace, byNamespace[namespace])
 	}
+	for _, namespace := range slices.Sorted(maps.Keys(services)) {
+		logging.Info("Bootstrap", "The servers of namespace %s may also reach the principal audiences' Services %v over plain http", namespace, services[namespace])
+	}
 	return nil
+}
+
+// principalAudienceHosts maps the namespace of each organization principal
+// to the hosts of the Services that principalAudiences lists over plain http
+// (config.PrincipalAudienceServiceHosts). Validation accepts such a URL
+// without an outbound.privateHosts entry, so the guard lets the principal
+// reach it: the platform wrote the URL, as it writes outbound.privateHosts,
+// and a principal reaches the servers of its own namespace only. The servers
+// of other namespaces, and icons, do not get the hosts. A principal without a
+// namespace is skipped: ValidateOrganizationPrincipals stops muster for it.
+func principalAudienceHosts(server config.OAuthServerConfig) map[string][]string {
+	hosts := config.PrincipalAudienceServiceHosts(server.PrincipalAudiences)
+	if len(hosts) == 0 {
+		return nil
+	}
+	byNamespace := make(map[string][]string, len(server.OrganizationPrincipals))
+	for _, p := range server.OrganizationPrincipals {
+		if p.Namespace != "" {
+			byNamespace[p.Namespace] = hosts
+		}
+	}
+	return byNamespace
+}
+
+// mergeHosts returns, by namespace, the hosts of both maps in new slices.
+func mergeHosts(a, b map[string][]string) map[string][]string {
+	merged := make(map[string][]string, len(a)+len(b))
+	for _, m := range []map[string][]string{a, b} {
+		for namespace, hosts := range m {
+			merged[namespace] = append(merged[namespace], hosts...)
+		}
+	}
+	return merged
 }
 
 // proxyCheckTimeout bounds the proxy self-test: a proxy that has not answered

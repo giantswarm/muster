@@ -88,10 +88,20 @@ namespace whose connectors need it.
   an entry for it changes nothing.
 
 An organization's destination inside the cluster is a private destination
-too: a tool server an organization principal reaches at a Service's DNS name
-(`principalAudiences`, `http://<name>.<namespace>.svc`) is refused until its
-hostname is listed here. A principal audience's URL may also be plain http for
-a host listed for every namespace; an entry with `namespaces` does not count.
+too. A tool server that an organization principal reaches at a Service's DNS
+name over plain http needs no entry here: muster takes the host of each such
+URL of `principalAudiences` (`http://<name>.<namespace>.svc` or
+`http://<name>.<namespace>.svc.cluster.local`) as a private host of every
+organization principal's namespace, as an entry with `namespaces` would list
+it. A principal reaches the servers of its own namespace only, so the servers
+of other namespaces, and icons, do not get these hosts. Every server of a
+principal's namespace does, whether it sets `principalAudience` or not: the
+guard decides by host, not by URL. muster logs these hosts at start.
+
+A principal audience's `https` URL at a Service's DNS name resolves to an
+internal address as well and is refused until its hostname is listed here. A
+principal audience's URL may also be plain http for a host listed for every
+namespace; an entry with `namespaces` does not count.
 
 ## No credential on a redirect to another origin
 

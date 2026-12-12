@@ -1220,11 +1220,14 @@ muster:
       # for any audience Dex trusts the principal for and send it to a URL of
       # their own. An MCPServer whose audience or URL is not listed is Failed
       # (reason PrincipalAudienceNotAllowed) and gets no token. URLs are
-      # absolute https (http for localhost and for a Service's
-      # <name>.<namespace>.svc or <name>.<namespace>.svc.cluster.local only),
-      # without query or fragment, compared with scheme and host lower-case,
-      # the default port dropped and a trailing slash trimmed. An audience is
-      # neither dex.clientId nor a principal's clientId. Needs
+      # absolute https (http for localhost, for a Service's
+      # <name>.<namespace>.svc or <name>.<namespace>.svc.cluster.local and
+      # for a plain host of muster.outbound.privateHosts only), without query
+      # or fragment, compared with scheme and host lower-case, the default
+      # port dropped and a trailing slash trimmed. The servers of the
+      # organization principals' namespaces reach a Service's http URL
+      # without a muster.outbound.privateHosts entry. An audience is neither
+      # dex.clientId nor a principal's clientId. Needs
       # organizationPrincipals.
       # Example:
       #   - audience: pro
