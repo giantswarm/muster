@@ -186,9 +186,9 @@ func TestRegisterOutbound_PrivateHostsOfANamespace(t *testing.T) {
 	routed, err := url.Parse(urls[0])
 	require.NoError(t, err)
 
-	require.NoError(t, registerOutbound("", config.OutboundConfig{PrivateHosts: []config.PrivateHost{
+	require.NoError(t, registerOutbound("", outboundOnly(config.OutboundConfig{PrivateHosts: []config.PrivateHost{
 		{Host: routed.Hostname(), Namespaces: []string{"public-agents"}},
-	}}))
+	}})))
 	get := func(namespace string) error {
 		resp, err := egress.NewClient(egress.For(namespace)).Get(urls[0])
 		if err == nil {
@@ -199,7 +199,66 @@ func TestRegisterOutbound_PrivateHostsOfANamespace(t *testing.T) {
 	require.NoError(t, get("public-agents"))
 	require.ErrorIs(t, get("org-a"), outbound.ErrRefusedDestination)
 
-	require.ErrorContains(t, registerOutbound("", config.OutboundConfig{PrivateHosts: []config.PrivateHost{
+	require.ErrorContains(t, registerOutbound("", outboundOnly(config.OutboundConfig{PrivateHosts: []config.PrivateHost{
 		{Host: "mcp.internal.example.com:8080"},
-	}}), "outbound.privateHosts")
+	}})), "outbound.privateHosts")
+}
+
+// A principal audience's URL that is plain http to a Service's cluster DNS
+// name validates without outbound.privateHosts, so the guard lets the servers
+// of the organization principals' namespaces, where a principal's servers
+// are, reach it over plain http. The servers of other namespaces, and icons,
+// stay refused, as for an entry of outbound.privateHosts with namespaces.
+func TestRegisterOutbound_PrincipalAudienceServicesOverPlainHTTP(t *testing.T) {
+	const service = "http://beekeeper.tools.svc.cluster.local:8080/mcp"
+	var cfg config.MusterConfig
+	cfg.Aggregator.OAuth.Server = config.OAuthServerConfig{
+		Dex: config.DexConfig{ClientID: "muster"},
+		OrganizationPrincipals: []config.OrganizationPrincipalConfig{
+			{Organization: "bumblebee", Namespace: "org-bumblebee", ClientID: "bumblebee-principal"},
+			{Organization: "wasp", Namespace: "org-wasp", ClientID: "wasp-principal"},
+		},
+		PrincipalAudiences: []config.PrincipalAudienceConfig{
+			{Audience: "beekeeper", URLs: []string{service, "http://pro.pro.svc/mcp"}},
+		},
+	}
+	server := cfg.Aggregator.OAuth.Server
+	require.NoError(t, config.ValidatePrincipalAudiences(server.PrincipalAudiences, server.OrganizationPrincipals, server.Dex.ClientID, nil),
+		"the URLs validate without outbound.privateHosts")
+	t.Cleanup(func() { egress.Register(nil) })
+	require.NoError(t, registerOutbound("", cfg))
+
+	// The guard checks the scheme against its private hosts, then resolves
+	// the host and checks its addresses against the same hosts. A cancelled
+	// request ends right after the scheme check, before any name resolution:
+	// a listed host gets context.Canceled, any other the refusal.
+	plainHTTP := func(rt http.RoundTripper, rawURL string) error {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		require.NoError(t, err)
+		resp, err := rt.RoundTrip(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		return err
+	}
+	for _, namespace := range []string{"org-bumblebee", "org-wasp"} {
+		for _, rawURL := range []string{service, "http://pro.pro.svc/mcp"} {
+			err := plainHTTP(egress.For(namespace), rawURL)
+			assert.ErrorIs(t, err, context.Canceled, "namespace %s reaches %s", namespace, rawURL)
+			assert.NotErrorIs(t, err, outbound.ErrRefusedDestination, "namespace %s reaches %s", namespace, rawURL)
+		}
+	}
+	for name, rt := range map[string]http.RoundTripper{"another namespace": egress.For("org-other"), "icons": egress.Organization} {
+		err := plainHTTP(rt, service)
+		assert.ErrorIs(t, err, outbound.ErrRefusedDestination, name)
+		assert.ErrorContains(t, err, `plain http to "beekeeper.tools.svc.cluster.local": only https is allowed`, name)
+	}
+}
+
+// outboundOnly is a configuration with out as its outbound section and
+// nothing else.
+func outboundOnly(out config.OutboundConfig) config.MusterConfig {
+	return config.MusterConfig{Outbound: out}
 }

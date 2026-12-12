@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -196,5 +197,45 @@ func TestValidatePrincipalAudienceURLPrivateHost(t *testing.T) {
 	}
 	if err := validatePrincipalAudienceURL("http://other.internal.example.com/mcp", privateHosts); err == nil {
 		t.Error("unlisted host over plain http accepted")
+	}
+}
+
+// The guard of organization destinations reaches over plain http exactly the
+// Service hosts that validation accepts over plain http without
+// outbound.privateHosts: each once, lower-case. https, loopback, a private
+// host and a URL that does not validate are none of them.
+func TestPrincipalAudienceServiceHosts(t *testing.T) {
+	audiences := []PrincipalAudienceConfig{
+		{Audience: "beekeeper", URLs: []string{
+			"http://beekeeper.tools.svc.cluster.local:8080/mcp",
+			"HTTP://BeeKeeper.Tools.SVC.Cluster.Local/other",
+			"http://pro.pro.svc/mcp",
+			"https://secure.tools.svc.cluster.local/mcp",
+			"http://localhost:8080/mcp",
+			"http://mcp.internal.example.com/mcp",
+			"http://query.tools.svc/mcp?org=bumblebee",
+			"http://pod.pro.pro.svc.cluster.local/mcp",
+		}},
+		{Audience: "pro", URLs: []string{"http://pro.pro.svc/mcp", "https://pro.example.com/mcp"}},
+	}
+	got := PrincipalAudienceServiceHosts(audiences)
+	want := []string{"beekeeper.tools.svc.cluster.local", "pro.pro.svc"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("PrincipalAudienceServiceHosts() = %v, want %v", got, want)
+	}
+	// Without outbound.privateHosts, validation takes plain http for a
+	// loopback host or a Service only.
+	loopback := []string{"localhost", "127.0.0.1", "::1"}
+	for _, entry := range audiences {
+		for _, raw := range entry.URLs {
+			scheme, host, err := urlHost(raw)
+			service := err == nil && scheme == "http" && !slices.Contains(loopback, host) && validatePrincipalAudienceURL(raw, nil) == nil
+			if listed := slices.Contains(got, host); listed != service {
+				t.Errorf("%q: host listed %t, want %t", raw, listed, service)
+			}
+		}
+	}
+	if got := PrincipalAudienceServiceHosts(nil); len(got) != 0 {
+		t.Errorf("PrincipalAudienceServiceHosts(nil) = %v, want none", got)
 	}
 }

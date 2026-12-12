@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/giantswarm/mcp-oauth/providers/dex"
@@ -24,8 +25,9 @@ type PrincipalAudienceConfig struct {
 
 	// URLs are the MCP server URLs (spec.url) the principal's token for
 	// Audience may be sent to: absolute https URLs (http only for a loopback
-	// host or a Service's cluster DNS name), with no user info, query or
-	// fragment. A server's URL matches one when the two are equal normalised
+	// host, a Service's cluster DNS name or a host outbound.privateHosts
+	// lists for every namespace), with no user info, query or fragment. A
+	// server's URL matches one when the two are equal normalised
 	// (normalizeServerURL). Required.
 	URLs []string `yaml:"urls"`
 }
@@ -93,19 +95,20 @@ func normalizeServerURL(raw string) (string, error) {
 // https, or http for a host whose traffic stays on the node or in the cluster:
 // a loopback host, as muster's own baseUrl may be in development, a
 // Kubernetes Service's cluster DNS name (isClusterServiceHost), as the
-// platform's own tool servers are reached in the cluster, or a host the
-// installation lists as a private destination of every guarded namespace
-// (a plain entry of outbound.privateHosts), which may be reached over plain
-// http. An entry scoped to namespaces does not count.
+// platform's own tool servers are reached in the cluster, which the guard of
+// organization destinations then reaches over plain http
+// (PrincipalAudienceServiceHosts), or a host the installation lists as a
+// private destination of every guarded namespace (a plain entry of
+// outbound.privateHosts), which may be reached over plain http. An entry
+// scoped to namespaces does not count.
 func validatePrincipalAudienceURL(raw string, privateHosts []string) error {
-	if _, err := normalizeServerURL(raw); err != nil {
+	scheme, host, err := urlHost(raw)
+	if err != nil {
 		return err
 	}
-	u, _ := url.Parse(raw)
-	if strings.EqualFold(u.Scheme, "https") {
+	if scheme == "https" {
 		return nil
 	}
-	host := strings.ToLower(u.Hostname())
 	switch host {
 	case "localhost", "127.0.0.1", "::1":
 		return nil
@@ -119,6 +122,37 @@ func validatePrincipalAudienceURL(raw string, privateHosts []string) error {
 		}
 	}
 	return fmt.Errorf("%q is not an https URL (http is allowed for localhost, 127.0.0.1, ::1, a Service's <name>.<namespace>.svc or <name>.<namespace>.svc.cluster.local and a host that outbound.privateHosts lists for every namespace only)", raw)
+}
+
+// PrincipalAudienceServiceHosts returns the hosts of the URLs of audiences
+// that are plain http to a Service's cluster DNS name (isClusterServiceHost),
+// which validatePrincipalAudienceURL accepts without outbound.privateHosts:
+// lower-case, sorted, each once. The guard of organization destinations must
+// reach them over plain http from the organization principals' namespaces,
+// or a principal's connection to such a server is refused. An https URL, a
+// loopback host, a host that only outbound.privateHosts lets validate and a
+// URL that does not validate are not among them.
+func PrincipalAudienceServiceHosts(audiences []PrincipalAudienceConfig) []string {
+	var hosts []string
+	for _, entry := range audiences {
+		for _, raw := range entry.URLs {
+			if scheme, host, err := urlHost(raw); err == nil && scheme == "http" && isClusterServiceHost(host) {
+				hosts = append(hosts, host)
+			}
+		}
+	}
+	slices.Sort(hosts)
+	return slices.Compact(hosts)
+}
+
+// urlHost returns the lower-case scheme and host of raw, a URL that
+// normalises (normalizeServerURL).
+func urlHost(raw string) (scheme, host string, err error) {
+	if _, err := normalizeServerURL(raw); err != nil {
+		return "", "", err
+	}
+	u, _ := url.Parse(raw)
+	return strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), nil
 }
 
 // isClusterServiceHost reports whether host, lower-case, is a Kubernetes
