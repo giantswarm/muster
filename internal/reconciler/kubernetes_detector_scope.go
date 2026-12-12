@@ -1,6 +1,7 @@
 package reconciler
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -30,13 +31,20 @@ func (d *KubernetesDetector) WatchMCPServerScope(namespaces config.NamespaceSele
 	d.mcpServersInAllNamespaces = namespaces.Any()
 }
 
-// WatchWorkflowNamespaces widens the watch of Workflow objects to the
-// namespaces with an organization principal, besides muster's. Call it
-// before Start.
-func (d *KubernetesDetector) WatchWorkflowNamespaces(namespaces []string) {
+// WatchOrganizationNamespaces widens the watch of Workflow and MCPServer
+// objects to the namespaces with an organization principal, besides
+// muster's: muster serves an organization's servers whatever the namespace
+// selectors say. Call it before Start.
+func (d *KubernetesDetector) WatchOrganizationNamespaces(namespaces []string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.workflowNamespaces = namespaces
+	d.organizationNamespaces = namespaces
+}
+
+// watchesMCPServersOf reports whether the detector watches the MCPServer
+// objects of namespace, besides muster's.
+func (d *KubernetesDetector) watchesMCPServersOf(namespace string) bool {
+	return d.mcpServersInAllNamespaces || slices.Contains(d.organizationNamespaces, namespace)
 }
 
 // watchesNamespaces reports whether the detector watches Namespace objects.
@@ -81,14 +89,14 @@ func (d *KubernetesDetector) selectionChanged(oldObj, newObj client.Object) bool
 	return d.mcpServerSelector.Matches(labels.Set(oldObj.GetLabels())) != d.mcpServerSelector.Matches(labels.Set(newObj.GetLabels()))
 }
 
-// reconcileShadowedNamespaces reconciles the servers of the namespaces whose
-// exposed names a server of muster's namespace can take (api.ShadowingServer):
-// the namespace named by the part of its toolPrefix (else its name), or of its
-// family name, before the first '_'. A server of another namespace gives way
-// to it, whatever the order in which the two appear, and comes back once it
-// goes.
+// reconcileShadowedNamespaces reconciles the servers of the watched
+// namespaces whose exposed names a server of muster's namespace can take
+// (api.ShadowingServer): the namespace named by the part of its toolPrefix
+// (else its name), or of its family name, before the first '_'. A server of
+// another namespace gives way to it, whatever the order in which the two
+// appear, and comes back once it goes.
 func (d *KubernetesDetector) reconcileShadowedNamespaces(objects ...client.Object) {
-	if !d.mcpServersInAllNamespaces {
+	if !d.mcpServersInAllNamespaces && len(d.organizationNamespaces) == 0 {
 		return
 	}
 	seen := make(map[string]bool)
@@ -107,7 +115,7 @@ func (d *KubernetesDetector) reconcileShadowedNamespaces(objects ...client.Objec
 		}
 		for _, head := range heads {
 			namespace, _, _ := strings.Cut(head, "_")
-			if namespace == "" || namespace == d.namespace || seen[namespace] {
+			if namespace == "" || namespace == d.namespace || seen[namespace] || !d.watchesMCPServersOf(namespace) {
 				continue
 			}
 			seen[namespace] = true

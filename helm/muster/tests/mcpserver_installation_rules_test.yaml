@@ -114,6 +114,79 @@ tests:
                   served: "true"
         documentIndex: 3
 
+  - it: binds the policy to the organization principals' namespaces besides muster's
+    set:
+      muster.namespace: agents
+      muster.oauth.server.enabled: true
+      muster.oauth.server.organizationPrincipals:
+        - organization: zeta
+          namespace: org-zeta
+          clientId: zeta-principal
+        - organization: acme
+          namespace: org-acme
+          clientId: acme-principal
+        - organization: self
+          namespace: agents
+          clientId: self-principal
+      muster.mcpServerSelector:
+        matchLabels:
+          served: "true"
+    asserts:
+      - hasDocuments:
+          count: 3
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-muster-mcpserver-installation-rules-organization-namespaces
+        documentIndex: 2
+      - equal:
+          path: spec
+          value:
+            policyName: RELEASE-NAME-muster-mcpserver-installation-rules
+            validationActions: [Deny]
+            matchResources:
+              namespaceSelector:
+                matchExpressions:
+                  - key: kubernetes.io/metadata.name
+                    operator: In
+                    values: [org-acme, org-zeta]
+              objectSelector:
+                matchLabels:
+                  served: "true"
+        documentIndex: 2
+
+  - it: binds the organization principals' namespaces besides the selected ones
+    set:
+      muster.oauth.server.enabled: true
+      muster.oauth.server.organizationPrincipals:
+        - organization: acme
+          namespace: org-acme
+          clientId: acme-principal
+      muster.mcpServerNamespaceSelector:
+        matchLabels:
+          giantswarm.io/organization: acme
+    asserts:
+      - hasDocuments:
+          count: 4
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-muster-mcpserver-installation-rules-organization-namespaces
+        documentIndex: 2
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-muster-mcpserver-installation-rules-selected-namespaces
+        documentIndex: 3
+
+  - it: binds no organization namespace while muster's OAuth server is disabled
+    set:
+      muster.oauth.server.enabled: false
+      muster.oauth.server.organizationPrincipals:
+        - organization: acme
+          namespace: org-acme
+          clientId: acme-principal
+    asserts:
+      - hasDocuments:
+          count: 2
+
   - it: checks the new labels against muster's MCPServer selector
     set:
       muster.mcpServerSelector:
