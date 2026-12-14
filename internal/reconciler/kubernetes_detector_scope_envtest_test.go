@@ -13,6 +13,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
+	"github.com/giantswarm/muster/v5/internal/api"
 	kubernetesclient "github.com/giantswarm/muster/v5/internal/client/kubernetes"
 	"github.com/giantswarm/muster/v5/internal/config"
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
@@ -22,7 +23,8 @@ import (
 // namespace selectors that read labels, the detector reconciles every server
 // of a namespace whose labels move it in or out of the selection of any
 // entry, and of a
-// namespace a server of muster's namespace starts or stops shadowing; a
+// namespace a server of muster's namespace starts or stops shadowing, a
+// platform namespace among them; a
 // label change of a server that moves it in or out of the server selector is
 // reconciled too.
 //
@@ -42,7 +44,9 @@ func TestDetectorReconcilesANamespaceWhoseSelectionChangesEnvtest(t *testing.T) 
 	ctx := t.Context()
 	c, err := kubernetesclient.New(cfg)
 	require.NoError(t, err)
-	for _, ns := range []string{testMusterNamespace, "team-a", "team-b"} {
+	api.RegisterPlatformNamespaces([]string{"public-agents"})
+	t.Cleanup(func() { api.RegisterPlatformNamespaces(nil) })
+	for _, ns := range []string{testMusterNamespace, "team-a", "team-b", "team-c", "public-agents"} {
 		require.NoError(t, c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}))
 	}
 	server := func(namespace, name string) *musterv1alpha1.MCPServer {
@@ -53,6 +57,7 @@ func TestDetectorReconcilesANamespaceWhoseSelectionChangesEnvtest(t *testing.T) 
 	}
 	require.NoError(t, c.Create(ctx, server("team-a", "github")))
 	require.NoError(t, c.Create(ctx, server("team-b", "github")))
+	require.NoError(t, c.Create(ctx, server("team-c", "github")))
 
 	d, err := NewKubernetesDetector(cfg, testMusterNamespace)
 	require.NoError(t, err)
@@ -105,6 +110,40 @@ func TestDetectorReconcilesANamespaceWhoseSelectionChangesEnvtest(t *testing.T) 
 		require.NoError(t, c.Delete(ctx, server(testMusterNamespace, "team-a")))
 		expect(t, OperationDelete, testMusterNamespace, "team-a")
 		expect(t, OperationUpdate, "team-a", "github")
+	})
+
+	t.Run("a server of muster's namespace that shadows a platform namespace's", func(t *testing.T) {
+		require.NoError(t, c.Create(ctx, server("public-agents", "slack")))
+		expect(t, OperationCreate, "public-agents", "slack")
+
+		require.NoError(t, c.Create(ctx, server(testMusterNamespace, "slack")))
+		expect(t, OperationCreate, testMusterNamespace, "slack")
+		expect(t, OperationUpdate, "public-agents", "slack")
+
+		require.NoError(t, c.Delete(ctx, server(testMusterNamespace, "slack")))
+		expect(t, OperationDelete, testMusterNamespace, "slack")
+		expect(t, OperationUpdate, "public-agents", "slack")
+	})
+
+	t.Run("an organization's server that keeps its names against a platform namespace's", func(t *testing.T) {
+		require.NoError(t, c.Create(ctx, server("public-agents", "team-b")))
+		expect(t, OperationCreate, "public-agents", "team-b")
+
+		require.NoError(t, c.Create(ctx, server("team-b", "notes")))
+		expect(t, OperationCreate, "team-b", "notes")
+		expect(t, OperationUpdate, "public-agents", "team-b")
+	})
+
+	t.Run("a namespace labelled into the selection whose servers keep names against a platform namespace's", func(t *testing.T) {
+		require.NoError(t, c.Create(ctx, server("public-agents", "team-c")))
+		expect(t, OperationCreate, "public-agents", "team-c")
+
+		var ns corev1.Namespace
+		require.NoError(t, c.Get(ctx, ctrlclient.ObjectKey{Name: "team-c"}, &ns))
+		ns.Labels = map[string]string{"team": "true"}
+		require.NoError(t, c.Update(ctx, &ns))
+		expect(t, OperationUpdate, "team-c", "github")
+		expect(t, OperationUpdate, "public-agents", "team-c")
 	})
 
 	t.Run("a server labelled into the server selection", func(t *testing.T) {
