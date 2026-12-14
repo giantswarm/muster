@@ -305,3 +305,29 @@ func TestFilesystemModeHasNoTenants(t *testing.T) {
 	require.NoError(t, result.Error)
 	assert.True(t, orchAPI.StartedServices["kubernetes"])
 }
+
+// TestReconcileRefusesAPlatformServerWhileTheOldCopyRuns: during a move the
+// old copy of a connector stays in muster's namespace while the new one
+// appears in the platform namespace, and both would expose the same names.
+// The old copy runs and the new one reads Failed; once the old copy goes,
+// the new one runs.
+func TestReconcileRefusesAPlatformServerWhileTheOldCopyRuns(t *testing.T) {
+	api.RegisterPlatformNamespaces([]string{"public-agents"})
+	t.Cleanup(func() { api.RegisterPlatformNamespaces(nil) })
+	r, orchAPI, statusUpdater := namespacedFixture(t, map[string]*api.MCPServerInfo{
+		testMusterNamespace: {Name: "slack", Type: "streamable-http", URL: "https://mcp.example.com/mcp"},
+		"public-agents":     {Name: "slack", Type: "streamable-http", URL: "https://mcp.example.com/mcp"},
+	})
+	request := ReconcileRequest{Type: ResourceTypeMCPServer, Name: "slack", Namespace: "public-agents", Attempt: 1}
+	result := r.Reconcile(context.Background(), request)
+	require.ErrorIs(t, result.Error, api.ErrShadowedServer)
+	assert.Empty(t, orchAPI.StartCalls)
+	synced := statusUpdater.GetLastUpdatedMCPServer()
+	require.NotNil(t, synced)
+	assert.Equal(t, musterv1alpha1.MCPServerStateFailed, synced.Status.State)
+	assert.Contains(t, synced.Status.LastError, `the server "slack" of namespace "agent-platform" exposes names`)
+
+	r.mcpServerManager.(*MockMCPServerManager).RemoveMCPServer("slack")
+	require.NoError(t, r.Reconcile(context.Background(), request).Error)
+	assert.True(t, orchAPI.StartedServices["public-agents/slack"])
+}

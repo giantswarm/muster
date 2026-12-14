@@ -110,6 +110,7 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | muster.writesAsCaller.kubernetesAudience | string | `""` |  |
 | muster.mcpServerNamespaceSelector | string | `nil` |  |
 | muster.mcpServerNamespaceSelectors | list | `[]` |  |
+| muster.platformNamespaces | list | `[]` |  |
 | muster.mcpServerSelector | string | `nil` |  |
 | muster.secretBinding.protectedSecrets | list | `[]` |  |
 | muster.governance | object | `{}` |  |

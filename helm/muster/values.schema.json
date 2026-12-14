@@ -1082,6 +1082,12 @@
                         }
                     }
                 },
+                "platformNamespaces": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "postgres": {
                     "type": "object",
                     "additionalProperties": false,

@@ -30,6 +30,19 @@ type MusterConfig struct {
 	// pointers so that a null entry stays in the list to be refused: yaml.v3
 	// drops a null element of a slice of structs.
 	MCPServerNamespaceSelectors []*LabelSelector `yaml:"mcpServerNamespaceSelectors,omitempty"`
+	// PlatformNamespaces names, in Kubernetes mode, the namespaces whose
+	// servers muster exposes without the namespace: the server slack in
+	// public-agents exposes slack_send_message as x_slack_send_message, as a
+	// server of Namespace would, though its key stays "public-agents/slack".
+	// It changes the names only: a namespace selector or an organization
+	// principal still decides whether muster serves the namespace's
+	// MCPServers, and such a server still gets no identity from muster. A
+	// server here that would share an exposed name with a server of
+	// Namespace, or that takes an organization namespace's prefix, is refused
+	// (Failed) while that one exists (api.ShadowingServer). Names, not a label selector: a label change must
+	// not rename tools. Startup fails on Namespace itself and on the
+	// namespace of an organization principal (ValidatePlatformNamespaces).
+	PlatformNamespaces []string `yaml:"platformNamespaces,omitempty"`
 	// MCPServerSelector selects, by their labels, the MCPServer objects
 	// muster serves in Namespace and in the selected namespaces: unset, every
 	// one.

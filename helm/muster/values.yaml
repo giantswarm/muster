@@ -431,6 +431,20 @@ muster:
   #         kubernetes.io/metadata.name: public-agents
   mcpServerNamespaceSelectors: []  # @schema item: object ; itemProperties: {matchLabels: {type: object, additionalProperties: {type: string}}, matchExpressions: {type: array, items: {type: object, required: [key, operator], properties: {key: {type: string}, operator: {type: string, enum: [In, NotIn, Exists, DoesNotExist]}, values: {type: array, items: {type: string}}}}}}
 
+  # The platform namespaces, by name: muster exposes the tools, prompts,
+  # resources and events of their servers without the namespace, as those of its own
+  # namespace (x_slack_send_message for the server slack of public-agents,
+  # not x_public-agents_slack_slack_send_message). The server's key keeps
+  # the namespace (public-agents/slack), in server: selectors too. It changes
+  # the names only: the namespace selectors above still decide whether
+  # muster serves the namespace. A server here that would share an exposed
+  # name with a server of muster's namespace, or that takes an organization
+  # namespace's prefix, reads Failed while that one exists. muster refuses to start when an entry is its own namespace or an
+  # organization principal's: an organization's servers keep the namespace
+  # in their names. Example:
+  #   platformNamespaces: [public-agents]
+  platformNamespaces: []  # @schema item: string
+
   # The MCPServer objects muster serves, in its namespace and in the selected
   # ones, as a label selector on their labels: null, every one.
   mcpServerSelector: null  # @schema type: [object, null] ; additionalProperties: true

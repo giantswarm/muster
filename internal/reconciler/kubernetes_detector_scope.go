@@ -10,6 +10,7 @@ import (
 	toolscache "k8s.io/client-go/tools/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/config"
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 	"github.com/giantswarm/muster/v5/pkg/logging"
@@ -67,7 +68,9 @@ func (d *KubernetesDetector) setupNamespaceInformer() error {
 				return
 			}
 			if d.mcpServerNamespaces.Matches(labels.Set(oldNS.Labels)) != d.mcpServerNamespaces.Matches(labels.Set(newNS.Labels)) {
-				d.reconcileNamespace(newNS.Name)
+				// Its servers start or go, and with them the names they
+				// keep against the servers of other namespaces.
+				d.reconcileShadowedNamespaces(d.reconcileNamespace(newNS.Name)...)
 			}
 		},
 	})
@@ -90,19 +93,34 @@ func (d *KubernetesDetector) selectionChanged(oldObj, newObj client.Object) bool
 }
 
 // reconcileShadowedNamespaces reconciles the servers of the watched
-// namespaces whose exposed names a server of muster's namespace can take
-// (api.ShadowingServer): the namespace named by the part of its toolPrefix
-// (else its name), or of its family name, before the first '_'. A server of
-// another namespace gives way to it, whatever the order in which the two
-// appear, and comes back once it goes.
+// namespaces whose exposed names one of objects can take
+// (api.ShadowingServer). A server of muster's namespace or of a platform
+// namespace can take those of the namespace named by the part of its
+// toolPrefix (else its name), or of its family name, before the first '_';
+// a server of any namespace can take those of a platform namespace, whose
+// servers' names carry no namespace. A server gives way to the other, whatever
+// the order in which the two appear, and comes back once it goes.
 func (d *KubernetesDetector) reconcileShadowedNamespaces(objects ...client.Object) {
 	if !d.mcpServersInAllNamespaces && len(d.organizationNamespaces) == 0 {
 		return
 	}
 	seen := make(map[string]bool)
+	reconcile := func(namespace, own string) {
+		if namespace == "" || namespace == d.namespace || namespace == own || seen[namespace] || !d.watchesMCPServersOf(namespace) {
+			return
+		}
+		seen[namespace] = true
+		d.reconcileNamespace(namespace)
+	}
 	for _, obj := range objects {
 		server, ok := obj.(*musterv1alpha1.MCPServer)
-		if !ok || server.Namespace != d.namespace {
+		if !ok {
+			continue
+		}
+		for _, namespace := range api.PlatformNamespaces() {
+			reconcile(namespace, server.Namespace)
+		}
+		if server.Namespace != d.namespace && !api.IsPlatformNamespace(server.Namespace) {
 			continue
 		}
 		prefix := server.Spec.ToolPrefix
@@ -115,27 +133,25 @@ func (d *KubernetesDetector) reconcileShadowedNamespaces(objects ...client.Objec
 		}
 		for _, head := range heads {
 			namespace, _, _ := strings.Cut(head, "_")
-			if namespace == "" || namespace == d.namespace || seen[namespace] || !d.watchesMCPServersOf(namespace) {
-				continue
-			}
-			seen[namespace] = true
-			d.reconcileNamespace(namespace)
+			reconcile(namespace, server.Namespace)
 		}
 	}
 }
 
 // reconcileNamespace emits an update for every MCPServer object of
-// namespace in the cache.
-func (d *KubernetesDetector) reconcileNamespace(namespace string) {
+// namespace in the cache, and returns those objects.
+func (d *KubernetesDetector) reconcileNamespace(namespace string) []client.Object {
 	if !d.synced.Load() {
-		return
+		return nil
 	}
 	var list musterv1alpha1.MCPServerList
 	if err := d.cache.List(d.ctx, &list, client.InNamespace(namespace)); err != nil {
 		logging.Warn("KubernetesDetector", "Cannot list the MCPServers of namespace %s to reconcile them: %v", namespace, err)
-		return
+		return nil
 	}
+	objects := make([]client.Object, 0, len(list.Items))
 	for i := range list.Items {
+		objects = append(objects, &list.Items[i])
 		d.sendChangeEvent(ChangeEvent{
 			Type:      ResourceTypeMCPServer,
 			Name:      list.Items[i].Name,
@@ -145,6 +161,7 @@ func (d *KubernetesDetector) reconcileNamespace(namespace string) {
 			Source:    SourceKubernetes,
 		})
 	}
+	return objects
 }
 
 // setupScopeInformers sets up the Namespace informer when the namespace
