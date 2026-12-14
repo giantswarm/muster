@@ -38,8 +38,8 @@ type MusterConfig struct {
 	// principal still decides whether muster serves the namespace's
 	// MCPServers, and such a server still gets no identity from muster. A
 	// server here that would share an exposed name with a server of
-	// Namespace is refused (Failed) while that one exists
-	// (api.ShadowingServer). Names, not a label selector: a label change must
+	// Namespace, or that takes an organization namespace's prefix, is refused
+	// (Failed) while that one exists (api.ShadowingServer). Names, not a label selector: a label change must
 	// not rename tools. Startup fails on Namespace itself and on the
 	// namespace of an organization principal (ValidatePlatformNamespaces).
 	PlatformNamespaces []string `yaml:"platformNamespaces,omitempty"`

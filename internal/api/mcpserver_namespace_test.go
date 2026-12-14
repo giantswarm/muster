@@ -172,7 +172,7 @@ func TestValidateNotShadowed(t *testing.T) {
 	registerPlatformNamespaces(t, "public-agents")
 	err = ValidateNotShadowed(t.Context(), "public-agents", "slack", "", muster, list(MCPServerInfo{Name: "slack", Namespace: muster}))
 	require.ErrorIs(t, err, ErrShadowedServer)
-	require.ErrorContains(t, err, `the server "slack" exposes names under "slack_", as this server of the platform namespace "public-agents" would`)
+	require.ErrorContains(t, err, `the server "slack" of namespace "agent-platform" exposes names that this server of the platform namespace "public-agents" would expose under "slack_"`)
 }
 
 // registerPlatformNamespaces names the platform namespaces for one test.
@@ -199,9 +199,9 @@ func TestPlatformNamespaceServersCarryNoNamespace(t *testing.T) {
 // TestShadowingServerOfAPlatformNamespace: a server of muster's namespace
 // keeps the names a server of a platform namespace would expose too: the
 // overlap window of a move, where the old copy stays in muster's namespace.
-// Of two platform namespaces the first by name keeps them, and a platform
-// namespace's server takes an organization's names as one of muster's
-// namespace does.
+// Of two platform namespaces the first by name keeps them, and an
+// organization's server keeps its names against a platform server, so a
+// writer of the platform namespace refuses only its own server.
 func TestShadowingServerOfAPlatformNamespace(t *testing.T) {
 	registerPlatformNamespaces(t, "public-agents", "shared")
 	const muster = "agent-platform"
@@ -227,9 +227,11 @@ func TestShadowingServerOfAPlatformNamespace(t *testing.T) {
 		{name: "a family name equal to the server's prefix", namespace: "public-agents", server: "kubernetes", servers: []MCPServerInfo{in(muster, "mc-a", "", "kubernetes")}, want: "mc-a"},
 		{name: "a prefix that only starts like the server's", namespace: "public-agents", server: "slack", servers: []MCPServerInfo{in(muster, "slackbot", "", "")}},
 		{name: "a server of an organization's namespace", namespace: "public-agents", server: "slack", servers: []MCPServerInfo{in("org-a", "slack", "", "")}},
-		{name: "the platform namespace that sorts first", namespace: "shared", server: "slack", servers: []MCPServerInfo{in("public-agents", "slack", "", "")}, want: "slack"},
+		{name: "the platform namespace that sorts first", namespace: "shared", server: "slack", servers: []MCPServerInfo{in("public-agents", "slack", "", "")}, want: "public-agents/slack"},
 		{name: "the platform namespace that sorts last", namespace: "public-agents", server: "slack", servers: []MCPServerInfo{in("shared", "slack", "", "")}},
-		{name: "a platform server named like an organization", namespace: "org-a", server: "github", servers: []MCPServerInfo{in("public-agents", "org-a", "", "")}, want: "org-a"},
+		{name: "an organization's server keeps its names against a platform server named like it", namespace: "public-agents", server: "org-a", servers: []MCPServerInfo{in("org-a", "github", "", "")}, want: "org-a/github"},
+		{name: "an organization's server keeps its names against a platform prefix under it", namespace: "public-agents", server: "chat", toolPrefix: "org-a_chat", servers: []MCPServerInfo{in("org-a", "github", "", "")}, want: "org-a/github"},
+		{name: "a platform server never takes an organization's names", namespace: "org-a", server: "github", servers: []MCPServerInfo{in("public-agents", "org-a", "", "")}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

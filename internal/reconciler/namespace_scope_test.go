@@ -325,7 +325,7 @@ func TestReconcileRefusesAPlatformServerWhileTheOldCopyRuns(t *testing.T) {
 	synced := statusUpdater.GetLastUpdatedMCPServer()
 	require.NotNil(t, synced)
 	assert.Equal(t, musterv1alpha1.MCPServerStateFailed, synced.Status.State)
-	assert.Contains(t, synced.Status.LastError, `the server "slack" exposes names under "slack_"`)
+	assert.Contains(t, synced.Status.LastError, `the server "slack" of namespace "agent-platform" exposes names`)
 
 	r.mcpServerManager.(*MockMCPServerManager).RemoveMCPServer("slack")
 	require.NoError(t, r.Reconcile(context.Background(), request).Error)

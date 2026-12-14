@@ -45,6 +45,19 @@ func TestInitializeServices(t *testing.T) {
 			},
 		},
 		{
+			// muster refuses to start rather than strip the namespace from
+			// names that already carry none.
+			name: "a platform namespace that is muster's own",
+			config: &Config{
+				MusterConfig: &config.MusterConfig{
+					Namespace:          "agent-platform",
+					PlatformNamespaces: []string{"agent-platform"},
+				},
+				ConfigPath: config.DefaultConfigPathFlag(),
+			},
+			expectError: true,
+		},
+		{
 			name: "initialization with aggregator",
 			config: &Config{
 				Debug: false,

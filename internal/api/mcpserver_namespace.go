@@ -56,26 +56,29 @@ func MCPServerObject(key, musterNamespace string) (namespace, name string) {
 	return namespace, name
 }
 
-// ShadowingServer returns the first, by name, of the servers among servers
-// that may take the exposed names of the server named name, with toolPrefix,
-// in namespace. The server that names carry no namespace segment for wins:
-// the caller refuses the other, whatever the order in which they appear.
+// ShadowingServer returns the key (MCPServerKey) of the first, by key, of
+// the servers among servers that may take the exposed names of the server
+// named name, with toolPrefix, in namespace. The caller refuses the server of
+// namespace, whatever the order in which the two appear.
 //
 //   - In an organization's namespace (any namespace that is neither muster's
 //     nor a platform namespace) every exposed name starts with
 //     "<namespace>_" (MCPServerExposedPrefix), and a namespace name holds no
-//     '_'. A server of muster's namespace or of a platform namespace can take
-//     one only when its exposed prefix (its toolPrefix, else its name) or its
-//     family name is namespace or starts with "<namespace>_".
+//     '_'. A server of muster's namespace can take one only when its exposed
+//     prefix (its toolPrefix, else its name) or its family name is namespace
+//     or starts with "<namespace>_".
 //   - In a platform namespace (IsPlatformNamespace) the exposed names carry
 //     the server's own prefix only, as those of muster's namespace do. A
 //     server of muster's namespace takes them when its exposed prefix or
 //     family name overlaps the server's prefix: equal, or one of the two is
 //     the other followed by '_' and more (a tool "hub_op" of a server
 //     prefixed "git" is exposed as "x_git_hub_op", the name the tool "op" of
-//     a server prefixed "git_hub" gets). A server of another platform
-//     namespace that sorts first by name takes them too, so that of two
-//     platform namespaces exactly one server runs.
+//     a server prefixed "git_hub" gets). So does a server of another platform
+//     namespace that sorts first by name, so that of two platform namespaces
+//     exactly one server runs, and any server of an organization's namespace
+//     whose name the server's prefix is or starts with followed by '_': the
+//     organization keeps its names, and a writer of a platform namespace can
+//     refuse only its own server.
 func ShadowingServer(namespace, name, toolPrefix, musterNamespace string, servers []MCPServerInfo) (string, bool) {
 	if namespace == "" || namespace == musterNamespace {
 		return "", false
@@ -85,30 +88,10 @@ func ShadowingServer(namespace, name, toolPrefix, musterNamespace string, server
 	if own == "" {
 		own = name
 	}
-	takes := func(head string) bool {
-		if platform {
-			return prefixesOverlap(head, own)
-		}
-		return head == namespace || strings.HasPrefix(head, namespace+"_")
-	}
 	var shadowing []string
 	for _, server := range servers {
-		if !winsOver(server.Namespace, namespace, musterNamespace) {
-			continue
-		}
-		prefix := server.ToolPrefix
-		if prefix == "" {
-			prefix = server.Name
-		}
-		heads := []string{prefix}
-		if server.Family != nil && server.Family.Name != "" {
-			heads = append(heads, server.Family.Name)
-		}
-		for _, head := range heads {
-			if takes(head) {
-				shadowing = append(shadowing, server.Name)
-				break
-			}
+		if takesNamesOf(server, namespace, own, platform, musterNamespace) {
+			shadowing = append(shadowing, MCPServerKey(server.Namespace, server.Name, musterNamespace))
 		}
 	}
 	if len(shadowing) == 0 {
@@ -118,22 +101,36 @@ func ShadowingServer(namespace, name, toolPrefix, musterNamespace string, server
 	return shadowing[0], true
 }
 
-// winsOver reports whether a server of namespace keeps its exposed names
-// against one of other (neither empty nor muster's): a server of muster's
-// namespace (or without one) always; a server of a platform namespace
-// against an organization's, and against another platform namespace's when
-// its namespace sorts first.
-func winsOver(namespace, other, musterNamespace string) bool {
+// takesNamesOf reports whether server keeps the exposed names that a server
+// of namespace with the exposed prefix own (no namespace in front) would
+// share with it (ShadowingServer).
+func takesNamesOf(server MCPServerInfo, namespace, own string, platform bool, musterNamespace string) bool {
+	unsegmented := server.Namespace == "" || server.Namespace == musterNamespace
 	switch {
-	case namespace == "" || namespace == musterNamespace:
-		return true
-	case !IsPlatformNamespace(namespace):
+	case !unsegmented && !platform:
 		return false
-	case IsPlatformNamespace(other):
-		return namespace < other
-	default:
-		return true
+	case !unsegmented && IsPlatformNamespace(server.Namespace):
+		if server.Namespace >= namespace {
+			return false
+		}
+	case !unsegmented:
+		// An organization's server: every name of it starts with its namespace.
+		return own == server.Namespace || strings.HasPrefix(own, server.Namespace+"_")
 	}
+	prefix := server.ToolPrefix
+	if prefix == "" {
+		prefix = server.Name
+	}
+	heads := []string{prefix}
+	if server.Family != nil && server.Family.Name != "" {
+		heads = append(heads, server.Family.Name)
+	}
+	for _, head := range heads {
+		if platform && prefixesOverlap(head, own) || !platform && (head == namespace || strings.HasPrefix(head, namespace+"_")) {
+			return true
+		}
+	}
+	return false
 }
 
 // prefixesOverlap reports whether two exposed prefixes can give one exposed
@@ -264,11 +261,12 @@ func ValidateNotShadowed(ctx context.Context, namespace, name, toolPrefix, muste
 	if !ok {
 		return nil
 	}
+	ownerNamespace, _ := MCPServerObject(owner, musterNamespace)
 	if IsPlatformNamespace(namespace) {
 		prefix := MCPServerExposedPrefix(MCPServerKey(namespace, name, musterNamespace), toolPrefix)
-		return fmt.Errorf("%w: the server %q exposes names under %q, as this server of the platform namespace %q would; it keeps them, and this server runs once it goes or its prefix changes",
-			ErrShadowedServer, owner, prefix+"_", namespace)
+		return fmt.Errorf("%w: the server %q of namespace %q exposes names that this server of the platform namespace %q would expose under %q; it keeps them, and this server runs once it goes or one of the two prefixes changes",
+			ErrShadowedServer, owner, ownerNamespace, namespace, prefix+"_")
 	}
 	return fmt.Errorf("%w: the server %q of muster's namespace %q exposes names under %q, which every server of namespace %q exposes its names under",
-		ErrShadowedServer, owner, musterNamespace, namespace+"_", namespace)
+		ErrShadowedServer, owner, ownerNamespace, namespace+"_", namespace)
 }
