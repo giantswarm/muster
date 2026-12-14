@@ -249,6 +249,12 @@ func InitializeServices(cfg *Config) (*Services, error) {
 		return nil, err
 	}
 
+	// The namespaces whose servers expose names without the namespace. They
+	// are recorded before the orchestrator registers any server.
+	if err := registerPlatformNamespaces(cfg.MusterConfig.PlatformNamespaces, namespace, mergeOAuthServerConfig(cfg).OrganizationPrincipals); err != nil {
+		return nil, err
+	}
+
 	// The new adapter uses the unified client instead of the manager
 	// MCPServer operations now work through CRDs (Kubernetes) or filesystem fallback
 	// Note: Definition loading is now handled by the unified client automatically
