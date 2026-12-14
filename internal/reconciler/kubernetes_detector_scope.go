@@ -10,6 +10,7 @@ import (
 	toolscache "k8s.io/client-go/tools/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/config"
 	musterv1alpha1 "github.com/giantswarm/muster/v5/pkg/apis/muster/v1alpha1"
 	"github.com/giantswarm/muster/v5/pkg/logging"
@@ -90,19 +91,27 @@ func (d *KubernetesDetector) selectionChanged(oldObj, newObj client.Object) bool
 }
 
 // reconcileShadowedNamespaces reconciles the servers of the watched
-// namespaces whose exposed names a server of muster's namespace can take
-// (api.ShadowingServer): the namespace named by the part of its toolPrefix
-// (else its name), or of its family name, before the first '_'. A server of
-// another namespace gives way to it, whatever the order in which the two
-// appear, and comes back once it goes.
+// namespaces whose exposed names a server of muster's namespace, or of a
+// platform namespace, can take (api.ShadowingServer): the namespace named by
+// the part of its toolPrefix (else its name), or of its family name, before
+// the first '_', and every other platform namespace, whose servers' names
+// carry no namespace either. A server of another namespace gives way to it,
+// whatever the order in which the two appear, and comes back once it goes.
 func (d *KubernetesDetector) reconcileShadowedNamespaces(objects ...client.Object) {
 	if !d.mcpServersInAllNamespaces && len(d.organizationNamespaces) == 0 {
 		return
 	}
 	seen := make(map[string]bool)
+	reconcile := func(namespace, own string) {
+		if namespace == "" || namespace == d.namespace || namespace == own || seen[namespace] || !d.watchesMCPServersOf(namespace) {
+			return
+		}
+		seen[namespace] = true
+		d.reconcileNamespace(namespace)
+	}
 	for _, obj := range objects {
 		server, ok := obj.(*musterv1alpha1.MCPServer)
-		if !ok || server.Namespace != d.namespace {
+		if !ok || server.Namespace != d.namespace && !api.IsPlatformNamespace(server.Namespace) {
 			continue
 		}
 		prefix := server.Spec.ToolPrefix
@@ -115,11 +124,10 @@ func (d *KubernetesDetector) reconcileShadowedNamespaces(objects ...client.Objec
 		}
 		for _, head := range heads {
 			namespace, _, _ := strings.Cut(head, "_")
-			if namespace == "" || namespace == d.namespace || seen[namespace] || !d.watchesMCPServersOf(namespace) {
-				continue
-			}
-			seen[namespace] = true
-			d.reconcileNamespace(namespace)
+			reconcile(namespace, server.Namespace)
+		}
+		for _, namespace := range api.PlatformNamespaces() {
+			reconcile(namespace, server.Namespace)
 		}
 	}
 }

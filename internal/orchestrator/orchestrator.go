@@ -271,7 +271,7 @@ func (o *Orchestrator) registerMCPServerService(mcpServerInfo api.MCPServerInfo)
 		return nil, err
 	}
 	if manager := api.GetMCPServerManager(); manager != nil {
-		if err := api.ValidateNotShadowed(o.ctx, serverNamespace, o.namespace, manager.ListMCPServers); err != nil {
+		if err := api.ValidateNotShadowed(o.ctx, serverNamespace, mcpServerInfo.Name, mcpServerInfo.ToolPrefix, o.namespace, manager.ListMCPServers); err != nil {
 			return nil, err
 		}
 	}

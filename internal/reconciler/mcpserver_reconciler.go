@@ -778,7 +778,8 @@ func (r *MCPServerReconciler) isKubernetesMode() bool {
 // server in Kubernetes mode (ValidateStdioAllowed), a credential written into
 // the definition (ValidateNoInlineCredential), an identity setting outside
 // muster's namespace (ValidateServerNamespace), a server outside it whose
-// exposed names a server of muster's namespace takes (ValidateNotShadowed),
+// exposed names a server of muster's namespace, or of a platform namespace,
+// takes (ValidateNotShadowed),
 // or a Secret reference of a server outside
 // muster's namespace that names another namespace than the server's own
 // (ValidateSecretNamespaces). r.Namespace is muster's namespace.
@@ -798,7 +799,7 @@ func (r *MCPServerReconciler) validateDefinition(ctx context.Context, info *api.
 	if err := api.ValidateServerNamespace(serverNamespace, r.Namespace, info.Family, info.Auth); err != nil {
 		return err
 	}
-	if err := api.ValidateNotShadowed(ctx, serverNamespace, r.Namespace, r.mcpServerManager.ListMCPServers); err != nil {
+	if err := api.ValidateNotShadowed(ctx, serverNamespace, info.Name, info.ToolPrefix, r.Namespace, r.mcpServerManager.ListMCPServers); err != nil {
 		return err
 	}
 	return api.ValidateSecretNamespaces(serverNamespace, r.Namespace, info.Auth)
