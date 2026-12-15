@@ -106,7 +106,7 @@ steps:
     expected:
       success: true
       contains: ["x_github_get_issue", "x_github_merge_pull_request"]
-      not_contains: ["x_github_delete_repository"]
+      not_contains: ["x_github_delete_repository", "connectorAdmin"]
 
   - id: "blocked-tool-refused"
     tool: "test_call_meta_tool"
