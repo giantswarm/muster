@@ -318,6 +318,15 @@
                             "type": "object",
                             "additionalProperties": true
                         },
+                        "localRunners": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "clients": {
+                                    "type": "array"
+                                }
+                            }
+                        },
                         "port": {
                             "type": "integer"
                         },
