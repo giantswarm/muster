@@ -680,7 +680,9 @@ decide. Agents' own settings and grants:
 - Caps: 10 pending per person, 3 per client; the refusal names the cap. Arguments
   at most 64 KiB. Resources and prompts are not gated.
 - A workflow asks once, up front, for its definition, inputs and called
-  workflows, if any step asks. A called workflow's own agent setting
+  workflows, if any step asks. Its approval is not given back when a step's
+  server asks for input: that run fails, and running the workflow again asks
+  again. A called workflow's own agent setting
   (`workflow:<name>`) counts like a step: `Ask` makes the run ask, `Block`
   refuses it. A blocked step refuses the run before anything runs; a step or
   called workflow that resolves to `Block`, to an unseen tool or to an

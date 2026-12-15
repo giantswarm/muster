@@ -24,6 +24,9 @@ type fakeWorkflows struct {
 	defs        map[string]*api.Workflow
 	beforeSteps func()
 	ran         []string
+	// failAsResult answers a failed step with an error result, as the
+	// workflow engine does, instead of an error.
+	failAsResult bool
 }
 
 func (f *fakeWorkflows) GetWorkflow(name string) (*api.Workflow, error) {
@@ -62,6 +65,9 @@ func (f *fakeWorkflows) ExecuteTool(ctx context.Context, toolName string, inputs
 			return nil, fmt.Errorf("step %s: %w", step.ID, err)
 		}
 		if result != nil && result.IsError {
+			if f.failAsResult {
+				return &api.CallToolResult{Content: []any{fmt.Sprintf("step %s answered an error", step.ID)}, IsError: true}, nil
+			}
 			return nil, fmt.Errorf("step %s answered an error", step.ID)
 		}
 		f.ran = append(f.ran, step.ID)
