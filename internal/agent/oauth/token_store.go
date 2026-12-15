@@ -382,6 +382,12 @@ func (s *TokenStore) deleteTokenFile(key string) error {
 	return err
 }
 
+// isRenewable reports whether token still serves a request, or a refresh
+// can renew it.
+func (s *TokenStore) isRenewable(token *StoredToken) bool {
+	return token.RefreshToken != "" || s.isTokenValid(token)
+}
+
 // HasValidToken checks if a valid (non-expired) token exists for a server.
 func (s *TokenStore) HasValidToken(serverURL string) bool {
 	return s.GetToken(serverURL) != nil
@@ -401,12 +407,16 @@ func (s *TokenStore) HasCredentials(serverURL string) bool {
 // GetTokenIncludingExpiring retrieves a stored token even if it's about to expire.
 // This is used for token refresh - we need the refresh token even if the access token
 // is expiring soon. Returns nil if no token exists at all.
+//
+// A cached token nothing can renew, its access token expired and no refresh
+// token left (DropRefreshToken), is read from the file again: a sign-in in
+// another process may have replaced it, and no refresh would ever read it.
 func (s *TokenStore) GetTokenIncludingExpiring(serverURL string) *StoredToken {
 	key := s.tokenKey(serverURL)
 
 	// Fast path with read lock - check memory cache
 	s.mu.RLock()
-	if token, ok := s.tokens[key]; ok {
+	if token, ok := s.tokens[key]; ok && s.isRenewable(token) {
 		// Don't check expiry - return the token even if expiring soon
 		s.mu.RUnlock()
 		return token
@@ -418,8 +428,9 @@ func (s *TokenStore) GetTokenIncludingExpiring(serverURL string) *StoredToken {
 	defer s.mu.Unlock()
 
 	// Double-check in case another goroutine populated it
-	if token, ok := s.tokens[key]; ok {
-		return token
+	cached, ok := s.tokens[key]
+	if ok && s.isRenewable(cached) {
+		return cached
 	}
 
 	// Try loading from file if file mode is enabled
@@ -429,6 +440,9 @@ func (s *TokenStore) GetTokenIncludingExpiring(serverURL string) *StoredToken {
 			s.tokens[key] = token
 			return token
 		}
+	}
+	if ok {
+		return cached
 	}
 
 	return nil
