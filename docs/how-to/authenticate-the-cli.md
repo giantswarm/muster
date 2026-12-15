@@ -38,6 +38,12 @@ Every command that talks to the aggregator (`list`, `get`, `call`, `create`, `st
 valid token exists, the default behaviour is to start the login in the browser before running
 the command.
 
+A server that refuses the refresh token (`invalid_grant`, for example because the identity
+provider ended the session) has refused it for good. muster removes it from the token file and
+warns once on stderr to run `muster auth login`. No command or running `muster agent` sends it
+again: they ask for a sign-in instead. A `muster auth login` from any terminal is picked up by
+the processes that are already running.
+
 ## Contexts
 
 Contexts store endpoints under a name so that `--endpoint` is not repeated on every command.

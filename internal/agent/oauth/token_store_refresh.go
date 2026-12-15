@@ -54,3 +54,48 @@ func (s *TokenStore) ReloadToken(serverURL string) *StoredToken {
 	}
 	return s.tokens[key]
 }
+
+// DropRefreshToken removes refreshToken, which the server refused for good
+// (invalid_grant), from the token stored for serverURL, and reports whether
+// it did. It compares first: a token another process stored since, with
+// another refresh token (a new sign-in or a refresh), is kept. The access
+// token and the rest of the record stay, but nothing refreshes the token any
+// more: mcp-go answers ErrOAuthAuthorizationRequired for a token without a
+// refresh token, until `muster auth login` stores a new one. The caller holds
+// LockRefresh, so no process refreshes in between.
+func (s *TokenStore) DropRefreshToken(serverURL, refreshToken string) (bool, error) {
+	if refreshToken == "" {
+		return false, nil
+	}
+	key := s.tokenKey(serverURL)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	// The file is the record every process shares; without one (a memory
+	// store, or a file `muster auth logout` removed) only this process's copy
+	// is left to change.
+	current, inFile := s.tokens[key], false
+	if s.fileMode {
+		if token, err := s.readTokenFile(key); err == nil {
+			current, inFile = token, true
+		}
+	}
+	if current == nil || current.RefreshToken != refreshToken {
+		return false, nil
+	}
+
+	dropped := *current
+	dropped.RefreshToken = ""
+	if inFile {
+		if err := s.writeTokenFile(key, &dropped); err != nil {
+			return false, fmt.Errorf("failed to persist token without its refresh token: %w", err)
+		}
+	}
+	s.tokens[key] = &dropped
+	logStoreChange("OAuth refresh token dropped",
+		"event", "refresh_token_dropped",
+		"server_url", serverURL,
+	)
+	return true, nil
+}

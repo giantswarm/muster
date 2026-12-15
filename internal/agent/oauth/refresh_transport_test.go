@@ -25,6 +25,10 @@ type rotatingServer struct {
 	generation int
 	refreshes  int
 	reuses     int
+
+	// onRefresh, when set, runs when a refresh request arrives, before the
+	// server answers it.
+	onRefresh func()
 }
 
 func newRotatingServer(t *testing.T, refreshToken string) *rotatingServer {
@@ -41,6 +45,9 @@ func newRotatingServer(t *testing.T, refreshToken string) *rotatingServer {
 			})
 		case "/token":
 			_ = r.ParseForm()
+			if s.onRefresh != nil {
+				s.onRefresh()
+			}
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			s.refreshes++
