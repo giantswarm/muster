@@ -107,6 +107,7 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | muster.aggregator.port | int | `8090` |  |
 | muster.aggregator.transport | string | `"streamable-http"` |  |
 | muster.aggregator.serverReadyWait | string | `"3s"` | How long a request waits for the session's MCP servers to be ready (connected, the person's grant adopted, the tool list fresh) before it answers with what is ready, as a Go duration. It bounds the listings (list_tools, filter_tools, describe_tool, resources, prompts, call_tool with a toolset) and a call's tool resolution; what is still running finishes in the background. "0" waits without a bound. |
+| muster.aggregator.sessionCatalogueTTL | string | `""` | How long a session's tool catalogue is served from the cache at most, as a Go duration (`MUSTER_SESSION_CATALOGUE_TTL`). Every input of the catalogue (the person, their sign-ins, the servers they see and their tool lists) is part of the cache key, so a change misses the cache at once; this bounds only a catalogue nothing changed. Empty keeps the binary's default of 30s. |
 | muster.namespace | string | `""` |  |
 | muster.debug | bool | `false` |  |
 | muster.writesAsCaller.kubernetesAudience | string | `""` |  |
