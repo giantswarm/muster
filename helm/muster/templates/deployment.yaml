@@ -144,6 +144,10 @@ spec:
               value: {{ . | quote }}
             {{- end }}
             {{- end }}
+            {{- with .Values.muster.aggregator.sessionCatalogueTTL }}
+            - name: MUSTER_SESSION_CATALOGUE_TTL
+              value: {{ . | quote }}
+            {{- end }}
             - name: K8S_NAMESPACE
               valueFrom:
                 fieldRef:
