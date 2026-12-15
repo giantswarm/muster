@@ -667,7 +667,13 @@ For an agent's call the page names the agent (display name plus technical name,
 decide. Agents' own settings and grants:
 [an agent's approval settings](../reference/mcp-tools.md#an-agents-approval-settings).
 
-- An approval expires after `approval.ttl` (5 minutes) and is used up by one run.
+- An approval expires after `approval.ttl` (5 minutes) and is used up by a run
+  that completes. When the server answers the run by asking the person for input
+  (MCP 2026-07-28 `input_required`, or `-32042` for a 2025-11-25 client), muster
+  gives the approval back for another `approval.ttl`, and the retry carrying the
+  answer runs on it: one call is approved once, however many times its server
+  asks. The retry is bound like any approval: another call, other arguments or
+  another session ask again.
 - No person can approve a call made by an organization principal, so one that
   asks is refused as `needs-person`, with no link
   ([organization principals](../reference/configuration.md#organization-principals-organizationprincipals)).

@@ -198,6 +198,9 @@ type ApprovalRequest struct {
 
 	CreatedAt time.Time `json:"createdAt"`
 	ExpiresAt time.Time `json:"expiresAt"`
+	// Restored marks an approved request put back by Restore for the retry
+	// of the call that used it.
+	Restored bool `json:"restored,omitempty"`
 
 	// Status, DecidedBy and DecidedAt are filled when the store reports the
 	// decision; they are not stored with the request.
@@ -228,6 +231,9 @@ var (
 	ErrApprovalDecided = errors.New("approval request already decided")
 	// ErrApprovalLimit is a request beyond the caps on pending requests.
 	ErrApprovalLimit = errors.New("too many pending approval requests")
+	// ErrApprovalBindingTaken is a Restore of a request whose binding
+	// another request holds.
+	ErrApprovalBindingTaken = errors.New("approval binding held by another request")
 )
 
 // The caps on pending requests an ApprovalLimitError names.
@@ -294,6 +300,11 @@ type ApprovalStore interface {
 	// gets it. A request not decided yet is returned pending and kept;
 	// ErrApprovalNotFound when there is none.
 	Consume(ctx context.Context, bindingKey string) (*ApprovalRequest, error)
+	// Restore stores again, until its ExpiresAt, an approved request that
+	// Consume returned, with its decision, under its binding, so that one
+	// more retry of the call can consume it. It refuses with
+	// ErrApprovalBindingTaken while another request holds the binding.
+	Restore(ctx context.Context, request *ApprovalRequest) error
 	// Get returns the request by its id with its status.
 	Get(ctx context.Context, id string) (*ApprovalRequest, error)
 	// Decide records the decision on a pending request, once.
