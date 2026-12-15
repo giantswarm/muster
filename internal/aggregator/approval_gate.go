@@ -305,7 +305,9 @@ func (a *AggregatorServer) bindPreset(ctx context.Context, args map[string]any) 
 // target and arguments, the approved arguments are dispatched (the entry is
 // used up); a declined one answers declined; otherwise the call is answered
 // with the approval link of a pending request, a new one or the identical
-// call's.
+// call's. The retry of a call that used its approval and was then asked for
+// input by its backend runs on that approval: its requestState, sealed for
+// the same caller, session, tool and arguments, carries it (heldApproval).
 func (a *AggregatorServer) ask(ctx context.Context, target api.ApprovalTarget, effective api.ToolApproval, args map[string]any, display func() api.ApprovalDisplay) (map[string]any, *mcp.CallToolResult, error) {
 	name := target.Exposed
 	if name == "" {
@@ -332,6 +334,12 @@ func (a *AggregatorServer) ask(ctx context.Context, target api.ApprovalTarget, e
 	agent := api.AgentOfContext(ctx)
 	key := api.ApprovalBindingKey(identity, sessionID, agent, target, hash)
 
+	if held, ok := heldApprovalFrom(ctx); ok && held.ArgumentsHash == hash {
+		recordUsedApproval(ctx, held)
+		a.auditApproval(ctx, "approval_held", target, held.ID, hash, "", effective)
+		return args, nil, nil
+	}
+
 	request, err := store.Consume(ctx, key)
 	switch {
 	case err == nil && request.Status == api.ApprovalStatusApproved:
@@ -340,6 +348,7 @@ func (a *AggregatorServer) ask(ctx context.Context, target api.ApprovalTarget, e
 			return nil, nil, decodeErr
 		}
 		approval.DefaultMetrics().Pending().Done(request.ID)
+		recordUsedApproval(ctx, heldApproval{ID: request.ID, ArgumentsHash: hash})
 		a.auditApproval(ctx, "approval_used", target, request.ID, hash, "", effective)
 		return approved, nil, nil
 	case err == nil && request.Status == api.ApprovalStatusDeclined:

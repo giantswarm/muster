@@ -67,6 +67,38 @@ type backendInputState struct {
 	Server string `json:"server"`
 	Tool   string `json:"tool"`
 	State  string `json:"state,omitempty"`
+	// Approval is the approval the call used before the backend asked: the
+	// retry, sealed for the same caller, tool and arguments, runs on it
+	// without asking again (heldApproval).
+	Approval *heldApproval `json:"approval,omitempty"`
+}
+
+// heldApproval names an approval a call used, by its request id and the
+// hash of the arguments it approved.
+type heldApproval struct {
+	ID            string `json:"id"`
+	ArgumentsHash string `json:"argumentsHash"`
+}
+
+type heldApprovalKey struct{}
+
+// withHeldApproval marks the call as the retry of one that used approval.
+func withHeldApproval(ctx context.Context, approval heldApproval) context.Context {
+	return context.WithValue(ctx, heldApprovalKey{}, approval)
+}
+
+func heldApprovalFrom(ctx context.Context) (heldApproval, bool) {
+	approval, ok := ctx.Value(heldApprovalKey{}).(heldApproval)
+	return approval, ok
+}
+
+// recordUsedApproval notes the approval a tool call ran on, for the URL
+// elicitation middleware to seal into a backend's input request. Outside a
+// tool call it does nothing.
+func recordUsedApproval(ctx context.Context, approval heldApproval) {
+	if recorder, ok := ctx.Value(challengeRecorderKey{}).(*challengeRecorder); ok {
+		recorder.usedApproval.Store(&approval)
+	}
 }
 
 // recordedBackendInput is a backend's input request a tool call is answered
@@ -271,7 +303,11 @@ func (a *AggregatorServer) passBackendInput(ctx context.Context, call mcp.CallTo
 			return nil, mcp.URLElicitationRequiredError{Elicitations: elicitations}
 		}
 	}
-	sealed, err := a.sealRequestState(ctx, call, sealedRequestState{Kind: stateKindBackend, Backend: &input.state})
+	state := input.state
+	if recorder, ok := ctx.Value(challengeRecorderKey{}).(*challengeRecorder); ok {
+		state.Approval = recorder.usedApproval.Load()
+	}
+	sealed, err := a.sealRequestState(ctx, call, sealedRequestState{Kind: stateKindBackend, Backend: &state})
 	if err != nil {
 		return nil, err
 	}

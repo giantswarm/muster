@@ -77,6 +77,7 @@ type challengeRecorder struct {
 	challenge    atomic.Pointer[signInChallenge]
 	backendInput atomic.Pointer[recordedBackendInput]
 	approval     atomic.Pointer[approvalChallenge]
+	usedApproval atomic.Pointer[heldApproval]
 }
 
 func withChallengeRecorder(ctx context.Context) (context.Context, *challengeRecorder) {
@@ -138,6 +139,9 @@ func (a *AggregatorServer) urlElicitation() mcpserver.ToolHandlerMiddleware {
 			}
 			if state != nil && state.Kind == stateKindBackend {
 				ctx = withBackendRoundTrip(ctx, *state.Backend, req.Params.InputResponses)
+				if state.Backend.Approval != nil {
+					ctx = withHeldApproval(ctx, *state.Backend.Approval)
+				}
 			} else if answer := mcpserver.ElicitationResponse(req.Params.InputResponses, signInInputKey); (supportsURL || state != nil) && answer != nil {
 				var signIn signInRequestState
 				if state != nil && state.SignIn != nil {

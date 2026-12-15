@@ -197,7 +197,8 @@ func (s sealedRequestState) valid() bool {
 	case stateKindSignIn:
 		return s.SignIn != nil && s.Backend == nil && s.Approval == nil
 	case stateKindBackend:
-		return s.Backend != nil && s.SignIn == nil && s.Approval == nil && s.Backend.Server != "" && s.Backend.Tool != ""
+		return s.Backend != nil && s.SignIn == nil && s.Approval == nil && s.Backend.Server != "" && s.Backend.Tool != "" &&
+			(s.Backend.Approval == nil || (s.Backend.Approval.ID != "" && s.Backend.Approval.ArgumentsHash != ""))
 	case stateKindApproval:
 		return s.Approval != nil && s.SignIn == nil && s.Backend == nil && s.Approval.ID != ""
 	default:
