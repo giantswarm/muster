@@ -2,6 +2,7 @@ package aggregator
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -43,26 +44,38 @@ func (c *keyAskingClient) dispatched() int {
 
 func acceptedApproval() mcp.InputResponses {
 	return mcp.InputResponses{approvalInputKey: mcp.NewElicitationInputResponse(mcp.ElicitationResult{
-		Action: mcp.ElicitationResponseActionAccept,
+		ElicitationResponse: mcp.ElicitationResponse{Action: mcp.ElicitationResponseActionAccept},
 	})}
 }
 
-// One write that asks for approval and then, from its server, for a key is
-// approved once: the retry carrying the key runs on the approval the call
-// used. Another call of the same write asks again.
-func TestGate_ApprovalHoldsForTheBackendInputRetry(t *testing.T) {
+// keyAskingRig registers a connectors server whose writes ask for approval
+// and whose first run asks for a key.
+func keyAskingRig(t *testing.T) (*gateRig, *keyAskingClient, func(args map[string]any) mcpserver.ToolHandlerFunc) {
+	t.Helper()
 	rig := newGateRig(t)
-	client := &keyAskingClient{tools: []mcp.Tool{{Name: "create_connector"}}}
-	require.NoError(t, rig.server.RegisterServer(context.Background(), ServerRegistration{Name: "connectors"}, client))
+	client := &keyAskingClient{mockMCPClient: mockMCPClient{tools: []mcp.Tool{{Name: "create_connector"}}}}
+	require.NoError(t, rig.server.RegisterServer(t.Context(), ServerRegistration{Name: "connectors"}, client))
 	_ = rig.server.registry.GetAllTools()
 	registerApprovals(t, map[string]*api.MCPServerApproval{"connectors": {Rule: toolapproval.ApprovalAsk}})
-
-	args := map[string]any{"name": "echo"}
 	callWith := func(args map[string]any) mcpserver.ToolHandlerFunc {
 		return rig.server.urlElicitation()(func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return rig.server.CallToolInternal(ctx, "x_connectors_create_connector", args)
 		})
 	}
+	return rig, client, callWith
+}
+
+func approvalID(link string) string {
+	return link[strings.LastIndex(link, "/")+1:]
+}
+
+// One write that asks for approval and then, from its server, for a key is
+// approved once: the run the server answered with input_required gives the
+// approval back, and the retry carrying the key consumes it. Replaying that
+// retry's requestState, or calling again, asks again.
+func TestGate_ApprovalIsUsedUpOnlyByARunThatCompletes(t *testing.T) {
+	rig, client, callWith := keyAskingRig(t)
+	args := map[string]any{"name": "echo"}
 	capabilities := urlElicitationCapabilities()
 	ctx := mcpserver.WithRequestProtocolInfo(withTestCaller(rig.ctx), &mcpserver.RequestProtocolInfo{
 		Modern: true, ProtocolVersion: mcp.ProtocolVersion20260728, ClientCapabilities: &capabilities,
@@ -79,40 +92,59 @@ func TestGate_ApprovalHoldsForTheBackendInputRetry(t *testing.T) {
 	require.NoError(t, err)
 	approvalRequest := asked.InputRequests[approvalInputKey]
 	require.NotNil(t, approvalRequest.Elicitation, "the call asks for approval")
-	id := strings.TrimPrefix(approvalRequest.Elicitation.URL, "https://muster.example.com/approvals/")
-	require.NoError(t, rig.store.Decide(context.Background(), id, true, alice))
+	require.NoError(t, rig.store.Decide(t.Context(), approvalID(approvalRequest.Elicitation.URL), true, alice))
 
 	keyAsked, err := callWith(args)(ctx, request(asked.RequestState, acceptedApproval()))
 	require.NoError(t, err)
 	require.Equal(t, mcp.ResultTypeInputRequired, keyAsked.ResultType)
 	require.Contains(t, keyAsked.InputRequests, testBackendInputKey, "the server asks for the key")
+	require.NotContains(t, keyAsked.InputRequests, approvalInputKey)
 	require.Equal(t, 1, client.dispatched())
 
 	done, err := callWith(args)(ctx, request(keyAsked.RequestState, accepted()))
 	require.NoError(t, err)
-	require.False(t, done.IsError, "the retry with the key runs on the approval the call used")
+	require.False(t, done.IsError, "the retry with the key runs on the restored approval")
 	require.Equal(t, "created", done.Content[0].(mcp.TextContent).Text)
+	require.Equal(t, 2, client.dispatched())
+
+	replayed, err := callWith(args)(ctx, request(keyAsked.RequestState, accepted()))
+	require.NoError(t, err)
+	require.Contains(t, replayed.InputRequests, approvalInputKey, "a replayed requestState carries no approval")
 	require.Equal(t, 2, client.dispatched())
 
 	again, err := callWith(args)(ctx, request("", nil))
 	require.NoError(t, err)
 	require.Contains(t, again.InputRequests, approvalInputKey, "another call asks again")
 	require.Equal(t, 2, client.dispatched())
-
-	_, err = callWith(map[string]any{"name": "other"})(ctx, func() mcp.CallToolRequest {
-		req := request(keyAsked.RequestState, accepted())
-		req.Params.Arguments = map[string]any{"name": "other"}
-		return req
-	}())
-	requireInvalidParams(t, err)
-	require.Equal(t, 2, client.dispatched(), "other arguments never run on the held approval")
 }
 
-func TestSealedRequestState_HeldApprovalIsComplete(t *testing.T) {
-	backend := func(approval *heldApproval) sealedRequestState {
-		return sealedRequestState{Kind: stateKindBackend, Backend: &backendInputState{Server: "connectors", Tool: "create_connector", Approval: approval}}
-	}
-	require.True(t, backend(&heldApproval{ID: "a", ArgumentsHash: "h"}).valid())
-	require.False(t, backend(&heldApproval{ID: "a"}).valid())
-	require.False(t, backend(&heldApproval{ArgumentsHash: "h"}).valid())
+// A 2025-11-25 client is asked for the key with -32042 and retries without a
+// requestState: the retry runs on the restored approval all the same.
+func TestGate_ApprovalIsRestoredForALegacyRetry(t *testing.T) {
+	rig, client, callWith := keyAskingRig(t)
+	args := map[string]any{"name": "echo"}
+	session := newLegacySession("transport-1", urlElicitationCapabilities())
+	ctx := mcpserver.NewMCPServer("muster", "test").WithContext(rig.ctx, session)
+
+	_, err := callWith(args)(ctx, mcp.CallToolRequest{})
+	var required mcp.URLElicitationRequiredError
+	require.True(t, errors.As(err, &required), "the call asks for approval")
+	require.NoError(t, rig.store.Decide(t.Context(), approvalID(required.Elicitations[0].URL), true, alice))
+
+	_, err = callWith(args)(ctx, mcp.CallToolRequest{})
+	required = mcp.URLElicitationRequiredError{}
+	require.True(t, errors.As(err, &required), "the server asks for the key")
+	require.Equal(t, testCredentialFormURL, required.Elicitations[0].URL)
+	require.Equal(t, 1, client.dispatched())
+
+	done, err := callWith(args)(ctx, mcp.CallToolRequest{})
+	require.NoError(t, err)
+	require.Equal(t, "created", done.Content[0].(mcp.TextContent).Text)
+	require.Equal(t, 2, client.dispatched())
+
+	_, err = callWith(args)(ctx, mcp.CallToolRequest{})
+	required = mcp.URLElicitationRequiredError{}
+	require.True(t, errors.As(err, &required))
+	require.Contains(t, required.Elicitations[0].URL, "https://muster.example.com/approvals/", "used up by the run that completed")
+	require.Equal(t, 2, client.dispatched())
 }

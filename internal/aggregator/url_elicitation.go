@@ -77,7 +77,7 @@ type challengeRecorder struct {
 	challenge    atomic.Pointer[signInChallenge]
 	backendInput atomic.Pointer[recordedBackendInput]
 	approval     atomic.Pointer[approvalChallenge]
-	usedApproval atomic.Pointer[heldApproval]
+	usedApproval atomic.Pointer[api.ApprovalRequest]
 }
 
 func withChallengeRecorder(ctx context.Context) (context.Context, *challengeRecorder) {
@@ -117,7 +117,8 @@ func recordSignInChallenge(ctx context.Context, challenge signInChallenge) {
 // A 2026-07-28 backend's input request (backend_elicitation.go) reaches every
 // client, whatever it declared: the backend was told what the client
 // supports. A retry whose requestState muster wrapped a backend's in carries
-// its answer to that backend (prepareBackendCall).
+// its answer to that backend (prepareBackendCall). The approval the call ran
+// on, if any, is restored for that retry (restoreApproval).
 func (a *AggregatorServer) urlElicitation() mcpserver.ToolHandlerMiddleware {
 	return func(next mcpserver.ToolHandlerFunc) mcpserver.ToolHandlerFunc {
 		return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -139,9 +140,6 @@ func (a *AggregatorServer) urlElicitation() mcpserver.ToolHandlerMiddleware {
 			}
 			if state != nil && state.Kind == stateKindBackend {
 				ctx = withBackendRoundTrip(ctx, *state.Backend, req.Params.InputResponses)
-				if state.Backend.Approval != nil {
-					ctx = withHeldApproval(ctx, *state.Backend.Approval)
-				}
 			} else if answer := mcpserver.ElicitationResponse(req.Params.InputResponses, signInInputKey); (supportsURL || state != nil) && answer != nil {
 				var signIn signInRequestState
 				if state != nil && state.SignIn != nil {
@@ -160,6 +158,7 @@ func (a *AggregatorServer) urlElicitation() mcpserver.ToolHandlerMiddleware {
 				return result, err
 			}
 			if input := recorder.backendInput.Load(); input != nil && backendInputMarker(result) == input.marker {
+				a.restoreApproval(callCtx, recorder.usedApproval.Load())
 				return a.passBackendInput(callCtx, call, input)
 			}
 			if !supportsURL {
