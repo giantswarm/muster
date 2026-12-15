@@ -144,6 +144,7 @@ func convertCRDAuthToAPI(src *musterv1alpha1.MCPServerAuth) *api.MCPServerAuth {
 		RequiredAudiences: src.RequiredAudiences,
 		SigV4:             convertCRDSigV4ToAPI(src.SigV4),
 		PrincipalAudience: src.PrincipalAudience,
+		GrantApp:          src.GrantApp,
 	}
 	if src.TokenExchange != nil {
 		auth.TokenExchange = &api.TokenExchangeConfig{
@@ -191,6 +192,7 @@ func convertAPIAuthToCRD(src *api.MCPServerAuth) *musterv1alpha1.MCPServerAuth {
 		RequiredAudiences: src.RequiredAudiences,
 		SigV4:             convertAPISigV4ToCRD(src.SigV4),
 		PrincipalAudience: src.PrincipalAudience,
+		GrantApp:          src.GrantApp,
 	}
 	if src.TokenExchange != nil {
 		auth.TokenExchange = &musterv1alpha1.TokenExchangeConfig{
@@ -1339,7 +1341,7 @@ func (a *Adapter) validateMCPServer(server *musterv1alpha1.MCPServer) error {
 		return err
 	}
 	if auth != nil && len(auth.ProviderApps) > 0 && serverNamespace != "" && serverNamespace != a.namespace {
-		return fmt.Errorf("auth.providerApps is only valid for an MCPServer in muster's namespace %q: the person's App tokens never reach a server of another namespace", a.namespace)
+		return fmt.Errorf("auth.providerApps is only valid for an MCPServer in muster's namespace %q: a server of another namespace receives a person's grant of a provider App only through auth.grantApp, at a URL the App lists", a.namespace)
 	}
 	return api.ValidateSigV4(server.Spec.Type, auth)
 }

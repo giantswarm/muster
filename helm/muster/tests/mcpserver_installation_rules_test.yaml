@@ -244,6 +244,28 @@ tests:
           value: '[["pro","https://pro.example.com/mcp"]]'
         documentIndex: 0
 
+  - it: reads the server URLs of muster's provider Apps
+    set:
+      muster.oauth.mcpClient.enabled: true
+      muster.providerApps:
+        - name: my-workspaces-app
+          issuer: https://github.com/apps/my-workspaces-app
+          serverURLs: ["https://beekeeper.example.com/mcp", "https://pro.example.com/mcp"]
+        - name: gitlab
+          issuer: https://gitlab.example.com
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "grantApps")].expression
+          value: '[["my-workspaces-app","https://beekeeper.example.com/mcp"],["my-workspaces-app","https://pro.example.com/mcp"]]'
+        documentIndex: 0
+
+  - it: lists no grantApp URL without provider Apps
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "grantApps")].expression
+          value: "[]"
+        documentIndex: 0
+
   - it: lists no principal audience without organization principals
     set:
       muster.oauth.server.principalAudiences:

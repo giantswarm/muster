@@ -105,6 +105,7 @@ func (a *AggregatorServer) fileDeviceCodeGrant(sessionID, sub string, app config
 		Target:  app.Name,
 		Details: fmt.Sprintf("issuer=%s flow=%s account=%t", app.Issuer, app.Flow, chatgptlogin.AccountID(token.IDToken) != ""),
 	})
+	a.onProviderAppGranted(sub, app.Name)
 }
 
 // deviceCodeStatus fills in a device-code App's pending code and last

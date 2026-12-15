@@ -1634,10 +1634,15 @@ func (r *ServerRegistry) RegisterPendingAuth(registration PendingAuthRegistratio
 	r.notifyUpdate()
 
 	switch {
+	case authConfig.ReachesPeopleWithGrant():
+		// No sign-in of the server's own waits: the principal's session
+		// connects with the principal's token, a person's with their grant
+		// of the provider App.
+		logging.Info("Aggregator", "Registered server for an organization's principal: %s (connected on its namespace's organization principal's session, and on the session of each person who sees it with their grant of provider App %s)", registration.Name, authConfig.GrantApp)
 	case authConfig.ServesOrganizationPrincipal():
 		// No sign-in waits: the server is connected on its namespace's
-		// organization principal's session only, with the principal's token.
-		logging.Info("Aggregator", "Registered principal-only server: %s (serves its namespace's organization principal only, connected on its session)", registration.Name)
+		// organization principal's session, with the principal's token.
+		logging.Info("Aggregator", "Registered server for an organization's principal: %s (connected on its namespace's organization principal's session; no credential for a person)", registration.Name)
 	case authConfig.ForwardToken:
 		logging.Info("Aggregator", "Registered pending auth server: %s (requires auth, SSO token forwarding enabled)", registration.Name)
 	default:

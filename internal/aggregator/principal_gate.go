@@ -90,7 +90,7 @@ func principalServerRefusal(p api.OrganizationPrincipal, info *ServerInfo) error
 // nil when it may: an *api.OrganizationPrincipalCallRefusal for a core tool or
 // a server of its namespace that needs a person, or a tool outside its
 // toolset; or, in place of the toolset's refusal, the error that the tool's
-// principal-only server is unavailable (principalServerUnavailable), which is
+// server for the principal is unavailable (principalServerUnavailable), which is
 // no refusal: the same call can run once muster connects the server. A server
 // the principal does not see is left to the dispatch, which answers as for a
 // missing one. Either is audited.
@@ -146,11 +146,11 @@ func (a *AggregatorServer) principalCallRefusal(ctx context.Context, p api.Organ
 
 // principalServerUnavailable returns why a call of the principal's that its
 // toolset refused cannot run when the toolset could not see the tool at all:
-// the tool's declared owner is a principal-only server of its namespace that
+// the tool's declared owner is a server for the principal of its namespace that
 // has no connection on the principal's session, because it is down or muster
 // could not connect to it and waits for the retry. The toolset resolves
 // against the tools muster has listed, so such a server's tools look outside a
-// toolset that names it. Every listing connects the principal-only servers the
+// toolset that names it. Every listing connects the servers for the principal the
 // principal sees, whatever its toolset (connectPrincipalServers), so a server
 // with a connection is one the toolset did see. Nil otherwise.
 func (a *AggregatorServer) principalServerUnavailable(p api.OrganizationPrincipal, toolName string, args map[string]any) error {

@@ -10,42 +10,64 @@ import (
 	"github.com/giantswarm/muster/v5/pkg/logging"
 )
 
-// A server that sets spec.auth.principalAudience serves the organization
-// principal of its namespace and no one else. muster reaches it only on the
-// principal's own connection (its session's pooled client), with
-// Authorization: Bearer <the principal's Dex token for the server's audience>
-// on every request (api.OrganizationPrincipalHandler.TokenFor). It never
-// connects to it for anyone else: a person, a delegated caller and muster
-// itself are refused before any connection is opened or any token obtained.
+// A server that sets spec.auth.principalAudience is one for the organization
+// principal of its namespace. muster reaches it on the principal's own
+// connection (its session's pooled client), with Authorization: Bearer <the
+// principal's Dex token for the server's audience> on every request
+// (api.OrganizationPrincipalHandler.TokenFor). A person reaches it only when
+// it names a provider App in spec.auth.grantApp, on the person's own
+// connection with their grant of that App (grant_app.go); no Dex identity of
+// a person ever goes to it. A delegated caller is a person here. muster
+// itself, with no caller, is refused before any connection is opened or any
+// token obtained.
 //
-// Whoever writes MCPServers in the namespace chooses the audience and the
-// URL, so they are not enough: muster sends the principal's token for an
-// audience only to a URL the platform lists for it
-// (aggregator.oauth.server.principalAudiences). A server off the list is
-// refused to the principal too, with the reason, before any connection or
-// token; the service is Failed with the same reason.
+// Whoever writes MCPServers in the namespace chooses the audience, the App
+// and the URL, so they are not enough: muster sends the principal's token for
+// an audience only to a URL the platform lists for it
+// (aggregator.oauth.server.principalAudiences), and a person's grant of an App
+// only to a URL the platform lists for the App
+// (aggregator.providerApps[].serverURLs). A server off a list is refused, with
+// the reason, before any connection, token or grant read; the service is
+// Failed with the same reason.
 
-// ShouldUsePrincipalToken reports whether muster reaches the server with the
-// organization principal's token for the server's audience
-// (spec.auth.principalAudience), and for the principal only.
+// ShouldUsePrincipalToken reports whether the server is one for an
+// organization's principal (spec.auth.principalAudience): muster reaches it
+// with the principal's token for the server's audience, and a person only
+// with their grant of its grantApp.
 func ShouldUsePrincipalToken(info *ServerInfo) bool {
 	return info != nil && info.AuthConfig.ServesOrganizationPrincipal()
 }
 
-// principalOnlyRefusal returns why the caller of ctx may not use a server that
-// serves the organization principal only: the caller is no organization
-// principal, or it is and muster may not send its token for the server's
-// audience to the server's URL (principalAudienceRefusal). It is nil for any
-// other server, and for a principal the server is listed for, which sees such
-// a server only in its own namespace (api.CallerVisibility).
-func principalOnlyRefusal(ctx context.Context, info *ServerInfo) error {
+// principalServerAccessRefusal returns why the caller of ctx may not use a
+// server for an organization's principal: an organization principal whose
+// token muster may not send there (principalServerRefusal), a person when the
+// server names no grantApp or muster may not send the person's grant of it
+// there (grantAppRefusal), or a call with no person at all. It is nil for any
+// other server, for a principal the server is listed for, which sees such a
+// server only in its own namespace (api.CallerVisibility), and for a person
+// who reaches it with their grant.
+func principalServerAccessRefusal(ctx context.Context, info *ServerInfo) error {
 	if !ShouldUsePrincipalToken(info) {
 		return nil
 	}
 	if p, ok := api.OrganizationPrincipalFromContext(ctx); ok {
 		return principalServerRefusal(p, info)
 	}
-	return fmt.Errorf("server %s serves the organization principal only", info.Name)
+	if grantAppOf(info) == "" {
+		return noPersonCredential(info)
+	}
+	if getUserSubjectFromContext(ctx) == "" {
+		return fmt.Errorf("server %s is reached with a person's grant of provider App %s, and this call has no person", info.Name, grantAppOf(info))
+	}
+	return grantAppRefusal(info)
+}
+
+// noPersonCredential is the refusal of a person's call to a server for an
+// organization's principal that names no grantApp: muster has no credential
+// to send it for the person, and says how the server gets one.
+func noPersonCredential(info *ServerInfo) error {
+	return fmt.Errorf("server %s has no credential for a person: muster reaches it with the organization principal's token only. "+
+		"To let the people who see it reach it with their own grant, set spec.auth.grantApp to a provider App whose serverURLs list its URL", info.Name)
 }
 
 // principalAudienceRefusal returns why muster may not send the principal's
@@ -55,13 +77,13 @@ func principalAudienceRefusal(info *ServerInfo) error {
 	return api.PrincipalAudienceRefusal(info.AuthConfig.PrincipalAudience, info.URL)
 }
 
-// refusePrincipalOnlyOwner returns the refusal of a call that resolves to no
-// tool of the caller's when the server declared to own the name serves the
-// organization principal only and the caller is none: a person never connects
-// to it, so its tools are never theirs. nil when no such server owns the
-// name, or the caller does not see it (the dispatch answers as for a missing
-// tool then).
-func (a *AggregatorServer) refusePrincipalOnlyOwner(ctx context.Context, toolName string, args map[string]any) error {
+// refusePrincipalServerOwner returns the refusal of a call that resolves to
+// no tool of the caller's when the server declared to own the name is one for
+// an organization's principal the caller may not use
+// (principalServerAccessRefusal): its tools are never theirs. nil when no such
+// server owns the name, or the caller does not see it (the dispatch answers as
+// for a missing tool then).
+func (a *AggregatorServer) refusePrincipalServerOwner(ctx context.Context, toolName string, args map[string]any) error {
 	owner, ok := a.registry.DeclaredOwnerOf(toolName, args)
 	if !ok || !api.CallerVisibility(ctx).Sees(owner) {
 		return nil
@@ -70,7 +92,7 @@ func (a *AggregatorServer) refusePrincipalOnlyOwner(ctx context.Context, toolNam
 	if !found {
 		return nil
 	}
-	return principalOnlyRefusal(ctx, info)
+	return principalServerAccessRefusal(ctx, info)
 }
 
 // newPrincipalClient builds, uninitialized, the connection of the principal
@@ -79,7 +101,7 @@ func (a *AggregatorServer) refusePrincipalOnlyOwner(ctx context.Context, toolNam
 func newPrincipalClient(ctx context.Context, info *ServerInfo) (*internalmcp.StreamableHTTPClient, error) {
 	p, ok := api.OrganizationPrincipalFromContext(ctx)
 	if !ok {
-		return nil, principalOnlyRefusal(ctx, info)
+		return nil, fmt.Errorf("server %s is reached with the organization principal's token by its principal alone", info.Name)
 	}
 	if !p.Visibility().Sees(info.Name) {
 		return nil, fmt.Errorf("server %s is not of namespace %s, the namespace of %s", info.Name, p.Namespace, p.Subject())
@@ -104,7 +126,7 @@ func newPrincipalClient(ctx context.Context, info *ServerInfo) (*internalmcp.Str
 	if _, err := tokenFor(ctx, info.URL); err != nil {
 		return nil, err
 	}
-	return internalmcp.NewPrincipalHTTPClient(info.URL, headers, info.RequestMeta, api.ServerTransport(info.Name), tokenFor).
+	return internalmcp.NewBearerHTTPClient(info.URL, headers, info.RequestMeta, api.ServerTransport(info.Name), tokenFor).
 		WithTimeout(info.Timeout).
 		WithMaxCallDuration(info.MaxCallDuration), nil
 }

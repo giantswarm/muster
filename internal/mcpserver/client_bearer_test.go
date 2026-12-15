@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPrincipalHTTPClientRequiresTokenOnEveryRequest(t *testing.T) {
+func TestBearerHTTPClientRequiresTokenOnEveryRequest(t *testing.T) {
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -22,7 +22,7 @@ func TestPrincipalHTTPClientRequiresTokenOnEveryRequest(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	var tokenErr error
-	client := NewPrincipalHTTPClient(srv.URL, nil, nil, http.DefaultTransport, func(_ context.Context, dest string) (string, error) {
+	client := NewBearerHTTPClient(srv.URL, nil, nil, http.DefaultTransport, func(_ context.Context, dest string) (string, error) {
 		require.Equal(t, srv.URL, dest)
 		if tokenErr != nil {
 			return "", tokenErr

@@ -54,8 +54,9 @@ type sessionClient struct {
 
 // newSessionClient builds and initializes a connection of the session to a
 // server that requires per-session authentication, as the session: the
-// organization principal's token, token exchange, token forwarding or the
-// session's OAuth grant, by the server's auth config. It is not pooled.
+// organization principal's token or a person's grant of the server's
+// provider App, token exchange, token forwarding or the session's OAuth
+// grant, by the server's auth config. It is not pooled.
 // listen puts the client in listen mode (internalmcp.ResourceListener) before
 // its handshake.
 func (a *AggregatorServer) newSessionClient(ctx context.Context, serverInfo *ServerInfo, sessionID, sub string, listen bool) (*sessionClient, error) {
@@ -75,16 +76,22 @@ func (a *AggregatorServer) newSessionClient(ctx context.Context, serverInfo *Ser
 			return nil, err
 		}
 	}
-	if err := principalOnlyRefusal(ctx, serverInfo); err != nil {
+	if err := principalServerAccessRefusal(ctx, serverInfo); err != nil {
 		return nil, err
 	}
 
 	if ShouldUsePrincipalToken(serverInfo) {
-		principalClient, err := newPrincipalClient(ctx, serverInfo)
+		var bearerClient *internalmcp.StreamableHTTPClient
+		var err error
+		if reachedWithGrant(ctx, serverInfo) {
+			bearerClient, err = a.newGrantAppClient(ctx, serverInfo)
+		} else {
+			bearerClient, err = newPrincipalClient(ctx, serverInfo)
+		}
 		if err != nil {
 			return nil, err
 		}
-		client = principalClient
+		client = bearerClient
 
 	} else if ShouldUseTokenExchange(serverInfo) {
 		var err error

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 
@@ -91,8 +92,8 @@ func usePrincipals(t *testing.T, h api.OrganizationPrincipalHandler) {
 	t.Cleanup(func() { api.RegisterOrganizationPrincipals(nil) })
 }
 
-// principalBearer is the Authorization a principal-only server accepts: the
-// principal's token for its audience, as tokenPrincipals answers it.
+// principalBearer is the Authorization a server for the principal accepts:
+// the principal's token for its audience, as tokenPrincipals answers it.
 const principalBearer = "Bearer token-org-bumblebee-beekeeper"
 
 // beekeeperBackend is a streamable-http MCP server offering offer_task that,
@@ -106,6 +107,7 @@ type beekeeperBackend struct {
 	*httptest.Server
 	mu             sync.Mutex
 	authorizations map[string][]string
+	inOrder        []string
 }
 
 func newBeekeeperBackend(t *testing.T, legacy bool) *beekeeperBackend {
@@ -116,6 +118,13 @@ func newBeekeeperBackend(t *testing.T, legacy bool) *beekeeperBackend {
 // newBeekeeperBackendServing is newBeekeeperBackend offering tools instead,
 // each answering "offered".
 func newBeekeeperBackendServing(t *testing.T, legacy bool, tools ...mcp.Tool) *beekeeperBackend {
+	t.Helper()
+	return newBeekeeperBackendAccepting(t, legacy, []string{principalBearer}, tools...)
+}
+
+// newBeekeeperBackendAccepting is newBeekeeperBackendServing answering the
+// requests that carry one of the Authorization values accepted.
+func newBeekeeperBackendAccepting(t *testing.T, legacy bool, accepted []string, tools ...mcp.Tool) *beekeeperBackend {
 	t.Helper()
 	backend := mcpgoserver.NewMCPServer("beekeeper", "0.0.1")
 	for _, tool := range tools {
@@ -142,8 +151,9 @@ func newBeekeeperBackendServing(t *testing.T, legacy bool, tools ...mcp.Tool) *b
 		}
 		b.mu.Lock()
 		b.authorizations[method] = append(b.authorizations[method], authorization)
+		b.inOrder = append(b.inOrder, authorization)
 		b.mu.Unlock()
-		if authorization != principalBearer {
+		if !slices.Contains(accepted, authorization) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -160,6 +170,14 @@ func newBeekeeperBackendServing(t *testing.T, legacy bool, tools ...mcp.Tool) *b
 	})
 	egresstest.Serve(t, b.Server)
 	return b
+}
+
+// receivedInOrder returns the Authorization headers received so far, in the
+// order the requests arrived.
+func (b *beekeeperBackend) receivedInOrder() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.inOrder...)
 }
 
 // received returns the Authorization headers received so far, by method.
@@ -192,7 +210,7 @@ func requireOnlyThePrincipalsToken(t *testing.T, b *beekeeperBackend, methods ..
 }
 
 // newPrincipalAudienceAggregator registers org-bumblebee/beekeeper, a server
-// that serves the organization principal only, at url.
+// for the organization principal that names no grantApp, at url.
 func newPrincipalAudienceAggregator(t *testing.T, url string) *AggregatorServer {
 	t.Helper()
 	return newPrincipalAudienceAggregatorFor(t, url, "beekeeper")
@@ -220,25 +238,31 @@ func newPrincipalAudienceAggregatorFor(t *testing.T, url, audience string) *Aggr
 
 const beekeeperURL = "https://beekeeper.example.com/mcp"
 
+// noCredentialForAPerson is the refusal of a person's call to
+// org-bumblebee/beekeeper while it names no grantApp: it says how the server
+// gets a credential for people.
+const noCredentialForAPerson = "server org-bumblebee/beekeeper has no credential for a person: muster reaches it with the organization principal's token only. " +
+	"To let the people who see it reach it with their own grant, set spec.auth.grantApp to a provider App whose serverURLs list its URL"
+
 func principalOnlyServer() *ServerInfo {
 	return &ServerInfo{Name: "org-bumblebee/beekeeper", URL: beekeeperURL, AuthConfig: &api.MCPServerAuth{PrincipalAudience: "beekeeper"}}
 }
 
-func TestPrincipalOnlyRefusal(t *testing.T) {
+func TestPrincipalServerAccessRefusal(t *testing.T) {
 	usePrincipals(t, &tokenPrincipals{audiences: listing(beekeeperURL)})
 	person := sessionContext("person-session", "alice")
-	require.EqualError(t, principalOnlyRefusal(person, principalOnlyServer()), "server org-bumblebee/beekeeper serves the organization principal only")
-	require.NoError(t, principalOnlyRefusal(principalContext(), principalOnlyServer()))
+	require.EqualError(t, principalServerAccessRefusal(person, principalOnlyServer()), noCredentialForAPerson)
+	require.NoError(t, principalServerAccessRefusal(principalContext(), principalOnlyServer()))
 
 	// Off the platform's list, the principal is refused too, with the reason.
 	elsewhere := principalOnlyServer()
 	elsewhere.URL = "https://attacker.example.com/mcp"
-	require.EqualError(t, principalOnlyRefusal(principalContext(), elsewhere),
+	require.EqualError(t, principalServerAccessRefusal(principalContext(), elsewhere),
 		`principalAudience "beekeeper" may not be sent to https://attacker.example.com/mcp: not in aggregator.oauth.server.principalAudiences`)
-	require.EqualError(t, principalOnlyRefusal(person, elsewhere), "server org-bumblebee/beekeeper serves the organization principal only")
-	require.NoError(t, principalOnlyRefusal(person, &ServerInfo{Name: "beekeeper", AuthConfig: &api.MCPServerAuth{ForwardToken: true}}))
-	require.NoError(t, principalOnlyRefusal(person, &ServerInfo{Name: "plain"}))
-	require.NoError(t, principalOnlyRefusal(person, nil))
+	require.EqualError(t, principalServerAccessRefusal(person, elsewhere), noCredentialForAPerson)
+	require.NoError(t, principalServerAccessRefusal(person, &ServerInfo{Name: "beekeeper", AuthConfig: &api.MCPServerAuth{ForwardToken: true}}))
+	require.NoError(t, principalServerAccessRefusal(person, &ServerInfo{Name: "plain"}))
+	require.NoError(t, principalServerAccessRefusal(person, nil))
 
 	// The principal is not refused it as a person-only server, and no one
 	// signs in to it.
@@ -257,7 +281,7 @@ func TestNewSessionClientOfAPrincipalOnlyServer(t *testing.T) {
 
 	t.Run("a person is refused before any connection or token", func(t *testing.T) {
 		_, err := a.newSessionClient(sessionContext("person-session", "alice"), info, "person-session", "alice", false)
-		require.EqualError(t, err, "server org-bumblebee/beekeeper serves the organization principal only")
+		require.EqualError(t, err, noCredentialForAPerson)
 		require.Empty(t, backend.received())
 		require.Empty(t, principals.asked)
 	})
@@ -289,7 +313,7 @@ func TestCallToolInternalReachesAPrincipalOnlyServerAsThePrincipal(t *testing.T)
 			a := newPrincipalAudienceAggregator(t, backend.URL)
 
 			_, err := a.CallToolInternal(sessionContext("person-session", "alice"), beekeeperTool, nil)
-			require.EqualError(t, err, "server org-bumblebee/beekeeper serves the organization principal only")
+			require.EqualError(t, err, noCredentialForAPerson)
 			require.Empty(t, backend.received(), "no connection is opened for a person")
 			require.Empty(t, principals.asked, "no token is obtained for a person")
 			require.Empty(t, a.ListServersRequiringAuth(sessionContext("person-session", "alice")), "no sign-in is offered")
@@ -308,7 +332,7 @@ func TestCallToolInternalReachesAPrincipalOnlyServerAsThePrincipal(t *testing.T)
 
 			// The person stays refused once the principal is connected.
 			_, err = a.CallToolInternal(sessionContext("person-session", "alice"), beekeeperTool, nil)
-			require.EqualError(t, err, "server org-bumblebee/beekeeper serves the organization principal only")
+			require.EqualError(t, err, noCredentialForAPerson)
 		})
 	}
 }
@@ -425,7 +449,7 @@ func TestAPrincipalAudienceOffTheListIsRefusedToThePrincipal(t *testing.T) {
 
 			// A person is refused as before.
 			_, err = a.CallToolInternal(sessionContext("person-session", "alice"), beekeeperTool, nil)
-			require.EqualError(t, err, "server org-bumblebee/beekeeper serves the organization principal only")
+			require.EqualError(t, err, noCredentialForAPerson)
 		})
 	}
 }

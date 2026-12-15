@@ -97,6 +97,9 @@ func (a *AggregatorServer) signInAnswer(ctx context.Context, serverName, session
 	if !ok {
 		return nil, false, fmt.Errorf("server not found: %s", serverName)
 	}
+	if reachedWithGrant(ctx, info) {
+		return a.appSignInAnswer(ctx, serverName, grantAppOf(info), sessionID, reason)
+	}
 	if !needsManualLogin(info) {
 		return authRequiredResult(serverName, reason, &api.CallToolResult{
 			Content: []any{fmt.Sprintf("Server '%s' is connected with your muster session (SSO) and has no sign-in of its own. "+

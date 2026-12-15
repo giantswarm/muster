@@ -2528,8 +2528,9 @@ func (m *musterInstanceManager) Cleanup() error {
 // suspended: true never gates either: muster must not start it, so neither
 // its state nor its tools can become ready.
 func serverExpectsReadiness(mcpServer MCPServerConfig) bool {
-	// An organization's server is its principal's alone: the harness's own
-	// session never sees it.
+	// An organization's server connects on its principal's session, or on a
+	// person's with their grant of its grantApp: never on the harness's own
+	// session at start.
 	if mockServerSuspended(mcpServer.Config) || mcpServer.Namespace != "" || principalAudienceOf(mcpServer.Config) != "" {
 		return false
 	}

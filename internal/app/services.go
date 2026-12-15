@@ -259,6 +259,11 @@ func InitializeServices(cfg *Config) (*Services, error) {
 	if err := registerOrganizationPrincipals(mergeOAuthServerConfig(cfg), namespace); err != nil {
 		return nil, err
 	}
+	// Where people's grants of provider Apps may be sent (spec.auth.grantApp),
+	// recorded before the orchestrator starts any server.
+	if err := registerGrantAppListing(config.ProviderAppsWithDefaults(cfg.MusterConfig.Aggregator.ProviderApps), cfg.MusterConfig.Outbound.PlainPrivateHosts()); err != nil {
+		return nil, err
+	}
 
 	// The namespaces whose servers expose names without the namespace. They
 	// are recorded before the orchestrator registers any server.

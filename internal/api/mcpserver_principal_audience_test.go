@@ -12,8 +12,12 @@ func TestServesOrganizationPrincipal(t *testing.T) {
 	require.False(t, (&MCPServerAuth{ForwardToken: true}).ServesOrganizationPrincipal())
 	principal := &MCPServerAuth{PrincipalAudience: "beekeeper"}
 	require.True(t, principal.ServesOrganizationPrincipal())
-	require.True(t, principal.UsesSessionAuth(), "no shared client may exist for a server that serves the principal only")
+	require.True(t, principal.UsesSessionAuth(), "no shared client may exist for a server for the principal")
 	require.True(t, principal.CanAuthenticateInteractively())
+	require.False(t, principal.ReachesPeopleWithGrant(), "without grantApp no person reaches it")
+	require.True(t, (&MCPServerAuth{PrincipalAudience: "beekeeper", GrantApp: "my-workspaces-app"}).ReachesPeopleWithGrant())
+	require.False(t, (&MCPServerAuth{GrantApp: "my-workspaces-app"}).ReachesPeopleWithGrant(), "grantApp needs principalAudience")
+	require.False(t, none.ReachesPeopleWithGrant())
 }
 
 func TestValidatePrincipalAudience(t *testing.T) {
@@ -35,6 +39,10 @@ func TestValidatePrincipalAudience(t *testing.T) {
 		"with tokenExchange":       {serverType: remote, auth: &MCPServerAuth{PrincipalAudience: "beekeeper", TokenExchange: &TokenExchangeConfig{Enabled: true}}, want: "takes no auth.tokenExchange"},
 		"with a pin":               {serverType: remote, auth: &MCPServerAuth{PrincipalAudience: "beekeeper", AuthorizationServer: &MCPServerAuthAuthorizationServer{Issuer: "https://dex.example.com"}}, want: "takes no auth.authorizationServer"},
 		"with sigv4":               {serverType: remote, auth: &MCPServerAuth{Type: MCPServerAuthTypeSigV4, PrincipalAudience: "beekeeper"}, want: "takes no auth.type sigv4"},
+		"with grantApp":            {serverType: remote, auth: &MCPServerAuth{PrincipalAudience: "beekeeper", GrantApp: "my-workspaces-app"}},
+		"grantApp alone":           {serverType: remote, auth: &MCPServerAuth{GrantApp: "my-workspaces-app"}, want: "auth.grantApp lets people reach a server for the organization principal with their grant of a provider App, so it needs auth.principalAudience"},
+		"grantApp, no App name":    {serverType: remote, auth: &MCPServerAuth{PrincipalAudience: "beekeeper", GrantApp: "My_App"}, want: `auth.grantApp "My_App" is no provider App name`},
+		"grantApp with forwarding": {serverType: remote, auth: &MCPServerAuth{PrincipalAudience: "beekeeper", GrantApp: "my-workspaces-app", ForwardToken: true}, want: "auth.principalAudience reaches the server with the organization principal's token or a person's grant of auth.grantApp only, so it takes no auth.forwardToken"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

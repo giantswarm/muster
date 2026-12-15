@@ -157,10 +157,12 @@ mcpServerSecretReferences:
 # muster (family, auth.requiredAudiences, auth.forwardToken,
 # auth.forwardIdentity, auth.tokenExchange, auth.type sigv4) or a
 # clientCredentialsSecretRef in another namespace; a reference to one of
-# muster's own Secrets; and a principalAudience whose audience and URL
-# muster.oauth.server.principalAudiences does not list. It reads the values
-# muster reads, and applies to the MCPServers muster serves. muster refuses
-# the same definitions when it runs them, with or without the policy.
+# muster's own Secrets; a principalAudience whose audience and URL
+# muster.oauth.server.principalAudiences does not list; and a grantApp whose
+# App does not list the server's URL in muster.providerApps[].serverURLs. It
+# reads the values muster reads, and applies to the MCPServers muster serves.
+# muster refuses the same definitions when it runs them, with or without the
+# policy.
 mcpServerInstallationRules:
   enabled: true
 
@@ -545,6 +547,16 @@ muster:
   # it names in spec.auth.providerApps, one X-Muster-Grant-<name> header per
   # App the person granted, and the credential provider releases each App
   # under its name with its git user. Needs muster.oauth.mcpClient.
+  # serverURLs: the URLs of servers for an organization's principal (an
+  # MCPServer with spec.auth.principalAudience) that a person reaches with
+  # their own grant of this App, as `Authorization: Bearer <access token>`,
+  # when the server names the App in spec.auth.grantApp. Whoever writes
+  # MCPServers in an organization's namespace chooses the App and the URL, so
+  # muster sends a person's grant only to a URL listed here; a server naming
+  # an App that does not list its URL is Failed (reason GrantAppNotAllowed)
+  # and no grant is read for it. Each URL is also listed for the server's
+  # audience in muster.oauth.server.principalAudiences, and is written and
+  # compared as those are.
   # Example:
   #   - name: github
   #     issuer: https://github.com/apps/giantswarm-workspaces
@@ -552,6 +564,7 @@ muster:
   #     tokenEndpoint: https://github.com/login/oauth/access_token
   #     expectedIssuer: https://github.com/login/oauth
   #     clientCredentialsSecretRef: {name: github-workspaces-app}
+  #     serverURLs: ["https://beekeeper.example.com/mcp"]
   #   - name: gitlab
   #     issuer: https://gitlab.example.com
   #     revocationEndpoint: https://gitlab.example.com/oauth/revoke

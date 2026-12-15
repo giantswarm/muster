@@ -58,11 +58,17 @@ func TestReadyConditionExplainsEachState(t *testing.T) {
 			data:    map[string]interface{}{"auth": &api.MCPServerAuth{Type: "oauth", ForwardToken: true}},
 			message: []string{"Served per session", "own token is forwarded", "no connection of its own", "No session is connected."},
 		},
-		"awaiting session, the organization principal only": {
+		"awaiting session, the organization principal": {
 			state: musterv1alpha1.MCPServerStateAwaitingSession, status: metav1.ConditionTrue, reason: "AwaitingSession",
 			data: map[string]interface{}{"auth": &api.MCPServerAuth{PrincipalAudience: "beekeeper"}},
-			message: []string{"Served per session: the organization principal of its namespace is reached with its own token for audience \"beekeeper\", and no one else",
+			message: []string{"Served per session: the organization principal of its namespace is reached with its own token for audience \"beekeeper\", and no person, as it names no grantApp",
 				"No session is connected."},
+		},
+		"awaiting session, the organization principal and its people": {
+			state: musterv1alpha1.MCPServerStateAwaitingSession, status: metav1.ConditionTrue, reason: "AwaitingSession",
+			data: map[string]interface{}{"auth": &api.MCPServerAuth{PrincipalAudience: "beekeeper", GrantApp: "my-workspaces-app"}},
+			message: []string{"Served per session: the organization principal of its namespace is reached with its own token for audience \"beekeeper\", " +
+				"and each person who sees the server with their own grant of provider App \"my-workspaces-app\"", "No session is connected."},
 		},
 		"awaiting session, exchange never made": {
 			state: musterv1alpha1.MCPServerStateAwaitingSession, status: metav1.ConditionTrue, reason: "AwaitingSession",
@@ -156,6 +162,14 @@ func TestReadyConditionExplainsEachState(t *testing.T) {
 				"auth": &api.MCPServerAuth{PrincipalAudience: "pro"}, "url": "https://attacker.example.com/mcp"},
 			status: metav1.ConditionFalse, reason: "PrincipalAudienceNotAllowed",
 			message: []string{`principalAudience "pro" may not be sent to https://attacker.example.com/mcp: not in aggregator.oauth.server.principalAudiences`},
+		},
+		"failed by a grantApp off the platform's list": {
+			state:     musterv1alpha1.MCPServerStateFailed,
+			lastError: SanitizeErrorMessage(`grantApp "my-workspaces-app" may not be sent to https://attacker.example.com/mcp: not in aggregator.providerApps[].serverURLs`),
+			data: map[string]interface{}{api.ServiceDataFailureReason: api.FailureReasonGrantAppNotAllowed,
+				"auth": &api.MCPServerAuth{PrincipalAudience: "pro", GrantApp: "my-workspaces-app"}, "url": "https://attacker.example.com/mcp"},
+			status: metav1.ConditionFalse, reason: "GrantAppNotAllowed",
+			message: []string{`grantApp "my-workspaces-app" may not be sent to https://attacker.example.com/mcp: not in aggregator.providerApps[].serverURLs`},
 		},
 		"no state yet": {
 			state: "", status: metav1.ConditionUnknown, reason: "Unknown",

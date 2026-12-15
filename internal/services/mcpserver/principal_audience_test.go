@@ -88,3 +88,69 @@ func TestStartPrincipalAudienceOffTheList(t *testing.T) {
 		})
 	}
 }
+
+// listGrantApp lets muster send a person's grant of app to url alone.
+func listGrantApp(t *testing.T, app, url string) {
+	t.Helper()
+	apps := []config.ProviderAppConfig{{Name: app, ServerURLs: []string{url}}}
+	api.RegisterGrantAppListing(func(name, serverURL string) bool { return config.ProviderAppServerURLListed(apps, name, serverURL) })
+	t.Cleanup(func() { api.RegisterGrantAppListing(nil) })
+}
+
+// TestStartGrantAppOffTheList: a server for the organization principal whose
+// grantApp the platform does not list for its URL is Failed with the refusal,
+// as its status reason, and is not retried, as a principalAudience off the
+// list is. Nothing reaches the server. Listed, it awaits its sessions as a
+// server without grantApp does.
+func TestStartGrantAppOffTheList(t *testing.T) {
+	var requests atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(ts.Close)
+	url := ts.URL + "/mcp"
+
+	tests := map[string]struct {
+		app    string
+		listed func(t *testing.T)
+		failed bool
+	}{
+		"a listed App":                 {app: "my-workspaces-app", listed: func(t *testing.T) { listGrantApp(t, "my-workspaces-app", url) }},
+		"an App that does not list it": {app: "my-workspaces-app", listed: func(t *testing.T) { listGrantApp(t, "my-workspaces-app", "https://beekeeper.example.com/mcp") }, failed: true},
+		"an App muster does not keep":  {app: "gitlab", listed: func(t *testing.T) { listGrantApp(t, "my-workspaces-app", url) }, failed: true},
+		"no listing":                   {app: "my-workspaces-app", listed: func(*testing.T) {}, failed: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			listPrincipalAudience(t, "beekeeper", url)
+			tt.listed(t)
+			var hookRan atomic.Bool
+			svc, err := NewService(&api.MCPServer{
+				Name: "beekeeper",
+				Type: api.MCPServerTypeStreamableHTTP,
+				URL:  url,
+				Auth: &api.MCPServerAuth{PrincipalAudience: "beekeeper", GrantApp: tt.app},
+			}, WithAuthRequiredHook(func(*api.MCPServer, *mcpserver.AuthRequiredError) { hookRan.Store(true) }))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = svc.Stop(context.Background()) })
+
+			err = svc.Start(t.Context())
+
+			assert.Zero(t, requests.Load(), "nothing reaches the server")
+			if !tt.failed {
+				require.True(t, api.IsAuthRequiredError(err), "awaiting its sessions: %v", err)
+				assert.Equal(t, services.StateAwaitingSession, svc.GetState())
+				assert.True(t, hookRan.Load())
+				return
+			}
+			require.ErrorIs(t, err, api.ErrGrantAppNotAllowed)
+			assert.Equal(t, services.StateFailed, svc.GetState())
+			assert.EqualError(t, svc.GetLastError(),
+				`grantApp "`+tt.app+`" may not be sent to `+url+`: not in aggregator.providerApps[].serverURLs`)
+			assert.Equal(t, api.FailureReasonGrantAppNotAllowed, svc.GetServiceData()[api.ServiceDataFailureReason])
+			assert.Nil(t, svc.GetNextRetryAfter(), "not retried")
+			assert.False(t, hookRan.Load())
+		})
+	}
+}
