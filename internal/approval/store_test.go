@@ -355,3 +355,54 @@ func TestValkeyStore_ExpiredByClockIsReplaced(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "r2", created.ID)
 }
+
+// A consumed approval restored for the retry of its call is consumed once
+// more, by one of concurrent retries, and then gone; a request holding its
+// binding is never overwritten.
+func TestStore_Restore(t *testing.T) {
+	stores(t, func(t *testing.T, store api.ApprovalStore) {
+		ctx := t.Context()
+		request := newRequest(t, "r1", alice, "s1", map[string]any{"pr": 1.0})
+		_, err := store.Create(ctx, request)
+		require.NoError(t, err)
+		require.NoError(t, store.Decide(ctx, "r1", true, alice))
+		consumed, err := store.Consume(ctx, request.BindingKey())
+		require.NoError(t, err)
+
+		restored := *consumed
+		restored.Restored = true
+		require.NoError(t, store.Restore(ctx, &restored))
+		require.ErrorIs(t, store.Restore(ctx, &restored), api.ErrApprovalBindingTaken, "one restore per binding")
+
+		var approved atomic.Int32
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				if got, err := store.Consume(ctx, request.BindingKey()); err == nil && got.Status == api.ApprovalStatusApproved {
+					assert.Equal(t, alice, got.DecidedBy)
+					assert.True(t, got.Restored)
+					assert.Equal(t, request.Arguments, got.Arguments)
+					approved.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		assert.Equal(t, int32(1), approved.Load(), "single use after a restore too")
+
+		pending := newRequest(t, "r2", alice, "s1", map[string]any{"pr": 1.0})
+		_, err = store.Create(ctx, pending)
+		require.NoError(t, err)
+		require.ErrorIs(t, store.Restore(ctx, &restored), api.ErrApprovalBindingTaken, "a pending request keeps its binding")
+		kept, err := store.Find(ctx, request.BindingKey())
+		require.NoError(t, err)
+		assert.Equal(t, "r2", kept.ID)
+
+		expired := restored
+		expired.ID, expired.SessionID, expired.ExpiresAt = "r3", "s3", time.Now().Add(-time.Second)
+		require.ErrorIs(t, store.Restore(ctx, &expired), api.ErrApprovalNotFound)
+
+		declined := restored
+		declined.ID, declined.SessionID, declined.Status = "r4", "s4", api.ApprovalStatusDeclined
+		require.Error(t, store.Restore(ctx, &declined), "only an approval is restored")
+	})
+}
