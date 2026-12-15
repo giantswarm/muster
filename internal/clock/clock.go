@@ -68,6 +68,12 @@ func Now() time.Time {
 	return process().Now()
 }
 
+// Controlled reports whether the test harness controls the process clock:
+// false in production, where it is the system time.
+func Controlled() bool {
+	return process().controlled != nil
+}
+
 // Offset returns how far the process clock has been advanced past the time it
 // started from; always zero in production.
 func Offset() time.Duration {

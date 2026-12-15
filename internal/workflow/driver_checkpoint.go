@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"sync"
+	"time"
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/workflow/runstore"
@@ -22,6 +23,9 @@ type checkpointer struct {
 	run      *runstore.Run
 	workflow *api.Workflow
 	recorded map[string]interface{}
+	// lease is the token of this drive's lease, which each of its writes
+	// presents: a drive whose lease was taken writes nothing more.
+	lease string
 	// good is the state as of the start of the step running now, nothing in
 	// flight: what a failed run keeps, so a retry goes on from that step.
 	good json.RawMessage
@@ -29,24 +33,45 @@ type checkpointer struct {
 	// woke is set until the first step this replica runs of the run: it
 	// started, or woke, and cancelWhen is checked then.
 	woke bool
+	// stop cancels the calls of the step running now, with the cause the
+	// lease was lost for; nil when nothing runs.
+	stop context.CancelCauseFunc
 
 	mu              sync.Mutex
 	cancelRequested bool
-	leaseLost       bool
+	leaseLost       error
+	// leaseUntil is when the lease runs out unless it is renewed, as the
+	// store last granted it.
+	leaseUntil time.Time
 }
 
 var _ runHooks = (*checkpointer)(nil)
+
+// errLeaseGone is the cause a drive's calls are cancelled with when it
+// lost its run's lease: the replica that resumes the run calls what is
+// still to be called, its cleanup steps included.
+var errLeaseGone = errors.New("the replica lost the lease of the workflow run")
+
+// checkpointer returns the checkpointer of a drive of run, which this
+// replica claimed or created: it holds the lease run names.
+func (d *driver) checkpointer(run *runstore.Run, workflow *api.Workflow, recorded map[string]interface{}) *checkpointer {
+	c := &checkpointer{d: d, run: run, workflow: workflow, recorded: recorded, lease: run.LeaseOwner}
+	if run.LeaseUntil != nil {
+		c.leaseUntil = *run.LeaseUntil
+	}
+	return c
+}
 
 // beforeStep implements runHooks: a run stops before its next step once
 // someone asked to cancel it, once another replica took its lease, or when
 // its cancelWhen holds.
 func (c *checkpointer) beforeStep(ctx context.Context, st *runState) *runEnd {
 	c.mu.Lock()
-	cancel, lost := c.cancelRequested, c.leaseLost
+	cancel, lost := c.cancelRequested, c.leaseLost != nil
 	c.mu.Unlock()
 	switch {
 	case lost:
-		return &runEnd{err: c.lostError(), failed: true, failure: c.lostError().Error()}
+		return c.lostEnd()
 	case cancel:
 		step := ""
 		if st.Next < len(c.workflow.Steps) {
@@ -60,6 +85,9 @@ func (c *checkpointer) beforeStep(ctx context.Context, st *runState) *runEnd {
 
 // afterStep implements runHooks.
 func (c *checkpointer) afterStep(ctx context.Context, st *runState, records []stepMetadata, attempt int) *runEnd {
+	if c.lost() {
+		return c.lostEnd()
+	}
 	st.InFlight = st.Next < len(c.workflow.Steps)
 	rows := c.rows(ctx, st, records, attempt)
 	good, err := c.d.encodeState(st.settled(), c.recorded)
@@ -72,17 +100,17 @@ func (c *checkpointer) afterStep(ctx context.Context, st *runState, records []st
 	until := c.d.now().Add(c.d.cfg.lease)
 	c.run.LeaseUntil = &until
 	c.run.Subscriptions = st.subscriptions()
-	cancel, err := c.d.cfg.store.Checkpoint(context.WithoutCancel(ctx), c.d.cfg.owner, c.run, rows, nil)
+	cancel, err := c.d.cfg.store.Checkpoint(context.WithoutCancel(ctx), c.lease, c.run, rows, nil)
 	switch {
 	case errors.Is(err, runstore.ErrLeaseLost):
-		c.markLost()
-		return &runEnd{err: c.lostError(), failed: true, failure: c.lostError().Error()}
+		c.markLost(errMoved)
+		return c.lostEnd()
 	case err != nil:
 		err = c.d.storeFailure(ctx, c.run.Workflow, err)
 		return &runEnd{err: err, failed: true, failure: err.Error()}
 	}
 	c.good = good
-	c.setCancel(cancel)
+	c.renewed(until, cancel)
 	return nil
 }
 
@@ -157,29 +185,74 @@ func (c *checkpointer) setCancel(requested bool) {
 	c.mu.Unlock()
 }
 
-// markLost notes that another replica took the run's lease.
-func (c *checkpointer) markLost() {
+// renewed notes the lease the store granted until until, and whether
+// someone asked to cancel the run.
+func (c *checkpointer) renewed(until time.Time, cancelRequested bool) {
 	c.mu.Lock()
-	c.leaseLost = true
+	c.leaseUntil = until
 	c.mu.Unlock()
+	c.setCancel(cancelRequested)
 }
 
-// lost reports whether another replica took the run's lease.
+// Why a drive lost its run's lease.
+var (
+	// errMoved: another claim of the run took it.
+	errMoved = errors.New("moved to another replica while this one ran it")
+	// errLeaseRanOut: the store did not answer while the lease ran out,
+	// so another claim of the run may take it at any moment.
+	errLeaseRanOut = errors.New("stopped on this replica: its lease ran out while the run store did not answer, and the replica that claims the run next resumes it")
+)
+
+// markLost notes that the drive lost the run's lease, for why, and
+// cancels the calls of the step running now: once a lease is lost, another
+// claim of the run may drive it, so this drive neither calls nor writes
+// anything more.
+func (c *checkpointer) markLost(why error) {
+	c.mu.Lock()
+	first := c.leaseLost == nil
+	if first {
+		c.leaseLost = why
+	}
+	c.mu.Unlock()
+	if first {
+		logging.Warn("WorkflowRuns", "Run %s of workflow %s %v", c.run.ID, c.run.Workflow, why)
+		if c.stop != nil {
+			c.stop(fmt.Errorf("%w: %w", errLeaseGone, why))
+		}
+	}
+}
+
+// lost reports whether the drive lost the run's lease.
 func (c *checkpointer) lost() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.leaseLost
+	return c.leaseLost != nil
 }
 
 func (c *checkpointer) lostError() error {
-	return fmt.Errorf("workflow run %s moved to another replica while this one ran it: follow it with core_workflow_run_get", c.run.ID)
+	c.mu.Lock()
+	why := c.leaseLost
+	c.mu.Unlock()
+	if why == nil {
+		why = errMoved
+	}
+	return fmt.Errorf("workflow run %s %v: follow it with core_workflow_run_get", c.run.ID, why)
+}
+
+// lostEnd is the end of a drive that lost its run's lease.
+func (c *checkpointer) lostEnd() *runEnd {
+	err := c.lostError()
+	return &runEnd{err: err, failed: true, failure: err.Error()}
 }
 
 // renew renews the run's lease every third of its duration until the
-// returned function is called, and notes a cancel request or the lease's
-// loss on c.
+// returned function is called, and notes a cancel request on c. It marks
+// the lease lost when the store refuses to renew it, and when renewals
+// failed until the next would come after the lease ran out: the drive
+// stops before another replica may take the run.
 func (d *driver) renew(ctx context.Context, c *checkpointer) (stop func()) {
-	ticker := d.cfg.clock.NewTicker(d.cfg.lease / 3)
+	interval := d.cfg.lease / 3
+	ticker := d.cfg.clock.NewTicker(interval)
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -190,15 +263,20 @@ func (d *driver) renew(ctx context.Context, c *checkpointer) (stop func()) {
 			case <-done:
 				return
 			case <-ticker.C():
-				cancel, err := d.cfg.store.Renew(context.WithoutCancel(ctx), c.run.ID, d.cfg.owner, d.now().Add(d.cfg.lease))
+				until := d.now().Add(d.cfg.lease)
+				cancel, err := d.cfg.store.Renew(context.WithoutCancel(ctx), c.run.ID, c.lease, until)
 				switch {
 				case errors.Is(err, runstore.ErrLeaseLost):
-					c.markLost()
+					c.markLost(errMoved)
 					return
 				case err != nil:
 					logging.Warn("WorkflowRuns", "Failed to renew the lease of run %s: %v", c.run.ID, err)
+					if c.runsOutBefore(d.now().Add(interval)) {
+						c.markLost(errLeaseRanOut)
+						return
+					}
 				default:
-					c.setCancel(cancel)
+					c.renewed(until, cancel)
 				}
 			}
 		}
@@ -208,6 +286,13 @@ func (d *driver) renew(ctx context.Context, c *checkpointer) (stop func()) {
 		ticker.Stop()
 		wg.Wait()
 	}
+}
+
+// runsOutBefore reports whether the lease runs out before at.
+func (c *checkpointer) runsOutBefore(at time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !c.leaseUntil.After(at)
 }
 
 // redactedArgs returns a step's arguments as a run keeps them: the

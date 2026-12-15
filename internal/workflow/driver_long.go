@@ -87,8 +87,9 @@ func (d *driver) readSignals(ctx context.Context, id string, st *runState) error
 
 // suspend keeps a run a step made wait: the rows of its steps so far, its
 // state with what it waits for, and status waiting until its wake time. The
-// run gives up its lease. What came while it still ran -- a signal, the end
-// of the child it waits for, a cancel request -- wakes it at once.
+// run gives up its lease. What came while it still ran -- a signal, a
+// cancel request -- wakes it at once; so does the end of the child it
+// waits for, in the same write (runstore.Store.Checkpoint).
 func (d *driver) suspend(ctx context.Context, c *checkpointer, st *runState, end runEnd) runEnd {
 	run := c.run
 	if c.lost() {
@@ -110,8 +111,8 @@ func (d *driver) suspend(ctx context.Context, c *checkpointer, st *runState, end
 		return d.finish(ctx, c, st, runEnd{err: err, failed: true, failure: err.Error()})
 	}
 	run.State, run.Status, run.WakeAt, run.LeaseOwner, run.LeaseUntil = state, runstore.StatusWaiting, wake, "", nil
-	run.Subscriptions = st.subscriptions()
-	cancel, err := d.cfg.store.Checkpoint(context.WithoutCancel(ctx), d.cfg.owner, run, rows, events)
+	run.Subscriptions, run.AwaitedChild = st.subscriptions(), wait.ChildRunID
+	cancel, err := d.cfg.store.Checkpoint(context.WithoutCancel(ctx), c.lease, run, rows, events)
 	switch {
 	case errors.Is(err, runstore.ErrLeaseLost):
 		return end
@@ -154,8 +155,8 @@ func cancelWhenBound(workflow *api.Workflow, st *runState, wake *time.Time) *tim
 }
 
 // wokenWhileRunning reports whether what wakes a waiting run came while the
-// run still ran: a signal it has not read, or the end of the child it waits
-// for. The signal or the child's end saw it running and woke nothing.
+// run still ran: a signal it has not read, or an occurrence it waits for.
+// The signal or the delivery saw it running and woke nothing.
 func (d *driver) wokenWhileRunning(ctx context.Context, id string, st *runState) bool {
 	events, err := d.cfg.store.Events(ctx, runstore.EventFilter{
 		AfterSeq: st.SignalSeq, RunID: id, Types: []runstore.EventType{runstore.EventSignalled}, Limit: 1,
@@ -163,14 +164,7 @@ func (d *driver) wokenWhileRunning(ctx context.Context, id string, st *runState)
 	if err != nil || len(events) > 0 {
 		return true
 	}
-	if d.deliveredWhileRunning(ctx, id, st) {
-		return true
-	}
-	if st.Waiting == nil || st.Waiting.ChildRunID == "" {
-		return false
-	}
-	child, err := d.cfg.store.Get(ctx, st.Waiting.ChildRunID)
-	return err != nil || child.Status.Ended()
+	return d.deliveredWhileRunning(ctx, id, st)
 }
 
 // deliveredWhileRunning reports whether an occurrence of a subscription

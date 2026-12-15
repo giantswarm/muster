@@ -131,7 +131,10 @@ namespaces, waits on events and concurrency limits are described in
   start, and fails its start when it does not answer.
 - When the store cannot keep a run (a database outage), the call fails with
   `the workflow run store failed`, and
-  `muster_workflow_run_store_errors_total` counts it.
+  `muster_workflow_run_store_errors_total` counts it. A run whose end, or
+  wait, could not be kept keeps its lease until it runs out; then any
+  replica, the one that held it included, claims it and goes on from its
+  last checkpoint.
 
 A run keeps the Workflow spec it started with (later edits apply to new runs
 only), its input (with every value passed to a sensitive tool argument
@@ -164,9 +167,21 @@ Statuses: `queued`, `running`, `waiting` (open) and `completed`, `failed`,
   flight, before that step starts.
 - A worker on every replica claims the runs that are due: queued runs, waiting
   runs whose wake time passed, and running runs whose lease expired because
-  their replica stopped. Postgres hands them out with `FOR UPDATE SKIP
-  LOCKED`; there is no leader. A replica renews the lease of a run it drives
-  every 10 s (the lease lasts 30 s) and polls for due runs about every second.
+  their replica stopped or could not keep their progress. Postgres hands them
+  out with `FOR UPDATE SKIP LOCKED`; there is no leader. A replica renews the
+  lease of a run it drives every 10 s (the lease lasts 30 s) and polls for due
+  runs about every second.
+- A lease belongs to one claim of a run, and every write of that drive
+  presents it: once another claim took the run, the drive writes nothing
+  more. A drive that loses its lease -- another replica took it, or its
+  renewals failed until the next would come after the lease ran out, about
+  20 s into a database outage -- cancels the calls of the step in flight and
+  runs no `onFailure` steps: the replica that resumes the run repeats or fails
+  that step ([Crashes and idempotency](#crashes-and-idempotency)) and runs
+  them.
+- Leases run by the database's clock: each replica measures how far its own
+  clock is from the database's every minute, so replicas whose clocks
+  disagree do not take each other's runs.
 - A resumed run acts as whoever started it: an organization principal from
   its own credentials, a person from their muster session (with their login's
   ID token when muster signs people in). When muster cannot act as them any
@@ -328,7 +343,9 @@ where it is. An `end` in the body ends the whole run. The repeat's result is
 A workflow step starts a run of another workflow as its child: in the same
 namespace, acting as whoever started this run, with `args` as its input and
 `parent_run_id` naming this run. The child is queued and a worker runs it;
-this run waits (no wake time) until the child ended, which wakes it. The
+this run waits (no wake time) until the child ended: the write that keeps the
+child's end makes this run due in the same transaction, and a run that starts
+waiting for a child that already ended is due at once. The
 step's result is `{runId, status, output, error}`, `output` being what the
 child returned; a child that failed or was cancelled fails the step
 (allowFailure applies). Children nest at most 8 deep, so a workflow that

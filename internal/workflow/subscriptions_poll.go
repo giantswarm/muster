@@ -54,7 +54,7 @@ func (s *subscriptions) poll(ctx context.Context) {
 	if room == 0 || !s.d.cfg.ready() || s.syncedAt().IsZero() {
 		return
 	}
-	claimed, err := s.d.cfg.store.ClaimSubscriptions(ctx, s.d.cfg.owner, s.d.now(), pollLease, room)
+	claimed, err := s.d.cfg.store.ClaimSubscriptions(ctx, s.d.newLease(), s.d.now(), pollLease, room)
 	if err != nil {
 		logging.Warn("WorkflowRuns", "Failed to claim due event subscriptions: %v", err)
 		return
@@ -78,12 +78,18 @@ func (s *subscriptions) poll(ctx context.Context) {
 // found. A subscription polled for the first time that was made after this
 // replica last read the Workflows -- by another replica, for a Workflow
 // this one does not know yet -- has it read them first, at most every
-// minResync.
+// minResync. A subscription whose Workflows this replica does not know is
+// held: neither polled nor moved past an occurrence, which would then
+// start none of their runs.
 func (s *subscriptions) pollOne(ctx context.Context, sub *runstore.Subscription) {
 	if synced := s.syncedAt(); sub.Cursor == nil && sub.CreatedAt.After(synced) && !s.d.now().Before(synced.Add(minResync)) {
 		s.sync(ctx)
 	}
 	now := s.d.now()
+	if why := s.unknownTriggers(sub); why != "" {
+		s.hold(ctx, sub, now, why)
+		return
+	}
 	settlement := runstore.Settlement{At: now, Cursor: sub.Cursor}
 	result, err := s.pollEvents(ctx, sub, now)
 	if err != nil {
@@ -103,7 +109,7 @@ func (s *subscriptions) pollOne(ctx context.Context, sub *runstore.Subscription)
 		}
 		settlement.Deliveries = s.deliveries(ctx, sub, result.Events)
 	}
-	out, err := s.d.cfg.store.Deliver(context.WithoutCancel(ctx), s.d.cfg.owner, sub.ID, settlement)
+	out, err := s.d.cfg.store.Deliver(context.WithoutCancel(ctx), sub.LeaseOwner, sub.ID, settlement)
 	switch {
 	case errors.Is(err, runstore.ErrLeaseLost):
 		logging.Debug("WorkflowRuns", "Subscription %s moved to another replica while this one polled it", sub.ID)
@@ -115,6 +121,25 @@ func (s *subscriptions) pollOne(ctx context.Context, sub *runstore.Subscription)
 	s.d.cfg.metrics.recordDelivered(ctx, sub.Event, out, settlement.Condition == runstore.SubscriptionGap)
 	if len(out.Started) > 0 || out.Received > 0 {
 		s.d.wakeWorker()
+	}
+}
+
+// hold gives a subscription back unpolled, its cursor where it was, due
+// again once the Workflows may have been read again: why says what this
+// replica does not know of them. One whose Workflows could not be read says
+// so in its condition.
+func (s *subscriptions) hold(ctx context.Context, sub *runstore.Subscription, now time.Time, why string) {
+	settlement := runstore.Settlement{At: now, Cursor: sub.Cursor, NextPoll: now.Add(minResync),
+		Condition: sub.Condition, Reason: sub.Reason}
+	s.mu.Lock()
+	_, unread := s.unread[sub.Namespace]
+	s.mu.Unlock()
+	if unread {
+		settlement.Condition, settlement.Reason = runstore.SubscriptionUnobserved, why
+	}
+	logging.Debug("WorkflowRuns", "Subscription %s to %s is not polled yet: %s", sub.ID, sub.Event, why)
+	if _, err := s.d.cfg.store.Deliver(context.WithoutCancel(ctx), sub.LeaseOwner, sub.ID, settlement); err != nil && !errors.Is(err, runstore.ErrLeaseLost) {
+		logging.Warn("WorkflowRuns", "Failed to give back subscription %s to %s: %v", sub.ID, sub.Event, err)
 	}
 }
 

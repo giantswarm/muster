@@ -14,17 +14,18 @@ import (
 // concurrent use.
 type Store interface {
 	// Create inserts run and appends events for it. A run created as
-	// running holds the lease of run.LeaseOwner. A queued run with Limits
+	// running holds the lease run.LeaseOwner names. A queued run with Limits
 	// is admitted when each of its limits has room; else Create sets its
 	// Held and appends a held event: no replica claims it until it is
 	// admitted, when an admitted run of its workflow that shares a key
 	// ends.
 	Create(ctx context.Context, run *Run, events ...Event) error
 
-	// ClaimRun leases the queued, admitted run id to owner until
-	// now+lease, marks it running and appends events: the run a caller
-	// created queued to drive it inline. It reports false, and changes
-	// nothing, when the run is not queued, is held, or does not exist.
+	// ClaimRun leases the queued, admitted run id to owner (a lease token
+	// of the caller's) until now+lease, marks it running and appends
+	// events: the run a caller created queued to drive it inline. It
+	// reports false, and changes nothing, when the run is not queued, is
+	// held, or does not exist.
 	ClaimRun(ctx context.Context, id, owner string, now time.Time, lease time.Duration, events ...Event) (*Run, bool, error)
 
 	// Get returns the run whole, or ErrNotFound.
@@ -37,32 +38,39 @@ type Store interface {
 	Steps(ctx context.Context, runID string) ([]Step, error)
 
 	// Checkpoint writes what the driver owns of run -- status, result,
-	// error, started, ended and wake times, lease, state, subscriptions and
-	// the truncated flag -- and appends steps and events, in one
-	// transaction and only while owner holds the run's lease (ErrLeaseLost
-	// otherwise). It reports whether someone asked to cancel the run. A run
-	// with Limits that ends admits the held runs its end makes room for.
+	// error, started, ended and wake times, the child it awaits, lease,
+	// state, subscriptions and the truncated flag -- and appends steps and
+	// events, in one transaction and only while owner is the run's lease
+	// (ErrLeaseLost otherwise): a driver whose lease expired and was taken,
+	// by another replica or by its own, writes nothing more. It reports
+	// whether someone asked to cancel the run. A run with Limits that ends
+	// admits the held runs its end makes room for. A run that ends makes
+	// its waiting parent due, and a run that waits for an AwaitedChild that
+	// ended is due at once: no child's end is lost between the two runs'
+	// writes.
 	Checkpoint(ctx context.Context, owner string, run *Run, steps []Step, events []Event) (cancelRequested bool, err error)
 
-	// Renew extends owner's lease on the run to until, and reports whether
-	// someone asked to cancel the run (ErrLeaseLost when owner holds no
-	// lease on it any more).
+	// Renew extends the lease owner on the run to until, and reports
+	// whether someone asked to cancel the run (ErrLeaseLost when owner is
+	// not its lease any more).
 	Renew(ctx context.Context, runID, owner string, until time.Time) (cancelRequested bool, err error)
 
-	// Claim leases up to limit due runs to owner until now+lease and marks
-	// them running: queued runs, waiting runs whose wake time is past, and
-	// running runs whose lease expired. Two replicas never claim the same
-	// run, and a replica never claims a run whose lease it holds itself: a
-	// replica names itself anew whenever it starts, so such a run is one it
-	// still drives, its lease only late to be renewed.
-	Claim(ctx context.Context, owner string, now time.Time, lease time.Duration, limit int) ([]Claimed, error)
+	// Claim leases up to limit due runs to owner, a lease token new to this
+	// claim, until now+lease and marks them running: queued runs, waiting
+	// runs whose wake time is past, and running runs whose lease expired.
+	// Two replicas never claim the same run. It never claims a run skip
+	// names: the caller still drives those, their leases only late to be
+	// renewed. A run whose lease the caller held but no longer drives -- a
+	// write of it failed -- is claimed again once that lease expired.
+	Claim(ctx context.Context, owner string, now time.Time, lease time.Duration, limit int, skip []string) ([]Claimed, error)
 
 	// Update changes a run under its row lock, whoever holds its lease, and
 	// appends the events change returns: cancel and retry. It writes what
 	// Checkpoint writes, the cancel request and the starter. An error from
 	// change leaves the run as it was and is returned. A run with Limits
 	// that ends admits held runs as Checkpoint does; one that change opens
-	// again (retry) is admitted or held as Create does.
+	// again (retry) is admitted or held as Create does. A run change ends
+	// makes its waiting parent due, as Checkpoint does.
 	Update(ctx context.Context, id string, change func(*Run) ([]Event, error)) (*Run, error)
 
 	// Events returns the run events filter selects after filter.After, in
@@ -108,6 +116,11 @@ type Store interface {
 	// no one used since unusedSince that no open run is subscribed to, and
 	// returns how many it deleted.
 	DropSubscriptions(ctx context.Context, unusedSince time.Time) (int, error)
+
+	// Now is the store's current time. Replicas that share a store time
+	// their runs by it, so a replica whose own clock is off neither takes
+	// leases that have not expired nor keeps ones that have.
+	Now(ctx context.Context) (time.Time, error)
 
 	// Close releases the store's resources.
 	Close()

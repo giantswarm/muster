@@ -77,7 +77,7 @@ func subscribedReplica(t *testing.T, store runstore.Store, clk *testingclock.Fak
 		api.RegisterMCPEventPoller(nil)
 	})
 	d := testReplica(t, store, clk, &recordingCaller{}, nil)
-	d.cfg.workflows = func(context.Context) []api.Workflow { return workflows }
+	d.cfg.workflows = func(context.Context) ([]api.Workflow, map[string]error) { return workflows, nil }
 	d.cfg.namespaces = func(context.Context) []string { return []string{"muster", "org-a"} }
 	return d
 }
@@ -200,4 +200,57 @@ func TestPollInterval(t *testing.T) {
 	assert.Equal(t, maxPollInterval, backoff(30))
 	assert.Equal(t, "e1", eventID(api.MCPEventOccurrence{EventID: "e1"}))
 	assert.Contains(t, eventID(api.MCPEventOccurrence{Name: "x"}), "sha256:")
+}
+
+func TestASubscriptionWhoseWorkflowsCannotBeReadIsHeldWhereItWas(t *testing.T) {
+	eachStore(t, func(t *testing.T, store runstore.Store) {
+		clk, ctx := testingclock.NewFakeClock(driverT0), context.Background()
+		c1, c2 := "c1", "c2"
+		poller := &fakePoller{next: func(req api.MCPEventPollRequest) (*api.MCPEventPollResult, error) {
+			switch {
+			case req.Cursor == nil:
+				return &api.MCPEventPollResult{Events: []api.MCPEventOccurrence{}, Cursor: &c1}, nil
+			case *req.Cursor == c1:
+				return &api.MCPEventPollResult{Events: []api.MCPEventOccurrence{occurrence("e1", "A", "Up Next")}, Cursor: &c2}, nil
+			}
+			return &api.MCPEventPollResult{Events: []api.MCPEventOccurrence{}, Cursor: &c2}, nil
+		}}
+		d := subscribedReplica(t, store, clk, poller)
+		var listErr error
+		d.cfg.workflows = func(context.Context) ([]api.Workflow, map[string]error) {
+			if listErr != nil {
+				return nil, map[string]error{"org-a": listErr}
+			}
+			return []api.Workflow{boardWorkflow()}, nil
+		}
+		subscription := func() *runstore.Subscription {
+			subs, err := store.Subscriptions(ctx)
+			require.NoError(t, err)
+			require.Len(t, subs, 1)
+			return subs[0]
+		}
+		tick(d)
+		require.Len(t, poller.polls, 1)
+
+		listErr = errors.New("the API server is unreachable")
+		clk.Step(2 * time.Minute)
+		tick(d)
+		assert.Len(t, poller.polls, 1, "not polled while which runs its occurrences start is not known")
+		held := subscription()
+		assert.Equal(t, c1, *held.Cursor, "its cursor stays where it was")
+		assert.Equal(t, runstore.SubscriptionUnobserved, held.Condition)
+		assert.Contains(t, held.Reason, "the Workflows of namespace org-a could not be read")
+		assert.Contains(t, held.Reason, "the API server is unreachable")
+
+		listErr = nil
+		clk.Step(2 * time.Minute)
+		tick(d)
+		require.Len(t, poller.polls, 2)
+		assert.Equal(t, c1, *poller.polls[1].Cursor)
+		page, err := store.List(ctx, runstore.ListOptions{Namespaces: []string{"org-a"}})
+		require.NoError(t, err)
+		require.Len(t, page.Runs, 1, "the occurrence starts its run once the Workflows are read")
+		assert.Equal(t, "A", page.Runs[0].Subject)
+		assert.Equal(t, runstore.SubscriptionObserving, subscription().Condition)
+	})
 }

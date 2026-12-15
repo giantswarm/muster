@@ -65,6 +65,8 @@ func testStore(t *testing.T, open func(t *testing.T) Store) {
 	t.Run("Deliver", func(t *testing.T) { testDeliver(t, open(t)) })
 	t.Run("DropSubscriptions", func(t *testing.T) { testDropSubscriptions(t, open(t)) })
 	t.Run("DryRuns", func(t *testing.T) { testDryRuns(t, open(t)) })
+	t.Run("ChildEndWakesItsParent", func(t *testing.T) { testChildEndWakesItsParent(t, open(t)) })
+	t.Run("Now", func(t *testing.T) { testNow(t, open(t)) })
 }
 
 func testCreateAndGet(t *testing.T, s Store) {
@@ -204,7 +206,7 @@ func testClaim(t *testing.T, s Store) {
 		require.NoError(t, s.Create(ctx, r))
 	}
 
-	claimed, err := s.Claim(ctx, "replica-a", t0.Add(10*time.Second), 30*time.Second, 10)
+	claimed, err := s.Claim(ctx, "replica-a", t0.Add(10*time.Second), 30*time.Second, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, claimed, 1)
 	assert.Equal(t, queued.ID, claimed[0].Run.ID)
@@ -213,7 +215,7 @@ func testClaim(t *testing.T, s Store) {
 	assert.Equal(t, "replica-a", claimed[0].Run.LeaseOwner)
 	assert.Equal(t, t0.Add(10*time.Second), *claimed[0].Run.StartedAt)
 
-	claimed, err = s.Claim(ctx, "replica-b", t0.Add(2*time.Minute), 30*time.Second, 10)
+	claimed, err = s.Claim(ctx, "replica-b", t0.Add(2*time.Minute), 30*time.Second, 10, nil)
 	require.NoError(t, err)
 	got := map[string]Status{}
 	for _, c := range claimed {
@@ -224,13 +226,19 @@ func testClaim(t *testing.T, s Store) {
 	assert.Equal(t, map[string]Status{waiting.ID: StatusWaiting, stuck.ID: StatusRunning, queued.ID: StatusRunning}, got,
 		"due: a wake time passed and expired leases, the first claim's included")
 
-	again, err := s.Claim(ctx, "replica-c", t0.Add(2*time.Minute), 30*time.Second, 10)
+	again, err := s.Claim(ctx, "replica-c", t0.Add(2*time.Minute), 30*time.Second, 10, nil)
 	require.NoError(t, err)
 	assert.Empty(t, again, "a claimed run is not due again while its lease lasts")
 
-	own, err := s.Claim(ctx, "replica-b", t0.Add(10*time.Minute), 30*time.Second, 10)
+	own, err := s.Claim(ctx, "replica-b/2", t0.Add(10*time.Minute), 30*time.Second, 10, []string{waiting.ID, stuck.ID})
 	require.NoError(t, err)
-	assert.Empty(t, own, "a replica never claims a run it holds the lease of: it still drives it")
+	require.Len(t, own, 1, "the claimer skips the runs it still drives, and claims again one whose expired lease it held")
+	assert.Equal(t, queued.ID, own[0].Run.ID)
+	assert.Equal(t, "replica-b/2", own[0].Run.LeaseOwner)
+	_, err = s.Renew(ctx, queued.ID, "replica-b", t0.Add(11*time.Minute))
+	assert.ErrorIs(t, err, ErrLeaseLost, "the lease of an earlier claim of the run renews nothing")
+	_, err = s.Checkpoint(ctx, "replica-b", own[0].Run, nil, nil)
+	assert.ErrorIs(t, err, ErrLeaseLost, "nor does it write")
 }
 
 func testUpdate(t *testing.T, s Store) {

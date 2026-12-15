@@ -102,7 +102,7 @@ func (p *Postgres) ClaimRun(ctx context.Context, id, owner string, now time.Time
 	var claimed *Run
 	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `UPDATE `+runsTable+` SET status = 'running', lease_owner = $2, lease_until = $3,
-			started_at = coalesce(started_at, $4), wake_at = NULL
+			started_at = coalesce(started_at, $4), wake_at = NULL, awaited_child = NULL
 			WHERE id = $1 AND status = 'queued' AND held IS NULL RETURNING `+runColumns,
 			id, owner, now.Add(lease), now)
 		if err != nil {

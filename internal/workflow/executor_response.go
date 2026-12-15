@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/giantswarm/muster/v5/internal/api"
@@ -115,6 +116,11 @@ func (we *WorkflowExecutor) runOnFailure(ctx context.Context, workflow *api.Work
 // forced to allow failure, their calls named "<kind>.<step>".
 func (we *WorkflowExecutor) runCleanup(ctx context.Context, workflowName, kind string, steps []api.WorkflowSubStep, execCtx *executionContext) {
 	if len(steps) == 0 {
+		return
+	}
+	if errors.Is(context.Cause(ctx), errLeaseGone) {
+		// The replica that resumes the run runs them.
+		logging.Debug("WorkflowExecutor", "Not running the %s steps of workflow %s here: %v", kind, workflowName, context.Cause(ctx))
 		return
 	}
 	logging.Debug("WorkflowExecutor", "Running %d %s step(s) for workflow %s", len(steps), kind, workflowName)

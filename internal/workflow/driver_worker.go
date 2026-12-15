@@ -77,23 +77,24 @@ func (d *driver) wakeWorker() {
 }
 
 // work claims due runs once per poll interval (give or take a fifth, so
-// replicas do not poll in step) or when woken, and maintains the store.
+// replicas do not poll in step) or when woken, and maintains the store. It
+// reads the store's clock before its first claim, and every countInterval.
 func (d *driver) work(ctx context.Context) {
 	defer close(d.done)
 	nextPrune, nextCount := d.now(), d.now()
 	for {
+		if !d.now().Before(nextCount) {
+			d.syncClock(ctx)
+			d.count(ctx)
+			nextCount = d.now().Add(countInterval)
+		}
 		wakes := d.wakes.Load()
 		d.claim(ctx)
 		d.subs.tick(ctx)
 		d.wakes.Add(-wakes)
-		now := d.now()
-		if !now.Before(nextPrune) {
+		if now := d.now(); !now.Before(nextPrune) {
 			d.prune(ctx)
 			nextPrune = now.Add(pruneInterval)
-		}
-		if !now.Before(nextCount) {
-			d.count(ctx)
-			nextCount = now.Add(countInterval)
 		}
 		jitter := time.Duration(float64(d.cfg.poll) * (0.8 + 0.4*rand.Float64())) //nolint:gosec // spreading polls needs no secure randomness
 		timer := d.cfg.clock.NewTimer(jitter)
@@ -115,7 +116,7 @@ func (d *driver) claim(ctx context.Context) {
 	if room == 0 || !d.cfg.ready() {
 		return // no tool can be called before the aggregator serves
 	}
-	claimed, err := d.cfg.store.Claim(ctx, d.cfg.owner, d.now(), d.cfg.lease, room)
+	claimed, err := d.cfg.store.Claim(ctx, d.newLease(), d.now(), d.cfg.lease, room, d.driven())
 	if err != nil {
 		logging.Warn("WorkflowRuns", "Failed to claim due workflow runs: %v", err)
 		return
@@ -124,8 +125,10 @@ func (d *driver) claim(ctx context.Context) {
 		d.slots <- struct{}{}
 		d.resumes.Add(1)
 		done := clock.Track("workflow-run")
+		release := d.drive(c.Run.ID)
 		go func(c runstore.Claimed) {
 			defer func() {
+				release()
 				<-d.slots
 				d.resumes.Done()
 				done()
@@ -196,9 +199,9 @@ func (d *driver) resume(ctx context.Context, c runstore.Claimed) {
 		d.fail(ctx, run, &workflow, st, err.Error())
 		return
 	}
-	if _, err := d.cfg.store.Checkpoint(ctx, d.cfg.owner, run, nil, events); err != nil {
+	if _, err := d.cfg.store.Checkpoint(ctx, run.LeaseOwner, run, nil, events); err != nil {
 		logging.Warn("WorkflowRuns", "Failed to resume run %s: %v", run.ID, err)
-		return // its lease expires, and it is claimed again
+		return // its lease expires, and it is claimed again, by this replica too
 	}
 	d.execute(asStarter, run, &workflow, st, recorded, true)
 }
@@ -207,7 +210,7 @@ func (d *driver) resume(ctx context.Context, c runstore.Claimed) {
 // step: its open children are cancelled and its onCancel steps run as its
 // starter (asStarter), unless muster cannot act as them any more (actErr).
 func (d *driver) endCancelled(ctx, asStarter context.Context, actErr error, run *runstore.Run, workflow *api.Workflow, st *runState) {
-	c := &checkpointer{d: d, run: run, workflow: workflow, recorded: st.Input}
+	c := d.checkpointer(run, workflow, st.Input)
 	end := runEnd{cancelled: true, failure: fmt.Sprintf("workflow run %s was cancelled", run.ID)}
 	if actErr != nil {
 		logging.Warn("WorkflowRuns", "Run %s of workflow %s is cancelled without its onCancel steps: %v", run.ID, run.Workflow, actErr)
@@ -289,9 +292,9 @@ func (d *driver) awaitTools(ctx context.Context, run *runstore.Run, st *runState
 		d.fail(ctx, run, nil, st, err.Error())
 		return
 	}
-	wake := now.Add(toolsRetry)
+	wake, lease := now.Add(toolsRetry), run.LeaseOwner
 	run.Status, run.State, run.WakeAt, run.LeaseOwner, run.LeaseUntil = runstore.StatusQueued, state, &wake, "", nil
-	if _, err := d.cfg.store.Checkpoint(ctx, d.cfg.owner, run, nil, nil); err != nil {
+	if _, err := d.cfg.store.Checkpoint(ctx, lease, run, nil, nil); err != nil {
 		logging.Warn("WorkflowRuns", "Failed to put back run %s: %v", run.ID, err)
 	}
 }
@@ -305,7 +308,7 @@ func (d *driver) fail(ctx context.Context, run *runstore.Run, workflow *api.Work
 	if st == nil {
 		st = &runState{RunID: run.ID}
 	}
-	c := &checkpointer{d: d, run: run, workflow: workflow, recorded: st.Input}
+	c := d.checkpointer(run, workflow, st.Input)
 	c.good, _ = d.encodeState(st.settled(), st.Input)
 	d.finish(ctx, c, st, runEnd{failed: true, failure: failure})
 }
@@ -314,7 +317,7 @@ func (d *driver) fail(ctx context.Context, run *runstore.Run, workflow *api.Work
 // failed, after its onFailure steps ran as for any failed step.
 func (d *driver) failInterrupted(ctx context.Context, run *runstore.Run, workflow *api.Workflow, st *runState, reason string) {
 	logging.Warn("WorkflowRuns", "Run %s of workflow %s failed: %s", run.ID, run.Workflow, reason)
-	c := &checkpointer{d: d, run: run, workflow: workflow, recorded: st.Input}
+	c := d.checkpointer(run, workflow, st.Input)
 	c.good, _ = d.encodeState(st.settled(), st.Input)
 	execCtx := st.context()
 	first := len(execCtx.stepMetadata)

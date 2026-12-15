@@ -68,7 +68,7 @@ func (m *Memory) ClaimRun(_ context.Context, id, owner string, now time.Time, le
 		return nil, false, nil
 	}
 	until := now.Add(lease)
-	run.Status, run.LeaseOwner, run.LeaseUntil, run.WakeAt = StatusRunning, owner, &until, nil
+	run.Status, run.LeaseOwner, run.LeaseUntil, run.WakeAt, run.AwaitedChild = StatusRunning, owner, &until, nil, ""
 	if run.StartedAt == nil {
 		started := now
 		run.StartedAt = &started

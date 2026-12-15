@@ -97,7 +97,13 @@ type Run struct {
 	// WakeAt is when a waiting run is due again; nil while it waits for
 	// something else. A queued run with WakeAt is due then.
 	WakeAt *time.Time
-	// LeaseOwner is the replica driving the run, until LeaseUntil.
+	// AwaitedChild is the child run a waiting run waits for. The child's
+	// end makes the run due in the same write (Checkpoint), and a run that
+	// starts to wait for a child that ended already is due at once.
+	AwaitedChild string
+	// LeaseOwner is the lease of the replica driving the run, until
+	// LeaseUntil: a token of that replica's claim (or creation) of the run,
+	// which every write of the run's driver must present.
 	LeaseOwner      string
 	LeaseUntil      *time.Time
 	CancelRequested bool

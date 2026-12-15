@@ -88,12 +88,12 @@ func (p *Postgres) Close() { p.pool.Close() }
 // runColumns are the columns scanRun reads, in its order.
 const runColumns = `id::text, namespace, workflow, spec, subject, parent_id::text, status, input, result,
 	error, starter, created_at, started_at, ended_at, wake_at, lease_owner, lease_until,
-	cancel_requested, state, truncated, limits, held, subscriptions::text[], dry_run`
+	cancel_requested, state, truncated, limits, held, subscriptions::text[], dry_run, awaited_child::text`
 
 // summaryColumns are runColumns without the payloads, for List.
 const summaryColumns = `id::text, namespace, workflow, NULL::jsonb, subject, parent_id::text, status, NULL::jsonb,
 	NULL::jsonb, error, starter, created_at, started_at, ended_at, wake_at, lease_owner, lease_until,
-	cancel_requested, NULL::jsonb, truncated, NULL::jsonb, held, NULL::text[], dry_run`
+	cancel_requested, NULL::jsonb, truncated, NULL::jsonb, held, NULL::text[], dry_run, awaited_child::text`
 
 // scanRun reads one row of runColumns or summaryColumns.
 func scanRun(row pgx.CollectableRow) (*Run, error) {
@@ -103,20 +103,20 @@ func scanRun(row pgx.CollectableRow) (*Run, error) {
 // scanRunFrom reads the columns of runColumns with scan.
 func scanRunFrom(scan func(dest ...any) error) (*Run, error) {
 	var (
-		r                                          Run
-		subject, parent, errText, leaseOwner, held *string
-		spec, input, result, starter, state, lims  []byte
-		status                                     string
-		started, ended, wake, leaseUntil           *time.Time
-		created                                    time.Time
-		cancelRequested, truncated                 bool
+		r                                                   Run
+		subject, parent, errText, leaseOwner, held, awaited *string
+		spec, input, result, starter, state, lims           []byte
+		status                                              string
+		started, ended, wake, leaseUntil                    *time.Time
+		created                                             time.Time
+		cancelRequested, truncated                          bool
 	)
 	if err := scan(&r.ID, &r.Namespace, &r.Workflow, &spec, &subject, &parent, &status, &input, &result,
 		&errText, &starter, &created, &started, &ended, &wake, &leaseOwner, &leaseUntil,
-		&cancelRequested, &state, &truncated, &lims, &held, &r.Subscriptions, &r.DryRun); err != nil {
+		&cancelRequested, &state, &truncated, &lims, &held, &r.Subscriptions, &r.DryRun, &awaited); err != nil {
 		return nil, err
 	}
-	r.Held = deref(held)
+	r.Held, r.AwaitedChild = deref(held), deref(awaited)
 	if len(lims) > 0 {
 		if err := json.Unmarshal(lims, &r.Limits); err != nil {
 			return nil, fmt.Errorf("run %s has unreadable limits: %w", r.ID, err)
@@ -173,14 +173,15 @@ func insertRun(ctx context.Context, tx pgx.Tx, run *Run, events []Event) error {
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO `+runsTable+` (id, namespace, workflow, spec, subject, parent_id,
 		status, input, result, error, started_by, starter, created_at, started_at, ended_at, wake_at,
-		lease_owner, lease_until, cancel_requested, state, truncated, limit_keys, limits, held, subscriptions, dry_run)
+		lease_owner, lease_until, cancel_requested, state, truncated, limit_keys, limits, held, subscriptions, dry_run,
+		awaited_child)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
-			$22, $23, $24, $25::text[]::uuid[], $26)`,
+			$22, $23, $24, $25::text[]::uuid[], $26, $27)`,
 		run.ID, run.Namespace, run.Workflow, nullJSON(run.Spec), null(run.Subject), null(run.ParentID),
 		string(run.Status), nullJSON(run.Input), nullJSON(run.Result), null(run.Error), null(run.Starter.Subject),
 		string(starter), run.CreatedAt, run.StartedAt, run.EndedAt, run.WakeAt,
 		null(run.LeaseOwner), run.LeaseUntil, run.CancelRequested, nullJSON(run.State), run.Truncated,
-		limitKeys(run), limits, null(run.Held), nullSlice(run.Subscriptions), run.DryRun)
+		limitKeys(run), limits, null(run.Held), nullSlice(run.Subscriptions), run.DryRun, null(awaitedChild(run)))
 	if err != nil {
 		return err
 	}

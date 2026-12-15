@@ -267,7 +267,7 @@ func TestDriverCancelsAQueuedRunAtOnce(t *testing.T) {
 	got, err := d.cancel(context.Background(), queued.ID)
 	require.NoError(t, err)
 	assert.Equal(t, api.WorkflowRunCancelled, got.Status)
-	claimed, err := store.Claim(context.Background(), "x", driverT0.Add(time.Hour), time.Minute, 10)
+	claimed, err := store.Claim(context.Background(), "x", driverT0.Add(time.Hour), time.Minute, 10, nil)
 	require.NoError(t, err)
 	assert.Empty(t, claimed, "a cancelled run is never claimed")
 }

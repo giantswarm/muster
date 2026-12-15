@@ -66,9 +66,14 @@ type driverConfig struct {
 	// lookup returns the workflow of a namespace a workflow step starts a
 	// child run of.
 	lookup func(ctx context.Context, namespace, name string) (*api.Workflow, error)
-	// workflows lists the Workflows whose subscriptions subscribe; nil,
+	// workflows lists the Workflows whose subscriptions subscribe, and
+	// says why it could not list those of the namespaces it names; nil,
 	// none.
-	workflows func(ctx context.Context) []api.Workflow
+	workflows func(ctx context.Context) ([]api.Workflow, map[string]error)
+	// storeClock makes the driver time its runs by the store's clock
+	// (runstore.Store.Now), which every replica shares, rather than by its
+	// own: set when the clock is the system's.
+	storeClock bool
 }
 
 // driver runs every Workflow run on the run store, the same way whoever
@@ -88,6 +93,17 @@ type driver struct {
 	ends endSignal
 	// subs are the Workflows' subscriptions this replica polls.
 	subs *subscriptions
+
+	// leases counts the leases this replica took: each claim or creation
+	// of a run gets a token of its own (newLease).
+	leases atomic.Uint64
+	// driving are the runs this replica drives now: it never claims them
+	// again, whatever their lease says.
+	drivingMu sync.Mutex
+	driving   map[string]struct{}
+	// offset is how far the store's clock is ahead of the driver's
+	// (storeClock), in nanoseconds.
+	offset atomic.Int64
 }
 
 // newDriver returns a driver for cfg, with the defaults for what it leaves
@@ -98,6 +114,7 @@ func newDriver(cfg driverConfig) *driver {
 	}
 	if cfg.clock == nil {
 		cfg.clock = clock.Process()
+		cfg.storeClock = !clock.Controlled()
 	}
 	if cfg.lease <= 0 {
 		cfg.lease = defaultLease
@@ -117,14 +134,64 @@ func newDriver(cfg driverConfig) *driver {
 	if cfg.ready == nil {
 		cfg.ready = func() bool { return api.GetAggregator() != nil }
 	}
-	d := &driver{cfg: cfg, wake: make(chan struct{}, 1), slots: make(chan struct{}, defaultMaxResumes)}
+	d := &driver{cfg: cfg, wake: make(chan struct{}, 1), slots: make(chan struct{}, defaultMaxResumes), driving: map[string]struct{}{}}
 	d.subs = newSubscriptions(d)
 	return d
 }
 
-// now is the driver's current time, as the stores keep it.
+// now is the driver's current time, as the stores keep it: the store's
+// clock when the driver follows it (syncClock).
 func (d *driver) now() time.Time {
-	return d.cfg.clock.Now().UTC().Truncate(time.Microsecond)
+	return d.cfg.clock.Now().Add(time.Duration(d.offset.Load())).UTC().Truncate(time.Microsecond)
+}
+
+// syncClock measures how far the store's clock is from the driver's, when
+// the driver follows the store's clock: the store's time is taken to be
+// halfway through the call that read it. A store that does not answer
+// leaves the last measure.
+func (d *driver) syncClock(ctx context.Context) {
+	if !d.cfg.storeClock {
+		return
+	}
+	sent := d.cfg.clock.Now()
+	storeNow, err := d.cfg.store.Now(ctx)
+	if err != nil {
+		logging.Warn("WorkflowRuns", "Failed to read the run store's clock: %v", err)
+		return
+	}
+	received := d.cfg.clock.Now()
+	local := sent.Add(received.Sub(sent) / 2)
+	d.offset.Store(int64(storeNow.Sub(local)))
+}
+
+// newLease is a new lease token of this replica: the lease of one claim or
+// creation of a run, which every write of that drive presents.
+func (d *driver) newLease() string {
+	return fmt.Sprintf("%s/%d", d.cfg.owner, d.leases.Add(1))
+}
+
+// drive notes that this replica drives run id until release is called:
+// its worker does not claim the run meanwhile.
+func (d *driver) drive(id string) (release func()) {
+	d.drivingMu.Lock()
+	d.driving[id] = struct{}{}
+	d.drivingMu.Unlock()
+	return func() {
+		d.drivingMu.Lock()
+		delete(d.driving, id)
+		d.drivingMu.Unlock()
+	}
+}
+
+// driven are the runs this replica drives now.
+func (d *driver) driven() []string {
+	d.drivingMu.Lock()
+	defer d.drivingMu.Unlock()
+	ids := make([]string, 0, len(d.driving))
+	for id := range d.driving {
+		ids = append(ids, id)
+	}
+	return ids
 }
 
 // errStore marks a run the run store could not keep.
@@ -146,26 +213,36 @@ func (d *driver) start(ctx context.Context, workflow *api.Workflow, args map[str
 	if st == nil {
 		return run, end
 	}
+	defer d.drive(run.ID)()
 	return run, d.execute(ctx, run, workflow, st, recorded, false)
 }
 
 // execute drives run from st to its end or until a step makes it wait,
 // holding its lease, and keeps how it ended or what it waits for. A run
-// that woke (not one just started) first reads the signals sent to it.
+// that woke (not one just started) first reads the signals sent to it. A
+// lease lost while a step runs cancels the step's calls.
 func (d *driver) execute(ctx context.Context, run *runstore.Run, workflow *api.Workflow, st *runState, recorded map[string]interface{}, woke bool) runEnd {
-	c := &checkpointer{d: d, run: run, workflow: workflow, recorded: recorded, cancelRequested: run.CancelRequested, woke: true}
+	c := d.checkpointer(run, workflow, recorded)
+	c.cancelRequested, c.woke = run.CancelRequested, true
 	c.good, _ = d.encodeState(st.settled(), recorded)
+	runCtx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	c.stop = stop
 	stopRenewing := d.renew(ctx, c)
 	var end runEnd
-	if err := d.readSignalsOnWake(ctx, run.ID, st, woke); err != nil {
+	if err := d.readSignalsOnWake(runCtx, run.ID, st, woke); err != nil {
 		end = runEnd{err: err, failed: true, failure: err.Error()}
 	} else {
-		end = d.cfg.executor.run(ctx, workflow, st, c)
+		end = d.cfg.executor.run(runCtx, workflow, st, c)
 	}
 	if end.cancelled && !c.lost() {
-		end = d.cancelled(ctx, c, st, end)
+		end = d.cancelled(runCtx, c, st, end)
 	}
 	stopRenewing()
+	if c.lost() {
+		// The step's end, or the run's, is the resuming replica's to keep.
+		return runEnd{err: c.lostError(), failed: true, failure: c.lostError().Error()}
+	}
 	if end.suspended != nil {
 		return d.suspend(ctx, c, st, end)
 	}
@@ -210,12 +287,16 @@ func (d *driver) finish(ctx context.Context, c *checkpointer, st *runState, end 
 		run.State = c.goodState(st.StepSeq)
 	}
 	run.Status, run.EndedAt, run.LeaseOwner, run.LeaseUntil = status, &now, "", nil
-	// A caller that went away does not keep the run from being kept.
-	if _, err := d.cfg.store.Checkpoint(context.WithoutCancel(ctx), d.cfg.owner, run, rows, []runstore.Event{d.event(run, eventType, data)}); err != nil {
+	// A caller that went away does not keep the run from being kept. The
+	// same write makes a parent waiting for this child due.
+	if _, err := d.cfg.store.Checkpoint(context.WithoutCancel(ctx), c.lease, run, rows, []runstore.Event{d.event(run, eventType, data)}); err != nil {
 		if !errors.Is(err, runstore.ErrLeaseLost) {
 			err = d.storeFailure(ctx, run.Workflow, err)
 		}
+		// The run keeps its lease until it expires; this replica's worker,
+		// or another's, then claims it and goes on from its last checkpoint.
 		logging.Error("WorkflowRuns", err, "Failed to keep the end of run %s of workflow %s", run.ID, run.Workflow)
+		return end
 	}
 	var took time.Duration
 	if run.StartedAt != nil {
@@ -224,8 +305,8 @@ func (d *driver) finish(ctx context.Context, c *checkpointer, st *runState, end 
 	d.cfg.metrics.recordRun(ctx, run, status, took)
 	d.ends.broadcast()
 	if run.ParentID != "" {
-		// A parent waiting for this child goes on.
-		d.wakeRun(ctx, run.ParentID)
+		// The parent the end made due is claimed without waiting for a poll.
+		d.wakeWorker()
 	}
 	return end
 }
