@@ -377,6 +377,13 @@ muster:
     # with a toolset) and a call's tool resolution; what is still running
     # finishes in the background. "0" waits without a bound.
     serverReadyWait: "3s"
+    # -- How long a session's tool catalogue is served from the cache at most,
+    # as a Go duration (`MUSTER_SESSION_CATALOGUE_TTL`). Every input of the
+    # catalogue (the person, their sign-ins, the servers they see and their
+    # tool lists) is part of the cache key, so a change misses the cache at
+    # once; this bounds only a catalogue nothing changed. Empty keeps the
+    # binary's default of 30s.
+    sessionCatalogueTTL: ""
 
   # Namespace for MCPServer and Workflow discovery
   # Defaults to the release namespace if not set
