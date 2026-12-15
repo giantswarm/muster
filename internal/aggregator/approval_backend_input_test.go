@@ -43,7 +43,7 @@ func (c *keyAskingClient) dispatched() int {
 
 func acceptedApproval() mcp.InputResponses {
 	return mcp.InputResponses{approvalInputKey: mcp.NewElicitationInputResponse(mcp.ElicitationResult{
-		ElicitationResponse: mcp.ElicitationResponse{Action: mcp.ElicitationResponseActionAccept},
+		Action: mcp.ElicitationResponseActionAccept,
 	})}
 }
 
@@ -52,7 +52,7 @@ func acceptedApproval() mcp.InputResponses {
 // used. Another call of the same write asks again.
 func TestGate_ApprovalHoldsForTheBackendInputRetry(t *testing.T) {
 	rig := newGateRig(t)
-	client := &keyAskingClient{mockMCPClient: mockMCPClient{tools: []mcp.Tool{{Name: "create_connector"}}}}
+	client := &keyAskingClient{tools: []mcp.Tool{{Name: "create_connector"}}}
 	require.NoError(t, rig.server.RegisterServer(context.Background(), ServerRegistration{Name: "connectors"}, client))
 	_ = rig.server.registry.GetAllTools()
 	registerApprovals(t, map[string]*api.MCPServerApproval{"connectors": {Rule: toolapproval.ApprovalAsk}})
