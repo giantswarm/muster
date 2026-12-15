@@ -15,7 +15,8 @@ import (
 // action to its metric, so a call path cannot log one without the other.
 //
 //	approval_requested -> muster_approval_requests_total
-//	approval_used      -> muster_approval_decisions_total{outcome="used"}
+//	approval_used      -> muster_approval_decisions_total{outcome="used"}; the
+//	                      retry of a restored approval (restored=true) is not counted
 //	approval_refused   -> muster_approval_refusals_total{reason=unavailable|store_unavailable|cap_reached}
 //	call_refused       -> muster_approval_refusals_total{reason=blocked|settings_unavailable}
 //	approval_decision  -> muster_approval_decisions_total{outcome=approved|declined} (approval page)

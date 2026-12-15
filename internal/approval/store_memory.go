@@ -2,6 +2,7 @@ package approval
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -167,6 +168,27 @@ func (s *MemoryStore) Consume(_ context.Context, bindingKey string) (*api.Approv
 	delete(s.bindings, bindingKey)
 	delete(s.decisions, id)
 	return r, nil
+}
+
+// Restore implements api.ApprovalStore.
+func (s *MemoryStore) Restore(_ context.Context, request *api.ApprovalRequest) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expire()
+	if request.Status != api.ApprovalStatusApproved {
+		return fmt.Errorf("approval store: restore a request that is %s, not approved", request.Status)
+	}
+	if !s.now().Before(request.ExpiresAt) {
+		return api.ErrApprovalNotFound
+	}
+	if _, ok := s.bindings[request.BindingKey()]; ok {
+		return api.ErrApprovalBindingTaken
+	}
+	stored := *request
+	s.requests[request.ID] = &stored
+	s.bindings[request.BindingKey()] = request.ID
+	s.decisions[request.ID] = decision{Approved: true, By: request.DecidedBy}
+	return nil
 }
 
 // Get implements api.ApprovalStore.

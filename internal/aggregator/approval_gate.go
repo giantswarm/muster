@@ -303,9 +303,10 @@ func (a *AggregatorServer) bindPreset(ctx context.Context, args map[string]any) 
 
 // ask runs a call that asks: with an approved entry bound to this caller,
 // target and arguments, the approved arguments are dispatched (the entry is
-// used up); a declined one answers declined; otherwise the call is answered
-// with the approval link of a pending request, a new one or the identical
-// call's.
+// used up, and restored when the server answers the run with an input
+// request: restoreApproval); a declined one answers declined; otherwise the
+// call is answered with the approval link of a pending request, a new one or
+// the identical call's.
 func (a *AggregatorServer) ask(ctx context.Context, target api.ApprovalTarget, effective api.ToolApproval, args map[string]any, display func() api.ApprovalDisplay) (map[string]any, *mcp.CallToolResult, error) {
 	name := target.Exposed
 	if name == "" {
@@ -346,7 +347,13 @@ func (a *AggregatorServer) ask(ctx context.Context, target api.ApprovalTarget, e
 			return nil, nil, decodeErr
 		}
 		approval.DefaultMetrics().Pending().Done(request.ID)
-		a.auditApproval(ctx, "approval_used", target, request.ID, hash, "", effective)
+		recordUsedApproval(ctx, request)
+		if request.Restored {
+			// Not counted again: the decision was counted on its first use.
+			api.AuditApproval(ctx, "approval_used", append(approvalAuditAttrs(ctx, target, request.ID, hash, "", effective), slog.Bool("restored", true))...)
+		} else {
+			a.auditApproval(ctx, "approval_used", target, request.ID, hash, "", effective)
+		}
 		return approved, nil, nil
 	case err == nil && request.Status == api.ApprovalStatusDeclined:
 		approval.DefaultMetrics().Pending().Done(request.ID)
@@ -496,6 +503,12 @@ func declinedResult(name string) *mcp.CallToolResult {
 // which caller kind, the approval id when there is one, the target, why it
 // asks and the arguments' hash (never the arguments).
 func (a *AggregatorServer) auditApproval(ctx context.Context, action string, target api.ApprovalTarget, id, hash, reason string, effective api.ToolApproval) {
+	api.AuditApproval(ctx, action, approvalAuditAttrs(ctx, target, id, hash, reason, effective)...)
+	a.recordApprovalEvent(ctx, action, target, reason, effective)
+}
+
+// approvalAuditAttrs returns the attributes of an approval audit event.
+func approvalAuditAttrs(ctx context.Context, target api.ApprovalTarget, id, hash, reason string, effective api.ToolApproval) []slog.Attr {
 	attrs := []slog.Attr{
 		slog.String("session", getSessionIDFromContext(ctx)),
 		slog.String("agent", api.AgentOfContext(ctx)),
@@ -520,8 +533,7 @@ func (a *AggregatorServer) auditApproval(ctx context.Context, action string, tar
 	if effective.Grant != "" {
 		attrs = append(attrs, slog.String("grant", effective.Grant))
 	}
-	api.AuditApproval(ctx, action, attrs...)
-	a.recordApprovalEvent(ctx, action, target, reason, effective)
+	return attrs
 }
 
 // newApprovalSettings registers the approval store when muster's shared

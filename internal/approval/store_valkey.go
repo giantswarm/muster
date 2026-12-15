@@ -279,6 +279,48 @@ func (s *ValkeyStore) Consume(ctx context.Context, bindingKey string) (*api.Appr
 	return request, nil
 }
 
+// restoreScript takes the binding for the request unless another request
+// holds it and, with it, writes the request and its decision, in one step.
+// It returns 1 when written, 0 when the binding is taken.
+// KEYS: binding, request, decision. ARGV: request id, sealed request, sealed
+// decision, ttl ms.
+var restoreScript = valkey.NewLuaScript(`
+if not redis.call('SET', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[4]) then return 0 end
+redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[4])
+redis.call('SET', KEYS[3], ARGV[3], 'PX', ARGV[4])
+return 1`)
+
+// Restore implements api.ApprovalStore. A decided request takes no slot
+// under the caps, so none is reserved.
+func (s *ValkeyStore) Restore(ctx context.Context, request *api.ApprovalRequest) error {
+	if request.Status != api.ApprovalStatusApproved {
+		return fmt.Errorf("approval store: restore a request that is %s, not approved", request.Status)
+	}
+	ttl, err := s.ttl(request)
+	if err != nil {
+		return err
+	}
+	sealedRequest, err := s.seal(request)
+	if err != nil {
+		return fmt.Errorf("approval store: write request: %w", err)
+	}
+	binding := request.BindingKey()
+	sealedDecision, err := s.seal(decision{Approved: true, By: request.DecidedBy, ID: request.ID, Binding: binding})
+	if err != nil {
+		return fmt.Errorf("approval store: write decision: %w", err)
+	}
+	written, err := restoreScript.Exec(ctx, s.client,
+		[]string{s.bindingKey(binding), s.requestKey(request.ID), s.decisionKey(request.ID)},
+		[]string{request.ID, sealedRequest, sealedDecision, strconv.FormatInt(ttl, 10)}).AsInt64()
+	if err != nil {
+		return fmt.Errorf("approval store: %w", err)
+	}
+	if written == 0 {
+		return api.ErrApprovalBindingTaken
+	}
+	return nil
+}
+
 // Get implements api.ApprovalStore.
 func (s *ValkeyStore) Get(ctx context.Context, id string) (*api.ApprovalRequest, error) {
 	return s.load(ctx, id)
