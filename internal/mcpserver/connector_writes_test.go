@@ -13,7 +13,9 @@ import (
 	"github.com/giantswarm/muster/v5/pkg/logging"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/callerwrite"
 	"github.com/giantswarm/muster/v5/internal/client/filesystem"
+	"github.com/giantswarm/muster/v5/internal/server"
 	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
@@ -153,15 +155,29 @@ func TestSetApproval_ExpectedGeneration(t *testing.T) {
 	assert.Contains(t, text, "expectedGeneration must be the integer generation")
 }
 
-// Block hides a tool, its name included: a caller who is not the connector's
-// admin reads its settings without the Block entries.
-func TestGetAndList_HideBlockedNamesFromNonAdmins(t *testing.T) {
-	server := api.MCPServerInfo{Name: "github", Approval: &api.MCPServerApproval{Rule: "Ask", Tools: map[string]string{"get": "Allow", "secret_tool": "Block"}}}
-	shown := withoutBlockedNames(server, false)
-	assert.Equal(t, map[string]string{"get": "Allow"}, shown.Approval.Tools)
-	assert.Equal(t, "Ask", shown.Approval.Rule)
-	assert.Contains(t, server.Approval.Tools, "secret_tool", "the original is untouched")
-	assert.Equal(t, server, withoutBlockedNames(server, true), "a connector admin sees every entry")
+// Whoever muster shows a connector to reads its whole approval, Block
+// entries included, and showing it makes no request as the caller: a client
+// that saves the approval it read keeps the Block entries.
+func TestGetAndList_ShowTheWholeApproval(t *testing.T) {
+	existing := existingServer()
+	existing.Spec.Approval = &musterv1alpha1.MCPServerApproval{Rule: "Ask", Tools: map[string]string{"get": "Allow", "secret_tool": "Block"}}
+	h := newCallerHarness(t, existing, nil)
+	ctx := server.ContextWithIDToken(context.Background(), testJWT(t, callerwrite.DefaultKubernetesAudience))
+	want := &api.MCPServerApproval{Rule: "Ask", Tools: map[string]string{"get": "Allow", "secret_tool": "Block"}}
+
+	result, err := h.adapter.ExecuteTool(ctx, "mcpserver_get", map[string]interface{}{"name": "test-server"})
+	require.NoError(t, err)
+	require.False(t, result.IsError, resultText(t, result))
+	assert.Equal(t, want, result.Content[0].(*api.MCPServerInfo).Approval)
+
+	result, err = h.adapter.ExecuteTool(ctx, "mcpserver_list", map[string]interface{}{})
+	require.NoError(t, err)
+	require.False(t, result.IsError, resultText(t, result))
+	listed := result.Content[0].(map[string]interface{})["mcpServers"].([]api.MCPServerInfo)
+	require.Len(t, listed, 1)
+	assert.Equal(t, want, listed[0].Approval)
+
+	assert.Empty(t, h.tokensSeen, "showing a connector makes no request as the caller")
 }
 
 // A preset that finds no tools says that only its rule was written, and an

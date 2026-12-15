@@ -50,12 +50,12 @@ type ClientFactory func(bearerToken string) (ctrlclient.Client, error)
 // Every client shares one REST mapper, built from the base config on first
 // use. Without it each per-call client starts with an empty mapper and
 // downloads and parses the apiserver's whole API discovery before its first
-// request, which a listing pays once per connector-admin review.
+// request.
 //
 // The mapper discovers as the base identity (muster's ServiceAccount): it
 // reads API group and resource metadata, never objects, and every request a
-// client sends, the SelfSubjectAccessReview included, still carries only the
-// caller's bearer, so the apiserver authorizes the caller. This needs the
+// client sends still carries only the caller's bearer, so the apiserver
+// authorizes the caller. This needs the
 // base identity to be allowed discovery, as Kubernetes' default
 // system:discovery binding allows every authenticated subject; where a
 // cluster's RBAC narrows that, discovery fails for every caller alike rather
