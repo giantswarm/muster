@@ -414,3 +414,23 @@ tests:
           value:
             maxSurge: 25%
             maxUnavailable: 1
+
+  - it: should leave the session catalogue TTL to the binary by default
+    template: templates/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MUSTER_SESSION_CATALOGUE_TTL
+          any: true
+
+  - it: should set the session catalogue TTL from muster.aggregator.sessionCatalogueTTL
+    template: templates/deployment.yaml
+    set:
+      muster.aggregator.sessionCatalogueTTL: 10m
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MUSTER_SESSION_CATALOGUE_TTL
+            value: "10m"
