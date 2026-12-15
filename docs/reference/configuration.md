@@ -342,6 +342,23 @@ side by side at one installation.
 - **Asking.** A tool result whose `structuredContent` is `{"status": "grant_required",
   "apps": ["gitlab"]}` is answered `auth_required` with each named App's sign-in link
   (`structuredContent.apps[].authUrl`). Every other result is returned unchanged.
+- **Reaching a server for an organization's principal (`serverURLs`).** A server for an
+  organization's principal (`spec.auth.principalAudience`, in the organization's namespace)
+  that names the App in `spec.auth.grantApp` is reached by the people who see it too, each on
+  a connection of their own with their own grant: `Authorization: Bearer <access token>` on
+  every request, the handshake included, refreshed by muster when it is due. No Dex token of
+  the person goes to it, and the principal's connection and token are not shared. A person
+  who has not granted the App is answered `auth_required` with the App's sign-in
+  (`core_auth_login app=<name>`, a URL elicitation where the client declares one); once they
+  have granted it, the server connects on their next call or listing, without a restart.
+  muster sends the grant only to a URL listed in the App's `serverURLs`, written and compared
+  as the URLs of `principalAudiences` are ([Organization principals](#organization-principals-organizationprincipals));
+  the server's URL must be listed for its audience there too. A server naming an App that is
+  not configured, or at a URL the App does not list, is `Failed` with the reason
+  `GrantAppNotAllowed` (`grantApp "my-workspaces-app" may not be sent to <url>: not in
+  aggregator.providerApps[].serverURLs`), muster reads no grant for it, and a person's call
+  to it fails with the same message. muster stops on HTTP redirects. The Helm chart's
+  installation rules refuse such a server when it is written.
 - **Releasing.** Every App is releasable to the egress gateway under its name, with its
   `gitUser`, next to any `credentialProvider.releasable` entry (one that names the App
   differently fails the start). Each App's issuer is pinned from muster's start, so a grant is
@@ -360,6 +377,8 @@ aggregator:
       expectedIssuer: https://github.com/login/oauth
       clientCredentialsSecretRef:
         name: github-workspaces-app  # namespace defaults to muster's
+      serverURLs:                    # servers naming this App in spec.auth.grantApp
+        - https://beekeeper.example.com/mcp
     - name: gitlab
       issuer: https://gitlab.example.com   # discovered
       revocationEndpoint: https://gitlab.example.com/oauth/revoke
@@ -612,9 +631,9 @@ A client's own token never passes as a person. That holds on the MCP endpoints, 
   - a call whose effective approval is `Ask` (a workflow that asks included): no person can approve it. The listings report such a tool's `approval.unavailable`.
 - Those servers and core tools are absent from its listings and from `servers_requiring_auth`.
 - A refused `call_tool` returns `isError: true`, the reason as text, and `needs-person`, `principal-audience-not-allowed`, or `outside-toolset` in the result's `_meta["io.giantswarm.muster/refusalKind"]`. muster checks the server’s authentication and destination before the toolset.
-- A refusal fails the same until muster's configuration or the toolset changes. A call to a principal-only server that has no connection on the principal's session (it is down, or muster could not connect to it) is no refusal: it fails with `server <name> is unavailable, so tool "<tool>" did not run: <why>` and no refusal kind, and the same call can run once muster connects the server.
+- A refusal fails the same until muster's configuration or the toolset changes. A call to a server for the principal that has no connection on the principal's session (it is down, or muster could not connect to it) is no refusal: it fails with `server <name> is unavailable, so tool "<tool>" did not run: <why>` and no refusal kind, and the same call can run once muster connects the server.
 - The refusal reads, for example: `server org-bumblebee/agent-manager needs a person's sign-in, which needs a person: client:bumblebee-principal, the principal of organization bumblebee, is no person`.
-- A server of `namespace` that sets `spec.auth.principalAudience` is the principal's alone: muster reaches it on the principal's session with the principal's own Dex token for that server's audience (see below), and refuses everyone else.
+- A server of `namespace` that sets `spec.auth.principalAudience` is a server for the principal: muster reaches it on the principal's session with the principal's own Dex token for that server's audience (see below). A person reaches it only when it names a provider App in `spec.auth.grantApp`, with the person's own grant of that App ([Provider Apps](#provider-apps)); without one, muster has no credential for a person and refuses their calls.
 - Each downstream server still makes its own authorization decision.
 
 **Audit.**
@@ -632,10 +651,10 @@ A client's own token never passes as a person. That holds on the MCP endpoints, 
 
 muster reads the Secret with one `get` by name, in its own namespace, as it reads its other Secrets: no Role in the organization's namespace is needed. Every `clientSecret.name` is one of muster's protected Secrets, which muster reads for no MCPServer ([Protected Secrets](#protected-secrets)); the Helm chart lists them there too.
 
-**Its token for a tool server (`spec.auth.principalAudience`).** Some tool servers learn which organization calls them only from a token they verify. An MCPServer of the principal's namespace names its own Dex client ID in `spec.auth.principalAudience`, and muster then reaches it only as the principal ([CRD reference](crds.md#server-for-an-organizations-principal)):
+**Its token for a tool server (`spec.auth.principalAudience`).** Some tool servers learn which organization calls them only from a token they verify. An MCPServer of the principal's namespace names its own Dex client ID in `spec.auth.principalAudience`, and muster then reaches it with the principal's token on the principal's connection, and with a person's own grant of `spec.auth.grantApp` on that person's connection ([CRD reference](crds.md#server-for-an-organizations-principal)):
 
 - muster obtains the token at Dex as the principal, with the client Secret: `grant_type=client_credentials`, `scope=openid audience:server:client_id:<principalAudience>`. It holds the token to the rules of one it receives, requires `aud` to name the audience, and renews it as above. The inbound token is never forwarded, so this needs `clientSecret`.
-- The token goes in `Authorization: Bearer` on every request of the principal's own connection to the server, the handshake and `tools/list` included. muster connects to the server for no one else and sends it nothing before.
+- The token goes in `Authorization: Bearer` on every request of the principal's own connection to the server, the handshake and `tools/list` included. muster sends it nothing before, and the principal's token goes on no other connection: a person's connection, if the server names a `grantApp`, carries that person's grant of the App instead.
 - Its claims: `iss` is muster's Dex; `aud` is `[<principalAudience>, <clientId>]`; `azp` is `clientId`; `sub` is Dex's encoding of the client (base64url of the protobuf `{user_id: <clientId>}`, no connector); `exp` and `iat`. No `email`, no `act` and no organization claim: the server maps `azp` to the organization in its own configuration, and checks that `sub` is the encoding of `azp`.
 - The server's Dex client must list `clientId` in its `trustedPeers`. Otherwise Dex refuses the scope with `invalid_scope`, and the principal's calls to that server fail with it.
 - muster sends the token only to a URL the platform lists for the audience in `principalAudiences` (below). It refuses any other server before it asks Dex.
