@@ -138,9 +138,11 @@ type MCPServerFamily struct {
 // A server pinned to its own authorization server can additionally receive the
 // session's ID token next to that grant: ForwardIdentity.
 //
-// A server that serves an organization's principal and no person sets
-// PrincipalAudience: muster reaches it only as the organization principal of
-// its namespace, with the principal's Dex token for that audience.
+// A server for an organization's principal sets PrincipalAudience: muster
+// reaches it as the organization principal of its namespace, with the
+// principal's Dex token for that audience. With GrantApp next to it, the
+// people who see the server reach it too, each with their own grant of that
+// provider App.
 //
 // AWS SigV4 (Type: MCPServerAuthTypeSigV4) is not one of them: it signs as
 // muster's own machine identity rather than relaying the caller's, so it uses
@@ -231,11 +233,19 @@ type MCPServerAuth struct {
 	SigV4 *MCPServerSigV4 `yaml:"sigv4,omitempty" json:"sigv4,omitempty"`
 
 	// PrincipalAudience is the server's Dex client ID: muster reaches the
-	// server only as the organization principal of its namespace, sending the
-	// principal's Dex ID token for this audience, and refuses every other
-	// caller. See ServesOrganizationPrincipal, ValidatePrincipalAudience and
-	// the v1alpha1 CRD field of the same name.
+	// server as the organization principal of its namespace, sending the
+	// principal's Dex ID token for this audience. A person reaches it only
+	// through GrantApp. See ServesOrganizationPrincipal,
+	// ValidatePrincipalAudience and the v1alpha1 CRD field of the same name.
 	PrincipalAudience string `yaml:"principalAudience,omitempty" json:"principalAudience,omitempty"`
+
+	// GrantApp names a provider App (aggregator.providerApps[].name): a
+	// person who sees the server reaches it with their own grant of that App,
+	// its access token in Authorization, on a connection of their own. Only
+	// next to PrincipalAudience, and only at a URL the App lists in its
+	// serverURLs. See ReachesPeopleWithGrant, ValidatePrincipalAudience and the
+	// v1alpha1 CRD field of the same name.
+	GrantApp string `yaml:"grantApp,omitempty" json:"grantApp,omitempty"`
 }
 
 // MCPServerAuthTypeSigV4 is the MCPServerAuth.Type value that selects AWS

@@ -20,9 +20,9 @@ import (
 // policy on a real kube-apiserver: for each rule muster applies to an
 // MCPServer that depends on the installation, one object it admits and one it
 // refuses with that rule's message. The values are those the chart renders
-// from: muster's namespace, its protected Secrets, its principal audiences and
-// its MCPServer selector. Definitions muster runs, or leaves to its own check,
-// are admitted.
+// from: muster's namespace, its protected Secrets, its principal audiences,
+// the server URLs of its provider Apps and its MCPServer selector.
+// Definitions muster runs, or leaves to its own check, are admitted.
 //
 // Requires envtest binaries: run via `make test-envtest`. Skipped otherwise.
 func TestInstallationRulesEnvtest(t *testing.T) {
@@ -53,6 +53,7 @@ func TestInstallationRulesEnvtest(t *testing.T) {
 		"namespace":          musterNamespace,
 		"protectedSecrets":   `'["muster-oauth"]'`,
 		"principalAudiences": `'[["pro","https://pro.example.com/mcp/"]]'`,
+		"grantApps":          `'[["my-workspaces-app","https://pro.example.com/mcp/"]]'`,
 		// muster.mcpServerSelector: {matchExpressions: [{key: muster.giantswarm.io/served, operator: NotIn, values: ["false"]}]}
 		// as the chart renders it (helm/muster/tests/mcpserver_installation_rules_test.yaml).
 		"servedObject": `'!((has(object.metadata.labels) && "muster.giantswarm.io/served" in object.metadata.labels) && object.metadata.labels["muster.giantswarm.io/served"] in ["false"])'`,
@@ -108,6 +109,9 @@ func TestInstallationRulesEnvtest(t *testing.T) {
 	principal := func(url string) map[string]any {
 		return map[string]any{"type": "streamable-http", "url": url, "auth": map[string]any{"principalAudience": "pro"}}
 	}
+	withGrantApp := func(app string) map[string]any {
+		return map[string]any{"type": "streamable-http", "url": "https://Pro.Example.com:443/mcp", "auth": map[string]any{"principalAudience": "pro", "grantApp": app}}
+	}
 
 	for _, rule := range []struct {
 		name            string
@@ -141,6 +145,11 @@ func TestInstallationRulesEnvtest(t *testing.T) {
 		acceptNamespace: tenantNamespace, accept: principal("https://Pro.Example.com:443/mcp"),
 		refuseNamespace: tenantNamespace, refuse: principal("https://evil.example.com/mcp"),
 		message: "principalAudience pro may not be sent to https://evil.example.com/mcp",
+	}, {
+		name:            "a grantApp only to a URL the App lists, compared normalised",
+		acceptNamespace: tenantNamespace, accept: withGrantApp("my-workspaces-app"),
+		refuseNamespace: tenantNamespace, refuse: withGrantApp("gitlab"),
+		message: "grantApp gitlab may not be sent to https://Pro.Example.com:443/mcp: not in aggregator.providerApps[].serverURLs",
 	}} {
 		t.Run(rule.name, func(t *testing.T) {
 			require.NoError(t, admin.Create(t.Context(), server(rule.acceptNamespace, rule.accept)))

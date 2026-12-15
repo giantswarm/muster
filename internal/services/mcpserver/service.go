@@ -234,21 +234,29 @@ func (s *Service) start(ctx, connectCtx context.Context) error {
 	// Generate starting event
 	s.generateEvent(events.ReasonMCPServerStarting, events.EventData{})
 
-	// A server that serves the organization principal only answers no request
-	// without the principal's token, initialize and tools/list included, so
-	// muster never connects to it anonymously: no probe, no listing. It is
-	// connected on the principal's session alone (Awaiting Session until
-	// then), and no person is sent to a sign-in for it. Its URL must be one
+	// A server for an organization's principal answers no request without a
+	// caller's credential, initialize and tools/list included, so muster
+	// never connects to it anonymously: no probe, no listing. It is connected
+	// on the principal's session with the principal's token and, with
+	// grantApp, on the session of each person who sees it with their grant of
+	// that provider App (Awaiting Session until then). Its URL must be one
 	// the platform lists for its audience
-	// (aggregator.oauth.server.principalAudiences): otherwise it is Failed
-	// with the refusal, and muster obtains no token for it.
+	// (aggregator.oauth.server.principalAudiences) and, with grantApp, for
+	// that App (aggregator.providerApps[].serverURLs): otherwise it is Failed
+	// with the refusal, and muster obtains no token and reads no grant for
+	// it.
 	if s.isRemoteServer() && s.definition.Auth.ServesOrganizationPrincipal() {
 		if err := api.PrincipalAudienceRefusal(s.definition.Auth.PrincipalAudience, s.definition.URL); err != nil {
 			return s.failStart(err)
 		}
+		if s.definition.Auth.ReachesPeopleWithGrant() {
+			if err := api.GrantAppRefusal(s.definition.Auth.GrantApp, s.definition.URL); err != nil {
+				return s.failStart(err)
+			}
+		}
 		authErr := &mcpserver.AuthRequiredError{
 			URL: s.definition.URL,
-			Err: fmt.Errorf("server %s serves the organization principal only and is connected on its session", s.GetName()),
+			Err: fmt.Errorf("server %s is connected on the session of each caller it serves, with that caller's own credential", s.GetName()),
 		}
 		s.enterAwaitingSession(authErr)
 		return authErr
@@ -908,6 +916,8 @@ func (s *Service) GetServiceData() map[string]interface{} {
 		data[api.ServiceDataFailureReason] = api.FailureReasonAuthorizationServerConflict
 	case errors.Is(lastErr, api.ErrPrincipalAudienceNotAllowed):
 		data[api.ServiceDataFailureReason] = api.FailureReasonPrincipalAudienceNotAllowed
+	case errors.Is(lastErr, api.ErrGrantAppNotAllowed):
+		data[api.ServiceDataFailureReason] = api.FailureReasonGrantAppNotAllowed
 	}
 
 	return data
@@ -1323,11 +1333,11 @@ func (s *Service) isTransientConnectivityError(err error) bool {
 	// a header), and a name such as "tls-certificate-token" must not read as
 	// a TLS misconfiguration and stop the retry.
 
-	// A principalAudience the platform does not list for the server's URL
-	// changes only with muster's configuration or the server's spec, both of
-	// which restart the server: no retry. Its URL, in the text, must not read
-	// as a connection error ("eof").
-	if errors.Is(err, api.ErrPrincipalAudienceNotAllowed) {
+	// A principalAudience or grantApp the platform does not list for the
+	// server's URL changes only with muster's configuration or the server's
+	// spec, both of which restart the server: no retry. Its URL, in the text,
+	// must not read as a connection error ("eof").
+	if errors.Is(err, api.ErrPrincipalAudienceNotAllowed) || errors.Is(err, api.ErrGrantAppNotAllowed) {
 		return false
 	}
 

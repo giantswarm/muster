@@ -278,10 +278,11 @@ func (a *AggregatorServer) planSessionBootstrap(sso ssoSession) sessionBootstrap
 
 // sessionMayAdoptGrant reports whether the fan-out should try to connect the
 // session to a subject-scoped server with the person's grant: the server files
-// grants under the person, the caller has a subject, and the session is not
-// authenticated to the server yet.
+// grants under the person, or is one for an organization's principal that
+// people reach with their grant of its provider App, the caller has a
+// subject, and the session is not authenticated to the server yet.
 func (a *AggregatorServer) sessionMayAdoptGrant(info *ServerInfo, sso ssoSession) bool {
-	if sso.userID == "" || a.authStore == nil || !holdsSubjectGrants(info) {
+	if sso.userID == "" || a.authStore == nil || (!holdsSubjectGrants(info) && grantAppOf(info) == "") {
 		return false
 	}
 	authenticated, _ := a.authStore.IsAuthenticated(context.Background(), sso.sessionID, info.Name)
@@ -772,7 +773,9 @@ func (a *AggregatorServer) connectToolOwnersOnCall(ctx context.Context, sessionI
 			if !ok || !info.RequiresSessionAuth() || (!ShouldUseTokenExchange(info) && !ShouldUseTokenForwarding(info) && !ShouldUsePrincipalToken(info)) {
 				continue
 			}
-			if principalOnlyRefusal(ctx, info) != nil {
+			// A person reaches a server for an organization's principal with
+			// their App grant, which the grant adoption below connects.
+			if principalServerAccessRefusal(ctx, info) != nil || reachedWithGrant(ctx, info) {
 				continue
 			}
 			if _, pooled := a.connPool.Get(sessionID, owner); pooled {

@@ -18,10 +18,18 @@ func sameIssuer(a, b string) bool {
 // serversOfIssuer returns the names of the registered servers whose OAuth
 // issuer is issuer and whose connections are made from the person's grant --
 // SSO servers (token forwarding, token exchange) are connected from muster's
-// own session token and never hold that grant, so they are left out.
+// own session token and never hold that grant, so they are left out. A server
+// for an organization's principal is among them when people reach it with
+// their grant of a provider App whose issuer is issuer.
 func (a *AggregatorServer) serversOfIssuer(issuer string) []string {
 	var names []string
 	for name, info := range a.registry.GetAllServers() {
+		if app := grantAppOf(info); app != "" {
+			if config, ok := a.providerApps.get(app); ok && sameIssuer(config.Issuer, issuer) {
+				names = append(names, name)
+			}
+			continue
+		}
 		// The pin counts too: after a restart a sibling's entry has no
 		// AuthInfo until someone logs in, but its pooled clients and auth
 		// marks from before the restart are as live as any.

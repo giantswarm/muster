@@ -33,6 +33,8 @@ func TestSessionAuthInvalidated(t *testing.T) {
 		{"first registration invalidates nothing", nil, pin("https://as.example.com", "subject", nil), false, ""},
 		{"principal audience changed", &api.MCPServerAuth{PrincipalAudience: "pro"}, &api.MCPServerAuth{PrincipalAudience: "tools"}, true, "principalAudience"},
 		{"principal audience removed", &api.MCPServerAuth{PrincipalAudience: "pro"}, nil, true, "principalAudience"},
+		{"grant app added", &api.MCPServerAuth{PrincipalAudience: "pro"}, &api.MCPServerAuth{PrincipalAudience: "pro", GrantApp: "my-workspaces-app"}, true, "grantApp"},
+		{"grant app changed", &api.MCPServerAuth{PrincipalAudience: "pro", GrantApp: "my-workspaces-app"}, &api.MCPServerAuth{PrincipalAudience: "pro", GrantApp: "gitlab"}, true, "grantApp"},
 		{"unchanged forwardToken", forward, &api.MCPServerAuth{Type: "oauth", ForwardToken: true}, false, ""},
 		{"unchanged pin", pin("https://as.example.com", "subject", nil), pin("https://as.example.com", "subject", nil), false, ""},
 		{"pin with a trailing slash is the same pin", pin("https://as.example.com/", "", nil), pin("https://as.example.com", "", nil), false, ""},

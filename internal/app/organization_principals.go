@@ -58,3 +58,24 @@ func registerOrganizationPrincipals(serverCfg config.OAuthServerConfig, musterNa
 	}
 	return nil
 }
+
+// registerGrantAppListing registers the MCP server URLs a person's grant of
+// each provider App may be sent to (aggregator.providerApps[].serverURLs), for
+// the MCPServers that name the App in spec.auth.grantApp. An App without
+// serverURLs sends its grants to no such server. privateHosts are the
+// installation's private destinations of every guarded namespace, which a
+// listed URL may name over plain http.
+func registerGrantAppListing(apps []config.ProviderAppConfig, privateHosts []string) error {
+	if err := config.ValidateProviderAppServerURLs(apps, privateHosts); err != nil {
+		return err
+	}
+	api.RegisterGrantAppListing(func(app, serverURL string) bool {
+		return config.ProviderAppServerURLListed(apps, app, serverURL)
+	})
+	for _, app := range apps {
+		if len(app.ServerURLs) > 0 {
+			logging.Info("Services", "People's grants of provider App %s may be sent to %v", app.Name, app.ServerURLs)
+		}
+	}
+	return nil
+}

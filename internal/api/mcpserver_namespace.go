@@ -20,9 +20,11 @@ const mcpServerKeySeparator = "/"
 var ErrShadowedServer = errors.New("an MCPServer outside muster's namespace may not share its exposed names with a server whose names carry no namespace")
 
 // ErrIdentityOutsideNamespace reports a server outside muster's namespace that
-// asks muster for an identity: the person's token, muster's own signature, a
-// family or an audience in the login.
-var ErrIdentityOutsideNamespace = errors.New("an MCPServer outside muster's namespace gets no identity from muster")
+// asks muster for an identity: the person's Dex token, muster's own
+// signature, a family or an audience in the login. A person's grant of a
+// provider App reaches such a server only through auth.grantApp, at a URL
+// the App lists.
+var ErrIdentityOutsideNamespace = errors.New("an MCPServer outside muster's namespace gets no person's Dex identity and no identity of muster")
 
 // MCPServerKey returns the key muster registers, exposes and stores a server
 // under. A server in muster's namespace, or one without a namespace, keeps
@@ -201,12 +203,16 @@ func PlatformNamespaces() []string {
 }
 
 // ValidateServerNamespace reports a server that its namespace does not
-// allow. Outside muster's namespace a server gets no identity from muster: requiredAudiences,
-// forwardToken, forwardIdentity, tokenExchange, family and auth.type sigv4
-// are refused, so it adds no audience to any login, receives no person's
-// token except through its own sign-in, signs nothing as muster and joins no
-// family. principalAudience is allowed: it sends the server the token of its
-// namespace's own organization principal, never a person's or muster's.
+// allow. Outside muster's namespace a server gets no Dex identity of a person
+// and no identity of muster: requiredAudiences, forwardToken,
+// forwardIdentity, tokenExchange, family and auth.type sigv4 are refused, so
+// it adds no audience to any login, receives no person's token except
+// through its own sign-in, signs nothing as muster and joins no family
+// (providerApps, which rides on forwardToken or forwardIdentity, is refused
+// by the caller). principalAudience is allowed: it sends the server the token
+// of its namespace's own organization principal. So is grantApp next to it:
+// it sends a person who sees the server their own grant of a provider App,
+// and only to a URL that App lists (GrantAppRefusal).
 func ValidateServerNamespace(namespace, musterNamespace string, family *MCPServerFamily, auth *MCPServerAuth) error {
 	if namespace == "" || namespace == musterNamespace {
 		return nil
