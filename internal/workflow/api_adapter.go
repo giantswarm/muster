@@ -127,7 +127,7 @@ func (a *Adapter) newDriver(store runstore.Store, retention time.Duration) *driv
 		retention:    retention,
 		missingTools: a.findMissingTools,
 		lookup:       a.lookupWorkflow,
-		workflows: func(ctx context.Context) []api.Workflow {
+		workflows: func(ctx context.Context) ([]api.Workflow, map[string]error) {
 			return a.listWorkflowsIn(ctx, a.organizationNamespaces())
 		},
 	})
@@ -204,14 +204,16 @@ func (a *Adapter) Register() {
 // context). Session-aware availability is computed in the tool-dispatch path
 // (handleList) via getWorkflows.
 func (a *Adapter) GetWorkflows() []api.Workflow {
-	return a.withAvailability(context.Background(), a.listWorkflowsIn(context.Background(), []string{a.namespace}))
+	workflows, _ := a.listWorkflowsIn(context.Background(), []string{a.namespace})
+	return a.withAvailability(context.Background(), workflows)
 }
 
 // getWorkflows returns the workflows the caller of ctx sees -- muster's and
 // those of the organizations whose servers it sees -- with availability
 // evaluated for the calling session carried by ctx.
 func (a *Adapter) getWorkflows(ctx context.Context) []api.Workflow {
-	return a.withAvailability(ctx, a.listWorkflowsIn(ctx, a.workflowNamespaces(ctx)))
+	workflows, _ := a.listWorkflowsIn(ctx, a.workflowNamespaces(ctx))
+	return a.withAvailability(ctx, workflows)
 }
 
 // withAvailability sets each workflow's availability for the caller of

@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,6 +21,8 @@ import (
 type namespacedClient struct {
 	client.MusterClient
 	workflows map[string][]musterv1alpha1.Workflow
+	// unlistable are the namespaces whose Workflows fail to list.
+	unlistable map[string]error
 }
 
 func (c *namespacedClient) IsKubernetesMode() bool { return true }
@@ -34,6 +37,9 @@ func (c *namespacedClient) GetWorkflow(_ context.Context, name, namespace string
 }
 
 func (c *namespacedClient) ListWorkflows(_ context.Context, namespace string) ([]musterv1alpha1.Workflow, error) {
+	if err := c.unlistable[namespace]; err != nil {
+		return nil, err
+	}
 	return c.workflows[namespace], nil
 }
 
@@ -212,4 +218,13 @@ func TestToolsRefuseSubscriptions(t *testing.T) {
 		assert.Contains(t, resultText(t, result), "are for muster's namespace, which has none", tool)
 	}
 	assert.Nil(t, subscriptionsRefusal("workflow_get", map[string]interface{}{"subscriptions": nil}), "only the writing tools take a definition")
+}
+
+func TestWorkflowsOfANamespaceThatFailsToListAreUnreadNotNone(t *testing.T) {
+	a := organizationAdapter(t)
+	down := errors.New("the API server is unreachable")
+	a.client.(*namespacedClient).unlistable = map[string]error{"org-a": down}
+	workflows, unread := a.runs.cfg.workflows(context.Background())
+	assert.Empty(t, workflows)
+	assert.Equal(t, map[string]error{"org-a": down}, unread, "the subscriptions tell an unread namespace from one without Workflows")
 }

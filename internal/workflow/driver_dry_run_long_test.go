@@ -28,7 +28,7 @@ func TestADryWorkflowGoingLiveSubscribesAfreshAndStartsLiveRuns(t *testing.T) {
 	wf := boardWorkflow()
 	wf.DryRun = true
 	d := subscribedReplica(t, store, clk, poller)
-	d.cfg.workflows = func(context.Context) []api.Workflow { return []api.Workflow{wf} }
+	d.cfg.workflows = func(context.Context) ([]api.Workflow, map[string]error) { return []api.Workflow{wf}, nil }
 	ctx := context.Background()
 	runsOfA := func() []*runstore.Run {
 		page, err := store.List(ctx, runstore.ListOptions{Namespaces: []string{"org-a"}, Subject: "A"})

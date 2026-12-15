@@ -49,7 +49,8 @@ jobs:
   # server the harness starts itself. The harness can't start one here:
   # Postgres refuses to run as root, and the architect image runs as root.
   # MUSTER_TEST_POSTGRES_DSN names it; `make test` (go-build) has none and
-  # skips those scenarios. The job lists its containers itself for that second
+  # skips those scenarios, and runs the workflow run store's and driver's Go
+  # tests on the in-memory store only: they run on Postgres here too. The job lists its containers itself for that second
   # one, so the first is the architect/architect executor's own (the orb's
   # src/executors/architect.yaml): keep the two in step when the orb moves.
   test-envtest:

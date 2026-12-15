@@ -150,13 +150,52 @@ func (m *Memory) Checkpoint(_ context.Context, owner string, run *Run, steps []S
 	next := stored.Clone()
 	next.Status, next.Result, next.Error = from.Status, from.Result, from.Error
 	next.StartedAt, next.EndedAt, next.WakeAt = from.StartedAt, from.EndedAt, from.WakeAt
-	next.LeaseOwner, next.LeaseUntil = from.LeaseOwner, from.LeaseUntil
+	next.AwaitedChild, next.LeaseOwner, next.LeaseUntil = from.AwaitedChild, from.LeaseOwner, from.LeaseUntil
 	next.State, next.Truncated, next.Subscriptions = from.State, from.Truncated, from.Subscriptions
 	m.runs[run.ID] = next
 	m.steps[run.ID] = append(m.steps[run.ID], steps...)
 	m.appendEvents(events)
 	m.ended(stored, next)
+	m.wakeOnChild(stored, next)
 	return stored.CancelRequested, nil
+}
+
+// wakeOnChild makes the waiting parent of a run that ended due at its end,
+// and a run that waits for a child that ended (or is gone) due at once. A
+// run that does not wait awaits no child. m.mu is held.
+func (m *Memory) wakeOnChild(before, after *Run) {
+	if after.Status != StatusWaiting {
+		after.AwaitedChild = ""
+	}
+	if after.Status.Ended() && !before.Status.Ended() && after.ParentID != "" {
+		if parent, ok := m.runs[after.ParentID]; ok {
+			wakeWaiting(parent, endedAt(after))
+		}
+	}
+	if after.AwaitedChild != "" {
+		child, ok := m.runs[after.AwaitedChild]
+		switch {
+		case !ok:
+			wakeWaiting(after, after.CreatedAt)
+		case child.Status.Ended():
+			wakeWaiting(after, endedAt(child))
+		}
+	}
+}
+
+// wakeWaiting makes a waiting run due at at, unless it is due before.
+func wakeWaiting(run *Run, at time.Time) {
+	if run.Status == StatusWaiting && (run.WakeAt == nil || run.WakeAt.After(at)) {
+		run.WakeAt = &at
+	}
+}
+
+// endedAt is when an ended run ended.
+func endedAt(run *Run) time.Time {
+	if run.EndedAt != nil {
+		return *run.EndedAt
+	}
+	return run.CreatedAt
 }
 
 // Renew implements Store.
@@ -175,7 +214,7 @@ func (m *Memory) Renew(_ context.Context, runID, owner string, until time.Time) 
 }
 
 // Claim implements Store.
-func (m *Memory) Claim(_ context.Context, owner string, now time.Time, lease time.Duration, limit int) ([]Claimed, error) {
+func (m *Memory) Claim(_ context.Context, owner string, now time.Time, lease time.Duration, limit int, skip []string) ([]Claimed, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	type due struct {
@@ -184,7 +223,7 @@ func (m *Memory) Claim(_ context.Context, owner string, now time.Time, lease tim
 	}
 	var candidates []due
 	for _, run := range m.runs {
-		if at, ok := dueAt(run); ok && !at.After(now) && run.LeaseOwner != owner {
+		if at, ok := dueAt(run); ok && !at.After(now) && !slices.Contains(skip, run.ID) {
 			candidates = append(candidates, due{run: run, at: at})
 		}
 	}
@@ -199,7 +238,7 @@ func (m *Memory) Claim(_ context.Context, owner string, now time.Time, lease tim
 		c.run.Status = StatusRunning
 		c.run.LeaseOwner = owner
 		c.run.LeaseUntil = &until
-		c.run.WakeAt = nil
+		c.run.WakeAt, c.run.AwaitedChild = nil, ""
 		if c.run.StartedAt == nil {
 			started := now
 			c.run.StartedAt = &started
@@ -253,6 +292,7 @@ func (m *Memory) Update(_ context.Context, id string, change func(*Run) ([]Event
 	m.runs[id] = next
 	m.appendEvents(events)
 	m.ended(stored, next)
+	m.wakeOnChild(stored, next)
 	return next.Clone(), nil
 }
 
@@ -307,6 +347,12 @@ func (m *Memory) Prune(_ context.Context, cutoff time.Time) (int, error) {
 		})
 	}
 	return len(deleted), nil
+}
+
+// Now implements Store: the system time, as no other replica shares the
+// store.
+func (m *Memory) Now(context.Context) (time.Time, error) {
+	return time.Now().UTC(), nil
 }
 
 // Close implements Store.

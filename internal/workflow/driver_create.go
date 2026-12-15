@@ -104,7 +104,7 @@ func (d *driver) create(ctx context.Context, workflow *api.Workflow, args map[st
 		return nil, nil, nil, runEnd{err: err, failed: true}
 	}
 	leaseUntil := now.Add(d.cfg.lease)
-	run.Status, run.StartedAt, run.LeaseOwner, run.LeaseUntil = runstore.StatusRunning, &now, d.cfg.owner, &leaseUntil
+	run.Status, run.StartedAt, run.LeaseOwner, run.LeaseUntil = runstore.StatusRunning, &now, d.newLease(), &leaseUntil
 	if err := d.cfg.store.Create(context.WithoutCancel(ctx), run, d.event(run, runstore.EventStarted, nil)); err != nil {
 		return nil, nil, nil, runEnd{err: d.storeFailure(ctx, workflow.Name, err), failed: true}
 	}
@@ -130,17 +130,17 @@ func (d *driver) createAdmitted(ctx context.Context, run *runstore.Run, workflow
 		d.cfg.metrics.recordHeld(ctx, workflow.Name)
 		return run, nil, nil, runEnd{queued: run.Held}
 	}
-	claimed, ok, err := d.cfg.store.ClaimRun(context.WithoutCancel(ctx), run.ID, d.cfg.owner, d.now(), d.cfg.lease)
+	claimed, ok, err := d.cfg.store.ClaimRun(context.WithoutCancel(ctx), run.ID, d.newLease(), d.now(), d.cfg.lease)
 	if err != nil || !ok {
 		// The worker drives it.
 		return run, nil, nil, runEnd{queued: "admitted, waiting for a replica to drive it"}
 	}
 	st.InFlight = len(workflow.Steps) > 0
 	if claimed.State, err = d.encodeState(st, recorded); err == nil {
-		_, err = d.cfg.store.Checkpoint(context.WithoutCancel(ctx), d.cfg.owner, claimed, nil, []runstore.Event{d.event(claimed, runstore.EventStarted, nil)})
+		_, err = d.cfg.store.Checkpoint(context.WithoutCancel(ctx), claimed.LeaseOwner, claimed, nil, []runstore.Event{d.event(claimed, runstore.EventStarted, nil)})
 	}
 	if err != nil {
-		// Its lease expires, and the worker claims it.
+		// Its lease expires, and a worker claims it, this replica's too.
 		return claimed, nil, nil, runEnd{queued: "admitted, waiting for a replica to drive it"}
 	}
 	return claimed, st, recorded, runEnd{}

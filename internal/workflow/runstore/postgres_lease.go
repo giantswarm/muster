@@ -22,13 +22,21 @@ func (p *Postgres) Checkpoint(ctx context.Context, owner string, run *Run, steps
 				return err
 			}
 		}
-		err := tx.QueryRow(ctx, `UPDATE `+runsTable+` SET status = $3, result = $4, error = $5,
+		// The awaited child's row is locked before the run's own, as a
+		// child's end locks its row before its parent's (wakeParent): the
+		// child either ended before, and the run is due at once, or ends
+		// after, and finds the run waiting.
+		wake, err := awaitedWake(ctx, tx, run)
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRow(ctx, `UPDATE `+runsTable+` SET status = $3, result = $4, error = $5,
 			started_at = $6, ended_at = $7, wake_at = $8, lease_owner = $9, lease_until = $10,
-			state = $11, truncated = $12, subscriptions = $13::text[]::uuid[]
+			state = $11, truncated = $12, subscriptions = $13::text[]::uuid[], awaited_child = $14
 			WHERE id = $1 AND lease_owner = $2 RETURNING cancel_requested`,
 			run.ID, owner, string(run.Status), nullJSON(run.Result), null(run.Error),
-			run.StartedAt, run.EndedAt, run.WakeAt, null(run.LeaseOwner), run.LeaseUntil,
-			nullJSON(run.State), run.Truncated, nullSlice(run.Subscriptions)).Scan(&cancelRequested)
+			run.StartedAt, run.EndedAt, wake, null(run.LeaseOwner), run.LeaseUntil,
+			nullJSON(run.State), run.Truncated, nullSlice(run.Subscriptions), null(awaitedChild(run))).Scan(&cancelRequested)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrLeaseLost
 		}
@@ -40,6 +48,11 @@ func (p *Postgres) Checkpoint(ctx context.Context, owner string, run *Run, steps
 		}
 		if err := insertEvents(ctx, tx, run.CreatedAt, events); err != nil {
 			return err
+		}
+		if run.Status.Ended() {
+			if err := wakeParent(ctx, tx, run); err != nil {
+				return err
+			}
 		}
 		if ending {
 			return admitHeld(ctx, tx, run)
@@ -73,17 +86,17 @@ func (p *Postgres) Renew(ctx context.Context, runID, owner string, until time.Ti
 // Claim implements Store. The due runs are locked with SKIP LOCKED, so
 // replicas claiming at once take different runs and never wait for each
 // other.
-func (p *Postgres) Claim(ctx context.Context, owner string, now time.Time, lease time.Duration, limit int) ([]Claimed, error) {
+func (p *Postgres) Claim(ctx context.Context, owner string, now time.Time, lease time.Duration, limit int, skip []string) ([]Claimed, error) {
 	rows, err := p.pool.Query(ctx, `WITH due AS (
 			SELECT id, status FROM `+runsTable+`
-			WHERE due_at <= $1 AND lease_owner IS DISTINCT FROM $3 ORDER BY due_at LIMIT $2
+			WHERE due_at <= $1 AND NOT (id = ANY(coalesce($5::text[]::uuid[], '{}'))) ORDER BY due_at LIMIT $2
 			FOR UPDATE SKIP LOCKED
 		)
 		UPDATE `+runsTable+` r SET status = 'running', lease_owner = $3, lease_until = $4,
-			started_at = coalesce(r.started_at, $1), wake_at = NULL
+			started_at = coalesce(r.started_at, $1), wake_at = NULL, awaited_child = NULL
 		FROM due WHERE r.id = due.id
 		RETURNING due.status, `+qualified("r", runColumns),
-		now, limit, owner, now.Add(lease))
+		now, limit, owner, now.Add(lease), skip)
 	if err != nil {
 		return nil, fmt.Errorf("failed to claim workflow runs: %w", err)
 	}
@@ -129,6 +142,7 @@ func (p *Postgres) Update(ctx context.Context, id string, change func(*Run) ([]E
 		if run.Status.Ended() {
 			run.Held = ""
 		}
+		run.AwaitedChild = awaitedChild(run)
 		if before.Status.Ended() && !run.Status.Ended() {
 			held, err := admitIn(ctx, tx, run)
 			if err != nil {
@@ -145,15 +159,20 @@ func (p *Postgres) Update(ctx context.Context, id string, change func(*Run) ([]E
 		if _, err := tx.Exec(ctx, `UPDATE `+runsTable+` SET status = $2, result = $3, error = $4,
 			started_at = $5, ended_at = $6, wake_at = $7, lease_owner = $8, lease_until = $9,
 			cancel_requested = $10, state = $11, truncated = $12, starter = $13, held = $14,
-			subscriptions = $15::text[]::uuid[] WHERE id = $1`,
+			subscriptions = $15::text[]::uuid[], awaited_child = $16 WHERE id = $1`,
 			run.ID, string(run.Status), nullJSON(run.Result), null(run.Error), run.StartedAt, run.EndedAt,
 			run.WakeAt, null(run.LeaseOwner), run.LeaseUntil, run.CancelRequested, nullJSON(run.State),
-			run.Truncated, string(starter), null(run.Held), nullSlice(run.Subscriptions)); err != nil {
+			run.Truncated, string(starter), null(run.Held), nullSlice(run.Subscriptions), null(run.AwaitedChild)); err != nil {
 			return err
 		}
 		updated = run
 		if err := insertEvents(ctx, tx, run.CreatedAt, events); err != nil {
 			return err
+		}
+		if run.Status.Ended() && !before.Status.Ended() {
+			if err := wakeParent(ctx, tx, run); err != nil {
+				return err
+			}
 		}
 		if releases(before, run) {
 			return admitHeld(ctx, tx, before)
@@ -170,6 +189,66 @@ func (p *Postgres) Update(ctx context.Context, id string, change func(*Run) ([]E
 		return nil, fmt.Errorf("failed to update workflow run %s: %w", id, err)
 	}
 	return updated, nil
+}
+
+// awaitedChild is the child run awaits as the store keeps it: none unless
+// it waits.
+func awaitedChild(run *Run) string {
+	if run.Status != StatusWaiting {
+		return ""
+	}
+	return run.AwaitedChild
+}
+
+// awaitedWake is the wake time of run as it is written: due at the end of
+// the child it starts to wait for, when that child ended already (or is
+// gone). It locks the child's row, so the child's end waits for the run's
+// write and then finds the run waiting.
+func awaitedWake(ctx context.Context, tx pgx.Tx, run *Run) (*time.Time, error) {
+	child := awaitedChild(run)
+	if child == "" {
+		return run.WakeAt, nil
+	}
+	var status string
+	var ended *time.Time
+	err := tx.QueryRow(ctx, `SELECT status, ended_at FROM `+runsTable+` WHERE id = $1 FOR SHARE`, child).Scan(&status, &ended)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		ended = &run.CreatedAt
+	case err != nil:
+		return nil, fmt.Errorf("failed to read the child run %s that run %s waits for: %w", child, run.ID, err)
+	case !Status(status).Ended():
+		return run.WakeAt, nil
+	case ended == nil:
+		ended = &run.CreatedAt
+	}
+	if run.WakeAt != nil && !run.WakeAt.After(*ended) {
+		return run.WakeAt, nil
+	}
+	return ended, nil
+}
+
+// wakeParent makes the parent of run, which ended, due at run's end when
+// the parent waits.
+func wakeParent(ctx context.Context, tx pgx.Tx, run *Run) error {
+	if run.ParentID == "" {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `UPDATE `+runsTable+` SET wake_at = $2
+		WHERE id = $1 AND status = 'waiting' AND (wake_at IS NULL OR wake_at > $2)`, run.ParentID, endedAt(run))
+	if err != nil {
+		return fmt.Errorf("failed to wake the parent run %s of run %s: %w", run.ParentID, run.ID, err)
+	}
+	return nil
+}
+
+// Now implements Store: the database server's clock.
+func (p *Postgres) Now(ctx context.Context) (time.Time, error) {
+	var now time.Time
+	if err := p.pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return time.Time{}, fmt.Errorf("failed to read the run store's clock: %w", err)
+	}
+	return now.UTC(), nil
 }
 
 // lockWorkflowOf takes the lock of the workflow of run id when it has

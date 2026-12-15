@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -45,6 +46,10 @@ type subscriptions struct {
 	mu sync.Mutex
 	// triggers are the Workflows' subscriptions by subscription key.
 	triggers map[string][]trigger
+	// unread are the namespaces whose Workflows the last read could not
+	// list, and why: which runs their occurrences start is not known, so
+	// their subscriptions deliver nothing until they are read.
+	unread map[string]error
 	// synced is when the Workflows were last read, refreshed when the
 	// subscriptions were last all marked used.
 	synced, refreshed time.Time
@@ -81,11 +86,14 @@ func (s *subscriptions) tick(ctx context.Context) {
 
 // sync reads the Workflows of the organizations' namespaces and makes the
 // run-store subscriptions their subscriptions need. A Workflow that does not
-// validate, or whose namespace has no principal, subscribes to nothing.
+// validate, or whose namespace has no principal, subscribes to nothing. A
+// namespace whose Workflows could not be listed keeps the subscriptions it
+// had, and is unread until a read lists it.
 func (s *subscriptions) sync(ctx context.Context) {
 	var workflows []api.Workflow
+	var unread map[string]error
 	if s.d.cfg.workflows != nil {
-		workflows = s.d.cfg.workflows(ctx)
+		workflows, unread = s.d.cfg.workflows(ctx)
 	}
 	now := s.d.now()
 	s.mu.Lock()
@@ -94,6 +102,13 @@ func (s *subscriptions) sync(ctx context.Context) {
 	s.mu.Unlock()
 
 	triggers := map[string][]trigger{}
+	for key, ts := range known {
+		for _, t := range ts {
+			if _, failed := unread[t.workflow.Namespace]; failed {
+				triggers[key] = append(triggers[key], t)
+			}
+		}
+	}
 	var subs []*runstore.Subscription
 	for _, wf := range workflows {
 		if len(wf.Subscriptions) == 0 {
@@ -127,11 +142,28 @@ func (s *subscriptions) sync(ctx context.Context) {
 		return
 	}
 	s.mu.Lock()
-	s.triggers, s.synced = triggers, now
+	s.triggers, s.unread, s.synced = triggers, unread, now
 	if refresh {
 		s.refreshed = now
 	}
 	s.mu.Unlock()
+}
+
+// unknownTriggers says why this replica does not know which runs an
+// occurrence of sub starts, "" when it does: the Workflows of sub's
+// namespace could not be read, or sub was made after this replica last read
+// them -- by another replica, perhaps for a Workflow this one has not read.
+// A subscription only a person's runs wait on is no Workflow's.
+func (s *subscriptions) unknownTriggers(sub *runstore.Subscription) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err, ok := s.unread[sub.Namespace]; ok {
+		return fmt.Sprintf("the Workflows of namespace %s could not be read, so which runs its occurrences start is not known: %v", sub.Namespace, err)
+	}
+	if sub.Starter.Kind == runstore.StarterPrincipal && sub.Cursor == nil && sub.CreatedAt.After(s.synced) {
+		return "made after this replica last read the Workflows"
+	}
+	return ""
 }
 
 // triggersOf returns the Workflows' subscriptions that use subscription key.

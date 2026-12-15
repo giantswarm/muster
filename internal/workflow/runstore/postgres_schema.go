@@ -185,6 +185,11 @@ var migrations = []string{
 	`ALTER TABLE ` + runsTable + ` ADD COLUMN dry_run boolean NOT NULL DEFAULT false;
 	CREATE INDEX workflow_runs_by_dry_run ON ` + runsTable + ` (namespace, dry_run, created_at DESC, id DESC);
 	ALTER TABLE ` + stepsTable + ` ADD COLUMN held jsonb;`,
+
+	// 5: the child run a waiting run waits for. A run that starts to wait
+	// for a child that ended already is due at once; a child's end makes
+	// its waiting parent due in the same transaction.
+	`ALTER TABLE ` + runsTable + ` ADD COLUMN awaited_child uuid;`,
 }
 
 // SchemaVersion is the version of the schema this build writes.

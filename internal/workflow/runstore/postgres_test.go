@@ -2,72 +2,26 @@ package runstore
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"net/url"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-)
 
-// postgresDSNEnv names an admin DSN of a Postgres server the tests create
-// their databases on, the variable CI and the scenario runner set. Without it
-// the Postgres tests are skipped.
-const postgresDSNEnv = "MUSTER_TEST_POSTGRES_DSN"
+	"github.com/giantswarm/muster/v5/internal/workflow/runstore/pgtest"
+)
 
 // testDatabase creates a database owned by a role of its own and returns its
 // options: with separateRoles, a second login that owns nothing is the
 // runtime role and the owner applies the schema.
 func testDatabase(t *testing.T, separateRoles bool) PostgresOptions {
 	t.Helper()
-	admin := os.Getenv(postgresDSNEnv)
-	if admin == "" {
-		t.Skipf("%s is not set", postgresDSNEnv)
-	}
-	ctx := context.Background()
-	conn, err := pgx.Connect(ctx, admin)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close(ctx) })
-
-	b := make([]byte, 6)
-	_, _ = rand.Read(b)
-	name := "runstore_test_" + hex.EncodeToString(b)
-	password := hex.EncodeToString(b) + hex.EncodeToString(b)
-	u, err := url.Parse(admin)
-	require.NoError(t, err, "%s must be a URL", postgresDSNEnv)
-	u.Path = "/" + name
-	createLogin := func(role string) string {
-		ident := pgx.Identifier{role}.Sanitize()
-		_, err := conn.Exec(ctx, "CREATE ROLE "+ident+" LOGIN PASSWORD '"+password+"'")
-		require.NoError(t, err)
-		t.Cleanup(func() {
-			_, err := conn.Exec(ctx, "DROP ROLE "+ident)
-			assert.NoError(t, err)
-		})
-		u.User = url.UserPassword(role, password)
-		return u.String()
-	}
-
-	ownerDSN := createLogin(name)
-	opts := PostgresOptions{DSN: ownerDSN, Now: func() time.Time { return t0 }}
+	owner, runtime := pgtest.Database(t, separateRoles)
+	opts := PostgresOptions{DSN: owner, Now: func() time.Time { return t0 }}
 	if separateRoles {
-		opts.DSN, opts.MigrateDSN = createLogin(name+"_runtime"), ownerDSN
+		opts.DSN, opts.MigrateDSN = runtime, owner
 	}
-	ident := pgx.Identifier{name}.Sanitize()
-	_, err = conn.Exec(ctx, "CREATE DATABASE "+ident+" OWNER "+ident)
-	require.NoError(t, err)
-	if separateRoles {
-		_, err = conn.Exec(ctx, "GRANT CONNECT ON DATABASE "+ident+" TO "+pgx.Identifier{name + "_runtime"}.Sanitize())
-		require.NoError(t, err)
-	}
-	t.Cleanup(func() {
-		_, err := conn.Exec(ctx, "DROP DATABASE "+ident+" WITH (FORCE)")
-		assert.NoError(t, err)
-	})
 	return opts
 }
 

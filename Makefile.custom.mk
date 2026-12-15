@@ -134,8 +134,10 @@ $(K8SENV_BIN_DIR)/kine:
 # The Postgres-backed tests and scenarios run against the server
 # MUSTER_TEST_POSTGRES_DSN names (the test-envtest CI job's second container),
 # or one the harness starts from initdb and postgres on PATH; without either
-# they are skipped. Each Postgres scenario runs once: the Kubernetes-mode ones
-# with the Kubernetes-mode scenarios, the filesystem-mode ones after them.
+# they are skipped. The workflow run store's tests and the driver's, which
+# `make test` runs on the in-memory store only, run on Postgres here. Each
+# Postgres scenario runs once: the Kubernetes-mode ones with the
+# Kubernetes-mode scenarios, the filesystem-mode ones after them.
 .PHONY: test-envtest
 test-envtest: kine ## Run the Kubernetes- and Postgres-backed tests: the envtest RBAC integration tests, the Kubernetes-mode scenarios on k8senv and the Postgres scenarios (fetches kube-apiserver via setup-envtest, and kine).
 	@echo "Running envtest-backed tests..."
@@ -144,6 +146,8 @@ test-envtest: kine ## Run the Kubernetes- and Postgres-backed tests: the envtest
 	@echo "Running the harness's k8senv and Postgres tests..."
 	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST))" MUSTER_TEST_KINE="$(K8SENV_BIN_DIR)/kine" \
 		go test -tags k8senv ./internal/testing/ -run 'K8senv|PostgresServer|PostgresLocalServer' -count=1 -v
+	@echo "Running the workflow run store's and driver's tests on Postgres..."
+	go test ./internal/workflow/ ./internal/workflow/runstore/... -count=1
 	@echo "Running the Kubernetes-mode scenarios (mode: kubernetes) on k8senv..."
 	go build -tags k8senv -o $(APPLICATION)-k8senv .
 	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST))" MUSTER_TEST_KINE="$(K8SENV_BIN_DIR)/kine" \

@@ -51,7 +51,7 @@ func testAdmission(t *testing.T, s Store) {
 	_, ok, err := s.ClaimRun(ctx, third.ID, "replica-a", t0, time.Minute)
 	require.NoError(t, err)
 	assert.False(t, ok, "a held run is not claimed")
-	claimed, err := s.Claim(ctx, "replica-b", t0.Add(time.Minute), time.Minute, 10)
+	claimed, err := s.Claim(ctx, "replica-b", t0.Add(time.Minute), time.Minute, 10, nil)
 	require.NoError(t, err)
 	assert.Len(t, claimed, 3, "every run but the held one is due")
 

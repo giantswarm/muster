@@ -76,6 +76,12 @@ from a live one's; waits and `cancelWhen`, which only read, share either.
 
 - Each replica reads the Workflows' `subscriptions` at start, whenever a
   Workflow changes, and every 30 s, and makes the subscriptions they need.
+- A namespace whose Workflows cannot be read (the Kubernetes API does not
+  answer) keeps the subscriptions it had, and a replica that does not know
+  which runs a subscription's occurrences start polls it not at all: its
+  cursor stays, and it is `unobserved` with the reason until a read lists
+  the namespace again. A subscription another replica made, for a Workflow
+  this replica has not read yet, waits for this replica's next read.
 - A replica claims a due subscription with a row lease, as it claims a due
   run, and polls it with `events/poll` as its principal, through the same
   path a client's poll takes: muster's own event types and the servers',
@@ -94,8 +100,8 @@ from a live one's; waits and `cancelWhen`, which only read, share either.
 - The subscription's condition says how well it is observed:
   - `observing`: its last poll succeeded;
   - `unobserved` (since, reason): its polls fail -- the principal may not
-    see the event type, the server is down. Polls back off from 5 s,
-    doubling, up to 10 min;
+    see the event type, the server is down -- or its namespace's Workflows
+    could not be read. Polls back off from 5 s, doubling, up to 10 min;
   - `gap` (since): a poll came back `truncated`: the server lost occurrences
     since the cursor. Polling goes on from where the server resumed, and
     `muster_workflow_subscription_gaps_total` counts it.

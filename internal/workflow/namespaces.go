@@ -106,20 +106,24 @@ func (a *Adapter) IsOrganizationNamespace(namespace string) bool {
 }
 
 // listWorkflowsIn lists the Workflows of namespaces as their CRDs convert,
-// without availability.
-func (a *Adapter) listWorkflowsIn(ctx context.Context, namespaces []string) []api.Workflow {
-	var workflows []api.Workflow
+// without availability, and says why it could not list those of the
+// namespaces in unread (logged).
+func (a *Adapter) listWorkflowsIn(ctx context.Context, namespaces []string) (workflows []api.Workflow, unread map[string]error) {
 	for _, ns := range namespaces {
 		crds, err := a.client.ListWorkflows(ctx, ns)
 		if err != nil {
 			logging.Error("WorkflowAdapter", err, "Failed to list the workflows of namespace %s", ns)
+			if unread == nil {
+				unread = map[string]error{}
+			}
+			unread[ns] = err
 			continue
 		}
 		for i := range crds {
 			workflows = append(workflows, *a.convertCRDToWorkflow(&crds[i]))
 		}
 	}
-	return workflows
+	return workflows, unread
 }
 
 // subscriptionsOf describes a workflow's subscriptions as the run store

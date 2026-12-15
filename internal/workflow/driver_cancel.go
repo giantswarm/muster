@@ -53,7 +53,8 @@ func (d *driver) cancelRun(ctx context.Context, id string) (*runstore.Run, error
 	d.cfg.metrics.recordRun(ctx, run, runstore.StatusCancelled, 0)
 	d.ends.broadcast()
 	if run.ParentID != "" {
-		d.wakeRun(ctx, run.ParentID)
+		// The cancel made the waiting parent due; it is claimed at once.
+		d.wakeWorker()
 	}
 	return run, nil
 }
