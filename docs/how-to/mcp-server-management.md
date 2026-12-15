@@ -593,10 +593,16 @@ spec:
   no default, so upgrading changes no existing server.
 - Unknown values count as `Ask`. Changes apply to the next listing or call.
 - A blocked tool is absent from `list_tools`, `filter_tools` and `describe_tool`,
-  and `call_tool` (a workflow step too) refuses it as not found. Non-admins do
-  not see a server's `Block` entries in `core_mcpserver_get` and `_list`. The
+  and `call_tool` (a workflow step too) refuses it as not found. The
   meta-tools report each tool's setting and its source
-  ([Tool approval](../reference/mcp-tools.md#tool-approval)).
+  ([Tool approval](../reference/mcp-tools.md#tool-approval)), not whether the
+  caller may change it: a client reads connector-manager's `permissions` for
+  that.
+- Whoever muster shows a connector to sees its whole approval in
+  `core_mcpserver_get` and `core_mcpserver_list`, `Block` entries included: with
+  a namespace selector that is whoever may list MCPServers in the connector's
+  namespace, and without one it is every caller. A blocked tool stays unlisted
+  and refused.
 - Fails closed: a registered server whose MCPServer object is gone is refused.
 - Keep secrets out of a connector's URL (use `headersFrom`); the audit line
   redacts userinfo, query and token-like path segments, but not a short secret in

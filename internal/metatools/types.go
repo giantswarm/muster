@@ -90,10 +90,6 @@ type ToolInfo struct {
 	// whether the tool is new to its server's settings. Omitted for
 	// workflows.
 	Approval *api.ToolApproval `json:"approval,omitempty"`
-	// ConnectorAdmin reports, for a server tool, whether the caller may
-	// change its server's approval settings (for a family tool, every
-	// member's). Omitted for workflows and core tools.
-	ConnectorAdmin *bool `json:"connectorAdmin,omitempty"`
 	// Connectors names the MCPServers behind a server tool, reported only
 	// with agentTools.
 	Connectors  []ConnectorRef `json:"connectors,omitempty"`
@@ -344,11 +340,10 @@ type DescribeToolResponse struct {
 	Server      string           `json:"server,omitempty"`
 	Kind        string           `json:"kind,omitempty"`
 	Annotations *ToolAnnotations `json:"annotations,omitempty"`
-	// Approval and ConnectorAdmin are as in ToolInfo.
-	Approval       *api.ToolApproval `json:"approval,omitempty"`
-	ConnectorAdmin *bool             `json:"connectorAdmin,omitempty"`
-	Connectors     []ConnectorRef    `json:"connectors,omitempty"`
-	InputSchema    any               `json:"inputSchema,omitempty"`
+	// Approval is as in ToolInfo.
+	Approval    *api.ToolApproval `json:"approval,omitempty"`
+	Connectors  []ConnectorRef    `json:"connectors,omitempty"`
+	InputSchema any               `json:"inputSchema,omitempty"`
 	// Invocation states how the described tool is called: through call_tool,
 	// never by its own name.
 	Invocation string `json:"invocation,omitempty"`
