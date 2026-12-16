@@ -158,20 +158,75 @@ func TestServerRemoval_ClearsRoutes(t *testing.T) {
 	assert.Equal(t, []string{"tool", "resource", "prompt"}, routesOf(a.registry, "kept"), "other servers keep theirs")
 }
 
+// Two servers expose the same scheme-bearing URI. Removing one leaves the
+// other as the URI's only provider, without another listing.
+func TestServerRemoval_SharedURIKeepsTheOtherProvider(t *testing.T) {
+	a := newTestAggregatorWithPool(t)
+	for _, name := range []string{"gone", "kept"} {
+		client := &mockMCPClient{resources: []mcp.Resource{{URI: "board://schema", Name: "schema"}}}
+		require.NoError(t, a.registry.Register(context.Background(), ServerRegistration{Name: name}, client))
+	}
+	a.registry.GetAllResources()
+	require.Equal(t, []string{"gone", "kept"}, a.registry.GetResourceServerNames("board://schema"))
+
+	require.NoError(t, a.DeregisterServer("gone"))
+
+	server, original, err := a.registry.ResolveResourceName("board://schema")
+	require.NoError(t, err)
+	assert.Equal(t, "kept", server)
+	assert.Equal(t, "board://schema", original)
+}
+
+// A lookup that read a server's entry before the server was removed, and
+// records the route only afterwards, records nothing: the replacement
+// registered under the same exposed names keeps the route.
+func TestServerRemoval_StaleLookupRecordsNoRoute(t *testing.T) {
+	api.RegisterPlatformNamespaces([]string{"public-agents"})
+	t.Cleanup(func() { api.RegisterPlatformNamespaces(nil) })
+	a := newTestAggregatorWithPool(t)
+	tools := func() *mockMCPClient { return &mockMCPClient{tools: []mcp.Tool{{Name: "op"}}} }
+	require.NoError(t, a.registry.Register(context.Background(), ServerRegistration{Name: "slack"}, tools()))
+	a.registry.GetAllTools()
+
+	// The lookup reads the entry, then the server moves.
+	stale, ok := a.registry.GetServerInfo("slack")
+	require.True(t, ok)
+	require.NoError(t, a.DeregisterServer("slack"))
+	require.NoError(t, a.registry.Register(context.Background(), ServerRegistration{Name: "public-agents/slack", Namespace: "public-agents"}, tools()))
+	a.registry.GetAllTools()
+
+	// The lookup resumes.
+	exposed, recorded := a.registry.ExposedToolNameOf("slack", stale, "op")
+	assert.Equal(t, "x_slack_op", exposed)
+	assert.False(t, recorded)
+
+	server, original, err := a.registry.ResolveToolName("x_slack_op")
+	require.NoError(t, err)
+	assert.Equal(t, "public-agents/slack", server)
+	assert.Equal(t, "op", original)
+	_, err = a.CallToolInternal(context.Background(), "x_slack_op", map[string]any{})
+	require.NoError(t, err, "the replacement handles the call")
+}
+
 // A deregistration the registry skips -- the entry was registered again
 // after the request, or it awaits per-session authentication and is kept --
 // leaves the server's routes in place.
 func TestServerRegistry_SkippedDeregistrationKeepsRoutes(t *testing.T) {
 	t.Run("re-registered after the request", func(t *testing.T) {
 		registry := NewServerRegistry("x")
-		requestedAt := time.Now()
-		time.Sleep(time.Millisecond)
 		registerListedServer(t, registry, "svc")
+		info, ok := registry.GetServerInfo("svc")
+		require.True(t, ok)
+		requestedAt := info.RegisteredAt.Add(-time.Nanosecond)
 
+		// Both the removal for good, which clears routes, and the plain
+		// deregistration skip an entry registered after the request.
+		require.NoError(t, registry.RemoveRequestedAt("svc", requestedAt))
 		require.NoError(t, registry.DeregisterRequestedAt("svc", requestedAt))
 
-		_, registered := registry.GetServerInfo("svc")
+		current, registered := registry.GetServerInfo("svc")
 		require.True(t, registered)
+		assert.Same(t, info, current)
 		assert.Equal(t, []string{"tool", "resource", "prompt"}, routesOf(registry, "svc"))
 	})
 

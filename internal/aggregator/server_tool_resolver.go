@@ -43,7 +43,12 @@ func (a *AggregatorServer) ResolveServerTool(namespace, server, tool string) (ap
 	if !found {
 		return api.ServerTool{}, false
 	}
-	resolved.Exposed = a.registry.ExposedToolName(key, tool)
+	exposed, recorded := a.registry.ExposedToolNameOf(key, info, tool)
+	if !recorded {
+		// The server was removed or replaced since it was read.
+		return api.ServerTool{}, false
+	}
+	resolved.Exposed = exposed
 	return resolved, true
 }
 
