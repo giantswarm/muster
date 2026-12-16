@@ -38,8 +38,8 @@ func TestPostgresTracerPreservesErrorStatusWithoutErrorDetails(t *testing.T) {
 	require.Empty(t, spans[0].Events())
 	var sqlState string
 	for _, attr := range spans[0].Attributes() {
-		require.NotContains(t, attr.Value.Emit(), "private input")
-		require.NotContains(t, attr.Value.Emit(), query.SQL)
+		require.NotContains(t, attr.Value.String(), "private input")
+		require.NotContains(t, attr.Value.String(), query.SQL)
 		if attr.Key == "db.response.status_code" {
 			sqlState = attr.Value.AsString()
 		}

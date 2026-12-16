@@ -4,9 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/giantswarm/muster/v5/pkg/observability"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/giantswarm/muster/v5/pkg/observability"
 )
 
 // Postgres is the Store muster uses when it has a database: the history of

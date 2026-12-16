@@ -55,7 +55,7 @@ func TestPlatform_RequestIsAChildClientSpanAndCarriesTraceparent(t *testing.T) {
 	require.Contains(t, traceparent, client.SpanContext().SpanID().String())
 }
 
-func TestTraced_RecordsTheEventStream(t *testing.T) {
+func TestPlatformRecordsTheEventStream(t *testing.T) {
 	rec := recordSpans(t)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -68,10 +68,28 @@ func TestTraced_RecordsTheEventStream(t *testing.T) {
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/mcp", nil)
 	require.NoError(t, err)
 	req.Header.Set("Accept", "text/event-stream")
-	resp, err := (NewClient(Platform)).Do(req)
+	resp, err := NewClient(Platform).Do(req)
 	require.NoError(t, err)
 	require.Empty(t, rec.Ended())
 	require.NoError(t, resp.Body.Close())
 
 	require.Len(t, rec.Ended(), 1)
+}
+
+func TestGuardedTransportRecordsOneClientSpan(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "")
+	t.Setenv("HTTPS_PROXY", "")
+	t.Setenv("http_proxy", "")
+	t.Setenv("https_proxy", "")
+	recorder := recordSpans(t)
+	transports, err := New(Options{})
+	require.NoError(t, err)
+
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://127.0.0.1:1/mcp", nil)
+	require.NoError(t, err)
+	request.Header.Set("Accept", "text/event-stream")
+	_, err = NewClient(transports.guardedFor("")).Do(request)
+	require.Error(t, err)
+	require.Len(t, recorder.Ended(), 1)
+	require.Equal(t, trace.SpanKindClient, recorder.Ended()[0].SpanKind())
 }
