@@ -208,6 +208,48 @@ func TestServerRemoval_StaleLookupRecordsNoRoute(t *testing.T) {
 	require.NoError(t, err, "the replacement handles the call")
 }
 
+// pausingCapabilityStore runs paused once, after GetAll has read the
+// session's capabilities and before it returns them.
+type pausingCapabilityStore struct {
+	oauthstore.CapabilityStore
+	paused func()
+}
+
+func (s *pausingCapabilityStore) GetAll(ctx context.Context, sessionID string) (map[string]*oauthstore.Capabilities, error) {
+	caps, err := s.CapabilityStore.GetAll(ctx, sessionID)
+	if paused := s.paused; paused != nil {
+		s.paused = nil
+		paused()
+	}
+	return caps, err
+}
+
+// A session's tool lookup reads the old entry's capabilities; while it reads
+// them, the OAuth server is removed and registered again under the same key
+// without the tool. The lookup records no route for the withdrawn tool.
+func TestServerRemoval_LookupDuringCapabilityReadRecordsNoRoute(t *testing.T) {
+	ctx := context.Background()
+	a := newTestAggregatorWithPool(t)
+	register := func() {
+		require.NoError(t, a.registry.RegisterPendingAuth(PendingAuthRegistration{
+			ServerRegistration: ServerRegistration{Name: "slack"},
+			URL:                "https://slack.example.com/mcp",
+		}))
+	}
+	register()
+	require.NoError(t, a.capabilityStore.Set(ctx, "session-1", "slack", &oauthstore.Capabilities{Tools: []mcp.Tool{{Name: "withdrawn"}}}))
+	a.capabilityStore = &pausingCapabilityStore{CapabilityStore: a.capabilityStore, paused: func() {
+		require.NoError(t, a.DeregisterServer("slack"))
+		register()
+	}}
+
+	_, _, err := a.resolveUserTool("session-1", "x_slack_withdrawn")
+
+	require.Error(t, err)
+	_, _, err = a.registry.ResolveToolName("x_slack_withdrawn")
+	require.Error(t, err, "the withdrawn tool stays unresolved")
+}
+
 // The same holds when the replacement registers under the same key: a lookup
 // that read the old entry records nothing against the new one, so a tool the
 // new registration no longer offers stays unresolved.

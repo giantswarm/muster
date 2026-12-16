@@ -3306,13 +3306,17 @@ func (a *AggregatorServer) resolveUserTool(sessionID, exposedName string) (strin
 		return "", "", fmt.Errorf("capability store not initialized")
 	}
 
+	// The entries are read before the capabilities: a server removed and
+	// registered again while the store is read is then not the entry read
+	// here, and its old capabilities record no route (ExposedToolNameOf).
+	servers := a.registry.GetAllServers()
+
 	// One read for the session's whole view, not one per server (#1225).
 	caps, err := a.capabilityStore.GetAll(context.Background(), sessionID)
 	if err != nil {
 		return "", "", fmt.Errorf("capability store: %w", err)
 	}
 
-	servers := a.registry.GetAllServers()
 	for serverName, info := range servers {
 		if !info.RequiresSessionAuth() {
 			continue
