@@ -3834,13 +3834,15 @@ func (a *AggregatorServer) ListPromptsForContext(ctx context.Context) []api.Prom
 // A per-user server's resource is read through the calling session's own
 // connection, as a tool call of the session is made (clientForRead).
 func (a *AggregatorServer) ReadResource(ctx context.Context, uri, serverName string) (*mcp.ReadResourceResult, error) {
+	view := api.CallerVisibility(ctx)
+	sees := seesFunc(view)
 	// Resolve the exposed URI back to server and original URI
 	resolve := func() (string, string, error) {
 		if serverName != "" {
-			originalURI, err := a.registry.ResolveResourceNameForServer(uri, serverName)
+			originalURI, err := a.registry.ResolveResourceNameForServer(uri, serverName, sees)
 			return serverName, originalURI, err
 		}
-		return a.registry.ResolveResourceNameOf(uri, seesFunc(api.CallerVisibility(ctx)))
+		return a.registry.ResolveResourceNameOf(uri, sees)
 	}
 	resolvedServer, originalURI, err := resolve()
 	if sessionID := getSessionIDFromContext(ctx); err != nil && sessionID != "" {
@@ -3864,7 +3866,7 @@ func (a *AggregatorServer) ReadResource(ctx context.Context, uri, serverName str
 		return nil, fmt.Errorf("failed to resolve resource URI: %w", err)
 	}
 	serverName = resolvedServer
-	if view := api.CallerVisibility(ctx); !view.Sees(serverName) {
+	if !view.Sees(serverName) {
 		return nil, unseenError(view, "failed to resolve resource URI: resource not found: "+uri)
 	}
 

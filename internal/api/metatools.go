@@ -178,6 +178,22 @@ func GetMetaToolsDataProvider() MetaToolsDataProvider {
 	return metaToolsDataProvider
 }
 
+// MCPServerSelectorResolver resolves a person-facing server argument through
+// the registered aggregator. Stored server references use exact keys.
+type MCPServerSelectorResolver interface {
+	ResolveMCPServerSelector(ctx context.Context, selector string) (string, error)
+}
+
+// ResolveMCPServerSelector translates a person-facing server argument for
+// meta-tools. Without a resolver the selector is already the key.
+func ResolveMCPServerSelector(ctx context.Context, selector string) (string, error) {
+	resolver, ok := GetMetaToolsDataProvider().(MCPServerSelectorResolver)
+	if !ok || selector == "" {
+		return selector, nil
+	}
+	return resolver.ResolveMCPServerSelector(ctx, selector)
+}
+
 // MetaToolsHandler provides server-side meta-tool functionality for AI assistants.
 // It enables tool discovery, execution, and resource/prompt access through
 // a unified interface that can be used by the metatools package.

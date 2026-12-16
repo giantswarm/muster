@@ -108,7 +108,7 @@ func (a *AggregatorServer) signInAnswer(ctx context.Context, serverName, session
 	}
 
 	login, err := a.pendingSignIns.answer(sessionID, serverName, func() (*api.CallToolResult, error) {
-		return NewAuthToolProvider(a).handleAuthLogin(ctx, map[string]any{resourceServerArg: serverName})
+		return NewAuthToolProvider(a).handleAuthLogin(api.WithExactMCPServerKeys(ctx), map[string]any{resourceServerArg: serverName})
 	})
 	if err != nil {
 		return nil, false, fmt.Errorf("server %s requires authentication and the sign-in could not be started: %w", serverName, err)

@@ -1483,24 +1483,24 @@ func (r *ServerRegistry) ResolveResourceNameOf(exposedURI string, sees func(stri
 // ResolveToolNameForServer: an ambiguous URI resolves here rather than being
 // guessed at.
 //
-// Returns an error if the URI is unknown, or if the requested server is not
-// among the servers exposing it.
-func (r *ServerRegistry) ResolveResourceNameForServer(exposedURI, serverName string) (originalURI string, err error) {
+// sees bounds the servers that can be used or named in the error. A nil
+// predicate admits every server.
+func (r *ServerRegistry) ResolveResourceNameForServer(exposedURI, serverName string, sees func(string) bool) (originalURI string, err error) {
 	r.nameMu.RLock()
 	defer r.nameMu.RUnlock()
 
-	providers, ok := r.resourceMappings[exposedURI]
-	if !ok {
-		return "", fmt.Errorf("unknown name: %s", exposedURI)
-	}
-	for _, p := range providers {
+	var available []string
+	for _, p := range r.resourceMappings[exposedURI] {
+		if sees != nil && !sees(p.serverName) {
+			continue
+		}
 		if p.serverName == serverName {
 			return p.originalName, nil
 		}
+		available = append(available, p.serverName)
 	}
-	available := make([]string, len(providers))
-	for i, p := range providers {
-		available[i] = p.serverName
+	if len(available) == 0 {
+		return "", fmt.Errorf("unknown name: %s", exposedURI)
 	}
 	sort.Strings(available)
 	return "", fmt.Errorf("resource %s is not available on server %q (available: %s)",

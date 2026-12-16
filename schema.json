@@ -43,6 +43,10 @@
             "auth_urls": {
               "description": "Also issue the sign-in link (auth_url) of each server in auth_required or reauth_required; links are yours alone and expire in minutes.",
               "type": "boolean"
+            },
+            "server": {
+              "description": "Show status for this MCP server only, by bare name or full key.",
+              "type": "string"
             }
           },
           "type": "object"

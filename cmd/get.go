@@ -230,7 +230,8 @@ Examples:
   muster get prompt code_review
 
 A resource or prompt of an aggregated server is shown with that server. A
-URI several servers expose needs --server.
+URI several servers expose needs --server. Use a full server key or a bare
+name that selects one visible server.
 
 Note: The aggregator server must be running (use 'muster serve') before using these commands.`,
 	Args: cobra.ExactArgs(2),

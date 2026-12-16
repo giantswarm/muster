@@ -287,7 +287,7 @@ func (a *AggregatorServer) buildCoreTools() ([]mcp.Tool, map[string][]string) {
 		},
 		{
 			Name: corePrefix + "auth_status",
-			Description: "Your authentication state on every MCP server: connected, needs your grant, or comes with your muster sign-in.\n\n" +
+			Description: "Read your authentication state for one MCP server or all visible servers.\n\n" +
 				"With auth_urls, also the sign-in link that starts each missing grant.",
 			// Read-only like core_auth_login: the links it issues change
 			// nothing on the platform until the person completes them in
@@ -297,6 +297,10 @@ func (a *AggregatorServer) buildCoreTools() ([]mcp.Tool, map[string][]string) {
 			InputSchema: mcp.ToolInputSchema{
 				Type: "object",
 				Properties: map[string]any{
+					resourceServerArg: map[string]any{
+						"type":               string(api.ArgTypeString),
+						api.FieldDescription: "Show status for this MCP server only, by bare name or full key.",
+					},
 					authURLsArg: map[string]any{
 						"type":               "boolean",
 						api.FieldDescription: "Also issue the sign-in link (auth_url) of each server in auth_required or reauth_required; links are yours alone and expire in minutes.",

@@ -58,6 +58,20 @@ func MCPServerObject(key, musterNamespace string) (namespace, name string) {
 	return namespace, name
 }
 
+type exactMCPServerKeysContextKey struct{}
+
+// WithExactMCPServerKeys marks calls whose server arguments are already keys,
+// such as stored Workflow arguments and internally selected sign-in targets.
+func WithExactMCPServerKeys(ctx context.Context) context.Context {
+	return context.WithValue(ctx, exactMCPServerKeysContextKey{}, true)
+}
+
+// UsesExactMCPServerKeys reports whether ctx carries exact server references.
+func UsesExactMCPServerKeys(ctx context.Context) bool {
+	exact, _ := ctx.Value(exactMCPServerKeysContextKey{}).(bool)
+	return exact
+}
+
 // ShadowingServer returns the key (MCPServerKey) of the first, by key, of
 // the servers among servers that may take the exposed names of the server
 // named name, with toolPrefix, in namespace. The caller refuses the server of

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/giantswarm/muster/v5/internal/api"
@@ -31,7 +32,26 @@ func (p *AuthToolProvider) handleAuthStatus(ctx context.Context, args map[string
 		return errResult, nil
 	}
 
+	selector, _ := args[resourceServerArg].(string)
+	var serverName string
+	if selector != "" {
+		var err error
+		serverName, err = p.aggregator.ResolveMCPServerSelector(ctx, selector)
+		if err != nil {
+			return &api.CallToolResult{Content: []any{err.Error()}, IsError: true}, nil
+		}
+	}
 	response := p.aggregator.sessionAuthStatus(ctx)
+	if serverName != "" {
+		i := slices.IndexFunc(response.Servers, func(server pkgoauth.ServerAuthStatus) bool {
+			return server.Name == serverName
+		})
+		if i < 0 {
+			return &api.CallToolResult{Content: []any{api.NewMCPServerNotFoundError(selector).Error()}, IsError: true}, nil
+		}
+		response.Servers = response.Servers[i : i+1]
+		response.ProviderApps = nil
+	}
 	if withURLs && (awaitsGrant(response.Servers) || awaitsAppGrant(response.ProviderApps)) {
 		if refused := p.rateLimited(sub, "core_auth_status"); refused != nil {
 			return refused, nil
@@ -39,7 +59,9 @@ func (p *AuthToolProvider) handleAuthStatus(ctx context.Context, args map[string
 		for i := range response.Servers {
 			p.issueAuthURL(ctx, sessionID, sub, &response.Servers[i])
 		}
-		response.ProviderApps = p.providerAppStatuses(ctx, sessionID, sub, true)
+		if serverName == "" {
+			response.ProviderApps = p.providerAppStatuses(ctx, sessionID, sub, true)
+		}
 	}
 
 	data, err := json.Marshal(response)

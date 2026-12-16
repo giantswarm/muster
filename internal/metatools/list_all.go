@@ -13,6 +13,28 @@ import (
 // repository exposes for a direct (unwrapped) tool call.
 type ToolCaller func(ctx context.Context, name string, args map[string]any) (*mcp.CallToolResult, error)
 
+// ResolveServerSelector asks the aggregator to resolve a person-facing server
+// argument. When no key is returned (including by an older aggregator), the
+// caller keeps its original exact filter.
+func ResolveServerSelector(ctx context.Context, call ToolCaller, selector string) (string, error) {
+	result, err := call(ctx, ToolListTools, map[string]any{ArgResolveServer: selector, ArgLimit: 1})
+	if err != nil {
+		return "", fmt.Errorf("resolve server %q: %w", selector, err)
+	}
+	if result == nil {
+		return "", fmt.Errorf("resolve server %q: empty result", selector)
+	}
+	if result.IsError {
+		return "", fmt.Errorf("resolve server %q: %s", selector, resultText(result))
+	}
+	if result.Meta != nil {
+		if key, _ := result.Meta.AdditionalFields[MetaKeyResolvedServer].(string); key != "" {
+			return key, nil
+		}
+	}
+	return selector, nil
+}
+
 // listAllPageSize is the page ListAllTools asks list_tools for. Large enough
 // that a typical catalogue arrives in one round trip, so the listing is a
 // single snapshot; the loop below follows truncated for anything bigger.

@@ -291,7 +291,7 @@ func (atc *ToolCaller) CallToolInternal(ctx context.Context, toolName string, ar
 	logging.Debug("APIToolCaller", "Calling tool %s internally with args: %s", toolName, logging.KeyNames(args))
 
 	// Delegate directly to the aggregator handler
-	result, err := aggregatorHandler.CallToolInternal(ctx, toolName, args)
+	result, err := aggregatorHandler.CallToolInternal(WithExactMCPServerKeys(ctx), toolName, args)
 	if err != nil {
 		logging.Error("APIToolCaller", err, "Failed to call tool %s internally", toolName)
 		return nil, fmt.Errorf("failed to call tool %s: %w", toolName, err)

@@ -115,11 +115,32 @@ func (p *AuthToolProvider) handleAuthLogin(ctx context.Context, args map[string]
 		return errResult, nil
 	}
 
+	requested := serverName
+	resolved, err := p.aggregator.ResolveMCPServerSelector(ctx, serverName)
+	switch {
+	case err == nil:
+		serverName = resolved
+	case !api.IsNotFound(err):
+		return &api.CallToolResult{Content: []any{err.Error()}, IsError: true}, nil
+	}
+	// On a miss, login still checks the exact key for a definition whose
+	// sign-in is not ready yet.
 	result := p.login(ctx, sessionID, sub, serverName, resetClientRegistration, p.rateLimited)
+	if requested != serverName {
+		nameAuthServer(result, serverName)
+	}
 	if authURL := challengeURL(result); authURL != "" {
 		recordSignInChallenge(ctx, signInChallenge{sessionID: sessionID, server: challengeKey(serverName, result), authURL: authURL})
 	}
 	return result, nil
+}
+
+// nameAuthServer makes the resolved key explicit even when the response is
+// about a provider App grant or an error that names only the sign-in step.
+func nameAuthServer(result *api.CallToolResult, serverName string) {
+	if !strings.Contains(resultText(result), serverName) {
+		result.Content = append([]any{fmt.Sprintf("Server: %s", serverName)}, result.Content...)
+	}
 }
 
 // rateLimited answers the refusal for a caller over the authentication rate
@@ -539,6 +560,16 @@ func (p *AuthToolProvider) handleAuthLogout(ctx context.Context, args map[string
 		return errResult, nil
 	}
 
+	requested := serverName
+	serverName, err := p.aggregator.ResolveMCPServerSelector(ctx, requested)
+	if err != nil {
+		message := err.Error()
+		if api.IsNotFound(err) {
+			message = fmt.Sprintf("Server '%s' not found.", requested)
+		}
+		return &api.CallToolResult{Content: []any{message}, IsError: true}, nil
+	}
+
 	if p.aggregator.authMetrics != nil {
 		p.aggregator.authMetrics.RecordLogoutAttempt(serverName, sub)
 	}
@@ -561,7 +592,11 @@ func (p *AuthToolProvider) handleAuthLogout(ctx context.Context, args map[string
 		// server and every other that receives it: signing out of the
 		// server drops it, as for a subject-scoped issuer, or the next
 		// listing would connect the server again from it.
-		return p.disconnectProviderApp(ctx, sessionID, sub, grantAppOf(serverInfo)), nil
+		result := p.disconnectProviderApp(ctx, sessionID, sub, grantAppOf(serverInfo))
+		if requested != serverName {
+			nameAuthServer(result, serverName)
+		}
+		return result, nil
 	}
 
 	// SSO servers are connected/disconnected automatically -- manual logout is not supported.

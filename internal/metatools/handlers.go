@@ -258,12 +258,18 @@ func (p *Provider) handleDescribeResource(ctx context.Context, args map[string]a
 		return errorResult("uri argument is required"), nil
 	}
 
-	// Optional: disambiguates a URI exposed by more than one server.
-	serverName, _ := args[ArgServer].(string)
-
 	handler, errResult := p.getHandler()
 	if errResult != nil {
 		return errResult, nil
+	}
+
+	selector, _ := args[ArgServer].(string)
+	serverName, err := api.ResolveMCPServerSelector(ctx, selector)
+	if err != nil {
+		if api.IsNotFound(err) {
+			return errorResult(resourceNotFound + uri), nil
+		}
+		return errorResult(err.Error()), nil
 	}
 
 	resources, cat, errResult := p.scopedResources(ctx, handler)
@@ -283,16 +289,16 @@ func (p *Provider) handleDescribeResource(ctx context.Context, args map[string]a
 	// advertise the same one. Report the choice instead of describing whichever
 	// happened to be listed first.
 	resource := matches[0]
-	if len(matches) > 1 {
-		if serverName == "" {
-			servers := make([]string, len(matches))
-			for i, m := range matches {
-				servers[i] = m.Server
-			}
-			sort.Strings(servers)
-			return errorResult(fmt.Sprintf("Resource %s is exposed by servers %s; the \"server\" argument is required",
-				uri, strings.Join(servers, ", "))), nil
+	if serverName == "" && len(matches) > 1 {
+		servers := make([]string, len(matches))
+		for i, m := range matches {
+			servers[i] = m.Server
 		}
+		sort.Strings(servers)
+		return errorResult(fmt.Sprintf("Resource %s is exposed by servers %s; the \"server\" argument is required",
+			uri, strings.Join(servers, ", "))), nil
+	}
+	if serverName != "" {
 		found := false
 		for _, m := range matches {
 			if m.Server == serverName {
@@ -301,7 +307,7 @@ func (p *Provider) handleDescribeResource(ctx context.Context, args map[string]a
 			}
 		}
 		if !found {
-			return errorResult(fmt.Sprintf("Resource %s is not available on server %q", uri, serverName)), nil
+			return errorResult(resourceNotFound + uri), nil
 		}
 	}
 
@@ -321,12 +327,15 @@ func (p *Provider) handleGetResource(ctx context.Context, args map[string]any) (
 		return errorResult("uri argument is required"), nil
 	}
 
-	// Optional: disambiguates a URI exposed by more than one server.
-	serverName, _ := args[ArgServer].(string)
-
 	handler, errResult := p.getHandler()
 	if errResult != nil {
 		return errResult, nil
+	}
+
+	selector, _ := args[ArgServer].(string)
+	serverName, err := api.ResolveMCPServerSelector(ctx, selector)
+	if err != nil {
+		return errorResult(err.Error()), nil
 	}
 
 	// With a toolset bounding the request, a resource is readable only when
@@ -363,7 +372,11 @@ func (p *Provider) handleGetResource(ctx context.Context, args map[string]any) (
 		}
 	}
 
-	return textResult(strings.Join(contentTexts, "\n")), nil
+	answer := textResult(strings.Join(contentTexts, "\n"))
+	if serverName != selector {
+		answer.Meta = map[string]any{MetaKeyResolvedServer: serverName}
+	}
+	return answer, nil
 }
 
 // capabilityFilterArgs parses the arguments shared by filter_resources and

@@ -20,6 +20,11 @@ type MCPToolInfo struct {
 	Server string
 }
 
+// ResolveListServer resolves a bare server filter through the aggregator.
+func (e *ToolExecutor) ResolveListServer(ctx context.Context, selector string) (string, error) {
+	return metatools.ResolveServerSelector(ctx, e.client.CallTool, selector)
+}
+
 // ListMCPTools returns the caller's tool catalogue by paging through the
 // list_tools meta-tool: the actual tools (core_*, x_*, workflow_*) with the
 // server each belongs to, rather than the meta-tools the MCP native

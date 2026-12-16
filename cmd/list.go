@@ -205,7 +205,8 @@ Filtering (for MCP primitives only: tool, resource, prompt):
   --description <text>     - Filter by description content (case-insensitive substring)
   --server <name>          - Filter by the server an item belongs to as the aggregator
                              reports it (e.g. "files", also spelled "x_files"; "core" and
-                             "workflow" for muster's own tools).
+                             "workflow" for muster's own tools). A bare name can select
+                             a single visible server in a platform namespace.
 
 Output options:
   --output/-o <format>     - Output format: table (default), wide, json, yaml
@@ -358,6 +359,22 @@ func runListMCP(cmd *cobra.Command, mcpType string) error {
 		Pattern:     listFilter,
 		Description: listDescription,
 		Server:      listServer,
+	}
+
+	// Bare server filters accept the legacy x_ spelling and are
+	// case-insensitive. Full keys already identify one server.
+	selector := strings.TrimPrefix(strings.ToLower(listServer), "x_")
+	if selector != "" && !api.IsTenantMCPServerKey(selector) {
+		key, err := executor.ResolveListServer(ctx, selector)
+		if err != nil {
+			return err
+		}
+		if key != selector {
+			filterOpts.Server = key
+			if opts.Format == cli.OutputFormatTable && !opts.NoHeaders && !listFlags.Quiet {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Server: %s\n", key)
+			}
+		}
 	}
 
 	switch mcpType {

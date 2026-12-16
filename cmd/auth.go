@@ -288,24 +288,21 @@ func logoutFromMCPServer(ctx context.Context, handler api.AuthHandler, endpoint,
 	}
 	defer func() { _ = client.Close() }()
 
-	authStatus, err := parseAuthStatusResource(ctx, client)
+	authStatus, err := readAuthStatus(ctx, client, serverName)
 	if err != nil {
 		return err
 	}
-	server := findServerAuthStatus(authStatus, serverName)
-	if server == nil {
-		return fmt.Errorf("server '%s' not found. Use 'muster auth status' to see available servers", serverName)
-	}
-	if guidance := ssoLogoutGuidance(*server); guidance != "" {
+	server := authStatus.Servers[0]
+	if guidance := ssoLogoutGuidance(server); guidance != "" {
 		authPrint("%s", guidance)
 		return nil
 	}
 
-	said, err := callAuthLogout(ctx, client, serverName)
+	said, err := callAuthLogout(ctx, client, server.Name)
 	if err != nil {
 		return err
 	}
-	authPrint("%s", mcpServerLogoutSummary(serverName, endpoint, said))
+	authPrint("%s", mcpServerLogoutSummary(server.Name, endpoint, said))
 	return nil
 }
 

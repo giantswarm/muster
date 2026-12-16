@@ -47,7 +47,7 @@ func challengeKey(serverName string, result *api.CallToolResult) string {
 func (a *AggregatorServer) appSignInAnswer(ctx context.Context, serverName, app, sessionID, reason string) (*mcp.CallToolResult, bool, error) {
 	flow := appFlow(app)
 	login, err := a.pendingSignIns.answer(sessionID, flow, func() (*api.CallToolResult, error) {
-		return NewAuthToolProvider(a).handleAuthLogin(ctx, map[string]any{resourceServerArg: serverName})
+		return NewAuthToolProvider(a).handleAuthLogin(api.WithExactMCPServerKeys(ctx), map[string]any{resourceServerArg: serverName})
 	})
 	if err != nil {
 		return nil, false, fmt.Errorf("server %s requires a grant of provider App %s and the sign-in could not be started: %w", serverName, app, err)

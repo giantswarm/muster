@@ -17,6 +17,7 @@ func TestAgentApproval_Decide(t *testing.T) {
 	}
 	aliased := github
 	aliased.ResolveTool = resolve
+	platform := AgentTarget{Kind: AgentTargetTool, Server: "public-agents/slack", Original: "post", Exposed: "x_slack_post"}
 	workflow := AgentTarget{Kind: AgentTargetWorkflow, Workflow: "release", Exposed: "workflow_release"}
 	core := AgentTarget{Kind: AgentTargetCore, Exposed: "core_service_stop"}
 	member := AgentTarget{Kind: AgentTargetTool, Server: "k8s-a", Family: "k8s", Original: "get", Exposed: "x_k8s_get"}
@@ -32,6 +33,8 @@ func TestAgentApproval_Decide(t *testing.T) {
 		{"nothing selects", &AgentApproval{Entries: []AgentApprovalEntry{{"server:pagerduty", toolapproval.ApprovalAsk}}}, github, "", ""},
 		{"default applies", &AgentApproval{Entries: []AgentApprovalEntry{{"server:pagerduty", toolapproval.ApprovalAsk}}, Default: toolapproval.ApprovalBlock}, github, toolapproval.ApprovalBlock, AgentDefaultEntry},
 		{"server entry", &AgentApproval{Entries: []AgentApprovalEntry{{"server:github", toolapproval.ApprovalAsk}}, Default: toolapproval.ApprovalBlock}, github, toolapproval.ApprovalAsk, "server:github"},
+		{"bare server entry leaves the platform connector alone", &AgentApproval{Entries: []AgentApprovalEntry{{"server:slack", toolapproval.ApprovalBlock}}}, platform, "", ""},
+		{"full server entry selects the platform connector", &AgentApproval{Entries: []AgentApprovalEntry{{"server:public-agents/slack", toolapproval.ApprovalBlock}}}, platform, toolapproval.ApprovalBlock, "server:public-agents/slack"},
 		{"tool beats server", &AgentApproval{Entries: []AgentApprovalEntry{{"server:github", toolapproval.ApprovalBlock}, {"tool:x_github_merge_pull_request", toolapproval.ApprovalAllow}}}, github, toolapproval.ApprovalAllow, "tool:x_github_merge_pull_request"},
 		{"alias selects the dispatch target", &AgentApproval{Entries: []AgentApprovalEntry{{"tool:x_gh_merge_pull_request", toolapproval.ApprovalBlock}}}, aliased, toolapproval.ApprovalBlock, "tool:x_gh_merge_pull_request"},
 		{"alias without resolver", &AgentApproval{Entries: []AgentApprovalEntry{{"tool:x_gh_merge_pull_request", toolapproval.ApprovalBlock}}}, github, "", ""},

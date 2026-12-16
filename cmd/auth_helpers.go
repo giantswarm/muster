@@ -13,6 +13,7 @@ import (
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/cli"
 	"github.com/giantswarm/muster/v5/internal/config"
+	"github.com/giantswarm/muster/v5/internal/metatools"
 	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 
 	"github.com/jedib0t/go-pretty/v6/text"
@@ -170,43 +171,66 @@ func tryMCPConnection(ctx context.Context, handler api.AuthHandler, endpoint str
 	return nil
 }
 
-// ensureAuthenticatedAndGetStatus connects to the aggregator, fetching the
-// auth://status resource in a single round-trip. If the connection fails with
-// a 401, it triggers interactive login and retries. This avoids the double
-// connection that would result from calling tryMCPConnection followed by
-// getAuthStatusFromAggregator separately.
-func ensureAuthenticatedAndGetStatus(ctx context.Context, handler api.AuthHandler, endpoint string) (*pkgoauth.AuthStatusResponse, error) {
+// ensureAuthenticatedAndGetStatus reads the session's auth status and
+// triggers interactive login if the aggregator answers with a 401.
+func ensureAuthenticatedAndGetStatus(ctx context.Context, handler api.AuthHandler, endpoint, selector string) (*pkgoauth.AuthStatusResponse, error) {
 	handler.InvalidateCache(endpoint)
-	authStatus, err := getAuthStatusFromAggregator(ctx, handler, endpoint)
+	authStatus, err := getAuthStatusFromAggregator(ctx, endpoint, selector)
 	if err == nil {
 		return authStatus, nil
 	}
 
 	if !pkgoauth.IsOAuthUnauthorizedError(err) {
-		return nil, fmt.Errorf("failed to connect to aggregator: %w", err)
+		return nil, fmt.Errorf("failed to get authentication status: %w", err)
 	}
 
 	authPrintln("Authenticating to aggregator first...")
 	verify := func() error {
 		var err error
-		authStatus, err = getAuthStatusFromAggregator(ctx, handler, endpoint)
+		authStatus, err = getAuthStatusFromAggregator(ctx, endpoint, "")
 		return err
 	}
 	if err := signIn(ctx, handler, endpoint, false, verify); err != nil {
 		return nil, fmt.Errorf("failed to authenticate to aggregator: %w", err)
 	}
+	if selector != "" {
+		return getAuthStatusFromAggregator(ctx, endpoint, selector)
+	}
 	return authStatus, nil
 }
 
 // getAuthStatusFromAggregator queries the auth://status resource from the aggregator.
-func getAuthStatusFromAggregator(ctx context.Context, handler api.AuthHandler, aggregatorEndpoint string) (*pkgoauth.AuthStatusResponse, error) {
+func getAuthStatusFromAggregator(ctx context.Context, aggregatorEndpoint, selector string) (*pkgoauth.AuthStatusResponse, error) {
 	client, err := createConnectedClient(ctx, aggregatorEndpoint)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = client.Close() }()
 
-	return parseAuthStatusResource(ctx, client)
+	return readAuthStatus(ctx, client, selector)
+}
+
+// readAuthStatus narrows the session status to the requested server, if any.
+// The status resource carries canonical keys. For a bare name absent from it,
+// ask the aggregator to resolve the name within this same session's scope.
+func readAuthStatus(ctx context.Context, client *agent.Client, selector string) (*pkgoauth.AuthStatusResponse, error) {
+	status, err := parseAuthStatusResource(ctx, client)
+	if err != nil || selector == "" {
+		return status, err
+	}
+	server := findServerAuthStatus(status, selector)
+	if server == nil && !api.IsTenantMCPServerKey(selector) {
+		key, err := metatools.ResolveServerSelector(ctx, client.CallTool, selector)
+		if err != nil {
+			return nil, err
+		}
+		server = findServerAuthStatus(status, key)
+	}
+	if server == nil {
+		return nil, fmt.Errorf("server '%s' not found. Use 'muster auth status' to see available servers", selector)
+	}
+	status.Servers = []pkgoauth.ServerAuthStatus{*server}
+	return status, nil
 }
 
 // AuthWaitConfig configures how long to wait for authentication completion.
