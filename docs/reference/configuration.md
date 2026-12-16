@@ -263,11 +263,13 @@ The data path stays the gateway's; muster only answers whose token, and only to 
   A disconnected grant or a removed binding is refused at the gateway's next fetch.
 - **Actor bearer.** With `actorBearer.enabled`, a bound Session's sandbox calls muster itself
   as its person, with no credential in the sandbox: the gateway's rule for the muster host
-  injects the actor's JWT (`actor_jwt`, audience `actorBearer.audience`), and muster serves an
+  injects the actor's JWT (`actor_jwt`), and muster serves an
   MCP request (`/mcp`, `/sse`, `/message`) whose bearer names `actorBearer.issuer` as the
   person the actor is bound to. The JWT must be signed by a key of the issuer's key set
-  (`jwksUrl`, default `<issuer>/openid/v1/jwks`), unexpired, for that audience, with the
-  subject `actor/<atespace>/<actor>`; the binding must list the reserved provider `muster`,
+  (`jwksUrl`, default `<issuer>/openid/v1/jwks`), unexpired, and carry the subject
+  `actor/<atespace>/<actor>`. Muster accepts its resource identifier as the audience,
+  plus the deprecated `actorBearer.audience` when configured. For one release, the chart
+  defaults the deprecated field to `oauth.server.baseUrl`. The binding must list the reserved provider `muster`,
   which a bind accepts only with the actor bearer on and `FetchSecret` never releases. A bad
   token is `401`, an unbound actor or a binding without `muster` is `403`, a binding store
   outage is `503`. Every accepted or refused request is an audit event
@@ -311,7 +313,6 @@ aggregator:
     actorBearer:
       enabled: true                  # default: false
       issuer: https://idp.substrate.svc   # ate-api's --actor-jwt-issuer
-      audience: https://muster.example.com
       caFile: /run/servicedns.podcert.ate.dev/trust-bundle.pem
       allowPrivateIPJWKSHosts: [idp.substrate.svc]
 ```
@@ -520,7 +521,7 @@ dex (or their own IdP), never against muster.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `resourceIdentifier` | `string` | `""` | RFC 8707 canonical URI for this muster instance as a resource server. Access tokens carry this value in their `aud` claim; tokens bound to a different resource are rejected, preventing replay across resource servers sharing the same IdP. Defaults to `baseUrl` when empty. |
+| `resourceIdentifier` | `string` | `""` | RFC 8707 canonical URI for this muster instance as a resource server. Access tokens carry this value in their `aud` claim; tokens bound to a different resource are rejected, preventing replay across resource servers sharing the same IdP. When empty, muster uses the MCP endpoint URL (`baseUrl` + `/mcp`, RFC 9728 section 3.3). Actor JWTs can also use this audience. |
 
 #### Browser Origins and MCP Discovery
 

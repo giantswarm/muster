@@ -144,7 +144,7 @@ func TestServeDelegated(t *testing.T) {
 			require.Equal(t, http.StatusForbidden, rec.Code)
 			challenge := rec.Header().Get("WWW-Authenticate")
 			require.Contains(t, challenge, `Bearer error="insufficient_scope"`)
-			require.Contains(t, challenge, `resource_metadata="https://muster.example.com/.well-known/oauth-protected-resource"`)
+			require.Contains(t, challenge, `resource_metadata="https://muster.example.com/.well-known/oauth-protected-resource/mcp"`)
 		})
 	}
 

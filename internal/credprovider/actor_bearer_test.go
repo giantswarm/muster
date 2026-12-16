@@ -26,7 +26,7 @@ import (
 	"github.com/giantswarm/muster/v5/pkg/logging"
 )
 
-const testAudience = "https://muster.example.com"
+const testAudience = "https://muster.example.com/mcp"
 
 // actorIssuer is a Substrate actor-JWT issuer: an ES256 key served as a key
 // set over TLS at <issuer>/openid/v1/jwks.
@@ -86,12 +86,38 @@ func (i *actorIssuer) mint(t *testing.T, sub string, mutate func(*josejwt.Claims
 // lifts the guard for every host.
 func (i *actorIssuer) verifier() ActorTokenVerifier {
 	client := oidc.NewJWKSClientWithOptions(oidc.JWKSClientOptions{RootCAs: i.pool, AllowPrivateIP: true})
-	return func(ctx context.Context, token string) (string, time.Time, error) {
-		claims, err := oidc.ValidateIDToken(ctx, token, client, i.url+ActorJWKSPath, i.url, []string{testAudience})
-		if err != nil {
-			return "", time.Time{}, err
-		}
-		return claims.Subject, claims.Expiry.Time(), nil
+	return newActorTokenVerifier(client, i.url+ActorJWKSPath, i.url, []string{testAudience})
+}
+
+func TestActorTokenVerifierAudience(t *testing.T) {
+	const legacyAudience = "https://muster.example.com"
+	issuer := newActorIssuer(t)
+	client := oidc.NewJWKSClientWithOptions(oidc.JWKSClientOptions{RootCAs: issuer.pool, AllowPrivateIP: true})
+	for _, test := range []struct {
+		name      string
+		audiences []string
+		tokenAud  string
+		accepted  bool
+	}{
+		{"resource identifier", []string{testAudience}, testAudience, true},
+		{"resource identifier with legacy audience set", []string{testAudience, legacyAudience}, testAudience, true},
+		{"legacy audience when configured", []string{testAudience, legacyAudience}, legacyAudience, true},
+		{"base URL without legacy audience", []string{testAudience}, legacyAudience, false},
+		{"another audience", []string{testAudience, legacyAudience}, "https://other.example.com/mcp", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			verify := newActorTokenVerifier(client, issuer.url+ActorJWKSPath, issuer.url, test.audiences)
+			token := issuer.mint(t, "actor/workspace/session-a", func(claims *josejwt.Claims) {
+				claims.Audience = josejwt.Audience{test.tokenAud}
+			})
+			subject, _, err := verify(t.Context(), token)
+			if test.accepted {
+				require.NoError(t, err)
+				require.Equal(t, "actor/workspace/session-a", subject)
+			} else {
+				require.ErrorContains(t, err, "audience mismatch")
+			}
+		})
 	}
 }
 
@@ -106,7 +132,7 @@ func TestOIDCActorTokenVerifierRefusesListedLoopbackHost(t *testing.T) {
 	iss := newActorIssuer(t)
 	verify, err := NewOIDCActorTokenVerifier(OIDCVerifierOptions{
 		Issuer:              iss.url,
-		Audience:            testAudience,
+		Audiences:           []string{testAudience},
 		RootCAs:             iss.pool,
 		AllowPrivateIPHosts: []string{iss.host},
 	})
@@ -293,4 +319,16 @@ func TestActorBearerValidatesOptions(t *testing.T) {
 	assert.Error(t, err, "verifier required")
 	_, err = NewOIDCActorTokenVerifier(OIDCVerifierOptions{Issuer: "https://idp.substrate.svc"})
 	assert.Error(t, err, "audience required")
+}
+
+func TestOIDCActorTokenVerifierNeedsAnAudience(t *testing.T) {
+	for name, audiences := range map[string][]string{
+		"none":           nil,
+		"an empty value": {testAudience, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewOIDCActorTokenVerifier(OIDCVerifierOptions{Issuer: "https://idp.substrate.svc", Audiences: audiences})
+			require.ErrorContains(t, err, "audience")
+		})
+	}
 }

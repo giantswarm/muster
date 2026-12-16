@@ -212,13 +212,13 @@ func TestNewOAuthServerConfig_LocksSelfIssuedExchangeToOwnResource(t *testing.T)
 		require.Equal(t, []string{"https://muster.example.com/mcp"}, got.TokenExchangeAllowedResources)
 	})
 
-	t.Run("falls back to issuer", func(t *testing.T) {
+	t.Run("defaults to the MCP endpoint", func(t *testing.T) {
 		t.Parallel()
 		cfg := config.OAuthServerConfig{
 			BaseURL: "https://muster.example.com",
 		}
 		got := newOAuthServerConfig(cfg, oauthTokenLifetimes{refreshTokenTTL: time.Hour})
-		require.Equal(t, []string{"https://muster.example.com"}, got.TokenExchangeAllowedResources)
+		require.Equal(t, []string{"https://muster.example.com/mcp"}, got.TokenExchangeAllowedResources)
 	})
 }
 

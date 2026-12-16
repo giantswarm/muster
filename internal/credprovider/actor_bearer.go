@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -251,8 +252,9 @@ type OIDCVerifierOptions struct {
 	Issuer string
 	// JwksURL is the key set (Issuer + ActorJWKSPath if empty).
 	JwksURL string
-	// Audience is the expected aud. Required.
-	Audience string
+	// Audiences are the accepted aud values: the token's aud must name one.
+	// Required.
+	Audiences []string
 	// RootCAs verifies the key set endpoint (system roots if nil).
 	RootCAs *x509.CertPool
 	// AllowPrivateIPHosts may resolve to a private address.
@@ -266,8 +268,8 @@ func NewOIDCActorTokenVerifier(o OIDCVerifierOptions) (ActorTokenVerifier, error
 	if err := validateIssuer(o.Issuer); err != nil {
 		return nil, fmt.Errorf("actor bearer: %w", err)
 	}
-	if o.Audience == "" {
-		return nil, fmt.Errorf("actor bearer: audience is required")
+	if len(o.Audiences) == 0 || slices.Contains(o.Audiences, "") {
+		return nil, fmt.Errorf("actor bearer: an audience is required and none may be empty")
 	}
 	jwksURL := o.JwksURL
 	if jwksURL == "" {
@@ -277,14 +279,17 @@ func NewOIDCActorTokenVerifier(o OIDCVerifierOptions) (ActorTokenVerifier, error
 		RootCAs:             o.RootCAs,
 		AllowPrivateIPHosts: o.AllowPrivateIPHosts,
 	})
-	audiences := []string{o.Audience}
+	return newActorTokenVerifier(client, jwksURL, o.Issuer, slices.Clone(o.Audiences)), nil
+}
+
+func newActorTokenVerifier(client *oidc.JWKSClient, jwksURL, issuer string, audiences []string) ActorTokenVerifier {
 	return func(ctx context.Context, token string) (string, time.Time, error) {
-		claims, err := oidc.ValidateIDToken(ctx, token, client, jwksURL, o.Issuer, audiences)
+		claims, err := oidc.ValidateIDToken(ctx, token, client, jwksURL, issuer, audiences)
 		if err != nil {
 			return "", time.Time{}, err
 		}
 		return claims.Subject, claims.Expiry.Time(), nil
-	}, nil
+	}
 }
 
 // validateIssuer checks an https issuer URL without query or fragment.
