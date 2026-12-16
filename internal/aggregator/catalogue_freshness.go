@@ -114,11 +114,10 @@ func (a *AggregatorServer) observeSessionRecovery(serverName, sessionID string, 
 // read, and brings the entries that predate a change seen on their server up
 // to date before they are served, within the request's Server ready wait.
 func (a *AggregatorServer) sessionView(ctx context.Context, sessionID string, wait readyWait) map[string]*oauthstore.Capabilities {
-	caps := sessionCapabilities(ctx, a.capabilityStore, sessionID)
 	if api.UsesCatalogueSnapshot(ctx) {
-		a.dropRefusedEntries(ctx, caps)
-		return caps
+		return a.selectorCapabilities(ctx, sessionID)
 	}
+	caps := sessionCapabilities(ctx, a.capabilityStore, sessionID)
 	a.freshenSessionView(ctx, sessionID, caps, wait)
 	return caps
 }

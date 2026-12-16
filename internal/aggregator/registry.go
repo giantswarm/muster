@@ -1634,10 +1634,14 @@ func (r *ServerRegistry) refreshServerCapabilities(ctx context.Context, info *Se
 
 // Servers declaring resources without tools can reject tools/list.
 func listConnectorTools(ctx context.Context, client MCPClient) ([]mcp.Tool, error) {
-	if caps := client.ServerCapabilities(); caps.Resources != nil && caps.Tools == nil {
+	if declaresResourcesWithoutTools(client.ServerCapabilities()) {
 		return nil, nil
 	}
 	return client.ListTools(ctx)
+}
+
+func declaresResourcesWithoutTools(caps mcp.ServerCapabilities) bool {
+	return caps.Resources != nil && caps.Tools == nil
 }
 
 // RegisterPendingAuth registers a server that is reachable but requires

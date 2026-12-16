@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -19,6 +20,7 @@ func TestListToolResolvesPlatformServerSelector(t *testing.T) {
 	const key = "public-agents/slack"
 	const platformCore = "public-agents/core"
 	const platformWorkflow = "public-agents/workflow"
+	var ordinaryLists atomic.Int32
 	server := mcpserver.NewMCPServer("list fixture", "test", mcpserver.WithResourceCapabilities(false, false), mcpserver.WithPromptCapabilities(false))
 	server.AddTool(mcp.NewTool("list_tools", mcp.WithString("resolve_server")),
 		func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -35,6 +37,7 @@ func TestListToolResolvesPlatformServerSelector(t *testing.T) {
 			case "ambiguous":
 				return mcp.NewToolResultError("server \"ambiguous\" is ambiguous; use one of these server keys: public-agents/ambiguous, shared-agents/ambiguous"), nil
 			default:
+				ordinaryLists.Add(1)
 				return mcp.NewToolResultText(`{"tools":[
 					{"name":"x_chat_channels","server":"public-agents/slack"},
 					{"name":"x_org-a_slack_search","server":"org-a/slack"},
@@ -88,9 +91,11 @@ func TestListToolResolvesPlatformServerSelector(t *testing.T) {
 	}
 
 	listServer = "ambiguous"
+	before := ordinaryLists.Load()
 	err := runList(cmd, []string{"tool"})
 	require.ErrorContains(t, err, "public-agents/ambiguous")
 	require.ErrorContains(t, err, "shared-agents/ambiguous")
+	assert.Equal(t, before, ordinaryLists.Load(), "ambiguous selectors stop before fetching the catalogue")
 
 	listServer = "slack"
 	for _, tc := range []struct{ kind, field, value string }{

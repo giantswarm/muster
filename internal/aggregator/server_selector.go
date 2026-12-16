@@ -8,7 +8,21 @@ import (
 	"sync"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	oauthstore "github.com/giantswarm/muster/v5/internal/oauth/store"
 )
+
+type selectorCapabilitiesKey struct{}
+
+// selectorCapabilities gives the listed tools and pending candidates the
+// same view of a session, even if a connect finishes during resolution.
+func (a *AggregatorServer) selectorCapabilities(ctx context.Context, sessionID string) map[string]*oauthstore.Capabilities {
+	if load, ok := ctx.Value(selectorCapabilitiesKey{}).(func() map[string]*oauthstore.Capabilities); ok {
+		return load()
+	}
+	caps := sessionCapabilities(ctx, a.capabilityStore, sessionID)
+	a.dropRefusedEntries(ctx, caps)
+	return caps
+}
 
 // ResolveMCPServerSelector resolves a person-facing argument within the
 // caller's visibility and the toolsets bounding the request.
@@ -17,7 +31,11 @@ func (a *AggregatorServer) ResolveMCPServerSelector(ctx context.Context, selecto
 	// Scope resolution can build the caller's tool catalogue. Only do it
 	// for a matching key the caller may see.
 	shows := sync.OnceValue(func() func(string) bool {
-		shows, _ := api.ToolsetShows(api.WithCatalogueSnapshot(ctx))
+		snapshot := api.WithCatalogueSnapshot(ctx)
+		load := sync.OnceValue(func() map[string]*oauthstore.Capabilities {
+			return a.selectorCapabilities(snapshot, getSessionIDFromContext(snapshot))
+		})
+		shows, _ := api.ToolsetShows(context.WithValue(snapshot, selectorCapabilitiesKey{}, load))
 		return shows
 	})
 	matches, err := a.serverSelectorCandidates(ctx, selector, func(key string) bool {

@@ -3986,7 +3986,7 @@ func (a *AggregatorServer) ListServersRequiringAuth(ctx context.Context) []api.S
 	snapshot := api.UsesCatalogueSnapshot(ctx)
 	var cached map[string]*oauthstore.Capabilities
 	if snapshot {
-		cached = sessionCapabilities(ctx, a.capabilityStore, sessionID)
+		cached = a.selectorCapabilities(ctx, sessionID)
 	}
 
 	var authRequired []api.ServerAuthInfo
@@ -4004,12 +4004,11 @@ func (a *AggregatorServer) ListServersRequiringAuth(ctx context.Context) []api.S
 		} else {
 			appGrant = a.awaitsAppGrantFor(ctx, info, sessionID)
 		}
-		if !needsManualLogin(info) && !appGrant {
-			continue
-		}
-		// A server the session is still connecting to awaits no sign-in:
-		// the listing names it connecting.
-		if a.config.ServerReadyWait > 0 && a.serverConnecting(sessionID, name) {
+		connecting := (snapshot || a.config.ServerReadyWait > 0) && a.serverConnecting(sessionID, name)
+		// Ordinary discovery names the server as connecting. Selector
+		// resolution still counts it while the tools are being fetched.
+		candidate := needsManualLogin(info) || appGrant || snapshot && connecting
+		if !candidate || connecting && !snapshot {
 			continue
 		}
 

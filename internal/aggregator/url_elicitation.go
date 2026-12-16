@@ -263,13 +263,16 @@ func (a *AggregatorServer) elicitSignIn(ctx context.Context, call mcp.CallToolRe
 
 	if mcp.IsModernProtocol(mcpserver.RequestProtocolVersion(ctx)) {
 		kind := stateKindSignIn
-		if challenge.loginTarget != "" {
-			// Replicas that cannot honor the pinned server must refuse the retry.
+		signIn := &signInRequestState{Server: challenge.server, Link: challenge.authURL}
+		if challenge.loginTarget != "" && challenge.loginTarget != explicitLoginKey(call) {
+			// Only an alias needs a new kind. An older replica can honor
+			// the exact key already bound to the legacy state by the call.
 			kind = stateKindServerSignIn
+			signIn.LoginTarget = challenge.loginTarget
 		}
 		sealed, err := a.sealRequestState(ctx, call, sealedRequestState{
 			Kind:   kind,
-			SignIn: &signInRequestState{Server: challenge.server, Link: challenge.authURL, LoginTarget: challenge.loginTarget},
+			SignIn: signIn,
 		})
 		if err != nil {
 			return nil, err
