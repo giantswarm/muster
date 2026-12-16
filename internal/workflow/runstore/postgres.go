@@ -9,10 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/giantswarm/muster/v5/pkg/observability"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/giantswarm/muster/v5/pkg/observability"
 )
 
 // PostgresOptions name the database: the login muster runs as, and
