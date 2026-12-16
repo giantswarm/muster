@@ -3323,10 +3323,17 @@ func (a *AggregatorServer) resolveUserTool(sessionID, exposedName string) (strin
 		}
 
 		for _, tool := range c.Tools {
-			exposedToolName := a.registry.ExposedToolName(serverName, tool.Name)
-			if exposedToolName == exposedName {
-				return serverName, tool.Name, nil
+			// Compare without recording: only the match is recorded,
+			// and only while the entry read above is still registered
+			// (ExposedToolNameOf), so a removal in between leaves no
+			// route to the removed server behind.
+			if a.registry.PreviewExposedToolName(serverName, tool.Name) != exposedName {
+				continue
 			}
+			if _, recorded := a.registry.ExposedToolNameOf(serverName, info, tool.Name); !recorded {
+				break
+			}
+			return serverName, tool.Name, nil
 		}
 	}
 

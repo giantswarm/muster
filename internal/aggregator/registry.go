@@ -143,6 +143,23 @@ func (r *ServerRegistry) ExposedToolName(serverName, toolName string) string {
 	return exposed
 }
 
+// ExposedToolNameOf is ExposedToolName for the registry entry info, read
+// earlier under serverName: the route is recorded only while info is still
+// the entry registered under that name, checked under the registry lock that
+// a removal holds while it clears routes. A lookup that read the entry before
+// the server was removed therefore cannot record a route to it afterwards,
+// one that would shadow a replacement registered under the same exposed
+// names. recorded is false when the entry is gone or replaced; the name is
+// returned either way.
+func (r *ServerRegistry) ExposedToolNameOf(serverName string, info *ServerInfo, toolName string) (exposed string, recorded bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if current, ok := r.servers[serverName]; !ok || current != info {
+		return r.PreviewExposedToolName(serverName, toolName), false
+	}
+	return r.ExposedToolName(serverName, toolName), true
+}
+
 // PreviewExposedToolName returns the fully prefixed name a tool of serverName
 // would carry without mutating the registry's reverse mapping.
 func (r *ServerRegistry) PreviewExposedToolName(serverName, toolName string) string {
