@@ -181,6 +181,15 @@ func TestActorBearerCarriesTheBindersSignInIdentity(t *testing.T) {
 	assert.Zero(t, caller.SignIn, "a binding that recorded none carries none")
 }
 
+func TestActorBearerAcceptsABindingWithoutProviders(t *testing.T) {
+	iss := newActorIssuer(t)
+	store := NewMemoryStore()
+	require.NoError(t, store.Put(t.Context(), testActor, Binding{Subject: "alice", Session: "kagent/s1"}, time.Hour))
+	caller, err := iss.bearer(t, store).Authenticate(t.Context(), iss.mint(t, testActorSubject, nil))
+	require.NoError(t, err)
+	require.Equal(t, "alice", caller.Subject)
+}
+
 func TestActorBearerRefusals(t *testing.T) {
 	ctx := context.Background()
 	iss := newActorIssuer(t)
