@@ -27,12 +27,16 @@ func ResolveServerSelector(ctx context.Context, call ToolCaller, selector string
 	if result.IsError {
 		return "", fmt.Errorf("resolve server %q: %s", selector, resultText(result))
 	}
+	return resolvedServerKey(result, selector), nil
+}
+
+func resolvedServerKey(result *mcp.CallToolResult, selector string) string {
 	if result.Meta != nil {
 		if key, _ := result.Meta.AdditionalFields[MetaKeyResolvedServer].(string); key != "" {
-			return key, nil
+			return key
 		}
 	}
-	return selector, nil
+	return selector
 }
 
 // listAllPageSize is the page ListAllTools asks list_tools for. Large enough
@@ -202,6 +206,23 @@ func DescribeResource(ctx context.Context, call ToolCaller, uri, server string) 
 		args[ArgServer] = server
 	}
 	return describe[ResourceInfo](ctx, call, ToolDescribeResource, args, resourceNotFound)
+}
+
+// ReadResource reads a resource from the server selected by the caller and
+// returns its text and canonical server key.
+func ReadResource(ctx context.Context, call ToolCaller, uri, server string) (content, key string, err error) {
+	result, err := call(ctx, ToolGetResource, map[string]any{ArgServer: server, "uri": uri})
+	if err != nil {
+		return "", "", fmt.Errorf("%s failed: %w", ToolGetResource, err)
+	}
+	if result == nil {
+		return "", "", fmt.Errorf("nil result from %s", ToolGetResource)
+	}
+	content = resultText(result)
+	if result.IsError {
+		return "", "", fmt.Errorf("%s failed: %s", ToolGetResource, content)
+	}
+	return content, resolvedServerKey(result, server), nil
 }
 
 // describe calls a describe meta-tool and decodes its JSON answer. The

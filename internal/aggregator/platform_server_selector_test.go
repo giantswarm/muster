@@ -116,6 +116,83 @@ func TestPlatformServerSelectorHidesAnInvisibleMatch(t *testing.T) {
 	}
 }
 
+func TestPlatformServerSelectorIgnoresAHiddenLocalMatch(t *testing.T) {
+	a := platformSelectorAggregator(t)
+	ctx := testSessionCtx()
+	useVisibility(t, api.ServersOfNamespacesVisible("muster", []string{"public-agents"}))
+	registerPlatformSelectorAuthServer(t, a, platformSlack)
+	challenges := &challengeMockOAuthHandler{issuerMockOAuthHandler: issuerMockOAuthHandler{enabled: true}}
+	api.RegisterOAuthHandler(challenges)
+	t.Cleanup(func() { api.RegisterOAuthHandler(nil) })
+
+	auth := NewAuthToolProvider(a)
+	args := map[string]any{"server": "slack"}
+	withoutLocal, err := auth.ExecuteTool(ctx, "auth_login", args)
+	require.NoError(t, err)
+	require.False(t, withoutLocal.IsError, resultText(withoutLocal))
+
+	registerPlatformSelectorAuthServer(t, a, "slack")
+	withHiddenLocal, err := auth.ExecuteTool(ctx, "auth_login", args)
+	require.NoError(t, err)
+	assert.Equal(t, withoutLocal, withHiddenLocal)
+
+	useVisibility(t, api.AllServersVisible())
+	registerPlatformSelectorMetaTools(t, a)
+	scoped := toolset.ContextWithBound(ctx, []string{"server:" + platformSlack})
+	withScopedLocal, err := auth.ExecuteTool(scoped, "auth_login", args)
+	require.NoError(t, err)
+	assert.Equal(t, withoutLocal, withScopedLocal)
+	require.Len(t, challenges.challenged, 3)
+	for _, challenge := range challenges.challenged {
+		assert.Equal(t, platformSlack, challenge.ServerName)
+	}
+}
+
+func TestWorkflowAuthStepUsesAnExactServerKey(t *testing.T) {
+	a := platformSelectorAggregator(t)
+	registerPlatformSelectorAuthServer(t, a, platformSlack)
+	challenges := &challengeMockOAuthHandler{issuerMockOAuthHandler: issuerMockOAuthHandler{enabled: true}}
+	previous := api.GetAggregator()
+	api.RegisterAggregator(workflowAuthDispatcher{server: a})
+	api.RegisterOAuthHandler(challenges)
+	t.Cleanup(func() {
+		api.RegisterAggregator(previous)
+		api.RegisterOAuthHandler(nil)
+	})
+
+	step := api.WorkflowStep{ID: "login", Tool: "core_auth_login", Args: map[string]any{"server": "slack"}}
+	ctx := testSessionCtx()
+	workflowCaller := api.NewToolCaller()
+	result, err := workflowCaller.CallToolInternal(ctx, step.Tool, step.Args)
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	contents := result.Content[0].(mcp.TextContent)
+	assert.Contains(t, contents.Text, "Server 'slack' not found")
+	assert.Empty(t, challenges.challenged)
+
+	step.Args["server"] = platformSlack
+	result, err = workflowCaller.CallToolInternal(ctx, step.Tool, step.Args)
+	require.NoError(t, err)
+	assert.False(t, result.IsError)
+	require.Len(t, challenges.challenged, 1)
+	assert.Equal(t, platformSlack, challenges.challenged[0].ServerName)
+}
+
+// workflowAuthDispatcher wires the Workflow caller to the aggregator's real
+// dispatch and tool availability without starting a service listener.
+type workflowAuthDispatcher struct {
+	api.AggregatorHandler
+	server *AggregatorServer
+}
+
+func (d workflowAuthDispatcher) IsToolAvailable(tool string) bool {
+	return d.server.IsToolAvailable(tool)
+}
+
+func (d workflowAuthDispatcher) CallToolInternal(ctx context.Context, tool string, args map[string]any) (*mcp.CallToolResult, error) {
+	return d.server.CallToolInternal(ctx, tool, args)
+}
+
 func TestPlatformServerSelectorRefusesAnAmbiguousMatch(t *testing.T) {
 	a := platformSelectorAggregator(t)
 	ctx := testSessionCtx()

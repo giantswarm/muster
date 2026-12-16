@@ -373,7 +373,7 @@ func (p *Provider) handleGetResource(ctx context.Context, args map[string]any) (
 	}
 
 	answer := textResult(strings.Join(contentTexts, "\n"))
-	if serverName != selector {
+	if serverName != "" {
 		answer.Meta = map[string]any{MetaKeyResolvedServer: serverName}
 	}
 	return answer, nil

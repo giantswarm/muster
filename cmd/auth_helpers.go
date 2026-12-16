@@ -201,7 +201,7 @@ func ensureAuthenticatedAndGetStatus(ctx context.Context, handler api.AuthHandle
 
 // getAuthStatusFromAggregator queries the auth://status resource from the aggregator.
 func getAuthStatusFromAggregator(ctx context.Context, aggregatorEndpoint, selector string) (*pkgoauth.AuthStatusResponse, error) {
-	client, err := createConnectedClient(ctx, aggregatorEndpoint)
+	client, err := createStatusClient(ctx, aggregatorEndpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -211,21 +211,22 @@ func getAuthStatusFromAggregator(ctx context.Context, aggregatorEndpoint, select
 }
 
 // readAuthStatus narrows the session status to the requested server, if any.
-// The status resource carries canonical keys. For a bare name absent from it,
-// ask the aggregator to resolve the name within this same session's scope.
+// Resolve a bare name before reading the status resource, so an ambiguous
+// request cannot trigger the status read's automatic grant adoption.
 func readAuthStatus(ctx context.Context, client *agent.Client, selector string) (*pkgoauth.AuthStatusResponse, error) {
+	key := selector
+	if selector != "" && !api.IsTenantMCPServerKey(selector) {
+		var err error
+		key, err = metatools.ResolveServerSelector(ctx, client.CallTool, selector)
+		if err != nil {
+			return nil, err
+		}
+	}
 	status, err := parseAuthStatusResource(ctx, client)
 	if err != nil || selector == "" {
 		return status, err
 	}
-	server := findServerAuthStatus(status, selector)
-	if server == nil && !api.IsTenantMCPServerKey(selector) {
-		key, err := metatools.ResolveServerSelector(ctx, client.CallTool, selector)
-		if err != nil {
-			return nil, err
-		}
-		server = findServerAuthStatus(status, key)
-	}
+	server := findServerAuthStatus(status, key)
 	if server == nil {
 		return nil, fmt.Errorf("server '%s' not found. Use 'muster auth status' to see available servers", selector)
 	}

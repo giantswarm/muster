@@ -25,6 +25,12 @@ type MCPPromptInfo struct {
 	Server string
 }
 
+// ReadMCPResource reads a resource's contents from the selected server and
+// returns the canonical server key used by the aggregator.
+func (e *ToolExecutor) ReadMCPResource(ctx context.Context, uri, server string) (content, key string, err error) {
+	return metatools.ReadResource(ctx, e.client.CallTool, uri, server)
+}
+
 // ListMCPResourcesWithServer returns the caller's resources with the server
 // each comes from, one entry per server that exposes a URI. The resource
 // itself is taken from the native listing where it carries one; muster's own

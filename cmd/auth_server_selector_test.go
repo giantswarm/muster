@@ -3,46 +3,100 @@ package cmd
 import (
 	"context"
 	"net/http/httptest"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
 
-	"github.com/giantswarm/muster/v5/internal/agent"
+	"github.com/giantswarm/muster/v5/internal/agent/oauth"
+	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 )
 
-func TestCLIAuthStatusResolvesPlatformServerKey(t *testing.T) {
+func TestCLIAuthUsesTheResolvedPlatformServerKey(t *testing.T) {
 	const key = "public-agents/slack"
-	server := mcpserver.NewMCPServer("auth fixture", "test")
+	var connected atomic.Bool
+	var statusReads atomic.Int32
+	server := mcpserver.NewMCPServer("auth fixture", "test", mcpserver.WithPromptCapabilities(false))
 	server.AddResource(mcp.NewResource("auth://status", "authentication status"),
 		func(_ context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
+			statusReads.Add(1)
+			body := `{"servers":[{"name":"public-agents/slack","status":"auth_required","auth_tool":"core_auth_login"}]}`
+			if connected.Load() {
+				body = `{"servers":[{"name":"public-agents/slack","status":"connected"}]}`
+			}
 			return []mcp.ResourceContents{mcp.TextResourceContents{
-				URI: req.Params.URI, Text: `{"servers":[{"name":"public-agents/slack","status":"connected"}]}`,
+				URI: req.Params.URI, Text: body,
 			}}, nil
 		})
 	server.AddTool(mcp.NewTool("list_tools", mcp.WithString("resolve_server")),
 		func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			if req.GetArguments()["resolve_server"] == "slack" {
+			switch req.GetArguments()["resolve_server"] {
+			case "slack":
 				result := mcp.NewToolResultText("Server: " + key)
 				result.Meta = mcp.NewMetaFromMap(map[string]any{"io.giantswarm.muster/resolved-server": key})
 				return result, nil
+			case "ambiguous":
+				return mcp.NewToolResultError("ambiguous server: public-agents/ambiguous, shared-agents/ambiguous"), nil
 			}
 			return mcp.NewToolResultText(`{"tools":[]}`), nil
 		})
+	server.AddTool(mcp.NewTool("call_tool", mcp.WithString("name"), mcp.WithObject("arguments")),
+		func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			args, _ := req.GetArguments()["arguments"].(map[string]any)
+			if args["server"] != key {
+				return mcp.NewToolResultError("expected the full platform server key"), nil
+			}
+			switch req.GetArguments()["name"] {
+			case "core_auth_login":
+				connected.Store(true)
+				return mcp.NewToolResultText(`{"content":[{"type":"text","text":"https://example.test/authorize"}]}`), nil
+			case "core_auth_logout":
+				connected.Store(false)
+				return mcp.NewToolResultText(`{"content":[{"type":"text","text":"Signed out"}]}`), nil
+			default:
+				return mcp.NewToolResultError("unexpected tool"), nil
+			}
+		})
 	httpServer := httptest.NewServer(mcpserver.NewStreamableHTTPServer(server))
 	t.Cleanup(httpServer.Close)
-	client := agent.NewClient(httpServer.URL+"/mcp", agent.NewDevNullLogger(), agent.TransportStreamableHTTP)
-	require.NoError(t, client.Connect(t.Context()))
-	t.Cleanup(func() { _ = client.Close() })
+	endpoint := httpServer.URL + "/mcp"
+	testHome := t.TempDir()
+	t.Setenv("HOME", testHome)
+	t.Setenv(oauth.NoBrowserEnvVar, "1")
+	tokenDir := filepath.Join(testHome, pkgoauth.DefaultTokenStorageDir)
+	store, err := oauth.NewTokenStore(oauth.TokenStoreConfig{StorageDir: tokenDir, FileMode: true})
+	require.NoError(t, err)
+	require.NoError(t, store.StoreToken(pkgoauth.NormalizeServerURL(endpoint), "https://example.test", oauth.DefaultAgentClientID, &oauth2.Token{
+		AccessToken: "fixture-access-token", TokenType: "Bearer", Expiry: time.Now().Add(time.Hour),
+	}))
+	handler := newTestAuthAdapter(t, tokenDir)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	previousQuiet := authQuiet
+	authQuiet = false
+	t.Cleanup(func() { authQuiet = previousQuiet })
 
-	for _, selector := range []string{"slack", key} {
-		status, err := readAuthStatus(t.Context(), client, selector)
-		require.NoError(t, err)
-		require.Len(t, status.Servers, 1)
-		assert.Equal(t, key, status.Servers[0].Name)
-	}
-	_, err := readAuthStatus(t.Context(), client, "unknown")
-	require.ErrorContains(t, err, "server 'unknown' not found")
+	err = showMCPServerStatus(ctx, endpoint, "ambiguous")
+	require.ErrorContains(t, err, "public-agents/ambiguous")
+	assert.Zero(t, statusReads.Load(), "ambiguous selector is refused before the status resource is read")
+
+	out := captureStdout(t, func() { err = showMCPServerStatus(ctx, endpoint, "slack") })
+	require.NoError(t, err)
+	assert.Contains(t, out, "MCP Server: "+key)
+
+	out = captureStdout(t, func() { err = loginToMCPServer(ctx, handler, endpoint, "slack", false) })
+	require.NoError(t, err)
+	assert.True(t, connected.Load())
+	assert.Contains(t, out, key+" authenticated successfully")
+
+	out = captureStdout(t, func() { err = logoutFromMCPServer(ctx, handler, endpoint, "slack") })
+	require.NoError(t, err)
+	assert.False(t, connected.Load())
+	assert.Contains(t, out, "Signed out of server '"+key+"'")
 }

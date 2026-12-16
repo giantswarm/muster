@@ -13,23 +13,19 @@ import (
 // ResolveMCPServerSelector resolves a person-facing argument within the
 // caller's visibility and the toolsets bounding the request.
 func (a *AggregatorServer) ResolveMCPServerSelector(ctx context.Context, selector string) (string, error) {
-	candidates, err := a.serverSelectorCandidates(ctx, selector)
-	if err != nil {
-		return "", err
-	}
-	if len(candidates) == 0 {
-		return "", api.NewMCPServerNotFoundError(selector)
-	}
 	view := api.CallerVisibility(ctx)
 	// Scope resolution can build the caller's tool catalogue. Only do it
-	// when there is a registered key the caller may see.
+	// for a matching key the caller may see.
 	shows := sync.OnceValue(func() func(string) bool {
 		shows, _ := api.ToolsetShows(ctx)
 		return shows
 	})
-	matches := slices.DeleteFunc(candidates, func(key string) bool {
-		return !view.Sees(key) || !shows()(key)
+	matches, err := a.serverSelectorCandidates(ctx, selector, func(key string) bool {
+		return view.Sees(key) && shows()(key)
 	})
+	if err != nil {
+		return "", err
+	}
 	switch len(matches) {
 	case 0:
 		return "", api.NewMCPServerNotFoundError(selector)
@@ -43,15 +39,19 @@ func (a *AggregatorServer) ResolveMCPServerSelector(ctx context.Context, selecto
 
 // serverSelectorCandidates considers served definitions during fallback
 // because a same-name server may be between connections or shadowed by
-// another candidate. An existing exact key wins before visibility is checked.
-func (a *AggregatorServer) serverSelectorCandidates(ctx context.Context, selector string) ([]string, error) {
+// another candidate. A visible exact key wins over platform matches.
+func (a *AggregatorServer) serverSelectorCandidates(ctx context.Context, selector string, visible func(string) bool) ([]string, error) {
 	var namespaces []string
 	if !api.UsesExactMCPServerKeys(ctx) && !api.IsTenantMCPServerKey(selector) {
 		namespaces = api.PlatformNamespaces()
 	}
-	keys := a.registry.registeredSelectorKeys(selector, namespaces)
+	exact, keys := a.registry.registeredSelectorKeys(selector, namespaces)
+	if exact && visible(selector) {
+		return []string{selector}, nil
+	}
+	keys = slices.DeleteFunc(keys, func(key string) bool { return !visible(key) })
 	manager := api.GetMCPServerManager()
-	if len(namespaces) == 0 || slices.Contains(keys, selector) || manager == nil {
+	if len(namespaces) == 0 || manager == nil {
 		return keys, nil
 	}
 
@@ -61,23 +61,21 @@ func (a *AggregatorServer) serverSelectorCandidates(ctx context.Context, selecto
 	}
 	for _, definition := range definitions {
 		key := definition.ServerKey()
-		if key == selector {
+		if key == selector && visible(key) {
 			return []string{selector}, nil
 		}
 		ns, name := api.SplitMCPServerKey(key)
-		if name == selector && slices.Contains(namespaces, ns) && !slices.Contains(keys, key) {
+		if name == selector && slices.Contains(namespaces, ns) && !slices.Contains(keys, key) && visible(key) {
 			keys = append(keys, key)
 		}
 	}
 	return keys, nil
 }
 
-func (r *ServerRegistry) registeredSelectorKeys(selector string, namespaces []string) []string {
+func (r *ServerRegistry) registeredSelectorKeys(selector string, namespaces []string) (bool, []string) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if _, exists := r.servers[selector]; exists {
-		return []string{selector}
-	}
+	_, exact := r.servers[selector]
 	var keys []string
 	for _, ns := range namespaces {
 		key := api.MCPServerKey(ns, selector, "")
@@ -85,5 +83,5 @@ func (r *ServerRegistry) registeredSelectorKeys(selector string, namespaces []st
 			keys = append(keys, key)
 		}
 	}
-	return keys
+	return exact, keys
 }

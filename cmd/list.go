@@ -364,7 +364,8 @@ func runListMCP(cmd *cobra.Command, mcpType string) error {
 	// Bare server filters accept the legacy x_ spelling and are
 	// case-insensitive. Full keys already identify one server.
 	selector := strings.TrimPrefix(strings.ToLower(listServer), "x_")
-	if selector != "" && !api.IsTenantMCPServerKey(selector) {
+	builtIn := mcpType == api.MCPPrimitiveTool && (selector == "core" || selector == "workflow")
+	if selector != "" && !builtIn && !api.IsTenantMCPServerKey(selector) {
 		key, err := executor.ResolveListServer(ctx, selector)
 		if err != nil {
 			return err

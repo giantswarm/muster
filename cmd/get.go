@@ -216,7 +216,7 @@ Available resource types:
   workflow            - Get workflow definition and details (by name)
   workflow-run        - Get a workflow run with its steps (by run ID)
   tool                - Get MCP tool details including input schema (by name)
-  resource            - Get MCP resource metadata (by URI)
+  resource            - Get MCP resource metadata or read its contents with --server
   prompt              - Get MCP prompt details including arguments (by name)
 
 Examples:
@@ -229,9 +229,9 @@ Examples:
   muster get resource file:///readme --server files
   muster get prompt code_review
 
-A resource or prompt of an aggregated server is shown with that server. A
-URI several servers expose needs --server. Use a full server key or a bare
-name that selects one visible server.
+A resource or prompt of an aggregated server is shown with that server.
+Use --server to read a resource's contents from a full server key or a bare
+name that selects one visible server. A URI several servers expose needs --server.
 
 Note: The aggregator server must be running (use 'muster serve') before using these commands.`,
 	Args: cobra.ExactArgs(2),
@@ -251,7 +251,7 @@ Note: The aggregator server must be running (use 'muster serve') before using th
 func init() {
 	rootCmd.AddCommand(getCmd)
 	cli.RegisterCommonFlags(getCmd, &getFlags)
-	getCmd.Flags().StringVar(&getServer, "server", "", "The server of a resource URI several servers expose (for resource only)")
+	getCmd.Flags().StringVar(&getServer, "server", "", "Read a resource's contents from this server (for resource only)")
 }
 
 func runGet(cmd *cobra.Command, args []string) error {
@@ -349,17 +349,21 @@ func runGetMCPTool(cmd *cobra.Command, executor *cli.ToolExecutor, name string) 
 	return cli.FormatMCPToolDetail(*tool, executor.GetOptions().Format)
 }
 
-// runGetMCPResource gets details of a specific MCP resource
+// runGetMCPResource describes a resource or reads its contents from the selected server.
 func runGetMCPResource(cmd *cobra.Command, executor *cli.ToolExecutor, uri string) error {
-	resource, err := executor.GetMCPResource(cmd.Context(), uri, getServer)
+	if getServer != "" {
+		content, server, err := executor.ReadMCPResource(cmd.Context(), uri, getServer)
+		if err != nil {
+			return fmt.Errorf("failed to read resource: %w", err)
+		}
+		return cli.FormatMCPResourceRead(uri, server, content, executor.GetOptions().Format)
+	}
+	resource, err := executor.GetMCPResource(cmd.Context(), uri, "")
 	if err != nil {
 		return fmt.Errorf("failed to get resource: %w", err)
 	}
 
 	if resource == nil {
-		if getServer != "" {
-			return fmt.Errorf("resource not found: %s on server %s", uri, getServer)
-		}
 		return fmt.Errorf("resource not found: %s", uri)
 	}
 

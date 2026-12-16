@@ -1,11 +1,16 @@
 package cmd
 
 import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/giantswarm/muster/v5/internal/cli"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	mcpserver "github.com/mark3labs/mcp-go/server"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -18,6 +23,53 @@ func TestCompleteNames(t *testing.T) {
 	assert.Equal(t, []string{"proof://docs/readme", "proof://notes/todo"}, completeNames(names, "PROOF"))
 	assert.Equal(t, []string{"auth://status", "file:///shared", "proof://docs/readme", "proof://notes/todo"}, completeNames(names, ""))
 	assert.Nil(t, completeNames(names, "x_"))
+}
+
+func TestGetResourceReadsFromTheSelectedPlatformServer(t *testing.T) {
+	const uri = "slack://guide"
+	const key = "public-agents/slack"
+	server := mcpserver.NewMCPServer("resource fixture", "test")
+	server.AddTool(mcp.NewTool("get_resource", mcp.WithString("uri"), mcp.WithString("server")),
+		func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			args := req.GetArguments()
+			if args["uri"] != uri {
+				return mcp.NewToolResultError("unknown URI"), nil
+			}
+			switch args["server"] {
+			case "slack", key:
+				result := mcp.NewToolResultText("Send a message from the platform Slack connector.")
+				result.Meta = mcp.NewMetaFromMap(map[string]any{"io.giantswarm.muster/resolved-server": key})
+				return result, nil
+			case "org-a/slack":
+				return mcp.NewToolResultText("Organization Slack guide."), nil
+			default:
+				return mcp.NewToolResultError("slack://guide is exposed by public-agents/slack and org-a/slack"), nil
+			}
+		})
+	httpServer := httptest.NewServer(mcpserver.NewStreamableHTTPServer(server))
+	t.Cleanup(httpServer.Close)
+
+	previousFlags, previousServer := getFlags, getServer
+	serverFlag := getCmd.Flags().Lookup("server")
+	previousChanged := serverFlag.Changed
+	t.Cleanup(func() {
+		getFlags, getServer = previousFlags, previousServer
+		serverFlag.Changed = previousChanged
+	})
+	getFlags = cli.CommandFlags{Endpoint: httpServer.URL + "/mcp", OutputFormat: "json", Quiet: true}
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	for _, selector := range []string{"slack", key} {
+		require.NoError(t, getCmd.ParseFlags([]string{"--server", selector}))
+		var err error
+		out := captureStdout(t, func() { err = runGet(cmd, []string{"resource", uri}) })
+		require.NoError(t, err)
+		var resource map[string]string
+		require.NoError(t, json.Unmarshal([]byte(out), &resource))
+		assert.Equal(t, map[string]string{
+			"uri": uri, "server": key, "content": "Send a message from the platform Slack connector.",
+		}, resource)
+	}
 }
 
 // TestGetDetailShowsServer covers the server an aggregated resource and

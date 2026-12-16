@@ -278,7 +278,7 @@ func runAuthWhoami(cmd *cobra.Command, args []string) error {
 // out of, and no browser flow is started for a logout.
 func logoutFromMCPServer(ctx context.Context, handler api.AuthHandler, endpoint, serverName string) error {
 	handler.InvalidateCache(endpoint)
-	client, err := createConnectedClient(ctx, endpoint)
+	client, err := createStatusClient(ctx, endpoint)
 	if err != nil {
 		if pkgoauth.IsOAuthUnauthorizedError(err) {
 			authPrint("Not authenticated to %s; there is no session to sign '%s' out of.\n", endpoint, serverName)

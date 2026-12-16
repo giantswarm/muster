@@ -569,6 +569,21 @@ func FormatMCPResourceDetail(resource MCPResourceInfo, format OutputFormat) erro
 	return nil
 }
 
+// FormatMCPResourceRead displays the contents read from a selected server.
+func FormatMCPResourceRead(uri, server, content string, format OutputFormat) error {
+	switch format {
+	case OutputFormatJSON, OutputFormatYAML:
+		fields := map[string]string{api.FieldURI: uri, api.FieldServer: server, "content": content}
+		if format == OutputFormatJSON {
+			return outputJSON(fields)
+		}
+		return outputYAML(fields)
+	default:
+		fmt.Printf("URI:          %s\nServer:       %s\n\n%s\n", uri, server, content)
+		return nil
+	}
+}
+
 // FormatMCPPromptDetail formats and displays detailed MCP prompt info.
 // For table format, it uses a kubectl-describe-like plain text output.
 func FormatMCPPromptDetail(prompt MCPPromptInfo, format OutputFormat) error {
