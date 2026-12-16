@@ -1,6 +1,8 @@
 package aggregator
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -13,6 +15,28 @@ import (
 	oauthstore "github.com/giantswarm/muster/v5/internal/oauth/store"
 	"github.com/giantswarm/muster/v5/internal/toolset"
 )
+
+func TestPlatformListSelectorReportsUnavailableDefinitions(t *testing.T) {
+	a := platformSelectorAggregator(t)
+	meta := registerPlatformSelectorMetaTools(t, a)
+	previous := api.GetMCPServerManager()
+	api.RegisterMCPServerManager(&stubMCPServerManager{err: errors.New("definition store unavailable")})
+	t.Cleanup(func() { api.RegisterMCPServerManager(previous) })
+	call := func(ctx context.Context, name string, args map[string]any) (*mcp.CallToolResult, error) {
+		result, err := meta.ExecuteTool(ctx, name, args)
+		if err != nil {
+			return nil, err
+		}
+		return convertToMCPResult(result), nil
+	}
+
+	for _, kind := range []string{"core", "workflow"} {
+		t.Run(kind, func(t *testing.T) {
+			_, err := metatools.ResolveServerSelector(testSessionCtx(), call, kind)
+			require.ErrorIs(t, err, api.ErrMCPServerSelectorUnavailable)
+		})
+	}
+}
 
 func TestPendingPlatformConnectorRequiresACommonSelectedTool(t *testing.T) {
 	a := platformSelectorAggregator(t)
