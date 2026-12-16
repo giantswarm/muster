@@ -101,6 +101,11 @@ func sessionOAuthIssuer(info *ServerInfo) (issuer, scope string) {
 // fresh sign-in link instead of retrying a dead token; any other connect
 // failure is returned.
 func (a *AggregatorServer) adoptSubjectGrant(ctx context.Context, info *ServerInfo, sessionID, sub string) (bool, error) {
+	if grantAppOf(info) != "" {
+		// A server for an organization's principal that people reach with
+		// their grant of its provider App.
+		return a.adoptAppGrant(ctx, info, sessionID, sub)
+	}
 	if info == nil || sessionID == "" || sub == "" || a.authStore == nil || !holdsSubjectGrants(info) {
 		return false, nil
 	}
@@ -186,9 +191,12 @@ func (a *AggregatorServer) adoptSubjectGrant(ctx context.Context, info *ServerIn
 
 // adoptSubjectGrants connects the session to every server it is not yet
 // authenticated to but the person already authorized, and reports how many
-// connections that made. Cheap when there is nothing to do: only servers
-// holdsSubjectGrants accepts are looked at, and the session's authenticated
-// servers are read from the auth store once for all of them.
+// connections that made: servers holdsSubjectGrants accepts, and servers for
+// an organization's principal the person reaches with their grant of its
+// provider App (adoptAppGrant, which also connects a server the session is
+// marked authenticated to on another replica). Cheap when there is nothing to
+// do: the session's authenticated servers are read from the auth store once
+// for all of them.
 func (a *AggregatorServer) adoptSubjectGrants(ctx context.Context, sessionID, sub string) int {
 	if sessionID == "" || sub == "" || a.authStore == nil {
 		return 0
@@ -204,10 +212,15 @@ func (a *AggregatorServer) adoptSubjectGrants(ctx context.Context, sessionID, su
 	}
 	adopted := 0
 	for _, info := range a.registry.GetAllServers() {
-		if !holdsSubjectGrants(info) {
+		if !holdsSubjectGrants(info) && grantAppOf(info) == "" {
 			continue
 		}
-		if _, ok := authenticated[info.Name]; ok {
+		if _, ok := authenticated[info.Name]; ok && (grantAppOf(info) == "" || a.pooledHere(sessionID, info.Name)) {
+			continue
+		}
+		// A connect with the person's App grant that failed is left to its
+		// backoff: the listing does not retry it on every read.
+		if grantAppOf(info) != "" && a.ssoTracker != nil && a.ssoTracker.HasSSOFailed(sub, info.Name) {
 			continue
 		}
 		ok, err := a.adoptSubjectGrant(ctx, info, sessionID, sub)

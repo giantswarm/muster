@@ -200,10 +200,11 @@ Some rules muster applies to an MCPServer depend on the installation: its mode, 
 | Rule | Refused write reads |
 |------|---------------------|
 | No `type: stdio`: the chart runs muster in Kubernetes mode | `type "stdio" is not supported in Kubernetes mode: ...` |
-| Outside muster's namespace, no `family`, `auth.requiredAudiences`, `auth.forwardToken`, `auth.forwardIdentity`, `auth.tokenExchange` or `auth.type: sigv4` (and so no `auth.providerApps`) | `an MCPServer outside muster's namespace gets no identity from muster: ...` |
+| Outside muster's namespace, no `family`, `auth.requiredAudiences`, `auth.forwardToken`, `auth.forwardIdentity`, `auth.tokenExchange` or `auth.type: sigv4` (and so no `auth.providerApps`): such a server gets no person's Dex identity, and receives a person's grant of a provider App only through `auth.grantApp` | `an MCPServer outside muster's namespace gets no person's Dex identity and no identity of muster: ...` |
 | Outside muster's namespace, a `clientCredentialsSecretRef.namespace` is empty or the server's own | `an MCPServer outside muster's namespace reads Secrets of its own namespace only: ...` |
 | No reference muster reads (`headersFrom`, `auth.authorizationServer`'s, an enabled `auth.tokenExchange`'s) resolves to one of muster's own Secrets in its namespace (`secretBinding.protectedSecrets` as the chart renders it) | `muster never reads this Secret for an MCPServer: <namespace>/<name> is one of muster's own; ...` |
 | `auth.principalAudience` and the server's `url` are listed in `muster.oauth.server.principalAudiences`, compared as muster compares them, and the installation has organization principals and `muster.oauth.server.enabled`. When the host of the server's URL or of a URL listed for its audience has a non-ASCII character (also percent-encoded), the audience must be listed and muster's own check compares the URLs | `principalAudience <audience> may not be sent to <url>: ...` |
+| `auth.grantApp` is one of `muster.providerApps` and lists the server's `url` in its `serverURLs`, compared as muster compares them; a non-ASCII host is left to muster's own check, as for `principalAudience` | `grantApp <app> may not be sent to <url>: ...` |
 
 The policy checks every create and every update that changes `spec`, like the Secret-reference policy. Its bindings select the MCPServers muster serves: those of muster's namespace, of the organization principals' namespaces (one binding naming them, while `muster.oauth.server.enabled`) and, when `muster.mcpServerNamespaceSelector` is set, of the namespaces it selects, or of the namespaces each entry of `muster.mcpServerNamespaceSelectors` selects (one binding for each entry), narrowed by `muster.mcpServerSelector` on the object's new labels, so an update that takes a server out of muster's selection is admitted. An MCPServer written before the policy, or while it is disabled, is not refused until its `spec` changes; muster's own checks still refuse it.
 
@@ -228,7 +229,8 @@ A person who can read an MCPServer can read every field of it. So a credential g
 | `requiredAudiences` | `[]string` | No | Additional audiences to request from IdP for SSO | Used with `forwardToken`, `forwardIdentity` or `tokenExchange` |
 | `tokenExchange` | `TokenExchangeConfig` | No | RFC 8693 token exchange for cross-cluster SSO | See below |
 | `authorizationServer` | `MCPServerAuthAuthorizationServer` | No | Pins the OAuth authorization server when the MCP server publishes no RFC 9728 metadata; with endpoints, a pre-registered client and a grant scope it describes one muster cannot discover or register with (GitHub) | See below |
-| `principalAudience` | `string` | No | The server's client ID at muster's Dex. The server then serves the organization principal of its namespace and no one else: muster reaches it only for calls made as that principal, with the principal's Dex token for this audience. muster sends that token only to a URL the platform lists for this audience in `aggregator.oauth.server.principalAudiences`. See [Server for an organization's principal](#server-for-an-organizations-principal) | Letters, digits, `-` and `_`. Only with `type: streamable-http` and auth `type: none`, and without `forwardToken`, `forwardIdentity`, `tokenExchange`, `authorizationServer`, `providerApps` or `requiredAudiences`. Allowed in an organization's namespace |
+| `principalAudience` | `string` | No | The server's client ID at muster's Dex. The server is then one for the organization principal of its namespace: muster reaches it on the principal's connection with the principal's Dex token for this audience, and a person only through `grantApp`. muster sends that token only to a URL the platform lists for this audience in `aggregator.oauth.server.principalAudiences`. No Dex identity of a person goes to the server. See [Server for an organization's principal](#server-for-an-organizations-principal) | Letters, digits, `-` and `_`. Only with `type: streamable-http` and auth `type: none`, and without `forwardToken`, `forwardIdentity`, `tokenExchange`, `authorizationServer`, `providerApps` or `requiredAudiences`. Allowed in an organization's namespace |
+| `grantApp` | `string` | No | A provider App (`aggregator.providerApps[].name`) whose grant lets the people who see this server reach it: each on a connection of their own, with `Authorization: Bearer <their grant's access token>`, refreshed by muster. A person without the grant is answered `auth_required` with the App's sign-in. muster sends the grant only to a URL the App lists in `serverURLs`. See [People on a server for an organization's principal](#people-on-a-server-for-an-organizations-principal) | Lower-case letters, digits and `-`, at most 63. Only with `principalAudience`. Allowed in an organization's namespace |
 
 **Note on `requiredAudiences`**: When using SSO (token forwarding or token exchange) with downstream servers that require specific audience claims (e.g., Kubernetes OIDC authentication), specify the required audiences here.
 
@@ -379,7 +381,7 @@ The MCPServer CRD status reflects **infrastructure state** (network reachability
 |-----------|---------|-----------------|
 | `Connected` | Server is reachable and authenticated: muster's own connection, or a session's | 200 OK |
 | `Auth Required` | Server is reachable; a person signs in to it through muster before it connects | 401 Unauthorized |
-| `Awaiting Session` | Server is reachable and served per session with the caller's own identity (`auth.forwardToken`, `auth.tokenExchange`), or serves the organization principal only (`auth.principalAudience`, which muster does not probe); no session is connected | 401, or a 200 muster discards; nothing for `principalAudience` |
+| `Awaiting Session` | Server is reachable and served per session with the caller's own identity (`auth.forwardToken`, `auth.tokenExchange`), or is a server for the organization principal (`auth.principalAudience`, which muster does not probe), reached on the principal's session and, with `auth.grantApp`, on the session of each person who sees it; no session is connected | 401, or a 200 muster discards; nothing for `principalAudience` |
 | `Connecting` | Attempting to establish connection | Connection in progress |
 | `Disconnected` | Not connected (intentionally) | N/A |
 | `Failed` | The endpoint does not answer the initialize, or the token exchange is broken for every caller; retried with backoff where a retry can help | Connection refused, DNS failure, timeout, HTTP 5xx, or a 4xx other than 401 (the path is not served yet); a missing credentials Secret; `invalid_client`, an unknown connector or a token endpoint that does not answer |
@@ -599,11 +601,11 @@ spec:
     principalAudience: beekeeper  # the server's client ID at muster's Dex
 ```
 
-A server that has to know which organization calls it, to use that organization's credentials, learns it from a token it verifies. With `principalAudience`, muster reaches the server as the [organization principal](configuration.md#organization-principals-organizationprincipals) of its namespace, and only as it:
+A server that has to know which organization calls it, to use that organization's credentials, learns it from a token it verifies. With `principalAudience`, muster reaches the server as the [organization principal](configuration.md#organization-principals-organizationprincipals) of its namespace, and a person only with their own grant of `grantApp` ([below](#people-on-a-server-for-an-organizations-principal)):
 
 - Every request of the principal's connection carries `Authorization: Bearer <ID token>`, from the handshake on (`initialize` or `server/discover`, `tools/list`, `tools/call`, the listen stream). muster obtains the token at its Dex as the principal, with the client Secret and `scope=openid audience:server:client_id:<principalAudience>`, and renews it 5 minutes before it expires.
-- The connection is the principal's session's own. muster sends nothing to the server before that: no probe at start (the server reads `Awaiting Session`), no shared connection, no listing. Its tools appear only in that principal's listings.
-- Every other caller is refused before muster connects or obtains a token: a person's call to its tools answers `server org-bumblebee/beekeeper serves the organization principal only`, and so do `core_auth_login` and `core_auth_logout` for it. It is absent from a person's `auth://status` and `servers_requiring_auth`.
+- The connection is the principal's session's own. muster sends nothing to the server before that: no probe at start (the server reads `Awaiting Session`), no shared connection, no listing. Its tools appear in that principal's listings, and in a person's only on the person's own connection through `grantApp`.
+- Without `grantApp` muster has no credential for a person, and refuses a person before it connects or obtains a token: a person's call to its tools answers `server org-bumblebee/beekeeper has no credential for a person: muster reaches it with the organization principal's token only. To let the people who see it reach it with their own grant, set spec.auth.grantApp to a provider App whose serverURLs list its URL`, and so do `core_auth_login` and `core_auth_logout` for it. It is absent from that person's `auth://status` and `servers_requiring_auth`.
 - A 401 from the server fails the call with `server <name> refused the organization principal's token`; the next call opens a new connection.
 
 The token's claims are Dex's:
@@ -645,6 +647,51 @@ The comparison normalises both URLs: scheme and host lower-case, no default port
 - The principal's calls to its tools fail with the same message, e.g. `principalAudience "pro" may not be sent to https://attacker.example.com/mcp: not in aggregator.oauth.server.principalAudiences`.
 
 `trustedPeers` on Dex decide which audiences the principal can get a token for at all; the list decides where muster sends each one.
+
+##### People on a server for an organization's principal
+
+One MCPServer serves the organization's principal and the organization's people when it names a [provider App](configuration.md#provider-apps) in `grantApp`:
+
+```yaml
+apiVersion: muster.giantswarm.io/v1alpha1
+kind: MCPServer
+metadata:
+  name: beekeeper
+  namespace: org-bumblebee
+spec:
+  type: streamable-http
+  url: "https://beekeeper.example.com/mcp"
+  autoStart: true
+  auth:
+    principalAudience: beekeeper  # the principal's connection
+    grantApp: my-workspaces-app   # each person's connection
+```
+
+The platform lists the URL for the App, next to the audience's, in muster's configuration:
+
+```yaml
+aggregator:
+  providerApps:
+    - name: my-workspaces-app
+      issuer: https://github.com/apps/my-workspaces-app
+      clientCredentialsSecretRef:
+        name: my-workspaces-app
+      serverURLs: ["https://beekeeper.example.com/mcp"]
+  oauth:
+    server:
+      principalAudiences:
+        - audience: beekeeper
+          urls: ["https://beekeeper.example.com/mcp"]
+```
+
+- The principal's path is unchanged: its own connection and token, as above.
+- A person who sees the server (the [visibility rules](configuration.md#who-sees-which-mcp-server)) reaches it on a connection of their session's own, never pooled with another caller's and never the principal's. Every request of that connection, from the handshake on, carries `Authorization: Bearer <access token>` of the person's grant of the App, read for each request and refreshed by muster when it is due. No Dex token of the person, and no token of the principal, goes on it.
+- Its tools carry the same names for the person as for the principal (`x_org-bumblebee_beekeeper_<tool>`), and the server shows in the person's `core_mcpserver_list`, `core_auth_status` and `auth://status` (with `app: my-workspaces-app`).
+- A person who has not granted the App is answered `auth_required` with the App's sign-in (`core_auth_login app=my-workspaces-app`; a URL elicitation where the client declares one), and nothing reaches the server. `servers_requiring_auth` lists the server with its `app`, and `core_auth_login server=org-bumblebee/beekeeper` answers the same sign-in. Once the person has granted the App, their next call or listing connects the server, without a restart.
+- `core_auth_logout server=org-bumblebee/beekeeper` drops the person's grant of the App, as `core_auth_logout app=my-workspaces-app` does, and so disconnects every server that receives it.
+- A 401 from the server drops the person's connection and fails the call with `server org-bumblebee/beekeeper refused your grant of provider App my-workspaces-app: ...`; the grant is kept, since other servers receive it too.
+
+muster sends the grant only to a URL listed in the App's `serverURLs`, compared as the `principalAudiences` URLs are, and stops on HTTP redirects. A server naming an App muster does not keep, or at a URL its App does not list, reads `Failed` with the reason `GrantAppNotAllowed` and is not retried; muster reads no grant for it, and a person's calls fail with the same message: `grantApp "my-workspaces-app" may not be sent to https://attacker.example.com/mcp: not in aggregator.providerApps[].serverURLs`.
 
 #### Cross-Cluster SSO with Token Exchange (RFC 8693)
 ```yaml

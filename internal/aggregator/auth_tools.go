@@ -117,7 +117,7 @@ func (p *AuthToolProvider) handleAuthLogin(ctx context.Context, args map[string]
 
 	result := p.login(ctx, sessionID, sub, serverName, resetClientRegistration, p.rateLimited)
 	if authURL := challengeURL(result); authURL != "" {
-		recordSignInChallenge(ctx, signInChallenge{sessionID: sessionID, server: serverName, authURL: authURL})
+		recordSignInChallenge(ctx, signInChallenge{sessionID: sessionID, server: challengeKey(serverName, result), authURL: authURL})
 	}
 	return result, nil
 }
@@ -185,9 +185,10 @@ func (p *AuthToolProvider) login(ctx context.Context, sessionID, sub, serverName
 		}
 	}
 
-	if err := principalOnlyRefusal(ctx, serverInfo); err != nil {
-		// No sign-in reaches a server that serves the organization principal.
-		recordLoginFailure(ctx, p.aggregator.authMetrics, serverName, sub, "principal_only")
+	if err := principalServerAccessRefusal(ctx, serverInfo); err != nil {
+		// No sign-in reaches a server for an organization's principal but the
+		// grant of its provider App, and that only at a URL the App lists.
+		recordLoginFailure(ctx, p.aggregator.authMetrics, serverName, sub, "principal_server")
 		return &api.CallToolResult{Content: []any{err.Error()}, IsError: true}
 	}
 
@@ -228,6 +229,11 @@ func (p *AuthToolProvider) login(ctx context.Context, sessionID, sub, serverName
 			Content: []any{suspendedServerMessage(serverName)},
 			IsError: true,
 		}
+	}
+
+	if reachedWithGrant(ctx, serverInfo) {
+		// The person signs in to the server by granting its provider App.
+		return p.loginWithAppGrant(ctx, sessionID, sub, serverInfo, limit)
 	}
 
 	if p.aggregator.authStore != nil {
@@ -547,8 +553,15 @@ func (p *AuthToolProvider) handleAuthLogout(ctx context.Context, args map[string
 		}, nil
 	}
 
-	if err := principalOnlyRefusal(ctx, serverInfo); err != nil {
+	if err := principalServerAccessRefusal(ctx, serverInfo); err != nil {
 		return &api.CallToolResult{Content: []any{err.Error()}, IsError: true}, nil
+	}
+	if reachedWithGrant(ctx, serverInfo) {
+		// The person's grant of the App is what connects them, to this
+		// server and every other that receives it: signing out of the
+		// server drops it, as for a subject-scoped issuer, or the next
+		// listing would connect the server again from it.
+		return p.disconnectProviderApp(ctx, sessionID, sub, grantAppOf(serverInfo)), nil
 	}
 
 	// SSO servers are connected/disconnected automatically -- manual logout is not supported.

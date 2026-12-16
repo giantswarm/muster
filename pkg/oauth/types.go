@@ -539,6 +539,11 @@ type ServerAuthStatus struct {
 	// session that completed it). Empty for other kinds.
 	GrantScope string `json:"grant_scope,omitempty"`
 
+	// App is the provider App whose grant the person reaches the server with
+	// (its spec.auth.grantApp), for a "grant" server whose grant is that App's:
+	// core_auth_login app=<App> grants it.
+	App string `json:"app,omitempty"`
+
 	// Error says why the server is not connected for this session, when muster
 	// knows. For an SSO server whose attempt failed (SSOAttemptFailed) it is
 	// the failed attempt's own account: the connect error and, when the

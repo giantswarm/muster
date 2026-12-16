@@ -153,12 +153,12 @@ func invocationNote(name string) string {
 //
 // title, annotations and outputSchema are present only when the tool sets them.
 func (f *Formatters) FormatToolDetailJSON(tool mcp.Tool) (string, error) {
-	return f.formatToolDetailJSON(tool, nil, nil)
+	return f.formatToolDetailJSON(tool, nil)
 }
 
-// formatToolDetailJSON is FormatToolDetailJSON with whether the caller is a
-// connector admin of the tool's server, when that is known.
-func (f *Formatters) formatToolDetailJSON(tool mcp.Tool, connectorAdmin *bool, connectors []ConnectorRef) (string, error) {
+// formatToolDetailJSON is FormatToolDetailJSON with the MCPServers behind the
+// tool, reported only with agentTools.
+func (f *Formatters) formatToolDetailJSON(tool mcp.Tool, connectors []ConnectorRef) (string, error) {
 	toolInfo := map[string]interface{}{
 		api.FieldName:            tool.Name,
 		api.SchemaKeyDescription: tool.Description,
@@ -176,13 +176,9 @@ func (f *Formatters) formatToolDetailJSON(tool mcp.Tool, connectorAdmin *bool, c
 	if annotations := annotationsOf(tool); annotations != nil {
 		toolInfo["annotations"] = annotations
 	}
-	// The effective approval for the caller, and whether the caller may
-	// change it on the tool's server.
+	// The effective approval for the caller.
 	if approval := approvalOf(tool); approval != nil {
 		toolInfo["approval"] = approval
-	}
-	if connectorAdmin != nil {
-		toolInfo["connectorAdmin"] = *connectorAdmin
 	}
 	if len(connectors) > 0 {
 		toolInfo["connectors"] = connectors

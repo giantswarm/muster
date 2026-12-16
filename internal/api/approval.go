@@ -172,17 +172,6 @@ func ToolApprovalOf(tool mcp.Tool) (ToolApproval, bool) {
 	return approval, ok
 }
 
-// MCPServerConnectorAdmin is the optional capability of the registered
-// MCPServer manager that tells whether the caller is a connector admin of a
-// server: whoever may update MCPServers in its namespace, the same check the
-// write itself is subject to. The meta-tools report it so a client can offer
-// the settings only to those who may change them.
-type MCPServerConnectorAdmin interface {
-	// IsConnectorAdmin reports whether the caller carried by ctx may update
-	// the MCPServer with the given key (api.MCPServerKey).
-	IsConnectorAdmin(ctx context.Context, serverKey string) (bool, error)
-}
-
 // MCPServerApprovalSchema is the optional capability of the registered
 // MCPServer manager that tells whether approval settings can be trusted: the
 // served MCPServer CRD knows spec.approval. A CRD that does not prunes the

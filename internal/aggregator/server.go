@@ -2192,7 +2192,7 @@ func (a *AggregatorServer) CallToolInternal(ctx context.Context, toolName string
 
 	logging.DebugWithAttrs("Aggregator", "Tool not found in registry, session, or core tools",
 		slog.String("tool", toolName))
-	if err := a.refusePrincipalOnlyOwner(ctx, toolName, args); err != nil {
+	if err := a.refusePrincipalServerOwner(ctx, toolName, args); err != nil {
 		return nil, err
 	}
 	// The servers that could own the name are still connecting past the
@@ -2331,7 +2331,7 @@ func (a *AggregatorServer) dispatchResolvedTool(ctx context.Context, toolName, s
 		}
 	}
 
-	if err := principalOnlyRefusal(ctx, serverInfo); err != nil {
+	if err := principalServerAccessRefusal(ctx, serverInfo); err != nil {
 		return nil, err
 	}
 
@@ -3302,13 +3302,17 @@ func (a *AggregatorServer) resolveUserTool(sessionID, exposedName string) (strin
 		return "", "", fmt.Errorf("capability store not initialized")
 	}
 
+	// The entries are read before the capabilities: a server removed and
+	// registered again while the store is read is then not the entry read
+	// here, and its old capabilities record no route (ExposedToolNameOf).
+	servers := a.registry.GetAllServers()
+
 	// One read for the session's whole view, not one per server (#1225).
 	caps, err := a.capabilityStore.GetAll(context.Background(), sessionID)
 	if err != nil {
 		return "", "", fmt.Errorf("capability store: %w", err)
 	}
 
-	servers := a.registry.GetAllServers()
 	for serverName, info := range servers {
 		if !info.RequiresSessionAuth() {
 			continue
@@ -3319,10 +3323,17 @@ func (a *AggregatorServer) resolveUserTool(sessionID, exposedName string) (strin
 		}
 
 		for _, tool := range c.Tools {
-			exposedToolName := a.registry.ExposedToolName(serverName, tool.Name)
-			if exposedToolName == exposedName {
-				return serverName, tool.Name, nil
+			// Compare without recording: only the match is recorded,
+			// and only while the entry read above is still registered
+			// (ExposedToolNameOf), so a removal in between leaves no
+			// route to the removed server behind.
+			if a.registry.PreviewExposedToolName(serverName, tool.Name) != exposedName {
+				continue
 			}
+			if _, recorded := a.registry.ExposedToolNameOf(serverName, info, tool.Name); !recorded {
+				break
+			}
+			return serverName, tool.Name, nil
 		}
 	}
 
@@ -3465,9 +3476,15 @@ func (a *AggregatorServer) getOrCreateClientForToolCall(
 
 	if ShouldUsePrincipalToken(serverInfo) {
 		// muster obtains the principal's credential itself: there is no
-		// sign-in to require, only a caller that is the principal.
-		if err := principalOnlyRefusal(ctx, serverInfo); err != nil {
+		// sign-in to require, only a caller that is the principal, or a
+		// person who holds a grant of the server's provider App.
+		if err := principalServerAccessRefusal(ctx, serverInfo); err != nil {
 			return nil, nil, err
+		}
+		if reachedWithGrant(ctx, serverInfo) {
+			if err := a.requireAppGrant(ctx, serverInfo, sessionID, sub); err != nil {
+				return nil, nil, err
+			}
 		}
 	} else if err := a.requireSessionAuth(ctx, serverInfo, sessionID, sub); err != nil {
 		return nil, nil, err
@@ -3597,6 +3614,15 @@ func (a *AggregatorServer) callToolWithTokenExchangeRetry(
 		return nil, callErr
 	}
 
+	if ShouldUsePrincipalToken(serverInfo) && reachedWithGrant(ctx, serverInfo) {
+		// The person's grant of the App serves every server that receives
+		// it: one server refusing it drops this session's connection only.
+		// The next call opens a new one with the grant muster then holds.
+		a.disconnectSessionServer(ctx, sessionID, serverName)
+		return nil, fmt.Errorf("server %s refused your grant of provider App %s: %w. "+
+			"If the provider no longer accepts the grant, run core_auth_logout app=%s, then core_auth_login app=%s",
+			serverName, grantAppOf(serverInfo), callErr, grantAppOf(serverInfo), grantAppOf(serverInfo))
+	}
 	if ShouldUsePrincipalToken(serverInfo) {
 		// The principal has no sign-in to be sent to. The next call opens a
 		// new connection, with a token TokenFor holds or obtains.
@@ -3933,7 +3959,9 @@ func needsManualLogin(info *ServerInfo) bool {
 // The method checks each registered server and returns those that:
 //   - Require per-session authentication (RequiresSessionAuth)
 //   - The session has not yet authenticated to
-//   - Are NOT SSO-configured (token forwarding/exchange)
+//   - Are NOT SSO-configured (token forwarding/exchange), nor for an
+//     organization's principal, unless the person reaches such a server with
+//     a grant of its provider App they do not hold (App names the App)
 //   - Are up: a server whose service is down (deactivated, stopped, failed)
 //     cannot be unlocked by a sign-in, and core_auth_login refuses a
 //     deactivated one (#1211)
@@ -3956,7 +3984,8 @@ func (a *AggregatorServer) ListServersRequiringAuth(ctx context.Context) []api.S
 	signInRefusal := sync.OnceValue(func() error { return api.SignInCheckRefusal(ctx) })
 
 	for name, info := range servers {
-		if !needsManualLogin(info) || info.IsDown() || !view.Sees(name) {
+		appGrant := a.awaitsAppGrantFor(ctx, info, sessionID)
+		if (!needsManualLogin(info) && !appGrant) || info.IsDown() || !view.Sees(name) {
 			continue
 		}
 		// A server the session is still connecting to awaits no sign-in:
@@ -3978,6 +4007,9 @@ func (a *AggregatorServer) ListServersRequiringAuth(ctx context.Context) []api.S
 			AuthTool:   "core_auth_login",
 			ToolPrefix: a.registry.ExposedToolPrefix(name),
 			Family:     a.registry.GroupedFamily(name),
+		}
+		if appGrant {
+			entry.App = grantAppOf(info)
 		}
 		// core_auth_login refuses a sign-in the check cannot pass, so it is
 		// not advertised for one.

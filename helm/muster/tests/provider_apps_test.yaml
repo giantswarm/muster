@@ -40,6 +40,16 @@ tests:
       - matchRegex:
           path: data["config.yaml"]
           pattern: '- clientCredentialsSecretRef:\n        name: gitlab-workspaces-app\n      gitUser: oauth2\n      issuer: https://gitlab.example.com\n      name: gitlab'
+  - it: renders the server URLs a person's grant of an App may be sent to
+    set:
+      muster.providerApps:
+        - name: my-workspaces-app
+          issuer: https://github.com/apps/my-workspaces-app
+          serverURLs: ["https://beekeeper.example.com/mcp"]
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '\n      name: my-workspaces-app\n      serverURLs:\n      - https://beekeeper.example.com/mcp'
   - it: refuses provider Apps without the OAuth proxy
     set:
       muster.oauth.mcpClient.enabled: false

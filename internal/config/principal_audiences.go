@@ -41,21 +41,46 @@ func PrincipalAudienceListed(audiences []PrincipalAudienceConfig, audience, serv
 	if audience == "" {
 		return false
 	}
+	for _, entry := range audiences {
+		if entry.Audience == audience && urlListed(entry.URLs, serverURL) {
+			return true
+		}
+	}
+	return false
+}
+
+// urlListed reports whether urls lists serverURL, the two compared
+// normalised (normalizeServerURL). A server URL that does not normalise, one
+// with a query for example, is listed nowhere.
+func urlListed(urls []string, serverURL string) bool {
 	server, err := normalizeServerURL(serverURL)
 	if err != nil {
 		return false
 	}
-	for _, entry := range audiences {
-		if entry.Audience != audience {
-			continue
-		}
-		for _, listed := range entry.URLs {
-			if normalized, err := normalizeServerURL(listed); err == nil && normalized == server {
-				return true
-			}
+	for _, listed := range urls {
+		if normalized, err := normalizeServerURL(listed); err == nil && normalized == server {
+			return true
 		}
 	}
 	return false
+}
+
+// validateServerURLs checks a list of MCP server URLs a credential may be
+// sent to: each valid (validatePrincipalAudienceURL) and listed once,
+// compared normalised.
+func validateServerURLs(urls []string, privateHosts []string) error {
+	seen := make(map[string]bool, len(urls))
+	for _, raw := range urls {
+		if err := validatePrincipalAudienceURL(raw, privateHosts); err != nil {
+			return err
+		}
+		normalized, _ := normalizeServerURL(raw)
+		if seen[normalized] {
+			return fmt.Errorf("%q is listed twice", raw)
+		}
+		seen[normalized] = true
+	}
+	return nil
 }
 
 // normalizeServerURL returns raw in the form principalAudiences compares URLs
@@ -213,16 +238,8 @@ func ValidatePrincipalAudiences(audiences []PrincipalAudienceConfig, principals 
 		if len(entry.URLs) == 0 {
 			return fmt.Errorf("principalAudiences %s: urls is required", entry.Audience)
 		}
-		urls := make(map[string]bool, len(entry.URLs))
-		for _, raw := range entry.URLs {
-			if err := validatePrincipalAudienceURL(raw, privateHosts); err != nil {
-				return fmt.Errorf("principalAudiences %s: %w", entry.Audience, err)
-			}
-			normalized, _ := normalizeServerURL(raw)
-			if urls[normalized] {
-				return fmt.Errorf("principalAudiences %s: %q is listed twice", entry.Audience, raw)
-			}
-			urls[normalized] = true
+		if err := validateServerURLs(entry.URLs, privateHosts); err != nil {
+			return fmt.Errorf("principalAudiences %s: %w", entry.Audience, err)
 		}
 	}
 	return nil

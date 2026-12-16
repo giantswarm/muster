@@ -57,7 +57,7 @@ func (e eventAccess) refusal(info *ServerInfo) error {
 	if !e.view.Sees(info.Name) || !e.shows(info.Name) {
 		return errEventServerHidden
 	}
-	return principalOnlyRefusal(e.ctx, info)
+	return principalServerAccessRefusal(e.ctx, info)
 }
 
 // eventClient returns the connection the caller's events requests to the

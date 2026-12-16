@@ -596,9 +596,9 @@ func serviceUsesSessionAuth(service api.ServiceInfo) bool {
 }
 
 // serviceServesOrganizationPrincipal reports whether service is an MCPServer
-// that serves its namespace's organization principal only
-// (spec.auth.principalAudience). Its registration is no pending sign-in:
-// RegisterPendingAuth logs it as what it is.
+// for its namespace's organization principal (spec.auth.principalAudience).
+// Its registration is no pending sign-in: RegisterPendingAuth logs it as what
+// it is.
 func serviceServesOrganizationPrincipal(service api.ServiceInfo) bool {
 	return serviceAuth(service).ServesOrganizationPrincipal()
 }
@@ -635,12 +635,15 @@ func (am *AggregatorManager) handleAuthCompletion(ctx context.Context, sessionID
 	// challenge.
 	defer aggregatorServer.completeSignInElicitations(sessionID, serverName)
 
-	// A provider App's grant is stored already and connects nothing: the
-	// servers that receive it read it on their next request.
+	// A provider App's grant is stored already: the servers that receive it
+	// in a header read it on their next request, and the person's sessions
+	// connect the servers they reach with it (spec.auth.grantApp) on their
+	// next listing or call, which the list_changed sent here prompts.
 	if app, ok := providerAppOfFlow(serverName); ok {
 		logging.InfoWithAttrs("Aggregator-Manager", "provider_app_granted",
 			slog.String("app", app),
 			slog.String("subject", logging.TruncateIdentifier(userID)))
+		aggregatorServer.onProviderAppGranted(userID, app)
 		return nil
 	}
 

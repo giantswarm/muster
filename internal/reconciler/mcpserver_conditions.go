@@ -113,15 +113,22 @@ func readyCondition(server *musterv1alpha1.MCPServer, data map[string]interface{
 }
 
 // principalAudienceRefusal is the message of a server Failed because its
-// principalAudience may not be sent to its URL, from the service's own
-// audience and URL: the status's lastError is sanitized, which takes paths,
-// and so a URL's host, for file paths. "" for any other failure.
+// principalAudience or its grantApp may not be sent to its URL, from the
+// service's own audience, App and URL: the status's lastError is sanitized,
+// which takes paths, and so a URL's host, for file paths. "" for any other
+// failure.
 func principalAudienceRefusal(reason string, auth *api.MCPServerAuth, data map[string]interface{}) string {
 	url, _ := data["url"].(string)
-	if reason != api.FailureReasonPrincipalAudienceNotAllowed || !auth.ServesOrganizationPrincipal() || url == "" {
+	if !auth.ServesOrganizationPrincipal() || url == "" {
 		return ""
 	}
-	return api.PrincipalAudienceNotAllowed(auth.PrincipalAudience, url).Error()
+	switch {
+	case reason == api.FailureReasonPrincipalAudienceNotAllowed:
+		return api.PrincipalAudienceNotAllowed(auth.PrincipalAudience, url).Error()
+	case reason == api.FailureReasonGrantAppNotAllowed && auth.ReachesPeopleWithGrant():
+		return api.GrantAppNotAllowed(auth.GrantApp, url).Error()
+	}
+	return ""
 }
 
 // awaitingSessionMessage explains how a server served per session is reached
@@ -132,7 +139,10 @@ func awaitingSessionMessage(auth *api.MCPServerAuth, data map[string]interface{}
 	exchange := auth != nil && auth.TokenExchange != nil && auth.TokenExchange.Enabled
 	mechanism := "each caller's own token is forwarded to the server"
 	if auth.ServesOrganizationPrincipal() {
-		mechanism = fmt.Sprintf("the organization principal of its namespace is reached with its own token for audience %q, and no one else", auth.PrincipalAudience)
+		mechanism = fmt.Sprintf("the organization principal of its namespace is reached with its own token for audience %q, and no person, as it names no grantApp", auth.PrincipalAudience)
+		if auth.ReachesPeopleWithGrant() {
+			mechanism = fmt.Sprintf("the organization principal of its namespace is reached with its own token for audience %q, and each person who sees the server with their own grant of provider App %q", auth.PrincipalAudience, auth.GrantApp)
+		}
 	}
 	if exchange {
 		mechanism = fmt.Sprintf("each caller's token is exchanged (RFC 8693) at %s through connector %q",

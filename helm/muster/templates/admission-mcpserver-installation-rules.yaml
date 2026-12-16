@@ -10,10 +10,12 @@ configure muster:
 - stdio: the chart always runs muster in Kubernetes mode, where a stdio
   server would be a subprocess of the muster pod (ValidateStdioAllowed).
 - Identity outside muster's namespace: a server in another namespace gets no
-  identity from muster, so no family, auth.requiredAudiences,
-  auth.forwardToken, auth.forwardIdentity, auth.tokenExchange or auth.type
-  sigv4 (ValidateServerNamespace). auth.providerApps needs forwardToken or
-  forwardIdentity (a CRD rule), so it is refused there too.
+  person's Dex identity and no identity of muster, so no family,
+  auth.requiredAudiences, auth.forwardToken, auth.forwardIdentity,
+  auth.tokenExchange or auth.type sigv4 (ValidateServerNamespace).
+  auth.providerApps needs forwardToken or forwardIdentity (a CRD rule), so it
+  is refused there too: such a server receives a person's grant of a provider
+  App only through auth.grantApp.
 - Secret namespaces outside muster's namespace: a clientCredentialsSecretRef
   of such a server names no other namespace than the server's own
   (ValidateSecretNamespaces).
@@ -24,6 +26,8 @@ configure muster:
 - principalAudience: the audience and the server's URL are listed in
   muster.oauth.server.principalAudiences, compared normalised as muster does,
   and the installation has organization principals and the OAuth server.
+- grantApp: the App is one of muster.providerApps and lists the server's URL
+  in its serverURLs, compared normalised as muster does.
 
 Rules that look at other MCPServers (a server of muster's namespace taking
 another's exposed names) stay at runtime and show in the server's status.
@@ -47,6 +51,9 @@ which muster.protectedSecrets reads here too.
 {{- $audiences := list }}
 {{- if and .Values.muster.oauth.server.enabled .Values.muster.oauth.server.organizationPrincipals }}{{- range .Values.muster.oauth.server.principalAudiences }}{{- $audience := .audience | default "" }}{{- range .urls }}{{- $audiences = append $audiences (list $audience .) }}{{- end }}{{- end }}{{- end }}
 {{- $principalAudiences := $audiences | toJson | quote }}
+{{- $apps := list }}
+{{- range .Values.muster.providerApps }}{{- $app := .name | default "" }}{{- range .serverURLs }}{{- $apps = append $apps (list $app .) }}{{- end }}{{- end }}
+{{- $grantApps := $apps | toJson | quote }}
 {{- $servedObject := "" }}{{- with .Values.muster.mcpServerSelector }}{{- $servedObject = include "muster.labelSelectorCEL" . | quote }}{{- end }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -121,12 +128,18 @@ spec:
     # principals: muster then lists no audience.
     - name: principalAudiences
       expression: {{ $principalAudiences }}
+    - name: grantApp
+      expression: >-
+        has(object.spec.auth) && has(object.spec.auth.grantApp) ? string(object.spec.auth.grantApp) : ''
+    # [App, URL] pairs of providerApps[].serverURLs.
+    - name: grantApps
+      expression: {{ $grantApps }}
     # The server's URL normalised as muster compares it (normalizeServerURL):
     # scheme and host lower-case, no default port, no trailing slash; '' for
     # a URL muster lists nowhere (a query, a fragment, not absolute http(s)).
     - name: serverURL
       expression: >-
-        variables.principalAudience == '' || !has(object.spec.url) ||
+        (variables.principalAudience == '' && variables.grantApp == '') || !has(object.spec.url) ||
         object.spec.url.contains('?') || object.spec.url.contains('#') || !isURL(object.spec.url) ||
         !(url(object.spec.url).getScheme().lowerAscii() in ['http', 'https']) || url(object.spec.url).getHostname() == '' ? '' :
         url(object.spec.url).getScheme().lowerAscii() + '://' +
@@ -156,6 +169,23 @@ spec:
             (url(u).getEscapedPath().endsWith('/') ?
               url(u).getEscapedPath().substring(0, size(url(u).getEscapedPath()) - 1) : url(u).getEscapedPath())
             == variables.serverURL))))
+    # A grantApp is listed as an audience is: the App with the server's URL
+    # among its serverURLs, a non-ASCII host left to muster's own check.
+    - name: grantAppListed
+      expression: >-
+        variables.grantApp == '' ||
+        (variables.serverURL != '' && variables.grantApps.exists(e, e[0] == variables.grantApp &&
+          [e[1]].exists(u, !u.contains('?') && !u.contains('#') && isURL(u) && (
+            url(object.spec.url).getHostname().matches('[^\\x00-\\x7f]') ||
+            url(u).getHostname().matches('[^\\x00-\\x7f]') ||
+            url(u).getScheme().lowerAscii() + '://' +
+            (url(u).getHostname().contains(':') ? '[' + url(u).getHostname().lowerAscii() + ']' : url(u).getHostname().lowerAscii()) +
+            (url(u).getPort() == '' ||
+              (url(u).getScheme().lowerAscii() == 'https' && url(u).getPort() == '443') ||
+              (url(u).getScheme().lowerAscii() == 'http' && url(u).getPort() == '80') ? '' : ':' + url(u).getPort()) +
+            (url(u).getEscapedPath().endsWith('/') ?
+              url(u).getEscapedPath().substring(0, size(url(u).getEscapedPath()) - 1) : url(u).getEscapedPath())
+            == variables.serverURL))))
   validations:
     - expression: "object.spec.type != 'stdio'"
       message: >-
@@ -164,7 +194,7 @@ spec:
       reason: Invalid
     - expression: "!variables.outsideMusterNamespace || size(variables.identityFields) == 0"
       messageExpression: >-
-        'an MCPServer outside muster\'s namespace gets no identity from muster: ' + variables.identityFields.join(', ') +
+        'an MCPServer outside muster\'s namespace gets no person\'s Dex identity and no identity of muster: ' + variables.identityFields.join(', ') +
         (size(variables.identityFields) == 1 ? ' is' : ' are') + ' not allowed in namespace ' + string(request.namespace) +
         '; only a server in muster\'s namespace {{ $namespace }} may use them'
       reason: Forbidden
@@ -182,6 +212,11 @@ spec:
       messageExpression: >-
         'principalAudience ' + variables.principalAudience + ' may not be sent to ' + string(object.spec.url) +
         ': not in aggregator.oauth.server.principalAudiences (muster.oauth.server.principalAudiences of the chart)'
+      reason: Forbidden
+    - expression: "variables.grantAppListed"
+      messageExpression: >-
+        'grantApp ' + variables.grantApp + ' may not be sent to ' + string(object.spec.url) +
+        ': not in aggregator.providerApps[].serverURLs (muster.providerApps[].serverURLs of the chart)'
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
