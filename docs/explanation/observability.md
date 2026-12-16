@@ -37,6 +37,8 @@ Valkey command spans are off by default, since one discovery call sends dozens o
 
 Muster's platform and guarded HTTP transports record client spans and request metrics for backend requests, authorization traffic, and device sign-in. Outbound event-stream requests propagate trace context. Their client span ends when the response body reaches EOF or is closed. Inbound event-stream GETs and probes (`/healthz`, `/readyz`, and `/metrics`) are excluded from HTTP server tracing.
 
+Muster records active outbound SSE responses, stream duration from headers to EOF or close, and resume requests sent with `Last-Event-ID`. Durations report EOF, read error, cancellation or close as the end reason. The metrics contain no event IDs, URLs or response contents.
+
 The PostgreSQL workflow run store records database operation spans and metrics for runtime and migration connections. Startup schema checks and migrations run under a `postgres.migrate` span. Query spans require a recording parent. Failed operations retain error status and PostgreSQL SQLSTATE where available. Spans omit SQL text, arguments, connection details and raw error messages. Operation metrics also cover calls without a recording parent.
 
 A workflow step opens a `workflow.step` span, and the step dispatch labels that span. The server span of a workflow call does not get the downstream attributes, because the steps reach more than one backend.
