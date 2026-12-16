@@ -66,6 +66,9 @@ type MCPFilterOptions struct {
 	// as the aggregator reports it ("files", "core", "workflow"), also spelled
 	// "x_files". Case-insensitive.
 	Server string
+	// builtInKind keeps the documented core or workflow items in the
+	// listing when the same filter also resolves to a connector.
+	builtInKind string
 }
 
 // IsEmpty returns true if no filters are set
@@ -133,12 +136,11 @@ func filterMCPTools(tools []cli.MCPToolInfo, opts MCPFilterOptions) []cli.MCPToo
 		return tools
 	}
 	var filtered []cli.MCPToolInfo
-	kind := builtInToolServer(opts.Server)
 	for _, tool := range tools {
-		if kind != "" && tool.Kind != "" && tool.Kind != kind {
-			continue
-		}
-		if matchesMCPFilter(tool.Name, tool.Description, tool.Server, opts) {
+		builtIn := opts.builtInKind != "" && (tool.Kind == opts.builtInKind ||
+			tool.Kind == "" && strings.HasPrefix(tool.Name, opts.builtInKind+"_"))
+		if matchesWildcard(tool.Name, opts.Pattern) && matchesDescription(tool.Description, opts.Description) &&
+			(builtIn || matchesServer(tool.Name, tool.Server, opts.Server)) {
 			filtered = append(filtered, tool)
 		}
 	}
@@ -377,8 +379,10 @@ func runListMCP(cmd *cobra.Command, mcpType string) error {
 	// Bare server filters accept the legacy x_ spelling and are
 	// case-insensitive. Full keys already identify one server.
 	selector := strings.TrimPrefix(strings.ToLower(listServer), "x_")
-	builtIn := mcpType == api.MCPPrimitiveTool && builtInToolServer(listServer) != ""
-	if selector != "" && !builtIn && !api.IsTenantMCPServerKey(selector) {
+	if mcpType == api.MCPPrimitiveTool {
+		filterOpts.builtInKind = builtInToolServer(listServer)
+	}
+	if selector != "" && !api.IsTenantMCPServerKey(selector) {
 		key, err := executor.ResolveServer(ctx, selector)
 		if err != nil {
 			return err

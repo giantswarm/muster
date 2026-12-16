@@ -279,7 +279,7 @@ func (p *Provider) handleDescribeResource(ctx context.Context, args map[string]a
 		return errorResult(err.Error()), nil
 	}
 
-	resources, cat, errResult := p.scopedResources(ctx, handler, serverName)
+	resources, cat, errResult := p.scopedResources(ctx, handler, resolvedResourceAlias(selector, serverName))
 	if errResult != nil {
 		return errResult, nil
 	}
@@ -348,7 +348,7 @@ func (p *Provider) handleGetResource(ctx context.Context, args map[string]any) (
 	// With a toolset bounding the request, a resource is readable only when
 	// its server is inside the toolset. Without one the read is unchanged.
 	if toolset.Scoped(ctx) {
-		resources, cat, errResult := p.scopedResources(ctx, handler, serverName)
+		resources, cat, errResult := p.scopedResources(ctx, handler, resolvedResourceAlias(selector, serverName))
 		if errResult != nil {
 			return errResult, nil
 		}
@@ -400,6 +400,15 @@ func resolveResourceServer(ctx context.Context, selector string) (string, error)
 		return selector, nil
 	}
 	return api.ResolveMCPServerSelector(ctx, selector)
+}
+
+// Only a resolved platform alias can use the resource-only exception.
+// Exact resource calls keep the existing selected-tool requirement.
+func resolvedResourceAlias(selector, key string) string {
+	if selector != key {
+		return key
+	}
+	return ""
 }
 
 // capabilityFilterArgs parses the arguments shared by filter_resources and

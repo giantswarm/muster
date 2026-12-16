@@ -58,7 +58,7 @@ func TestGetResourceReadsFromTheSelectedPlatformServer(t *testing.T) {
 				return mcp.NewToolResultError("unknown URI"), nil
 			}
 			switch args["server"] {
-			case key:
+			case "slack":
 				result := mcp.NewToolResultText("Send a message from the platform Slack connector.")
 				if args["uri"] == blobURI {
 					result = mcp.NewToolResultText("[Binary data]")

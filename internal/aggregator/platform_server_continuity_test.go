@@ -80,6 +80,33 @@ func TestPresetExcludingAllConnectorToolsRefusesSignIn(t *testing.T) {
 	assert.Empty(t, challenges.challenged)
 }
 
+func TestScopedBareLogoutUsesTheSameConnectorAsStatus(t *testing.T) {
+	a := platformSelectorAggregator(t)
+	for _, key := range []string{"slack", platformSlack} {
+		registerPlatformSelectorAuthServer(t, a, key)
+	}
+	registerPlatformSelectorMetaTools(t, a)
+	ctx := toolset.ContextWithBound(testSessionCtx(), []string{"tool:core_auth_logout", "server:" + platformSlack})
+	session := getSessionIDFromContext(ctx)
+	for _, key := range []string{"slack", platformSlack} {
+		require.NoError(t, a.authStore.MarkAuthenticated(ctx, session, key))
+	}
+	auth := NewAuthToolProvider(a)
+	args := map[string]any{"server": "slack"}
+	status, err := auth.ExecuteTool(ctx, "auth_status", args)
+	require.NoError(t, err)
+	require.False(t, status.IsError, resultText(status))
+	require.Contains(t, resultText(status), `"name":"public-agents/slack"`)
+	logout, err := auth.ExecuteTool(ctx, "auth_logout", args)
+	require.NoError(t, err)
+	require.False(t, logout.IsError, resultText(logout))
+	for key, want := range map[string]bool{"slack": true, platformSlack: false} {
+		authenticated, err := a.authStore.IsAuthenticated(ctx, session, key)
+		require.NoError(t, err)
+		assert.Equal(t, want, authenticated, key)
+	}
+}
+
 func (s *selectorCapabilityStore) GetAll(ctx context.Context, sessionID string) (map[string]*oauthstore.Capabilities, error) {
 	s.reads++
 	caps, err := s.CapabilityStore.GetAll(ctx, sessionID)
@@ -268,6 +295,12 @@ func testPlatformResourceReadAfterReconnect(t *testing.T, refresh bool) {
 	registerApprovals(t, map[string]*api.MCPServerApproval{platformSlack: {Rule: toolapproval.ApprovalBlock}})
 	meta := registerPlatformSelectorMetaTools(t, a)
 	args := map[string]any{"uri": "slack://guide", "server": "slack"}
+
+	exactRead, err := meta.ExecuteTool(ctx, "get_resource", map[string]any{"uri": "slack://guide", "server": platformSlack})
+	require.NoError(t, err)
+	require.True(t, exactRead.IsError, resultText(exactRead))
+	assert.Contains(t, resultText(exactRead), "outside the toolset")
+	assert.Zero(t, reads.Load())
 
 	result, err := meta.ExecuteTool(ctx, "get_resource", args)
 	require.NoError(t, err)

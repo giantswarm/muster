@@ -225,10 +225,10 @@ fills the workflow tool's `readOnlyHint` annotation slot, so `describe_tool` sho
   of its tools is selected. `list_resources`, `filter_resources`, `describe_resource`,
   `list_prompts`, `filter_prompts`, `describe_prompt` hide the others; `get_resource` and
   `get_prompt` refuse them (`resource "<uri>" is outside the toolset […]`).
-  To describe or read a resource from a server that exposes zero tools, pass
-  its server selector explicitly. Every active toolset layer must name the
-  exact server key, inline or in a preset. Servers whose tools are hidden by
-  approval settings still require a selected tool.
+  A bare name that resolves to a platform server can describe or read its
+  resources when the server exposes zero tools and every active toolset layer
+  names its exact key, inline or in a preset. Exact server arguments and
+  servers whose tools are hidden by approval settings require a selected tool.
 - `servers_requiring_auth` (`list_tools`; `filter_tools` for the servers its `pattern` could
   match) is neither narrowed by the toolset nor paged: it tells the caller which sign-in would
   make more of the toolset resolve.
@@ -244,9 +244,10 @@ fills the workflow tool's `readOnlyHint` annotation slot, so `describe_tool` sho
   `server:<name>`, or could select one of its tools once the session signs in to it (the servers
   `servers_requiring_auth` reports); `core_mcpserver_get`, `core_service_status`, `_start`,
   `_stop`, `_restart` and `core_auth_login` answer for any other server as for a missing one.
-  `core_auth_logout` applies the same rule when resolving a bare name to a platform server.
-  An exact key, including a bare key in muster's namespace, can sign out of a visible server
-  when the toolset admits `core_auth_logout`.
+  `core_auth_logout` looks for the same in-scope matches when resolving a bare name.
+  If none match, the bare key of a visible local server still works for sign-out.
+  An explicit exact key can sign out of a visible server when the toolset admits
+  `core_auth_logout`.
   muster's own service (`mcp-aggregator`) is shown only when the toolsets select at least one
   core tool. A toolset that cannot be resolved shows no server; a request without a toolset is
   unchanged.

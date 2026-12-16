@@ -359,7 +359,7 @@ func runGetMCPResource(cmd *cobra.Command, executor *cli.ToolExecutor, uri strin
 			return err
 		}
 		if key != getServer {
-			read, err := executor.ReadMCPResource(ctx, uri, key)
+			read, err := executor.ReadMCPResource(ctx, uri, getServer)
 			if err != nil {
 				return fmt.Errorf("failed to read resource: %w", err)
 			}

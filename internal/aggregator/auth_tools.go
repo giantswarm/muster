@@ -115,27 +115,14 @@ func (p *AuthToolProvider) handleAuthLogin(ctx context.Context, args map[string]
 		return errResult, nil
 	}
 
-	requested := serverName
-	if target, _ := ctx.Value(loginRetryTargetKey{}).(string); target != "" {
-		serverName = target
-		ctx = api.WithExactMCPServerKeys(ctx)
-	}
-	if exact, _ := args[api.ExactAuthServerArg].(bool); exact {
-		ctx = api.WithExactMCPServerKeys(ctx)
-	}
-	resolved, err := p.aggregator.ResolveMCPServerSelector(ctx, serverName)
-	switch {
-	case err == nil:
-		serverName = resolved
-	case !api.IsNotFound(err):
+	serverName, err := p.aggregator.resolveAuthServer(ctx, authLoginTool, args, serverName)
+	if err != nil {
 		return &api.CallToolResult{Content: []any{err.Error()}, IsError: true}, nil
 	}
 	// On a miss, login still checks the exact key for a definition whose
 	// sign-in is not ready yet.
 	result := p.login(ctx, sessionID, sub, serverName, resetClientRegistration, p.rateLimited)
-	if requested != serverName {
-		nameAuthServer(result, serverName)
-	}
+	nameAuthServer(result, serverName)
 	if authURL := challengeURL(result); authURL != "" {
 		recordSignInChallenge(ctx, signInChallenge{sessionID: sessionID, server: challengeKey(serverName, result), authURL: authURL, loginTarget: serverName})
 	}
@@ -567,24 +554,12 @@ func (p *AuthToolProvider) handleAuthLogout(ctx context.Context, args map[string
 		return errResult, nil
 	}
 
-	requested := serverName
-	exact, _ := args[api.ExactAuthServerArg].(bool)
-	view := api.CallerVisibility(ctx)
-	serverInfo, exists := p.aggregator.registry.GetServerInfo(requested)
-	// A session can sign out by exact key after its toolset stops showing
-	// the connector's tools. A visible registered local key is exact too.
-	if !exact && !api.UsesExactMCPServerKeys(ctx) && !api.IsTenantMCPServerKey(requested) && (!exists || !view.Sees(requested)) {
-		var err error
-		serverName, err = p.aggregator.ResolveMCPServerSelector(ctx, requested)
-		if err != nil {
-			message := err.Error()
-			if api.IsNotFound(err) {
-				message = fmt.Sprintf("Server '%s' not found.", requested)
-			}
-			return &api.CallToolResult{Content: []any{message}, IsError: true}, nil
-		}
-		serverInfo, exists = p.aggregator.registry.GetServerInfo(serverName)
+	serverName, err := p.aggregator.resolveAuthServer(ctx, authLogoutTool, args, serverName)
+	if err != nil {
+		return &api.CallToolResult{Content: []any{err.Error()}, IsError: true}, nil
 	}
+	view := api.CallerVisibility(ctx)
+	serverInfo, exists := p.aggregator.registry.GetServerInfo(serverName)
 
 	if p.aggregator.authMetrics != nil {
 		p.aggregator.authMetrics.RecordLogoutAttempt(serverName, sub)
@@ -608,9 +583,7 @@ func (p *AuthToolProvider) handleAuthLogout(ctx context.Context, args map[string
 		// server drops it, as for a subject-scoped issuer, or the next
 		// listing would connect the server again from it.
 		result := p.disconnectProviderApp(ctx, sessionID, sub, grantAppOf(serverInfo))
-		if requested != serverName {
-			nameAuthServer(result, serverName)
-		}
+		nameAuthServer(result, serverName)
 		return result, nil
 	}
 

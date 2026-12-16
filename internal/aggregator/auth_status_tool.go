@@ -36,7 +36,7 @@ func (p *AuthToolProvider) handleAuthStatus(ctx context.Context, args map[string
 	var serverName string
 	if selector != "" {
 		var err error
-		serverName, err = p.aggregator.ResolveMCPServerSelector(ctx, selector)
+		serverName, err = p.aggregator.resolveAuthServer(ctx, authStatusTool, args, selector)
 		if err != nil {
 			return &api.CallToolResult{Content: []any{err.Error()}, IsError: true}, nil
 		}

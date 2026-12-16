@@ -50,16 +50,22 @@ func TestListToolResolvesPlatformServerSelector(t *testing.T) {
 				return mcp.NewToolResultError("server \"ambiguous\" is ambiguous; use one of these server keys: public-agents/ambiguous, shared-agents/ambiguous"), nil
 			default:
 				ordinaryLists.Add(1)
-				return mcp.NewToolResultText(`{"tools":[
-					{"name":"x_chat_channels","server":"public-agents/slack"},
-					{"name":"x_org-a_slack_search","server":"org-a/slack"},
-					{"name":"core_service_list","kind":"core"},
-					{"name":"x_local_health","kind":"tool","server":"core"},
-					{"name":"x_platform_health","server":"public-agents/core"},
-					{"name":"workflow_example","kind":"workflow"},
-					{"name":"x_local_trigger","kind":"tool","server":"workflow"},
-					{"name":"x_platform_trigger","server":"public-agents/workflow"}
-				]}`), nil
+				items := []map[string]string{
+					{"name": "x_chat_channels", "server": key},
+					{"name": "x_org-a_slack_search", "server": "org-a/slack"},
+					{"name": "core_service_list", "kind": "core"},
+					{"name": "workflow_example", "kind": "workflow"},
+				}
+				switch connectors.Load() {
+				case localConnector:
+					items = append(items, map[string]string{"name": "x_local_health", "kind": "tool", "server": "core"},
+						map[string]string{"name": "x_local_trigger", "kind": "tool", "server": "workflow"})
+				case platformConnector:
+					items = append(items, map[string]string{"name": "x_platform_health", "server": platformCore},
+						map[string]string{"name": "x_platform_trigger", "server": platformWorkflow})
+				}
+				data, err := json.Marshal(map[string]any{"tools": items})
+				return mcp.NewToolResultText(string(data)), err
 			}
 		})
 	server.AddTool(mcp.NewTool("list_resources"), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -80,33 +86,33 @@ func TestListToolResolvesPlatformServerSelector(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.SetContext(t.Context())
 
+	type listing struct{ Name, Server string }
 	for _, tc := range []struct {
-		selector, tool, server string
-		connectors             int32
+		name, selector string
+		connectors     int32
+		want           []listing
 	}{
-		{"slack", "x_chat_channels", key, noConnector},
-		{"x_SLACK", "x_chat_channels", key, noConnector},
-		{key, "x_chat_channels", key, noConnector},
-		{"core", "core_service_list", "core", localConnector},
-		{"core", "core_service_list", "core", platformConnector},
-		{"core", "core_service_list", "core", noConnector},
-		{platformCore, "x_platform_health", platformCore, platformConnector},
-		{"workflow", "workflow_example", "workflow", localConnector},
-		{"workflow", "workflow_example", "workflow", platformConnector},
-		{"workflow", "workflow_example", "workflow", noConnector},
-		{platformWorkflow, "x_platform_trigger", platformWorkflow, platformConnector},
+		{"bare", "slack", noConnector, []listing{{"x_chat_channels", key}}},
+		{"legacy spelling", "x_SLACK", noConnector, []listing{{"x_chat_channels", key}}},
+		{"full key", key, noConnector, []listing{{"x_chat_channels", key}}},
+		{"core with local connector", "core", localConnector, []listing{{"core_service_list", "core"}, {"x_local_health", "core"}}},
+		{"core with platform connector", "core", platformConnector, []listing{{"core_service_list", "core"}, {"x_platform_health", platformCore}}},
+		{"core alone", "core", noConnector, []listing{{"core_service_list", "core"}}},
+		{"core connector only", platformCore, platformConnector, []listing{{"x_platform_health", platformCore}}},
+		{"workflow with local connector", "workflow", localConnector, []listing{{"workflow_example", "workflow"}, {"x_local_trigger", "workflow"}}},
+		{"workflow with platform connector", "workflow", platformConnector, []listing{{"workflow_example", "workflow"}, {"x_platform_trigger", platformWorkflow}}},
+		{"workflow alone", "workflow", noConnector, []listing{{"workflow_example", "workflow"}}},
+		{"workflow connector only", platformWorkflow, platformConnector, []listing{{"x_platform_trigger", platformWorkflow}}},
 	} {
-		t.Run(tc.selector+"/"+tc.tool, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			connectors.Store(tc.connectors)
 			listServer = tc.selector
 			var err error
 			out := captureStdout(t, func() { err = runList(cmd, []string{"tool"}) })
 			require.NoError(t, err)
-			var tools []struct{ Name, Server string }
+			var tools []listing
 			require.NoError(t, json.Unmarshal([]byte(out), &tools))
-			require.Len(t, tools, 1)
-			assert.Equal(t, tc.tool, tools[0].Name)
-			assert.Equal(t, tc.server, tools[0].Server)
+			assert.ElementsMatch(t, tc.want, tools)
 		})
 	}
 

@@ -93,8 +93,8 @@ and the request's toolset admit it. A bare name can otherwise select a server
 in `platformNamespaces` that those same checks admit. If several such servers
 share the name, the command asks for one of their full keys. A server in an
 organization's namespace always needs its full key. In `muster list tool`,
-`core` and `workflow` select muster's own tools by kind. Use a platform
-connector's full key to list its tools if its bare name is one of these filters.
+`core` and `workflow` include muster's own tools by kind, even when a
+visible connector has the same name. A full key selects only that connector.
 
 Stored references, including `server:` selectors in toolsets and approval
 settings, Workflow and event subscription arguments, and sign-ins, use exact

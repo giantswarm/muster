@@ -36,6 +36,43 @@ func boundAgent(rig *gateRig, settings *api.AgentApproval) context.Context {
 
 var mergeGrant = api.AgentApprovalGrant{Entry: "tool:x_github_merge_pull_request", Server: "github", UID: githubUID, Tools: []string{"merge_pull_request"}}
 
+func TestBareLogoutApprovalCannotSwitchConnectors(t *testing.T) {
+	rig := newGateRig(t)
+	api.RegisterPlatformNamespaces([]string{"public-agents"})
+	t.Cleanup(func() { api.RegisterPlatformNamespaces(nil) })
+	useVisibility(t, api.AllServersVisible())
+	registerPlatformSelectorAuthServer(t, rig.server, "slack")
+	registerPlatformSelectorAuthServer(t, rig.server, platformSlack)
+	const tool = "core_auth_logout"
+	ctx := boundAgent(rig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "tool:" + tool, Setting: toolapproval.ApprovalAsk}}})
+	session := getSessionIDFromContext(ctx)
+	require.NoError(t, rig.server.authStore.MarkAuthenticated(ctx, session, platformSlack))
+	args := map[string]any{"server": "slack"}
+	first, err := rig.server.CallToolInternal(ctx, tool, args)
+	require.NoError(t, err)
+	firstID := approvalIDOf(t, first)
+	require.NoError(t, rig.store.Decide(ctx, firstID, true, alice))
+	require.NoError(t, rig.server.registry.Deregister("slack"))
+
+	retry, err := rig.server.CallToolInternal(ctx, tool, args)
+	require.NoError(t, err)
+	secondID := approvalIDOf(t, retry)
+	assert.NotEqual(t, firstID, secondID)
+	second, err := rig.store.Get(ctx, secondID)
+	require.NoError(t, err)
+	assert.Contains(t, second.Arguments, `"server":"public-agents/slack"`)
+	connected, err := rig.server.authStore.IsAuthenticated(ctx, session, platformSlack)
+	require.NoError(t, err)
+	assert.True(t, connected)
+	require.NoError(t, rig.store.Decide(ctx, secondID, true, alice))
+	result, err := rig.server.CallToolInternal(ctx, tool, args)
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	connected, err = rig.server.authStore.IsAuthenticated(ctx, session, platformSlack)
+	require.NoError(t, err)
+	assert.False(t, connected)
+}
+
 // A connector admin's grant lets the agent run the tool the connector asks
 // for; without the mark, or with a mark for another server instance, the
 // same Allow gives way to the connector's Ask (PRD H16).
