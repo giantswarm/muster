@@ -73,6 +73,9 @@ func (a *AggregatorServer) ResolveMCPServerSelector(ctx context.Context, selecto
 		if a.freshenSessionView(ctx, sessionID, candidates, a.startReadyWait()) {
 			for key, entry := range candidates {
 				if info, ok := a.registry.GetServerInfo(key); ok && info.PredatesRoll(entry.ListedAt) {
+					if len(matches) != 0 {
+						return "", fmt.Errorf("cannot resolve server %q: %w", selector, api.ErrMCPServerSelectorUnavailable)
+					}
 					return "", api.NewMCPServerNotFoundError(selector)
 				}
 			}

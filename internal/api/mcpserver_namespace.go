@@ -21,7 +21,7 @@ var ErrShadowedServer = errors.New("an MCPServer outside muster's namespace may 
 
 // ErrMCPServerSelectorUnavailable indicates discovery could not check the
 // candidates of a bare server selector.
-var ErrMCPServerSelectorUnavailable = errors.New("unable to list MCP server definitions")
+var ErrMCPServerSelectorUnavailable = errors.New("server lookup temporarily unavailable")
 
 // ErrIdentityOutsideNamespace reports a server outside muster's namespace that
 // asks muster for an identity: the person's Dex token, muster's own

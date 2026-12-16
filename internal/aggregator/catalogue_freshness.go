@@ -211,10 +211,9 @@ func (a *AggregatorServer) dropRefusedEntries(ctx context.Context, caps map[stri
 // relistForRead re-lists one session's stale entry through the session's
 // connection -- the pooled one, else the one a tool call would open -- and
 // returns the entry now stored. The listing is coalesced with any other
-// re-listing of the pair in flight. When no listing can be made, the entry
-// is stamped as judged against the change it predates and returned as nil:
-// it is served as it is, and the next connection the session opens, or the
-// poll through the pooled one, lists it, instead of every read trying.
+// re-listing of the pair in flight. A failed relist returns nil. Catalogue
+// reads stamp the entry as judged and can still serve it. Server selection
+// leaves the entry stale so a failed refresh cannot settle ambiguity.
 func (a *AggregatorServer) relistForRead(ctx context.Context, sessionID, serverName string) *oauthstore.Capabilities {
 	ctx, cancel := context.WithTimeout(ctx, sessionRelistTimeout)
 	defer cancel()
@@ -229,7 +228,11 @@ func (a *AggregatorServer) relistForRead(ctx context.Context, sessionID, serverN
 	if err != nil {
 		logging.Warn("Aggregator", "Session capability refresh (read): %s could not be re-listed for session %s, its cached entry is served: %v",
 			serverName, logging.TruncateIdentifier(sessionID), err)
-		a.stampJudged(ctx, sessionID, serverName)
+		// Selection needs an actual current view before it can rule out
+		// ambiguity. A failed refresh must not make old entries look fresh.
+		if !api.AllowsServerSelectorRefresh(ctx) {
+			a.stampJudged(ctx, sessionID, serverName)
+		}
 		return nil
 	}
 	fresh, err := a.capabilityStore.Get(ctx, sessionID, serverName)

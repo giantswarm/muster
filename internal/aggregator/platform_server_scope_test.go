@@ -134,6 +134,12 @@ func TestPlatformListSelectorRefreshesASoleRolledConnector(t *testing.T) {
 }
 
 func TestResourceSelectorRefreshesBeforeChoosingBetweenPlatformConnectors(t *testing.T) {
+	t.Run("refresh reveals another match", func(t *testing.T) { testResourceSelectorWithRolledConnector(t, false) })
+	t.Run("failed refresh cannot rule out another match", func(t *testing.T) { testResourceSelectorWithRolledConnector(t, true) })
+}
+
+func testResourceSelectorWithRolledConnector(t *testing.T, failList bool) {
+	t.Helper()
 	a := platformSelectorAggregator(t)
 	cache := oauthstore.NewInMemoryCapabilityStore(time.Hour)
 	t.Cleanup(cache.Stop)
@@ -156,16 +162,25 @@ func TestResourceSelectorRefreshesBeforeChoosingBetweenPlatformConnectors(t *tes
 	getServerInfo(t, a.registry, otherSlack).MarkRolled()
 	second := &rolledResourceClient{notifMockClient: notifMockClient{
 		tools: []mcp.Tool{mcp.NewTool("channels")}, resources: []mcp.Resource{resource}, capabilities: declaring(true, false),
-	}}
+	}, failList: failList}
 	a.connPool.Put(session, otherSlack, second)
 	meta := registerPlatformSelectorMetaTools(t, a)
 
 	result, err := meta.ExecuteTool(ctx, "get_resource", map[string]any{"uri": resource.URI, "server": "slack"})
 	require.NoError(t, err)
 	require.True(t, result.IsError, resultText(result))
-	assert.Contains(t, resultText(result), "ambiguous")
-	assert.Contains(t, resultText(result), platformSlack)
-	assert.Contains(t, resultText(result), otherSlack)
+	if failList {
+		assert.Contains(t, resultText(result), "server lookup temporarily unavailable")
+		assert.NotContains(t, resultText(result), otherSlack)
+		retry, err := meta.ExecuteTool(ctx, "get_resource", map[string]any{"uri": resource.URI, "server": "slack"})
+		require.NoError(t, err)
+		require.True(t, retry.IsError, resultText(retry))
+		assert.Contains(t, resultText(retry), "server lookup temporarily unavailable")
+	} else {
+		assert.Contains(t, resultText(result), "ambiguous")
+		assert.Contains(t, resultText(result), platformSlack)
+		assert.Contains(t, resultText(result), otherSlack)
+	}
 	assert.Zero(t, first.reads)
 	assert.Zero(t, second.reads)
 }
@@ -210,7 +225,15 @@ func testPlatformSelectorRefresh(t *testing.T, read bool) {
 
 type rolledResourceClient struct {
 	notifMockClient
-	reads int
+	reads    int
+	failList bool
+}
+
+func (c *rolledResourceClient) ListTools(ctx context.Context) ([]mcp.Tool, error) {
+	if c.failList {
+		return nil, errors.New("connector tools temporarily unavailable")
+	}
+	return c.notifMockClient.ListTools(ctx)
 }
 
 func (c *rolledResourceClient) ReadResource(_ context.Context, uri string) (*mcp.ReadResourceResult, error) {
