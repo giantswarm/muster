@@ -91,6 +91,8 @@ func TestCallDuringReconnect_RemovalEndsTheWait(t *testing.T) {
 
 	_, err := server.DeregisterServerOnStateChange("pagerduty", true)
 	require.NoError(t, err)
+	tracked := server.reconnects.lookup("pagerduty")
+	require.NotNil(t, tracked)
 
 	called := make(chan error, 1)
 	go func() {
@@ -103,6 +105,12 @@ func TestCallDuringReconnect_RemovalEndsTheWait(t *testing.T) {
 	// name only after the removal finds no route to it: the removal clears
 	// the routes of a deleted server's names.
 	require.Error(t, server.DeregisterServer("pagerduty"))
+	select {
+	case <-tracked.back:
+	default:
+		t.Fatal("the removal wakes the calls waiting for the server")
+	}
+	assert.Nil(t, server.reconnects.lookup("pagerduty"), "the removal ends the tracking")
 	err = <-called
 	var reconnecting *reconnectingError
 	require.False(t, errors.As(err, &reconnecting), "not answered as reconnecting: %v", err)

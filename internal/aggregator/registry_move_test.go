@@ -208,6 +208,31 @@ func TestServerRemoval_StaleLookupRecordsNoRoute(t *testing.T) {
 	require.NoError(t, err, "the replacement handles the call")
 }
 
+// The same holds when the replacement registers under the same key: a lookup
+// that read the old entry records nothing against the new one, so a tool the
+// new registration no longer offers stays unresolved.
+func TestServerRemoval_StaleLookupRecordsNothingForANewEntryUnderTheSameKey(t *testing.T) {
+	a := newTestAggregatorWithPool(t)
+	require.NoError(t, a.registry.Register(context.Background(), ServerRegistration{Name: "slack"}, &mockMCPClient{tools: []mcp.Tool{{Name: "withdrawn"}}}))
+	a.registry.GetAllTools()
+
+	stale, ok := a.registry.GetServerInfo("slack")
+	require.True(t, ok)
+	require.NoError(t, a.DeregisterServer("slack"))
+	require.NoError(t, a.registry.Register(context.Background(), ServerRegistration{Name: "slack"}, &mockMCPClient{tools: []mcp.Tool{{Name: "op"}}}))
+	a.registry.GetAllTools()
+
+	_, recorded := a.registry.ExposedToolNameOf("slack", stale, "withdrawn")
+	assert.False(t, recorded)
+
+	_, _, err := a.registry.ResolveToolName("x_slack_withdrawn")
+	require.Error(t, err, "the withdrawn tool stays unresolved")
+	server, original, err := a.registry.ResolveToolName("x_slack_op")
+	require.NoError(t, err)
+	assert.Equal(t, "slack", server)
+	assert.Equal(t, "op", original)
+}
+
 // A deregistration the registry skips -- the entry was registered again
 // after the request, or it awaits per-session authentication and is kept --
 // leaves the server's routes in place.
