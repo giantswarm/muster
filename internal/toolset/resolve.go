@@ -164,9 +164,16 @@ func (r *Registry) selects(ts Toolset, e Entry, labels ServerLabels) bool {
 // matchSelector returns the indexes of the entries one selector selects.
 func (r *Registry) matchSelector(sel Selector, entries []Entry, labels ServerLabels) map[int]struct{} {
 	if sel.Kind == KindPreset {
-		return r.resolvePreset(sel.Name, entries, labels, map[string]bool{})
+		return r.resolvePreset(sel.Name, entries, labels, map[string]bool{}, true)
 	}
 	return matchInline(sel, entries)
+}
+
+// ApprovalPresetMatches checks one target. A restrictive approval already
+// selected by an include still applies if an exclusion's labels are unknown.
+func (r *Registry) ApprovalPresetMatches(name string, entry Entry, labels ServerLabels, restrictive bool) bool {
+	entries := byMember([]Entry{entry})
+	return len(r.resolvePreset(name, entries, labels, map[string]bool{}, !restrictive)) > 0
 }
 
 // matchInline evaluates a server:, workflow: or tool: selector.
@@ -201,7 +208,7 @@ func entryServedBy(e Entry, server string) bool {
 // resolvePreset returns the indexes of the entries a preset selects:
 // includes minus excludes. visiting guards against composition cycles
 // (rejected at construction, but the walk stays safe regardless).
-func (r *Registry) resolvePreset(name string, entries []Entry, labels ServerLabels, visiting map[string]bool) map[int]struct{} {
+func (r *Registry) resolvePreset(name string, entries []Entry, labels ServerLabels, visiting map[string]bool, excludeUnknownLabels bool) map[int]struct{} {
 	matched := map[int]struct{}{}
 	p, ok := r.presets[name]
 	if !ok || visiting[name] {
@@ -212,7 +219,7 @@ func (r *Registry) resolvePreset(name string, entries []Entry, labels ServerLabe
 
 	for _, rule := range p.Include {
 		if rule.Preset != "" {
-			for i := range r.resolvePreset(rule.Preset, entries, labels, visiting) {
+			for i := range r.resolvePreset(rule.Preset, entries, labels, visiting, excludeUnknownLabels) {
 				matched[i] = struct{}{}
 			}
 			continue
@@ -225,7 +232,7 @@ func (r *Registry) resolvePreset(name string, entries []Entry, labels ServerLabe
 	}
 	for _, rule := range p.Exclude {
 		for i, e := range entries {
-			if labelExclusionUnknown(rule, e, labels) || ruleMatches(rule, e, labels) {
+			if ruleMatches(rule, e, labels) || excludeUnknownLabels && labelExclusionUnknown(rule, e, labels) {
 				delete(matched, i)
 			}
 		}

@@ -3,6 +3,7 @@ package metatools
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/giantswarm/muster/v5/internal/api"
@@ -39,15 +40,23 @@ func (p *Provider) toolsetServers(ctx context.Context, handler api.MetaToolsHand
 		return admitted
 	})
 	return func(server string) bool {
-		return cat.admitsServer(server) || awaitingSignIn()[server]
+		if cat.admitsServer(server, false) || awaitingSignIn()[server] {
+			return true
+		}
+		return cat.admitsServer(server, true) && api.ServerProvidesResourcesWithoutTools(ctx, server)
 	}, true, nil
 }
 
 // admitsServer checks that every layer selects a tool on server or names its
-// exact key, including a server that provides resources and no tools.
-func (c *scopedCatalogue) admitsServer(server string) bool {
+// exact key. Preset server rules can stand in for selected tools only
+// when the caller checks that the connector offers resources and no tools.
+func (c *scopedCatalogue) admitsServer(server string, resourceOnly bool) bool {
 	for _, l := range c.layers {
-		if !l.res.ContainsServer(server) && !c.namesServer(l.ts, server) {
+		inline := slices.Contains(l.ts.Selectors, toolset.Selector{Kind: toolset.KindServer, Name: server})
+		if l.res.ContainsServer(server) || inline {
+			continue
+		}
+		if !resourceOnly || !c.namesServer(l.ts, server) {
 			return false
 		}
 	}

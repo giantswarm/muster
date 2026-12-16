@@ -63,7 +63,7 @@ func TestAgentApproval_Decide(t *testing.T) {
 
 func TestAgentApproval_DecidePreset(t *testing.T) {
 	t.Cleanup(func() { RegisterPresetSelector(nil) })
-	RegisterPresetSelector(func(_ context.Context, preset string, target AgentTarget) bool {
+	RegisterPresetSelector(func(_ context.Context, preset string, target AgentTarget, _ bool) bool {
 		return preset == "writes" && target.Original == "merge_pull_request"
 	})
 	target := AgentTarget{Kind: AgentTargetTool, Server: "github", Original: "merge_pull_request", Exposed: "x_github_merge_pull_request"}

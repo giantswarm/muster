@@ -354,7 +354,7 @@ func runGetMCPTool(cmd *cobra.Command, executor *cli.ToolExecutor, name string) 
 func runGetMCPResource(cmd *cobra.Command, executor *cli.ToolExecutor, uri string) error {
 	ctx := cmd.Context()
 	if getServer != "" && !api.IsTenantMCPServerKey(getServer) {
-		key, _, err := executor.ResolveServer(ctx, getServer)
+		key, err := executor.ResolveServer(ctx, getServer)
 		if err != nil {
 			return err
 		}

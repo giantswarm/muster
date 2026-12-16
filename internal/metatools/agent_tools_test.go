@@ -10,6 +10,7 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/toolset"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 func TestParseAgentTools(t *testing.T) {
@@ -120,9 +121,46 @@ func TestPresetSelects(t *testing.T) {
 	target := func(tool mcp.Tool) api.AgentTarget {
 		return api.AgentTarget{Kind: api.AgentTargetTool, Server: "k8s", Original: tool.Name[len("x_k8s_"):], Exposed: tool.Name, Tool: &tool}
 	}
-	assert.True(t, p.presetSelects(context.Background(), "read-only", target(readTool)))
-	assert.False(t, p.presetSelects(context.Background(), "read-only", target(writeTool)))
-	assert.False(t, p.presetSelects(context.Background(), "unknown", target(readTool)))
+	assert.True(t, p.presetSelects(context.Background(), "read-only", target(readTool), false))
+	assert.False(t, p.presetSelects(context.Background(), "read-only", target(writeTool), false))
+	assert.False(t, p.presetSelects(context.Background(), "unknown", target(readTool), false))
+}
+
+func TestApprovalPresetRetainsRestrictionsWhenLabelsAreUnavailable(t *testing.T) {
+	presets, err := toolset.NewRegistry(toolset.PresetsConfig{
+		"restricted": {
+			Include: []toolset.Rule{{Server: "k8s"}},
+			Exclude: []toolset.Rule{{Label: "trusted"}},
+		},
+	})
+	require.NoError(t, err)
+	var labels map[string]string
+	adapter := NewAdapter(WithPresets(presets), WithServerLabels(func(context.Context) toolset.ServerLabels {
+		return func(string) map[string]string { return labels }
+	}))
+	api.RegisterPresetSelector(adapter.provider.presetSelects)
+	t.Cleanup(func() { api.RegisterPresetSelector(nil) })
+	target := api.AgentTarget{Kind: api.AgentTargetTool, Server: "k8s", Exposed: "x_k8s_delete", Original: "delete"}
+	for _, tt := range []struct {
+		setting, fallback, duringOutage string
+	}{
+		{toolapproval.ApprovalBlock, toolapproval.ApprovalAllow, toolapproval.ApprovalBlock},
+		{toolapproval.ApprovalAsk, toolapproval.ApprovalAllow, toolapproval.ApprovalAsk},
+		{toolapproval.ApprovalAllow, toolapproval.ApprovalAsk, toolapproval.ApprovalAsk},
+	} {
+		t.Run(tt.setting, func(t *testing.T) {
+			approval := &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "preset:restricted", Setting: tt.setting}}, Default: tt.fallback}
+			labels = map[string]string{}
+			setting, _ := approval.Decide(t.Context(), target)
+			assert.Equal(t, tt.setting, setting)
+			labels = nil
+			setting, _ = approval.Decide(t.Context(), target)
+			assert.Equal(t, tt.duringOutage, setting)
+			labels = map[string]string{"trusted": "true"}
+			setting, _ = approval.Decide(t.Context(), target)
+			assert.Equal(t, tt.fallback, setting)
+		})
+	}
 }
 
 // The connectors carry the server's own name of the tool, what a grant

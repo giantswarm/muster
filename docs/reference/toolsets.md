@@ -244,8 +244,9 @@ fills the workflow tool's `readOnlyHint` annotation slot, so `describe_tool` sho
   `server:<name>`, or could select one of its tools once the session signs in to it (the servers
   `servers_requiring_auth` reports); `core_mcpserver_get`, `core_service_status`, `_start`,
   `_stop`, `_restart` and `core_auth_login` answer for any other server as for a missing one.
-  `core_auth_logout` applies the same rule to bare server names. A full server key can still
-  sign out of a visible server when the toolset admits `core_auth_logout`.
+  `core_auth_logout` applies the same rule when resolving a bare name to a platform server.
+  An exact key, including a bare key in muster's namespace, can sign out of a visible server
+  when the toolset admits `core_auth_logout`.
   muster's own service (`mcp-aggregator`) is shown only when the toolsets select at least one
   core tool. A toolset that cannot be resolved shows no server; a request without a toolset is
   unchanged.

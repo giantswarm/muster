@@ -210,7 +210,7 @@ func readAuthStatus(ctx context.Context, client *agent.Client, selector string) 
 	key := selector
 	if selector != "" && !api.IsTenantMCPServerKey(selector) {
 		var err error
-		key, _, err = metatools.ResolveServerSelector(ctx, client.CallTool, selector)
+		key, err = metatools.ResolveServerSelector(ctx, client.CallTool, selector)
 		if err != nil {
 			return nil, err
 		}

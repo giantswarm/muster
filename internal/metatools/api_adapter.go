@@ -313,8 +313,7 @@ func (a *Adapter) AnswerSignIn(ctx context.Context, server string) (*mcp.CallToo
 // presetSelects resolves an agent's preset: entry against one target, with
 // the installation's presets and the request's MCPServer labels: includes
 // minus excludes, as a toolset resolves it.
-func (p *Provider) presetSelects(ctx context.Context, preset string, t api.AgentTarget) bool {
-	ts := toolset.Toolset{Raw: []string{toolset.KindPreset + ":" + preset}, Selectors: []toolset.Selector{{Kind: toolset.KindPreset, Name: preset}}}
+func (p *Provider) presetSelects(ctx context.Context, preset string, t api.AgentTarget, restrictive bool) bool {
 	entry := toolset.Entry{Name: t.Exposed}
 	switch t.Kind {
 	case api.AgentTargetWorkflow:
@@ -331,11 +330,5 @@ func (p *Provider) presetSelects(ctx context.Context, preset string, t api.Agent
 	if t.Tool != nil && t.Tool.Annotations.ReadOnlyHint != nil {
 		entry.ReadOnly = *t.Tool.Annotations.ReadOnlyHint
 	}
-	res, err := p.presets.ResolveWith(ts, []toolset.Entry{entry}, p.labelsFor(ctx))
-	if err != nil {
-		// An unknown preset selects nothing; the entry then decides nothing
-		// and the connector's setting (or the default) holds.
-		return false
-	}
-	return res.Contains(t.Exposed)
+	return p.presets.ApprovalPresetMatches(preset, entry, p.labelsFor(ctx), restrictive)
 }

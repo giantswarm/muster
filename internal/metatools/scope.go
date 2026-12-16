@@ -346,7 +346,7 @@ func (c *scopedCatalogue) resources(ctx context.Context, resources []api.Resourc
 		return resources
 	}
 	out := make([]api.ResourceOrigin, 0, len(resources))
-	resourceOnly := selectedServer != "" && c.admitsServer(selectedServer) && api.ServerProvidesResourcesWithoutTools(ctx, selectedServer)
+	resourceOnly := selectedServer != "" && c.admitsServer(selectedServer, true) && api.ServerProvidesResourcesWithoutTools(ctx, selectedServer)
 	for _, r := range resources {
 		if c.res.ContainsServer(r.Server) || resourceOnly && selectedServer == r.Server {
 			out = append(out, r)

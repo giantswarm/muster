@@ -275,24 +275,6 @@ func TestExactAuthLogoutDoesNotFollowAPlatformAlias(t *testing.T) {
 	assert.True(t, connected)
 }
 
-func TestFullKeyLogoutWithToolOnlyScope(t *testing.T) {
-	a := platformSelectorAggregator(t)
-	registerPlatformSelectorAuthServer(t, a, platformSlack)
-	meta := registerPlatformSelectorMetaTools(t, a)
-	ctx := toolset.ContextWithBound(testSessionCtx(), []string{"tool:core_auth_logout"})
-	session := getSessionIDFromContext(ctx)
-	require.NoError(t, a.authStore.MarkAuthenticated(ctx, session, platformSlack))
-
-	result, err := meta.ExecuteTool(ctx, "call_tool", map[string]any{
-		"name": "core_auth_logout", "arguments": map[string]any{"server": platformSlack},
-	})
-	require.NoError(t, err)
-	require.False(t, result.IsError, resultText(result))
-	authenticated, err := a.authStore.IsAuthenticated(ctx, session, platformSlack)
-	require.NoError(t, err)
-	assert.False(t, authenticated)
-}
-
 func TestAuthLoginRetryKeepsTheElicitedPlatformTarget(t *testing.T) {
 	a := platformSelectorAggregator(t)
 	a.requestStates = testRequestStateSealer(t)

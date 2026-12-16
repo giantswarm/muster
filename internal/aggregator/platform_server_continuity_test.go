@@ -28,6 +28,58 @@ type selectorCapabilityStore struct {
 	afterRead func()
 }
 
+func TestFullKeyLogoutWithToolOnlyScope(t *testing.T) {
+	a := platformSelectorAggregator(t)
+	registerPlatformSelectorAuthServer(t, a, platformSlack)
+	registerPlatformSelectorAuthServer(t, a, "slack")
+	meta := registerPlatformSelectorMetaTools(t, a)
+	ctx := toolset.ContextWithBound(testSessionCtx(), []string{"tool:core_auth_logout"})
+	session := getSessionIDFromContext(ctx)
+	for _, tt := range []struct {
+		name, key string
+		exact     bool
+	}{
+		{"qualified key", platformSlack, false},
+		{"local key", "slack", false},
+		{"previously selected local key", "slack", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require.NoError(t, a.authStore.MarkAuthenticated(ctx, session, tt.key))
+			result, err := meta.ExecuteTool(ctx, "call_tool", map[string]any{
+				"name": "core_auth_logout", "arguments": map[string]any{"server": tt.key, api.ExactAuthServerArg: tt.exact},
+			})
+			require.NoError(t, err)
+			require.False(t, result.IsError, resultText(result))
+			authenticated, err := a.authStore.IsAuthenticated(ctx, session, tt.key)
+			require.NoError(t, err)
+			assert.False(t, authenticated)
+		})
+	}
+}
+
+func TestPresetExcludingAllConnectorToolsRefusesSignIn(t *testing.T) {
+	a := platformSelectorAggregator(t)
+	registerPlatformSelectorAuthServer(t, a, platformSlack)
+	presets, err := toolset.NewRegistry(toolset.PresetsConfig{
+		"excluded": {
+			Include: []toolset.Rule{{Server: platformSlack}},
+			Exclude: []toolset.Rule{{Pattern: "x_slack_*"}},
+		},
+	})
+	require.NoError(t, err)
+	registerPlatformSelectorMetaTools(t, a, metatools.WithPresets(presets))
+	previous := api.GetOAuthHandler()
+	challenges := &challengeMockOAuthHandler{issuerMockOAuthHandler: issuerMockOAuthHandler{enabled: true}}
+	api.RegisterOAuthHandler(challenges)
+	t.Cleanup(func() { api.RegisterOAuthHandler(previous) })
+	ctx := toolset.ContextWithBound(testSessionCtx(), []string{"preset:excluded"})
+	result, err := NewAuthToolProvider(a).ExecuteTool(ctx, "auth_login", map[string]any{"server": "slack"})
+	require.NoError(t, err)
+	require.True(t, result.IsError, resultText(result))
+	assert.Contains(t, resultText(result), "not found")
+	assert.Empty(t, challenges.challenged)
+}
+
 func (s *selectorCapabilityStore) GetAll(ctx context.Context, sessionID string) (map[string]*oauthstore.Capabilities, error) {
 	s.reads++
 	caps, err := s.CapabilityStore.GetAll(ctx, sessionID)
