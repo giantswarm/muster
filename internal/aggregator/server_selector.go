@@ -17,7 +17,7 @@ func (a *AggregatorServer) ResolveMCPServerSelector(ctx context.Context, selecto
 	// Scope resolution can build the caller's tool catalogue. Only do it
 	// for a matching key the caller may see.
 	shows := sync.OnceValue(func() func(string) bool {
-		shows, _ := api.ToolsetShows(ctx)
+		shows, _ := api.ToolsetShows(api.WithCatalogueSnapshot(ctx))
 		return shows
 	})
 	matches, err := a.serverSelectorCandidates(ctx, selector, func(key string) bool {

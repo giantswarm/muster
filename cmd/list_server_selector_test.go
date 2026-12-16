@@ -19,7 +19,7 @@ func TestListToolResolvesPlatformServerSelector(t *testing.T) {
 	const key = "public-agents/slack"
 	const platformCore = "public-agents/core"
 	const platformWorkflow = "public-agents/workflow"
-	server := mcpserver.NewMCPServer("list fixture", "test")
+	server := mcpserver.NewMCPServer("list fixture", "test", mcpserver.WithResourceCapabilities(false, false), mcpserver.WithPromptCapabilities(false))
 	server.AddTool(mcp.NewTool("list_tools", mcp.WithString("resolve_server")),
 		func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			switch req.GetArguments()["resolve_server"] {
@@ -35,9 +35,24 @@ func TestListToolResolvesPlatformServerSelector(t *testing.T) {
 			case "ambiguous":
 				return mcp.NewToolResultError("server \"ambiguous\" is ambiguous; use one of these server keys: public-agents/ambiguous, shared-agents/ambiguous"), nil
 			default:
-				return mcp.NewToolResultText(`{"tools":[{"name":"x_chat_channels","server":"public-agents/slack"},{"name":"x_org-a_slack_search","server":"org-a/slack"},{"name":"core_service_list","kind":"core"},{"name":"x_platform_health","server":"public-agents/core"},{"name":"workflow_example","kind":"workflow"},{"name":"x_platform_trigger","server":"public-agents/workflow"}]}`), nil
+				return mcp.NewToolResultText(`{"tools":[
+					{"name":"x_chat_channels","server":"public-agents/slack"},
+					{"name":"x_org-a_slack_search","server":"org-a/slack"},
+					{"name":"core_service_list","kind":"core"},
+					{"name":"x_local_health","kind":"tool","server":"core"},
+					{"name":"x_platform_health","server":"public-agents/core"},
+					{"name":"workflow_example","kind":"workflow"},
+					{"name":"x_local_trigger","kind":"tool","server":"workflow"},
+					{"name":"x_platform_trigger","server":"public-agents/workflow"}
+				]}`), nil
 			}
 		})
+	server.AddTool(mcp.NewTool("list_resources"), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return mcp.NewToolResultText(`[{"uri":"slack://guide","server":"public-agents/slack"},{"uri":"slack://notes","server":"org-a/slack"}]`), nil
+	})
+	server.AddTool(mcp.NewTool("list_prompts"), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return mcp.NewToolResultText(`[{"name":"x_slack_triage","server":"public-agents/slack"},{"name":"x_org-a_slack_triage","server":"org-a/slack"}]`), nil
+	})
 	httpServer := httptest.NewServer(mcpserver.NewStreamableHTTPServer(server))
 	t.Cleanup(httpServer.Close)
 
@@ -76,4 +91,20 @@ func TestListToolResolvesPlatformServerSelector(t *testing.T) {
 	err := runList(cmd, []string{"tool"})
 	require.ErrorContains(t, err, "public-agents/ambiguous")
 	require.ErrorContains(t, err, "shared-agents/ambiguous")
+
+	listServer = "slack"
+	for _, tc := range []struct{ kind, field, value string }{
+		{"resource", "uri", "slack://guide"},
+		{"prompt", "name", "x_slack_triage"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			out := captureStdout(t, func() { err = runList(cmd, []string{tc.kind}) })
+			require.NoError(t, err)
+			var items []map[string]any
+			require.NoError(t, json.Unmarshal([]byte(out), &items))
+			require.Len(t, items, 1)
+			assert.Equal(t, tc.value, items[0][tc.field])
+			assert.Equal(t, key, items[0]["server"])
+		})
+	}
 }

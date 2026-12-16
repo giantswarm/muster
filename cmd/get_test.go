@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http/httptest"
 	"testing"
@@ -27,17 +28,24 @@ func TestCompleteNames(t *testing.T) {
 
 func TestGetResourceReadsFromTheSelectedPlatformServer(t *testing.T) {
 	const uri = "slack://guide"
+	const blobURI = "slack://logo"
 	const key = "public-agents/slack"
 	server := mcpserver.NewMCPServer("resource fixture", "test")
 	server.AddTool(mcp.NewTool("get_resource", mcp.WithString("uri"), mcp.WithString("server")),
 		func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			args := req.GetArguments()
-			if args["uri"] != uri {
+			if args["uri"] != uri && args["uri"] != blobURI {
 				return mcp.NewToolResultError("unknown URI"), nil
 			}
 			switch args["server"] {
 			case "slack", key:
 				result := mcp.NewToolResultText("Send a message from the platform Slack connector.")
+				if args["uri"] == blobURI {
+					result = mcp.NewToolResultText("[Binary data]")
+					result.Content = append(result.Content, mcp.NewEmbeddedResource(mcp.BlobResourceContents{
+						URI: blobURI, MIMEType: "image/png", Blob: "AAH/",
+					}))
+				}
 				result.Meta = mcp.NewMetaFromMap(map[string]any{"io.giantswarm.muster/resolved-server": key})
 				return result, nil
 			case "org-a/slack":
@@ -70,6 +78,22 @@ func TestGetResourceReadsFromTheSelectedPlatformServer(t *testing.T) {
 			"uri": uri, "server": key, "content": "Send a message from the platform Slack connector.",
 		}, resource)
 	}
+	require.NoError(t, getCmd.ParseFlags([]string{"--server", "slack"}))
+	var err error
+	out := captureStdout(t, func() { err = runGet(cmd, []string{"resource", blobURI}) })
+	require.NoError(t, err)
+	var binary struct {
+		Server string
+		Blobs  []struct{ URI, MIMEType, Blob string }
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &binary))
+	assert.Equal(t, key, binary.Server)
+	require.Len(t, binary.Blobs, 1)
+	assert.Equal(t, blobURI, binary.Blobs[0].URI)
+	assert.Equal(t, "image/png", binary.Blobs[0].MIMEType)
+	bytes, err := base64.StdEncoding.DecodeString(binary.Blobs[0].Blob)
+	require.NoError(t, err)
+	assert.Equal(t, []byte{0x00, 0x01, 0xff}, bytes)
 }
 
 // TestGetDetailShowsServer covers the server an aggregated resource and

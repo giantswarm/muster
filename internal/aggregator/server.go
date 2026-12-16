@@ -3756,22 +3756,26 @@ func (a *AggregatorServer) ListToolsForContext(ctx context.Context) []mcp.Tool {
 	}
 	start := time.Now()
 	wait := a.startReadyWait()
+	principal, isPrincipal := api.OrganizationPrincipalFromContext(ctx)
+	snapshot := api.UsesCatalogueSnapshot(ctx)
 
 	// A listing shows what the session's start connects, so it waits for the
 	// fan-out when one is still running; a person's subject-scoped grants make
 	// their servers' tools visible to every session of that person, not only
 	// to the one that logged in. Both waits end with the Server ready wait.
-	a.awaitSessionBootstrap(ctx, sessionID, wait)
-	principal, isPrincipal := api.OrganizationPrincipalFromContext(ctx)
-	if isPrincipal {
-		// An organization principal holds no person's grant; the servers
-		// that serve it are connected with its own token.
-		a.connectPrincipalServers(ctx, principal)
-	} else {
-		a.adoptSubjectGrantsWithin(ctx, sessionID, getUserSubjectFromContext(ctx), wait)
+	var allTools []mcp.Tool
+	var cached bool
+	if !snapshot {
+		a.awaitSessionBootstrap(ctx, sessionID, wait)
+		if isPrincipal {
+			// A principal's servers connect with its own token.
+			a.connectPrincipalServers(ctx, principal)
+		} else {
+			a.adoptSubjectGrantsWithin(ctx, sessionID, getUserSubjectFromContext(ctx), wait)
+		}
+		allTools, cached = a.cachedSessionTools(ctx, sessionID, wait)
 	}
 
-	allTools, cached := a.cachedSessionTools(ctx, sessionID, wait)
 	if !cached {
 		mcpServerTools := a.GetToolsForSession(ctx, sessionID, wait)
 		coreTools, workflowSteps := a.coreTools()

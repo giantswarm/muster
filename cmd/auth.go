@@ -316,7 +316,7 @@ const (
 // callAuthLogout signs the client's session out of one MCP server and returns
 // what the aggregator said.
 func callAuthLogout(ctx context.Context, client *agent.Client, serverName string) (string, error) {
-	result, err := client.CallTool(ctx, coreAuthLogoutTool, map[string]any{"server": serverName})
+	result, err := client.CallTool(ctx, coreAuthLogoutTool, map[string]any{"server": serverName, api.ExactAuthServerArg: true})
 	if err != nil {
 		return "", fmt.Errorf("failed to sign out of server '%s': %w", serverName, err)
 	}

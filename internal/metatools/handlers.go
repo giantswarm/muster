@@ -144,7 +144,14 @@ func (p *Provider) handleCallTool(ctx context.Context, args map[string]any) (*ap
 	// whether the tool needs a person before its toolset and audits refusals.
 	var cat *scopedCatalogue
 	if _, principal := api.OrganizationPrincipalFromContext(ctx); !principal {
-		if cat, errResult = p.scope(ctx, handler); errResult != nil {
+		scopeCtx := ctx
+		switch name {
+		case "core_auth_login", "core_auth_logout", "core_auth_status":
+			if selector, _ := toolArgs[ArgServer].(string); selector != "" {
+				scopeCtx = api.WithCatalogueSnapshot(ctx)
+			}
+		}
+		if cat, errResult = p.scope(scopeCtx, handler); errResult != nil {
 			return errResult, nil
 		}
 	}
@@ -237,7 +244,7 @@ func (p *Provider) handleListResources(ctx context.Context, _ map[string]any) (*
 		return errResult, nil
 	}
 
-	resources, _, errResult := p.scopedResources(ctx, handler)
+	resources, _, errResult := p.scopedResources(ctx, handler, "")
 	if errResult != nil {
 		return errResult, nil
 	}
@@ -272,7 +279,7 @@ func (p *Provider) handleDescribeResource(ctx context.Context, args map[string]a
 		return errorResult(err.Error()), nil
 	}
 
-	resources, cat, errResult := p.scopedResources(ctx, handler)
+	resources, cat, errResult := p.scopedResources(ctx, handler, serverName)
 	if errResult != nil {
 		return errResult, nil
 	}
@@ -341,7 +348,7 @@ func (p *Provider) handleGetResource(ctx context.Context, args map[string]any) (
 	// With a toolset bounding the request, a resource is readable only when
 	// its server is inside the toolset. Without one the read is unchanged.
 	if toolset.Scoped(ctx) {
-		resources, cat, errResult := p.scopedResources(ctx, handler)
+		resources, cat, errResult := p.scopedResources(ctx, handler, serverName)
 		if errResult != nil {
 			return errResult, nil
 		}
@@ -364,15 +371,18 @@ func (p *Provider) handleGetResource(ctx context.Context, args map[string]any) (
 
 	// Format contents for different content types
 	var contentTexts []string
+	var blobs []any
 	for _, content := range result.Contents {
 		if textContent, ok := mcp.AsTextResourceContents(content); ok {
 			contentTexts = append(contentTexts, textContent.Text)
 		} else if blobContent, ok := mcp.AsBlobResourceContents(content); ok {
 			contentTexts = append(contentTexts, fmt.Sprintf("[Binary data: %d bytes]", len(blobContent.Blob)))
+			blobs = append(blobs, mcp.NewEmbeddedResource(*blobContent))
 		}
 	}
 
 	answer := textResult(strings.Join(contentTexts, "\n"))
+	answer.Content = append(answer.Content, blobs...)
 	if serverName != "" {
 		answer.Meta = map[string]any{MetaKeyResolvedServer: serverName}
 	}
@@ -434,7 +444,7 @@ func (p *Provider) handleFilterResources(ctx context.Context, args map[string]an
 		return errResult, nil
 	}
 
-	resources, _, errResult := p.scopedResources(ctx, handler)
+	resources, _, errResult := p.scopedResources(ctx, handler, "")
 	if errResult != nil {
 		return errResult, nil
 	}

@@ -85,6 +85,7 @@ The `server` argument of `core_auth_login`, `core_auth_logout`, `core_auth_statu
 `slack`. The same lookup applies to `--server` on `muster auth login|logout|status`,
 `muster get resource` and `muster list tool|resource|prompt`. With `--server`,
 `muster get resource` reads the resource contents and reports the server key.
+Binary contents are returned in base64 with their MIME type when available.
 
 A server in muster's namespace takes precedence when the caller's visibility
 and the request's toolset admit it. A bare name can otherwise select a server

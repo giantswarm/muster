@@ -40,21 +40,25 @@ const signInInputKey = "muster_sign_in"
 // signInChallenge is the sign-in link muster answered a tool call with
 // because the session is not authenticated to the server.
 type signInChallenge struct {
-	sessionID string
-	server    string
-	authURL   string
-	reason    string
+	sessionID   string
+	server      string
+	authURL     string
+	reason      string
+	loginTarget string
 }
 
 // signInRequestState is the state of a sign-in elicitation, sealed into the
 // requestState the client echoes on its retry: the server whose sign-in the
 // retry waits for and the sign-in link, which names the OAuth flow whose
-// callback ends the wait. It only decides what the retry waits for: the call
-// is gated as any other afterwards.
+// callback ends the wait. Explicit server login also seals the destination
+// key for the retry. The retried call passes the normal access checks.
 type signInRequestState struct {
-	Server string `json:"server"`
-	Link   string `json:"link"`
+	Server      string `json:"server"`
+	Link        string `json:"link"`
+	LoginTarget string `json:"loginTarget,omitempty"`
 }
+
+type loginRetryTargetKey struct{}
 
 // urlElicitationID is the elicitationId muster gives a URL elicitation that
 // has none, the same for every answer carrying one link. The 2026-07-28
@@ -149,6 +153,9 @@ func (a *AggregatorServer) urlElicitation() mcpserver.ToolHandlerMiddleware {
 					return declinedSignInResult(answer.Action, signIn.Server), nil
 				}
 				a.awaitSignIn(ctx, getSessionIDFromContext(ctx), signIn)
+				if signIn.LoginTarget != "" {
+					ctx = context.WithValue(ctx, loginRetryTargetKey{}, signIn.LoginTarget)
+				}
 			}
 			req.Params.MultiRoundTripParams = mcp.MultiRoundTripParams{}
 
@@ -234,7 +241,7 @@ func (a *AggregatorServer) elicitSignIn(ctx context.Context, call mcp.CallToolRe
 	if mcp.IsModernProtocol(mcpserver.RequestProtocolVersion(ctx)) {
 		sealed, err := a.sealRequestState(ctx, call, sealedRequestState{
 			Kind:   stateKindSignIn,
-			SignIn: &signInRequestState{Server: challenge.server, Link: challenge.authURL},
+			SignIn: &signInRequestState{Server: challenge.server, Link: challenge.authURL, LoginTarget: challenge.loginTarget},
 		})
 		if err != nil {
 			return nil, err

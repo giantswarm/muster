@@ -184,6 +184,20 @@ type MCPServerSelectorResolver interface {
 	ResolveMCPServerSelector(ctx context.Context, selector string) (string, error)
 }
 
+type catalogueSnapshotContextKey struct{}
+
+// WithCatalogueSnapshot asks for cached capabilities without connecting to
+// backends. Server selector checks use it before a target has been chosen.
+func WithCatalogueSnapshot(ctx context.Context) context.Context {
+	return context.WithValue(ctx, catalogueSnapshotContextKey{}, true)
+}
+
+// UsesCatalogueSnapshot reports whether the request must use cached capabilities.
+func UsesCatalogueSnapshot(ctx context.Context) bool {
+	snapshot, _ := ctx.Value(catalogueSnapshotContextKey{}).(bool)
+	return snapshot
+}
+
 // ResolveMCPServerSelector translates a person-facing server argument for
 // meta-tools. Without a resolver the selector is already the key.
 func ResolveMCPServerSelector(ctx context.Context, selector string) (string, error) {

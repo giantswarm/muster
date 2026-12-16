@@ -185,18 +185,11 @@ func ensureAuthenticatedAndGetStatus(ctx context.Context, handler api.AuthHandle
 	}
 
 	authPrintln("Authenticating to aggregator first...")
-	verify := func() error {
-		var err error
-		authStatus, err = getAuthStatusFromAggregator(ctx, endpoint, "")
-		return err
-	}
+	verify := func() error { return tryMCPConnection(ctx, handler, endpoint) }
 	if err := signIn(ctx, handler, endpoint, false, verify); err != nil {
 		return nil, fmt.Errorf("failed to authenticate to aggregator: %w", err)
 	}
-	if selector != "" {
-		return getAuthStatusFromAggregator(ctx, endpoint, selector)
-	}
-	return authStatus, nil
+	return getAuthStatusFromAggregator(ctx, endpoint, selector)
 }
 
 // getAuthStatusFromAggregator queries the auth://status resource from the aggregator.
@@ -265,7 +258,8 @@ func triggerMCPServerAuthWithWait(ctx context.Context, handler api.AuthHandler, 
 	// Per ADR-008, core_auth_login requires a "server" parameter to identify
 	// which MCP server to authenticate to.
 	args := map[string]interface{}{
-		"server": serverName,
+		"server":               serverName,
+		api.ExactAuthServerArg: true,
 	}
 	result, err := client.CallTool(ctx, authTool, args)
 	if err != nil {

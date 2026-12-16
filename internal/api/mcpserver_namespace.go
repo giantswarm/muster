@@ -60,6 +60,9 @@ func MCPServerObject(key, musterNamespace string) (namespace, name string) {
 
 type exactMCPServerKeysContextKey struct{}
 
+// ExactAuthServerArg marks a preselected key in a CLI authentication request.
+const ExactAuthServerArg = "exact_server"
+
 // WithExactMCPServerKeys marks calls whose server arguments are already keys,
 // such as stored Workflow arguments and internally selected sign-in targets.
 func WithExactMCPServerKeys(ctx context.Context) context.Context {

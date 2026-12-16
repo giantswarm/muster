@@ -115,6 +115,10 @@ func (a *AggregatorServer) observeSessionRecovery(serverName, sessionID string, 
 // to date before they are served, within the request's Server ready wait.
 func (a *AggregatorServer) sessionView(ctx context.Context, sessionID string, wait readyWait) map[string]*oauthstore.Capabilities {
 	caps := sessionCapabilities(ctx, a.capabilityStore, sessionID)
+	if api.UsesCatalogueSnapshot(ctx) {
+		a.dropRefusedEntries(ctx, caps)
+		return caps
+	}
 	a.freshenSessionView(ctx, sessionID, caps, wait)
 	return caps
 }

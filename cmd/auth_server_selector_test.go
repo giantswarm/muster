@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/giantswarm/muster/v5/internal/agent/oauth"
+	"github.com/giantswarm/muster/v5/internal/api"
 	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 )
 
@@ -22,6 +24,7 @@ func TestCLIAuthUsesTheResolvedPlatformServerKey(t *testing.T) {
 	const key = "public-agents/slack"
 	var connected atomic.Bool
 	var statusReads atomic.Int32
+	var unauthorized atomic.Bool
 	server := mcpserver.NewMCPServer("auth fixture", "test", mcpserver.WithPromptCapabilities(false))
 	server.AddResource(mcp.NewResource("auth://status", "authentication status"),
 		func(_ context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
@@ -49,7 +52,7 @@ func TestCLIAuthUsesTheResolvedPlatformServerKey(t *testing.T) {
 	server.AddTool(mcp.NewTool("call_tool", mcp.WithString("name"), mcp.WithObject("arguments")),
 		func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			args, _ := req.GetArguments()["arguments"].(map[string]any)
-			if args["server"] != key {
+			if args["server"] != key || args[api.ExactAuthServerArg] != true {
 				return mcp.NewToolResultError("expected the full platform server key"), nil
 			}
 			switch req.GetArguments()["name"] {
@@ -63,7 +66,15 @@ func TestCLIAuthUsesTheResolvedPlatformServerKey(t *testing.T) {
 				return mcp.NewToolResultError("unexpected tool"), nil
 			}
 		})
-	httpServer := httptest.NewServer(mcpserver.NewStreamableHTTPServer(server))
+	streamable := mcpserver.NewStreamableHTTPServer(server)
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if unauthorized.Load() {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		streamable.ServeHTTP(w, r)
+	}))
 	t.Cleanup(httpServer.Close)
 	endpoint := httpServer.URL + "/mcp"
 	testHome := t.TempDir()
@@ -99,4 +110,12 @@ func TestCLIAuthUsesTheResolvedPlatformServerKey(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, connected.Load())
 	assert.Contains(t, out, "Signed out of server '"+key+"'")
+
+	before := statusReads.Load()
+	unauthorized.Store(true)
+	signInHandler := &recordingHandler{AuthHandler: handler, onRelogin: func() { unauthorized.Store(false) }}
+	err = loginToMCPServer(ctx, signInHandler, endpoint, "ambiguous", false)
+	require.ErrorContains(t, err, "public-agents/ambiguous")
+	assert.Equal(t, 1, signInHandler.relogins, "the aggregator required a fresh session")
+	assert.Equal(t, before, statusReads.Load(), "the retry checks ambiguity before reading auth status")
 }

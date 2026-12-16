@@ -208,21 +208,43 @@ func DescribeResource(ctx context.Context, call ToolCaller, uri, server string) 
 	return describe[ResourceInfo](ctx, call, ToolDescribeResource, args, resourceNotFound)
 }
 
-// ReadResource reads a resource from the server selected by the caller and
-// returns its text and canonical server key.
-func ReadResource(ctx context.Context, call ToolCaller, uri, server string) (content, key string, err error) {
+// ResourceRead is the contents read from the selected server.
+type ResourceRead struct {
+	URI     string         `json:"uri" yaml:"uri"`
+	Server  string         `json:"server" yaml:"server"`
+	Content string         `json:"content" yaml:"content"`
+	Blobs   []ResourceBlob `json:"blobs,omitempty" yaml:"blobs,omitempty"`
+}
+
+// ResourceBlob carries a binary resource and its base64 payload.
+type ResourceBlob struct {
+	URI      string `json:"uri" yaml:"uri"`
+	MIMEType string `json:"mimeType,omitempty" yaml:"mimeType,omitempty"`
+	Blob     string `json:"blob" yaml:"blob"`
+}
+
+// ReadResource reads the selected resource and returns the canonical server key.
+func ReadResource(ctx context.Context, call ToolCaller, uri, server string) (ResourceRead, error) {
 	result, err := call(ctx, ToolGetResource, map[string]any{ArgServer: server, "uri": uri})
 	if err != nil {
-		return "", "", fmt.Errorf("%s failed: %w", ToolGetResource, err)
+		return ResourceRead{}, fmt.Errorf("%s failed: %w", ToolGetResource, err)
 	}
 	if result == nil {
-		return "", "", fmt.Errorf("nil result from %s", ToolGetResource)
+		return ResourceRead{}, fmt.Errorf("nil result from %s", ToolGetResource)
 	}
-	content = resultText(result)
+	content := resultText(result)
 	if result.IsError {
-		return "", "", fmt.Errorf("%s failed: %s", ToolGetResource, content)
+		return ResourceRead{}, fmt.Errorf("%s failed: %s", ToolGetResource, content)
 	}
-	return content, resolvedServerKey(result, server), nil
+	read := ResourceRead{URI: uri, Server: resolvedServerKey(result, server), Content: content}
+	for _, item := range result.Content {
+		if embedded, ok := mcp.AsEmbeddedResource(item); ok {
+			if blob, ok := mcp.AsBlobResourceContents(embedded.Resource); ok {
+				read.Blobs = append(read.Blobs, ResourceBlob{URI: blob.URI, MIMEType: blob.MIMEType, Blob: blob.Blob})
+			}
+		}
+	}
+	return read, nil
 }
 
 // describe calls a describe meta-tool and decodes its JSON answer. The

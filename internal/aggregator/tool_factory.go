@@ -282,6 +282,10 @@ func (a *AggregatorServer) buildCoreTools() ([]mcp.Tool, map[string][]string) {
 						"type":               "boolean",
 						api.FieldDescription: "Register muster's client anew first (RFC 7591); only when sign-ins fail with invalid_client. Other users may have to sign in again.",
 					},
+					api.ExactAuthServerArg: map[string]any{
+						"type":               string(api.ArgTypeBoolean),
+						api.FieldDescription: "Treat server as an exact key when retrying or acting on a previously selected server.",
+					},
 				},
 			},
 		},
@@ -321,6 +325,10 @@ func (a *AggregatorServer) buildCoreTools() ([]mcp.Tool, map[string][]string) {
 					"server": map[string]any{
 						"type":        "string",
 						"description": "Name of the MCP server to log out from; set server or app",
+					},
+					api.ExactAuthServerArg: map[string]any{
+						"type":               string(api.ArgTypeBoolean),
+						api.FieldDescription: "Treat server as an exact key when acting on a previously selected server.",
 					},
 					providerAppArg: map[string]any{
 						"type":        "string",

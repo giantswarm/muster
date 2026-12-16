@@ -247,8 +247,10 @@ func TestPlatformServerSelectorResourceRead(t *testing.T) {
 	a := platformSelectorAggregator(t)
 	ctx := testSessionCtx()
 	client := &selectorResourceClient{mockMCPClient: mockMCPClient{
-		tools:     []mcp.Tool{{Name: "read"}},
-		resources: []mcp.Resource{{URI: "slack://guide", Name: "guide"}},
+		resources: []mcp.Resource{
+			{URI: "slack://guide", Name: "guide"},
+			{URI: "slack://logo", Name: "logo"},
+		},
 	}}
 	require.NoError(t, a.registry.Register(ctx, ServerRegistration{Name: platformSlack}, client))
 	require.NoError(t, a.registry.Register(ctx, ServerRegistration{Name: "org-a/slack"}, &mockMCPClient{
@@ -270,13 +272,21 @@ func TestPlatformServerSelectorResourceRead(t *testing.T) {
 	assert.Equal(t, "the Slack guide", resultText(result))
 	assert.Equal(t, platformSlack, result.Meta[metatools.MetaKeyResolvedServer])
 
+	logo, err := meta.ExecuteTool(scoped, "get_resource", map[string]any{"uri": "slack://logo", "server": "slack"})
+	require.NoError(t, err)
+	require.False(t, logo.IsError, resultText(logo))
+	require.Len(t, logo.Content, 2)
+	embedded, ok := mcp.AsEmbeddedResource(logo.Content[1])
+	require.True(t, ok)
+	assert.Equal(t, mcp.BlobResourceContents{URI: "slack://logo", MIMEType: "image/png", Blob: "AAH/"}, embedded.Resource)
+
 	registerPlatformSelectorAuthServer(t, a, otherSlack)
 	result, err = meta.ExecuteTool(ctx, "get_resource", args)
 	require.NoError(t, err)
 	require.True(t, result.IsError, resultText(result))
 	assert.Contains(t, resultText(result), platformSlack)
 	assert.Contains(t, resultText(result), otherSlack)
-	assert.Equal(t, 1, client.reads, "the ambiguous read never reaches the backend")
+	assert.Equal(t, 2, client.reads, "the ambiguous read never reaches the backend")
 }
 
 func TestPlatformServerSelectorListRespectsToolset(t *testing.T) {
@@ -342,6 +352,11 @@ type selectorResourceClient struct {
 
 func (c *selectorResourceClient) ReadResource(_ context.Context, uri string) (*mcp.ReadResourceResult, error) {
 	c.reads++
+	if uri == "slack://logo" {
+		return &mcp.ReadResourceResult{Contents: []mcp.ResourceContents{
+			mcp.BlobResourceContents{URI: uri, MIMEType: "image/png", Blob: "AAH/"},
+		}}, nil
+	}
 	return &mcp.ReadResourceResult{Contents: []mcp.ResourceContents{
 		mcp.TextResourceContents{URI: uri, Text: "the Slack guide"},
 	}}, nil

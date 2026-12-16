@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/metatools"
 	pkgstrings "github.com/giantswarm/muster/v5/pkg/strings"
 
 	"gopkg.in/yaml.v3"
@@ -570,16 +571,17 @@ func FormatMCPResourceDetail(resource MCPResourceInfo, format OutputFormat) erro
 }
 
 // FormatMCPResourceRead displays the contents read from a selected server.
-func FormatMCPResourceRead(uri, server, content string, format OutputFormat) error {
+func FormatMCPResourceRead(read metatools.ResourceRead, format OutputFormat) error {
 	switch format {
-	case OutputFormatJSON, OutputFormatYAML:
-		fields := map[string]string{api.FieldURI: uri, api.FieldServer: server, "content": content}
-		if format == OutputFormatJSON {
-			return outputJSON(fields)
-		}
-		return outputYAML(fields)
+	case OutputFormatJSON:
+		return outputJSON(read)
+	case OutputFormatYAML:
+		return outputYAML(read)
 	default:
-		fmt.Printf("URI:          %s\nServer:       %s\n\n%s\n", uri, server, content)
+		fmt.Printf("URI:          %s\nServer:       %s\n\n%s\n", read.URI, read.Server, read.Content)
+		for _, blob := range read.Blobs {
+			fmt.Printf("\nBinary resource: %s (%s, base64)\n%s\n", blob.URI, blob.MIMEType, blob.Blob)
+		}
 		return nil
 	}
 }

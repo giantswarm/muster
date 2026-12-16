@@ -352,11 +352,11 @@ func runGetMCPTool(cmd *cobra.Command, executor *cli.ToolExecutor, name string) 
 // runGetMCPResource describes a resource or reads its contents from the selected server.
 func runGetMCPResource(cmd *cobra.Command, executor *cli.ToolExecutor, uri string) error {
 	if getServer != "" {
-		content, server, err := executor.ReadMCPResource(cmd.Context(), uri, getServer)
+		read, err := executor.ReadMCPResource(cmd.Context(), uri, getServer)
 		if err != nil {
 			return fmt.Errorf("failed to read resource: %w", err)
 		}
-		return cli.FormatMCPResourceRead(uri, server, content, executor.GetOptions().Format)
+		return cli.FormatMCPResourceRead(read, executor.GetOptions().Format)
 	}
 	resource, err := executor.GetMCPResource(cmd.Context(), uri, "")
 	if err != nil {

@@ -116,6 +116,13 @@ func (p *AuthToolProvider) handleAuthLogin(ctx context.Context, args map[string]
 	}
 
 	requested := serverName
+	if target, _ := ctx.Value(loginRetryTargetKey{}).(string); target != "" {
+		serverName = target
+		ctx = api.WithExactMCPServerKeys(ctx)
+	}
+	if exact, _ := args[api.ExactAuthServerArg].(bool); exact {
+		ctx = api.WithExactMCPServerKeys(ctx)
+	}
 	resolved, err := p.aggregator.ResolveMCPServerSelector(ctx, serverName)
 	switch {
 	case err == nil:
@@ -130,7 +137,7 @@ func (p *AuthToolProvider) handleAuthLogin(ctx context.Context, args map[string]
 		nameAuthServer(result, serverName)
 	}
 	if authURL := challengeURL(result); authURL != "" {
-		recordSignInChallenge(ctx, signInChallenge{sessionID: sessionID, server: challengeKey(serverName, result), authURL: authURL})
+		recordSignInChallenge(ctx, signInChallenge{sessionID: sessionID, server: challengeKey(serverName, result), authURL: authURL, loginTarget: serverName})
 	}
 	return result, nil
 }
@@ -561,6 +568,9 @@ func (p *AuthToolProvider) handleAuthLogout(ctx context.Context, args map[string
 	}
 
 	requested := serverName
+	if exact, _ := args[api.ExactAuthServerArg].(bool); exact {
+		ctx = api.WithExactMCPServerKeys(ctx)
+	}
 	serverName, err := p.aggregator.ResolveMCPServerSelector(ctx, requested)
 	if err != nil {
 		message := err.Error()
