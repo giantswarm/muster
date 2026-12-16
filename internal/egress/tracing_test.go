@@ -55,17 +55,23 @@ func TestPlatform_RequestIsAChildClientSpanAndCarriesTraceparent(t *testing.T) {
 	require.Contains(t, traceparent, client.SpanContext().SpanID().String())
 }
 
-func TestTraced_SkipsTheEventStream(t *testing.T) {
+func TestTraced_RecordsTheEventStream(t *testing.T) {
 	rec := recordSpans(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("event: message\ndata: {}\n\n"))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
 	t.Cleanup(ts.Close)
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/mcp", nil)
 	require.NoError(t, err)
 	req.Header.Set("Accept", "text/event-stream")
-	resp, err := (&http.Client{Transport: Traced(http.DefaultTransport)}).Do(req)
+	resp, err := (NewClient(Platform)).Do(req)
 	require.NoError(t, err)
+	require.Empty(t, rec.Ended())
 	require.NoError(t, resp.Body.Close())
 
-	require.Empty(t, rec.Ended())
+	require.Len(t, rec.Ended(), 1)
 }

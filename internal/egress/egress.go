@@ -87,11 +87,8 @@ func New(opts Options) (*Transports, error) {
 		if err != nil {
 			return nil, fmt.Errorf("outbound transport: %w", err)
 		}
-		// Traced once here: every request on a guarded transport is a client
-		// span, and For and Clients still get one value per set of hosts.
-		traced := Traced(rt)
-		built[key] = traced
-		return traced, nil
+		built[key] = rt
+		return rt, nil
 	}
 
 	guarded, err := build(opts.PrivateHosts)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/giantswarm/muster/v5/pkg/observability"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -24,7 +25,7 @@ type Options struct {
 // OpenPostgres prepares the schema and returns a store connected as the
 // runtime role. The caller closes it.
 func OpenPostgres(ctx context.Context, opts Options) (*Postgres, error) {
-	pool, err := pgxpool.New(ctx, opts.DSN)
+	pool, err := openPostgresPool(ctx, opts.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("failed to configure the history database: %w", err)
 	}
@@ -46,7 +47,7 @@ func OpenPostgres(ctx context.Context, opts Options) (*Postgres, error) {
 
 // migrateAsOwner holds owner connections only while preparing the store.
 func migrateAsOwner(ctx context.Context, dsn, runtimeRole string) error {
-	owner, err := pgxpool.New(ctx, dsn)
+	owner, err := openPostgresPool(ctx, dsn)
 	if err != nil {
 		return fmt.Errorf("failed to configure the history migration connection: %w", err)
 	}
@@ -170,4 +171,12 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
+}
+func openPostgresPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	config.ConnConfig.Tracer = observability.NewPostgresTracer()
+	return pgxpool.NewWithConfig(ctx, config)
 }
