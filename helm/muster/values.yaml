@@ -621,7 +621,8 @@ muster:
       issuer: ""
       # Key set; empty means <issuer>/openid/v1/jwks.
       jwksUrl: ""
-      # aud the gateway binds the actor JWT to; empty means oauth.server.baseUrl.
+      # Deprecated: an additional accepted audience for actor JWTs.
+      # The chart defaults this to oauth.server.baseUrl for one release.
       audience: ""
       # Key set hosts that may resolve to a private address; empty means the
       # issuer's host (an in-cluster Service).
@@ -1348,7 +1349,9 @@ muster:
       # Canonical URI identifying this muster instance as an RFC 8707 resource server.
       # When set, access tokens carry this value in their aud claim and tokens bound
       # to a different resource are rejected, preventing replay across resource servers
-      # sharing the same IdP. If empty, defaults to baseUrl.
+      # sharing the same IdP. It is also the audience of the actor JWTs muster
+      # accepts (credentialProvider.actorBearer). If empty, defaults to baseUrl
+      # + /mcp, the MCP endpoint clients call (RFC 9728 section 3.3).
       # Example: "https://muster.example.com/mcp"
       resourceIdentifier: ""
 

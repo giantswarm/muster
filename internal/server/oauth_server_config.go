@@ -70,7 +70,7 @@ func newOAuthServerConfig(cfg config.OAuthServerConfig, lifetimes oauthTokenLife
 	}
 	result := &oauthserver.Config{
 		Issuer:                                 cfg.BaseURL,
-		ResourceIdentifier:                     cfg.ResourceIdentifier,
+		ResourceIdentifier:                     cfg.EffectiveResourceIdentifier(),
 		AccessTokenTTL:                         int64(DefaultAccessTokenTTL / time.Second),
 		RefreshTokenTTL:                        int64(lifetimes.refreshTokenTTL / time.Second),
 		TokenRefreshThreshold:                  int64(lifetimes.providerTokenRefreshThreshold / time.Second),

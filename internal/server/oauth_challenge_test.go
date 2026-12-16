@@ -19,8 +19,7 @@ import (
 
 func TestMCPDiscoveryScopes(t *testing.T) {
 	configuration := config.OAuthServerConfig{
-		BaseURL:            "https://muster.example.com",
-		ResourceIdentifier: "https://muster.example.com/mcp",
+		BaseURL: "https://muster.example.com",
 	}
 	store := memory.New()
 	underlying, err := oauthserver.NewWithCombined(mock.NewProvider(), store, newOAuthServerConfig(configuration, oauthTokenLifetimes{}), nil)
@@ -56,6 +55,7 @@ func TestMCPDiscoveryScopes(t *testing.T) {
 		require.NoError(t, json.NewDecoder(response.Body).Decode(&metadata))
 		require.NoError(t, response.Body.Close())
 		if path == "/.well-known/oauth-protected-resource/mcp" {
+			require.Equal(t, "https://muster.example.com/mcp", metadata["resource"])
 			require.Equal(t, []any{"openid", "profile", "email"}, metadata["scopes_supported"])
 		} else {
 			require.NotContains(t, metadata, "scopes_supported", "resource discovery must not restrict authorization-server scopes")
@@ -73,9 +73,9 @@ func TestInsufficientScopeChallengeUsesResourceIdentifier(t *testing.T) {
 	require.NotContains(t, challenge, `scope=`, "the required toolset is caller-specific")
 }
 
-func TestMCPMetadataPreservesDefaultResource(t *testing.T) {
-	configuration := newOAuthServerConfig(config.OAuthServerConfig{BaseURL: "https://muster.example.com"}, oauthTokenLifetimes{})
+func TestMCPMetadataUsesDefaultResource(t *testing.T) {
+	configuration := newOAuthServerConfig(config.OAuthServerConfig{BaseURL: "https://muster.example.com/"}, oauthTokenLifetimes{})
 	metadata := configuration.ResourceMetadataByPath["/mcp"]
-	require.Equal(t, "https://muster.example.com", configuration.GetResourceIdentifier())
-	require.Equal(t, "https://muster.example.com", configuration.PathResourceIdentifier("/mcp", metadata))
+	require.Equal(t, "https://muster.example.com/mcp", configuration.GetResourceIdentifier())
+	require.Equal(t, "https://muster.example.com/mcp", configuration.PathResourceIdentifier("/mcp", metadata))
 }

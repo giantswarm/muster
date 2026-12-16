@@ -456,8 +456,9 @@ type ActorBearerConfig struct {
 	// (default <issuer>/openid/v1/jwks, where Substrate serves it).
 	JwksURL string `yaml:"jwksUrl,omitempty"`
 
-	// Audience is the aud the gateway's rule binds the actor JWT to for the
-	// muster host. Required: a JWT minted for another host is refused.
+	// Audience is an additional accepted audience for actor JWTs.
+	//
+	// Deprecated: muster's resource identifier is the audience. Leave empty.
 	Audience string `yaml:"audience,omitempty"`
 
 	// CAFile is a PEM bundle the key set endpoint's certificate must chain
@@ -893,7 +894,7 @@ type OAuthServerConfig struct {
 	// as an RFC 8707 resource server. When set, access tokens carry this value in
 	// their aud claim and tokens bound to a different resource are rejected, preventing
 	// replay across resource servers sharing the same IdP.
-	// If empty the library defaults to BaseURL (the issuer URL).
+	// If empty, defaults to the MCP endpoint at BaseURL + /mcp.
 	// Example: "https://muster.example.com/mcp"
 	ResourceIdentifier string `yaml:"resourceIdentifier,omitempty"`
 

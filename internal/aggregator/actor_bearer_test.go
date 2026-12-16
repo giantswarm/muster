@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/config"
 	"github.com/giantswarm/muster/v5/internal/credprovider"
 	"github.com/giantswarm/muster/v5/internal/server"
 	"github.com/giantswarm/muster/v5/internal/toolset"
@@ -184,9 +185,12 @@ func TestNewActorBearerNeedsTheCredentialProvider(t *testing.T) {
 	a.config.CredentialProvider = credentialProviderConfig()
 	a.config.CredentialProvider.ActorBearer.Enabled = true
 	a.config.CredentialProvider.ActorBearer.Issuer = testActorIssuer
-	a.config.CredentialProvider.ActorBearer.Audience = "https://muster.example.com"
 	a.credProvider, err = a.newCredentialProvider()
 	require.NoError(t, err)
+	_, err = a.newActorBearer()
+	require.ErrorContains(t, err, "OAuth resource identifier")
+
+	a.config.OAuthServer.Config = config.OAuthServerConfig{BaseURL: "https://muster.example.com"}
 	ab, err = a.newActorBearer()
 	require.NoError(t, err)
 	assert.NotNil(t, ab)
@@ -195,4 +199,36 @@ func TestNewActorBearerNeedsTheCredentialProvider(t *testing.T) {
 	require.NoError(t, a.registerActorBearerRoutes(mux, http.NotFoundHandler(), http.NotFoundHandler(), nil, testActorMetadataChallenge))
 	_, pattern := mux.Handler(httptest.NewRequest(http.MethodPost, "/mcp", nil))
 	assert.Equal(t, "/mcp", pattern)
+}
+
+func TestActorBearerAudiences(t *testing.T) {
+	cases := map[string]struct {
+		server     any
+		deprecated string
+		want       []string
+	}{
+		"explicit resource identifier": {
+			server: config.OAuthServerConfig{BaseURL: "https://muster.example.com", ResourceIdentifier: "https://other.example.com/mcp"},
+			want:   []string{"https://other.example.com/mcp"},
+		},
+		"default resource identifier": {
+			server: config.OAuthServerConfig{BaseURL: "https://muster.example.com/"},
+			want:   []string{"https://muster.example.com/mcp"},
+		},
+		"resource identifier and deprecated audience": {
+			server:     config.OAuthServerConfig{BaseURL: "https://muster.example.com"},
+			deprecated: "https://muster.example.com",
+			want:       []string{"https://muster.example.com/mcp", "https://muster.example.com"},
+		},
+		"none without an OAuth server": {},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			a := &AggregatorServer{}
+			a.config.OAuthServer.Config = tc.server
+			a.config.CredentialProvider.ActorBearer.Audience = tc.deprecated //nolint:staticcheck // SA1019: the deprecated audience is still accepted
+
+			require.Equal(t, tc.want, a.actorBearerAudiences())
+		})
+	}
 }

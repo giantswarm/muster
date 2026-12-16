@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/config"
 	"github.com/giantswarm/muster/v5/internal/credprovider"
 	"github.com/giantswarm/muster/v5/internal/toolset"
 	"github.com/giantswarm/muster/v5/pkg/logging"
@@ -28,10 +30,17 @@ func (a *AggregatorServer) newActorBearer() (*credprovider.ActorBearer, error) {
 	if a.credProvider == nil {
 		return nil, fmt.Errorf("actor bearer: needs the credential provider (credentialProvider.enabled) for its Session bindings")
 	}
+	if deprecated := cfg.Audience; deprecated != "" { //nolint:staticcheck // SA1019: the deprecated audience is still accepted, with a warning
+		slog.Warn("DEPRECATED: credentialProvider.actorBearer.audience is set; muster's resource identifier (oauth.server.resourceIdentifier) is the actor JWT's audience", "audience", deprecated)
+	}
+	audiences := a.actorBearerAudiences()
+	if len(audiences) == 0 {
+		return nil, fmt.Errorf("actor bearer: needs the OAuth resource identifier or a configured actorBearer.audience")
+	}
 	opts := credprovider.OIDCVerifierOptions{
 		Issuer:              cfg.Issuer,
 		JwksURL:             cfg.JwksURL,
-		Audience:            cfg.Audience,
+		Audiences:           audiences,
 		AllowPrivateIPHosts: cfg.AllowPrivateIPJWKSHosts,
 	}
 	if cfg.CAFile != "" {
@@ -68,8 +77,20 @@ func (a *AggregatorServer) registerActorBearerRoutes(mux *http.ServeMux, mcpHand
 	}
 	logging.InfoWithAttrs("Aggregator", "Actor bearer enabled",
 		slog.String("issuer", a.config.CredentialProvider.ActorBearer.Issuer),
-		slog.String("audience", a.config.CredentialProvider.ActorBearer.Audience))
+		slog.Any("audiences", a.actorBearerAudiences()))
 	return nil
+}
+
+func (a *AggregatorServer) actorBearerAudiences() []string {
+	server, _ := a.config.OAuthServer.Config.(config.OAuthServerConfig)
+	var audiences []string
+	deprecated := a.config.CredentialProvider.ActorBearer.Audience //nolint:staticcheck // SA1019: the deprecated audience is still accepted
+	for _, audience := range []string{server.EffectiveResourceIdentifier(), deprecated} {
+		if audience != "" && !slices.Contains(audiences, audience) {
+			audiences = append(audiences, audience)
+		}
+	}
+	return audiences
 }
 
 // actorBearerHandler serves a request whose bearer is an actor JWT as the
