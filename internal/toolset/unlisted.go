@@ -30,6 +30,77 @@ type Unlisted struct {
 // MaySelect is true whenever the resolution after sign-in could hold the
 // tool, and false only when no listing can put it in the toolset.
 func (r *Registry) MaySelect(ts Toolset, u Unlisted, labels ServerLabels) bool {
+	return r.MaySelectAcross([]Toolset{ts}, u, labels)
+}
+
+// MaySelectAcross checks whether one unlisted tool can satisfy every layer.
+// When a layer can only match named tools, test those names against the
+// entire stack. Otherwise the server-wide discovery check remains optimistic
+// about tools and annotations the server has yet to advertise.
+func (r *Registry) MaySelectAcross(layers []Toolset, u Unlisted, labels ServerLabels) bool {
+	if u.Name != "" {
+		return r.unlistedMatchesLayers(layers, u, labels)
+	}
+	for _, layer := range layers {
+		var names []string
+		open := false
+		for _, sel := range layer.Selectors {
+			switch sel.Kind {
+			case KindTool:
+				if u.names(sel.Name) {
+					names = append(names, sel.Name)
+				}
+			case KindServer:
+				open = open || u.servedBy(sel.Name)
+			case KindPreset:
+				names, open = r.unlistedPresetIncludes(sel.Name, u, labels, names, open)
+			}
+		}
+		if !open {
+			for _, name := range names {
+				candidate := u
+				candidate.Name = name
+				if r.unlistedMatchesLayers(layers, candidate, labels) {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return r.unlistedMatchesLayers(layers, u, labels)
+}
+
+func (r *Registry) unlistedPresetIncludes(preset string, u Unlisted, labels ServerLabels, names []string, open bool) ([]string, bool) {
+	for _, rule := range r.presets[preset].Include {
+		switch {
+		case rule.Preset != "":
+			names, open = r.unlistedPresetIncludes(rule.Preset, u, labels, names, open)
+		case rule.Tool != "":
+			if u.names(rule.Tool) {
+				names = append(names, rule.Tool)
+			}
+		case rule.Pattern != "" && !strings.ContainsAny(rule.Pattern, `*?[\`):
+			if u.names(rule.Pattern) {
+				names = append(names, rule.Pattern)
+			}
+		default:
+			may, _ := ruleMayMatch(rule, u, labels)
+			open = open || may
+		}
+	}
+	return names, open
+}
+
+func (r *Registry) unlistedMatchesLayers(layers []Toolset, u Unlisted, labels ServerLabels) bool {
+	for _, layer := range layers {
+		if !r.maySelect(layer, u, labels) {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *Registry) maySelect(ts Toolset, u Unlisted, labels ServerLabels) bool {
 	for _, sel := range ts.Selectors {
 		switch sel.Kind {
 		case KindTool:

@@ -50,7 +50,7 @@ func TestGetResourceReadsFromTheSelectedPlatformServer(t *testing.T) {
 			}
 			return mcp.NewToolResultText(`{"uri":"slack://guide","server":"public-agents/slack","name":"Slack guide","description":"How to send a message","mimeType":"text/plain"}`), nil
 		})
-	server.AddTool(mcp.NewTool("get_resource", mcp.WithString("uri"), mcp.WithString("server")),
+	server.AddTool(mcp.NewTool("get_resource", mcp.WithString("uri"), mcp.WithString("server"), mcp.WithString("expected_server")),
 		func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			reads.Add(1)
 			args := req.GetArguments()
@@ -59,6 +59,9 @@ func TestGetResourceReadsFromTheSelectedPlatformServer(t *testing.T) {
 			}
 			switch args["server"] {
 			case "slack":
+				if args["expected_server"] != key {
+					return mcp.NewToolResultError("expected the preflight key"), nil
+				}
 				result := mcp.NewToolResultText("Send a message from the platform Slack connector.")
 				if args["uri"] == blobURI {
 					result = mcp.NewToolResultText("[Binary data]")

@@ -196,12 +196,7 @@ func (p *Provider) maySelectSignIn(ctx context.Context, c *scopedCatalogue, owne
 	if !c.isScoped() {
 		return false
 	}
-	for _, ts := range c.toolsets() {
-		if !p.presets.MaySelect(ts, unlisted(owner, name), p.labelsFor(ctx)) {
-			return false
-		}
-	}
-	return true
+	return p.presets.MaySelectAcross(c.toolsets(), unlisted(owner, name), p.labelsFor(ctx))
 }
 
 // requiringAuth returns the servers awaiting sign-in some of whose tools the
@@ -227,11 +222,7 @@ func (p *Provider) requiringAuth(ctx context.Context, pending []api.ServerAuthIn
 			}
 			return true
 		}
-		selected := true
-		for _, ts := range toolsets {
-			selected = selected && p.presets.MaySelect(ts, u, labels)
-		}
-		if selected {
+		if p.presets.MaySelectAcross(toolsets, u, labels) {
 			named = append(named, server)
 		}
 	}

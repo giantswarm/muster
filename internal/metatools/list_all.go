@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
+
+	"github.com/giantswarm/muster/v5/internal/api"
 )
 
 // ToolCaller invokes a meta-tool by name — the shape every MCP client in this
@@ -25,6 +27,9 @@ func ResolveServerSelector(ctx context.Context, call ToolCaller, selector string
 		return "", fmt.Errorf("resolve server %q: empty result", selector)
 	}
 	if result.IsError {
+		if result.Meta != nil && result.Meta.AdditionalFields[metaKeyServerLookupUnavailable] == true {
+			return "", fmt.Errorf("resolve server %q: %w", selector, api.ErrMCPServerSelectorUnavailable)
+		}
 		return "", fmt.Errorf("resolve server %q: %s", selector, resultText(result))
 	}
 	return resolvedServerKey(result, selector), nil
@@ -224,8 +229,8 @@ type ResourceBlob struct {
 }
 
 // ReadResource reads the selected resource and returns the canonical server key.
-func ReadResource(ctx context.Context, call ToolCaller, uri, server string) (ResourceRead, error) {
-	result, err := call(ctx, ToolGetResource, map[string]any{ArgServer: server, "uri": uri})
+func ReadResource(ctx context.Context, call ToolCaller, uri, server, expectedServer string) (ResourceRead, error) {
+	result, err := call(ctx, ToolGetResource, map[string]any{ArgServer: server, ArgExpectedServer: expectedServer, "uri": uri})
 	if err != nil {
 		return ResourceRead{}, fmt.Errorf("%s failed: %w", ToolGetResource, err)
 	}

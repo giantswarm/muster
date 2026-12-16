@@ -13,6 +13,8 @@ const (
 	authStatusTool = "core_auth_status"
 )
 
+type authAliasApprovalKey struct{}
+
 // resolveAuthServer chooses the target both for dispatch and for approval.
 func (a *AggregatorServer) resolveAuthServer(ctx context.Context, tool string, args map[string]any, selector string) (string, error) {
 	if tool == authLoginTool {

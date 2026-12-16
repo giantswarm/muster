@@ -36,21 +36,42 @@ func (a *AggregatorServer) selectorSessionView(ctx context.Context, sessionID st
 // caller's visibility and the toolsets bounding the request.
 func (a *AggregatorServer) ResolveMCPServerSelector(ctx context.Context, selector string) (string, error) {
 	view := api.CallerVisibility(ctx)
+	sessionID := getSessionIDFromContext(ctx)
+	snapshot := api.WithCatalogueSnapshot(ctx)
+	load := sync.OnceValue(func() selectorView { return a.selectorSessionView(snapshot, sessionID) })
+	scoped := context.WithValue(snapshot, selectorViewKey{}, load)
 	// Scope resolution can build the caller's tool catalogue. Only do it
 	// for a matching key the caller may see.
 	shows := sync.OnceValue(func() func(string) bool {
-		snapshot := api.WithCatalogueSnapshot(ctx)
-		load := sync.OnceValue(func() selectorView {
-			return a.selectorSessionView(snapshot, getSessionIDFromContext(snapshot))
-		})
-		shows, _ := api.ToolsetShows(context.WithValue(snapshot, selectorViewKey{}, load))
+		shows, _ := api.ToolsetShows(scoped)
 		return shows
 	})
+	namespaceCandidates := map[string]struct{}{}
 	matches, err := a.serverSelectorCandidates(ctx, selector, func(key string) bool {
-		return view.Sees(key) && shows()(key)
+		if !view.Sees(key) {
+			return false
+		}
+		namespaceCandidates[key] = struct{}{}
+		return shows()(key)
 	})
 	if err != nil {
 		return "", err
+	}
+	if len(matches) == 0 && len(namespaceCandidates) == 1 && api.IsServerListingSelector(ctx) {
+		for key := range namespaceCandidates {
+			caps := load().caps
+			candidate := map[string]*oauthstore.Capabilities{key: caps[key]}
+			if a.freshenSessionView(ctx, sessionID, candidate, a.startReadyWait()) {
+				caps[key] = candidate[key]
+				refreshed, _ := api.ToolsetShows(scoped)
+				matches, err = a.serverSelectorCandidates(ctx, selector, func(key string) bool {
+					return view.Sees(key) && refreshed(key)
+				})
+				if err != nil {
+					return "", err
+				}
+			}
+		}
 	}
 	switch len(matches) {
 	case 0:
@@ -83,7 +104,7 @@ func (a *AggregatorServer) serverSelectorCandidates(ctx context.Context, selecto
 
 	definitions, err := manager.ListMCPServers(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("cannot resolve server %q: unable to list MCP server definitions", selector)
+		return nil, fmt.Errorf("cannot resolve server %q: %w", selector, api.ErrMCPServerSelectorUnavailable)
 	}
 	for _, definition := range definitions {
 		key := definition.ServerKey()

@@ -19,6 +19,10 @@ const mcpServerKeySeparator = "/"
 // names a server whose names carry no namespace can take (ShadowingServer).
 var ErrShadowedServer = errors.New("an MCPServer outside muster's namespace may not share its exposed names with a server whose names carry no namespace")
 
+// ErrMCPServerSelectorUnavailable indicates discovery could not check the
+// candidates of a bare server selector.
+var ErrMCPServerSelectorUnavailable = errors.New("unable to list MCP server definitions")
+
 // ErrIdentityOutsideNamespace reports a server outside muster's namespace that
 // asks muster for an identity: the person's Dex token, muster's own
 // signature, a family or an audience in the login. A person's grant of a

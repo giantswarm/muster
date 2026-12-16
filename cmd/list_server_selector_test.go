@@ -26,6 +26,7 @@ func TestListToolResolvesPlatformServerSelector(t *testing.T) {
 		noConnector int32 = iota
 		localConnector
 		platformConnector
+		unavailableConnectorLookup
 	)
 	server := mcpserver.NewMCPServer("list fixture", "test", mcpserver.WithResourceCapabilities(false, false), mcpserver.WithPromptCapabilities(false))
 	server.AddTool(mcp.NewTool("list_tools", mcp.WithString("resolve_server")),
@@ -42,6 +43,10 @@ func TestListToolResolvesPlatformServerSelector(t *testing.T) {
 					return mcp.NewToolResultText("Server not found"), nil
 				case platformConnector:
 					key = "public-agents/" + key
+				case unavailableConnectorLookup:
+					result := mcp.NewToolResultError("unable to list MCP server definitions")
+					result.Meta = mcp.NewMetaFromMap(map[string]any{"io.giantswarm.muster/server-lookup-unavailable": true})
+					return result, nil
 				}
 				result := mcp.NewToolResultText("Server: " + key)
 				result.Meta = mcp.NewMetaFromMap(map[string]any{"io.giantswarm.muster/resolved-server": key})
@@ -98,10 +103,12 @@ func TestListToolResolvesPlatformServerSelector(t *testing.T) {
 		{"core with local connector", "core", localConnector, []listing{{"core_service_list", "core"}, {"x_local_health", "core"}}},
 		{"core with platform connector", "core", platformConnector, []listing{{"core_service_list", "core"}, {"x_platform_health", platformCore}}},
 		{"core alone", "core", noConnector, []listing{{"core_service_list", "core"}}},
+		{"core with unavailable lookup", "core", unavailableConnectorLookup, []listing{{"core_service_list", "core"}}},
 		{"core connector only", platformCore, platformConnector, []listing{{"x_platform_health", platformCore}}},
 		{"workflow with local connector", "workflow", localConnector, []listing{{"workflow_example", "workflow"}, {"x_local_trigger", "workflow"}}},
 		{"workflow with platform connector", "workflow", platformConnector, []listing{{"workflow_example", "workflow"}, {"x_platform_trigger", platformWorkflow}}},
 		{"workflow alone", "workflow", noConnector, []listing{{"workflow_example", "workflow"}}},
+		{"workflow with unavailable lookup", "workflow", unavailableConnectorLookup, []listing{{"workflow_example", "workflow"}}},
 		{"workflow connector only", platformWorkflow, platformConnector, []listing{{"x_platform_trigger", platformWorkflow}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

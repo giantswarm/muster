@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"sort"
@@ -384,10 +385,10 @@ func runListMCP(cmd *cobra.Command, mcpType string) error {
 	}
 	if selector != "" && !api.IsTenantMCPServerKey(selector) {
 		key, err := executor.ResolveServer(ctx, selector)
-		if err != nil {
+		if err != nil && (filterOpts.builtInKind == "" || !errors.Is(err, api.ErrMCPServerSelectorUnavailable)) {
 			return err
 		}
-		if key != selector {
+		if err == nil && key != selector {
 			filterOpts.Server = key
 			if opts.Format == cli.OutputFormatTable && !opts.NoHeaders && !listFlags.Quiet {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Server: %s\n", key)

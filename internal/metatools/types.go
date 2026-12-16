@@ -55,8 +55,13 @@ const (
 // ArgResolveServer asks list_tools to resolve a server selector for a listing.
 const ArgResolveServer = "resolve_server"
 
+// ArgExpectedServer refuses a resource read if its selector has changed.
+const ArgExpectedServer = "expected_server"
+
 // MetaKeyResolvedServer carries the canonical server key in a meta-tool result.
 const MetaKeyResolvedServer = "io.giantswarm.muster/resolved-server"
+
+const metaKeyServerLookupUnavailable = "io.giantswarm.muster/server-lookup-unavailable"
 
 // ItemKind identifies the kind of MCP capability an aggregator entry represents.
 type ItemKind string

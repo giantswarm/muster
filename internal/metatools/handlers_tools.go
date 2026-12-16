@@ -3,6 +3,7 @@ package metatools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -80,10 +81,14 @@ type filterToolsOptions struct {
 // of a tool remain available through describe_tool.
 func (p *Provider) handleListTools(ctx context.Context, args map[string]any) (*api.CallToolResult, error) {
 	if selector, _ := args[ArgResolveServer].(string); selector != "" {
-		serverName, err := api.ResolveMCPServerSelector(ctx, selector)
+		serverName, err := api.ResolveMCPServerSelector(api.WithServerListingSelector(ctx), selector)
 		switch {
 		case api.IsNotFound(err):
 			return textResult(err.Error()), nil
+		case errors.Is(err, api.ErrMCPServerSelectorUnavailable):
+			result := errorResult(err.Error())
+			result.Meta = map[string]any{metaKeyServerLookupUnavailable: true}
+			return result, nil
 		case err != nil:
 			return errorResult(err.Error()), nil
 		default:

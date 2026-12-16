@@ -344,6 +344,9 @@ func (p *Provider) handleGetResource(ctx context.Context, args map[string]any) (
 	if err != nil {
 		return errorResult(err.Error()), nil
 	}
+	if expected, _ := args[ArgExpectedServer].(string); expected != "" && expected != serverName {
+		return errorResult(fmt.Sprintf("Server selection for %q changed. Resolve it again before reading the resource.", selector)), nil
+	}
 
 	// With a toolset bounding the request, a resource is readable only when
 	// its server is inside the toolset. Without one the read is unchanged.

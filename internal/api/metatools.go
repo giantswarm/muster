@@ -207,6 +207,18 @@ func UsesCatalogueSnapshot(ctx context.Context) bool {
 	return snapshot
 }
 
+type selectorListingContextKey struct{}
+
+// WithServerListingSelector permits refreshing stale catalogue data for a
+// sole visible candidate in an interactive listing.
+func WithServerListingSelector(ctx context.Context) context.Context {
+	return context.WithValue(ctx, selectorListingContextKey{}, true)
+}
+
+func IsServerListingSelector(ctx context.Context) bool {
+	return ctx.Value(selectorListingContextKey{}) == true
+}
+
 type resourceOnlyReadContextKey struct{}
 
 // WithResourceOnlyRead marks a resource read that the toolset admits only

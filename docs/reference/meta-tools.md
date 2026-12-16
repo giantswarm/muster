@@ -414,6 +414,10 @@ Read the contents of one resource by URI.
 ```json
 {
   "properties": {
+    "expected_server": {
+      "description": "Previously resolved server key. The read is refused if the server selector now resolves to another key.",
+      "type": "string"
+    },
     "server": {
       "description": "Server to read from. Only needed when several servers expose the same URI; list_resources reports the server for every entry",
       "type": "string"

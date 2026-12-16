@@ -115,14 +115,17 @@ func (p *AuthToolProvider) handleAuthLogin(ctx context.Context, args map[string]
 		return errResult, nil
 	}
 
-	serverName, err := p.aggregator.resolveAuthServer(ctx, authLoginTool, args, serverName)
+	requested := serverName
+	serverName, err := p.aggregator.resolveAuthServer(ctx, authLoginTool, args, requested)
 	if err != nil {
 		return &api.CallToolResult{Content: []any{err.Error()}, IsError: true}, nil
 	}
 	// On a miss, login still checks the exact key for a definition whose
 	// sign-in is not ready yet.
 	result := p.login(ctx, sessionID, sub, serverName, resetClientRegistration, p.rateLimited)
-	nameAuthServer(result, serverName)
+	if requested != serverName || ctx.Value(authAliasApprovalKey{}) == true {
+		nameAuthServer(result, serverName)
+	}
 	if authURL := challengeURL(result); authURL != "" {
 		recordSignInChallenge(ctx, signInChallenge{sessionID: sessionID, server: challengeKey(serverName, result), authURL: authURL, loginTarget: serverName})
 	}
@@ -554,7 +557,8 @@ func (p *AuthToolProvider) handleAuthLogout(ctx context.Context, args map[string
 		return errResult, nil
 	}
 
-	serverName, err := p.aggregator.resolveAuthServer(ctx, authLogoutTool, args, serverName)
+	requested := serverName
+	serverName, err := p.aggregator.resolveAuthServer(ctx, authLogoutTool, args, requested)
 	if err != nil {
 		return &api.CallToolResult{Content: []any{err.Error()}, IsError: true}, nil
 	}
@@ -583,7 +587,9 @@ func (p *AuthToolProvider) handleAuthLogout(ctx context.Context, args map[string
 		// server drops it, as for a subject-scoped issuer, or the next
 		// listing would connect the server again from it.
 		result := p.disconnectProviderApp(ctx, sessionID, sub, grantAppOf(serverInfo))
-		nameAuthServer(result, serverName)
+		if requested != serverName || ctx.Value(authAliasApprovalKey{}) == true {
+			nameAuthServer(result, serverName)
+		}
 		return result, nil
 	}
 

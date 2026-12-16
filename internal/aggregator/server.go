@@ -2432,7 +2432,11 @@ func (a *AggregatorServer) callCoreToolDirectly(ctx context.Context, toolName st
 	if isWorkflowRun(toolName) {
 		ctx, args, answer, err = a.gateWorkflow(ctx, toolName, args)
 	} else {
+		requested, _ := args[resourceServerArg].(string)
 		args, answer, err = a.gateCoreTool(ctx, toolName, args)
+		if key, _ := args[resourceServerArg].(string); requested != "" && key != "" && key != requested {
+			ctx = context.WithValue(ctx, authAliasApprovalKey{}, true)
+		}
 	}
 	if err != nil || answer != nil {
 		return answer, err
