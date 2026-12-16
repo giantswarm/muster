@@ -568,16 +568,21 @@ func (p *AuthToolProvider) handleAuthLogout(ctx context.Context, args map[string
 	}
 
 	requested := serverName
-	if exact, _ := args[api.ExactAuthServerArg].(bool); exact {
-		ctx = api.WithExactMCPServerKeys(ctx)
-	}
-	serverName, err := p.aggregator.ResolveMCPServerSelector(ctx, requested)
-	if err != nil {
-		message := err.Error()
-		if api.IsNotFound(err) {
-			message = fmt.Sprintf("Server '%s' not found.", requested)
+	// A full key already identifies the connector. A session can sign out
+	// after its toolset stops showing that connector's tools.
+	if !api.IsTenantMCPServerKey(requested) {
+		if exact, _ := args[api.ExactAuthServerArg].(bool); exact {
+			ctx = api.WithExactMCPServerKeys(ctx)
 		}
-		return &api.CallToolResult{Content: []any{message}, IsError: true}, nil
+		var err error
+		serverName, err = p.aggregator.ResolveMCPServerSelector(ctx, requested)
+		if err != nil {
+			message := err.Error()
+			if api.IsNotFound(err) {
+				message = fmt.Sprintf("Server '%s' not found.", requested)
+			}
+			return &api.CallToolResult{Content: []any{message}, IsError: true}, nil
+		}
 	}
 
 	if p.aggregator.authMetrics != nil {
@@ -587,7 +592,7 @@ func (p *AuthToolProvider) handleAuthLogout(ctx context.Context, args map[string
 	logging.Info("AuthTools", "Handling auth logout for server: %s (user=%s)", serverName, sub)
 
 	serverInfo, exists := p.aggregator.registry.GetServerInfo(serverName)
-	if !exists {
+	if !exists || !api.CallerVisibility(ctx).Sees(serverName) {
 		return &api.CallToolResult{
 			Content: []any{fmt.Sprintf("Server '%s' not found.", serverName)},
 			IsError: true,
