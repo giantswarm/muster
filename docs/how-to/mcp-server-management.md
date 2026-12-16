@@ -566,12 +566,13 @@ spec:
   that.
 - Whoever muster shows a connector to sees its whole approval in
   `core_mcpserver_get` and `core_mcpserver_list`, `Block` entries included.
-  When muster serves MCPServers outside its namespace (a namespace selector or
-  `organizationPrincipals`), that is whoever may list MCPServers in the
-  connector's namespace
+  When muster serves MCPServers outside its namespace
+  (`mcpServerNamespaceSelector` or `mcpServerNamespaceSelectors`), that is
+  whoever may list MCPServers in the connector's namespace
   ([Who sees which MCP server](../reference/configuration.md#who-sees-which-mcp-server));
-  otherwise it is every caller. A toolset on the request narrows it further. A
-  blocked tool stays unlisted and refused.
+  otherwise it is every caller. An organization principal sees only the
+  connectors of its own namespace. A toolset on the request narrows it further.
+  A blocked tool stays unlisted and refused.
 - Fails closed: a registered server whose MCPServer object is gone is refused.
 - Keep secrets out of a connector's URL (use `headersFrom`); the audit line
   redacts userinfo, query and token-like path segments, but not a short secret in
