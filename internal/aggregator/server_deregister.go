@@ -95,9 +95,15 @@ func (a *AggregatorServer) deregisterServer(name string, keepSessionAuth, reconn
 
 	removed := true
 	var err error
-	if keepSessionAuth {
+	switch {
+	case keepSessionAuth:
 		removed, err = a.registry.DeregisterUnlessSessionAuth(name, requestedAt)
-	} else {
+	case forget:
+		// The definition is gone: so are the routes of its names, also
+		// when a state change removed the entry already. A server that
+		// moved to a platform namespace takes them over.
+		err = a.registry.RemoveRequestedAt(name, requestedAt)
+	default:
 		err = a.registry.DeregisterRequestedAt(name, requestedAt)
 	}
 	if (err == nil && removed) || (!keepSessionAuth && !registered) {

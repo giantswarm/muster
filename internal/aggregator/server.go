@@ -3302,13 +3302,17 @@ func (a *AggregatorServer) resolveUserTool(sessionID, exposedName string) (strin
 		return "", "", fmt.Errorf("capability store not initialized")
 	}
 
+	// The entries are read before the capabilities: a server removed and
+	// registered again while the store is read is then not the entry read
+	// here, and its old capabilities record no route (ExposedToolNameOf).
+	servers := a.registry.GetAllServers()
+
 	// One read for the session's whole view, not one per server (#1225).
 	caps, err := a.capabilityStore.GetAll(context.Background(), sessionID)
 	if err != nil {
 		return "", "", fmt.Errorf("capability store: %w", err)
 	}
 
-	servers := a.registry.GetAllServers()
 	for serverName, info := range servers {
 		if !info.RequiresSessionAuth() {
 			continue
@@ -3319,10 +3323,17 @@ func (a *AggregatorServer) resolveUserTool(sessionID, exposedName string) (strin
 		}
 
 		for _, tool := range c.Tools {
-			exposedToolName := a.registry.ExposedToolName(serverName, tool.Name)
-			if exposedToolName == exposedName {
-				return serverName, tool.Name, nil
+			// Compare without recording: only the match is recorded,
+			// and only while the entry read above is still registered
+			// (ExposedToolNameOf), so a removal in between leaves no
+			// route to the removed server behind.
+			if a.registry.PreviewExposedToolName(serverName, tool.Name) != exposedName {
+				continue
 			}
+			if _, recorded := a.registry.ExposedToolNameOf(serverName, info, tool.Name); !recorded {
+				break
+			}
+			return serverName, tool.Name, nil
 		}
 	}
 
