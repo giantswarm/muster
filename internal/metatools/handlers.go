@@ -271,7 +271,7 @@ func (p *Provider) handleDescribeResource(ctx context.Context, args map[string]a
 	}
 
 	selector, _ := args[ArgServer].(string)
-	serverName, err := api.ResolveMCPServerSelector(ctx, selector)
+	serverName, err := resolveResourceServer(ctx, selector)
 	if err != nil {
 		if api.IsNotFound(err) {
 			return errorResult(resourceNotFound + uri), nil
@@ -340,7 +340,7 @@ func (p *Provider) handleGetResource(ctx context.Context, args map[string]any) (
 	}
 
 	selector, _ := args[ArgServer].(string)
-	serverName, err := api.ResolveMCPServerSelector(ctx, selector)
+	serverName, err := resolveResourceServer(ctx, selector)
 	if err != nil {
 		return errorResult(err.Error()), nil
 	}
@@ -390,6 +390,16 @@ func (p *Provider) handleGetResource(ctx context.Context, args map[string]any) (
 		answer.Meta = map[string]any{MetaKeyResolvedServer: serverName}
 	}
 	return answer, nil
+}
+
+// A full key already selects the backend. The normal resource catalogue
+// checks visibility and toolset membership, and can connect a new session to
+// discover the tools that grant access.
+func resolveResourceServer(ctx context.Context, selector string) (string, error) {
+	if api.IsTenantMCPServerKey(selector) {
+		return selector, nil
+	}
+	return api.ResolveMCPServerSelector(ctx, selector)
 }
 
 // capabilityFilterArgs parses the arguments shared by filter_resources and

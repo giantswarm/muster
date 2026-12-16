@@ -96,13 +96,13 @@ func TestScopedResourceReadChecksPresetLabelExclusions(t *testing.T) {
 	result, err := meta.ExecuteTool(ctx, "get_resource", args)
 	require.NoError(t, err)
 	require.True(t, result.IsError)
-	assert.Contains(t, resultText(result), "not found")
+	assert.Contains(t, resultText(result), "outside the toolset")
 	assert.Zero(t, client.reads)
 	args["server"] = chat
 	result, err = meta.ExecuteTool(ctx, "get_resource", args)
 	require.NoError(t, err)
 	require.True(t, result.IsError)
-	assert.Contains(t, resultText(result), "not found")
+	assert.Contains(t, resultText(result), "outside the toolset")
 	assert.Zero(t, toolAndResource.reads)
 
 	api.RegisterMCPServerManager(&stubMCPServerManager{servers: map[string]api.MCPServerInfo{

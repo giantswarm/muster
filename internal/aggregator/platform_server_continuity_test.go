@@ -146,6 +146,42 @@ func TestPlatformResourceReadChecksToolsAfterReconnect(t *testing.T) {
 	t.Run("read reconnects", func(t *testing.T) { testPlatformResourceReadAfterReconnect(t, false) })
 }
 
+func TestFullKeyResourceDispatchDiscoversPrincipalToolsOnFirstRequest(t *testing.T) {
+	const key = "org-bumblebee/beekeeper"
+	const uri = "bees://guide"
+	for _, tool := range []string{"get_resource", "describe_resource"} {
+		t.Run(tool, func(t *testing.T) {
+			backend := mcpgoserver.NewMCPServer("beekeeper", "1")
+			backend.AddTool(mcp.NewTool("offer_task"), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return mcp.NewToolResultText("offered"), nil
+			})
+			backend.AddResource(mcp.NewResource(uri, "Beekeeper guide"), func(context.Context, mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
+				return []mcp.ResourceContents{mcp.TextResourceContents{URI: uri, Text: "Notes for beekeepers"}}, nil
+			})
+			protected := serveBeekeeperBackend(t, backend, false, []string{principalBearer})
+			usePrincipals(t, &tokenPrincipals{audiences: listing(protected.URL)})
+			a := newPrincipalAudienceAggregator(t, protected.URL)
+			meta := registerPlatformSelectorMetaTools(t, a)
+			ctx := toolset.ContextWithBound(principalContext(), []string{"tool:" + beekeeperTool})
+			require.Empty(t, protected.received(), "the principal has no connection before its first resource request")
+
+			result, err := meta.ExecuteTool(ctx, tool, map[string]any{"uri": uri, "server": key})
+			require.NoError(t, err)
+			require.False(t, result.IsError, resultText(result))
+			if tool == "get_resource" {
+				assert.Equal(t, "Notes for beekeepers", resultText(result))
+				assert.Equal(t, key, result.Meta[metatools.MetaKeyResolvedServer])
+				requireOnlyThePrincipalsToken(t, protected, mcp.MethodResourcesRead)
+			} else {
+				assert.Contains(t, resultText(result), "Beekeeper guide")
+				assert.Contains(t, resultText(result), key)
+				requireOnlyThePrincipalsToken(t, protected, mcp.MethodResourcesList)
+				assert.Empty(t, protected.received()[string(mcp.MethodResourcesRead)])
+			}
+		})
+	}
+}
+
 func testPlatformResourceReadAfterReconnect(t *testing.T, refresh bool) {
 	t.Helper()
 	a := platformSelectorAggregator(t)
