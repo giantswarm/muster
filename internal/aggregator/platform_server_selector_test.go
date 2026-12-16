@@ -176,6 +176,7 @@ func TestWorkflowAuthStepUsesAnExactServerKey(t *testing.T) {
 	assert.False(t, result.IsError)
 	require.Len(t, challenges.challenged, 1)
 	assert.Equal(t, platformSlack, challenges.challenged[0].ServerName)
+
 }
 
 // workflowAuthDispatcher wires the Workflow caller to the aggregator's real
@@ -228,6 +229,23 @@ func TestPlatformServerSelectorRefusesAnAmbiguousMatch(t *testing.T) {
 	require.False(t, login.IsError, resultText(login))
 	require.Len(t, challenges.challenged, 1)
 	assert.Equal(t, platformSlack, challenges.challenged[0].ServerName)
+
+	useVisibility(t, api.AllServersVisible())
+	registerPlatformSelectorAuthServer(t, a, otherSlack)
+	session := getSessionIDFromContext(ctx)
+	for _, key := range []string{platformSlack, otherSlack} {
+		require.NoError(t, a.authStore.MarkAuthenticated(ctx, session, key))
+	}
+	logout, err := NewAuthToolProvider(a).ExecuteTool(ctx, "auth_logout", map[string]any{"server": "slack"})
+	require.NoError(t, err)
+	require.True(t, logout.IsError)
+	assert.Contains(t, resultText(logout), platformSlack)
+	assert.Contains(t, resultText(logout), otherSlack)
+	for _, key := range []string{platformSlack, otherSlack} {
+		connected, err := a.authStore.IsAuthenticated(ctx, session, key)
+		require.NoError(t, err)
+		assert.True(t, connected, key)
+	}
 }
 
 func registerPlatformSelectorMetaTools(t *testing.T, a *AggregatorServer, opts ...metatools.AdapterOption) *metatools.Adapter {
@@ -257,10 +275,20 @@ func TestPlatformServerSelectorResourceRead(t *testing.T) {
 		resources: []mcp.Resource{{URI: "slack://guide", Name: "organization guide"}},
 	}))
 
-	meta := registerPlatformSelectorMetaTools(t, a)
+	presets, err := toolset.NewRegistry(toolset.PresetsConfig{
+		"slack-resources": {Include: []toolset.Rule{{Server: platformSlack}}},
+		"composed":        {Include: []toolset.Rule{{Preset: "slack-resources"}}},
+		"excluded": {
+			Include: []toolset.Rule{{Preset: "composed"}},
+			Exclude: []toolset.Rule{{Server: platformSlack}},
+		},
+	})
+	require.NoError(t, err)
+	meta := registerPlatformSelectorMetaTools(t, a, metatools.WithPresets(presets))
 	args := map[string]any{"uri": "slack://guide", "server": "slack"}
 
 	scoped := toolset.ContextWithBound(ctx, []string{"server:" + platformSlack})
+	scoped = toolset.ContextWithSource(scoped, toolset.Source{Present: true, Raw: "preset:composed"})
 	description, err := meta.ExecuteTool(ctx, "describe_resource", args)
 	require.NoError(t, err)
 	require.False(t, description.IsError, resultText(description))
@@ -279,6 +307,12 @@ func TestPlatformServerSelectorResourceRead(t *testing.T) {
 	embedded, ok := mcp.AsEmbeddedResource(logo.Content[1])
 	require.True(t, ok)
 	assert.Equal(t, mcp.BlobResourceContents{URI: "slack://logo", MIMEType: "image/png", Blob: "AAH/"}, embedded.Resource)
+
+	excluded := toolset.ContextWithBound(ctx, []string{"preset:excluded"})
+	refused, err := meta.ExecuteTool(excluded, "get_resource", args)
+	require.NoError(t, err)
+	require.True(t, refused.IsError)
+	assert.Contains(t, resultText(refused), "not found")
 
 	registerPlatformSelectorAuthServer(t, a, otherSlack)
 	result, err = meta.ExecuteTool(ctx, "get_resource", args)

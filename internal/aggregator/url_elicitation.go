@@ -148,6 +148,11 @@ func (a *AggregatorServer) urlElicitation() mcpserver.ToolHandlerMiddleware {
 				var signIn signInRequestState
 				if state != nil && state.SignIn != nil {
 					signIn = *state.SignIn
+					if signIn.LoginTarget == "" {
+						// Older replicas accepted only exact keys. The
+						// sealed call binds the original server argument.
+						signIn.LoginTarget = explicitLoginKey(call)
+					}
 				}
 				if answer.Action != mcp.ElicitationResponseActionAccept {
 					return declinedSignInResult(answer.Action, signIn.Server), nil
@@ -182,6 +187,21 @@ func (a *AggregatorServer) urlElicitation() mcpserver.ToolHandlerMiddleware {
 			return result, err
 		}
 	}
+}
+
+// explicitLoginKey reads an explicit server login from a sealed call, directly
+// or through call_tool.
+func explicitLoginKey(call mcp.CallToolRequest) string {
+	name, args := call.Params.Name, call.GetArguments()
+	if name == "call_tool" {
+		name, _ = args["name"].(string)
+		args, _ = args["arguments"].(map[string]any)
+	}
+	if name != "core_auth_login" {
+		return ""
+	}
+	key, _ := args[resourceServerArg].(string)
+	return key
 }
 
 // declinedSignInResult answers a retry whose sign-in elicitation the person

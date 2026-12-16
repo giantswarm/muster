@@ -85,3 +85,22 @@ func (r *ServerRegistry) registeredSelectorKeys(selector string, namespaces []st
 	}
 	return exact, keys
 }
+
+// ServerProvidesResourcesWithoutTools reports whether the server listed
+// resources and zero tools, before the caller's approval settings apply.
+func (a *AggregatorServer) ServerProvidesResourcesWithoutTools(ctx context.Context, server string) bool {
+	info, exists := a.registry.GetServerInfo(server)
+	if !exists {
+		return false
+	}
+	if info.RequiresSessionAuth() {
+		if a.capabilityStore == nil {
+			return false
+		}
+		caps, err := a.capabilityStore.Get(ctx, getSessionIDFromContext(ctx), server)
+		return err == nil && caps != nil && !info.PredatesRoll(caps.ListedAt) && len(caps.Tools) == 0 && len(caps.Resources) > 0
+	}
+	info.mu.RLock()
+	defer info.mu.RUnlock()
+	return info.toolsVersion > 0 && len(info.Tools) == 0 && len(info.Resources) > 0
+}

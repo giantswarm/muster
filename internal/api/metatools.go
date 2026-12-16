@@ -184,6 +184,15 @@ type MCPServerSelectorResolver interface {
 	ResolveMCPServerSelector(ctx context.Context, selector string) (string, error)
 }
 
+// ServerProvidesResourcesWithoutTools checks the aggregator's capabilities
+// before approval filtering. Missing capability data does not qualify.
+func ServerProvidesResourcesWithoutTools(ctx context.Context, server string) bool {
+	provider, ok := GetMetaToolsDataProvider().(interface {
+		ServerProvidesResourcesWithoutTools(context.Context, string) bool
+	})
+	return ok && provider.ServerProvidesResourcesWithoutTools(ctx, server)
+}
+
 type catalogueSnapshotContextKey struct{}
 
 // WithCatalogueSnapshot asks for cached capabilities without connecting to

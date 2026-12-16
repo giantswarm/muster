@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 
+	"github.com/giantswarm/muster/v5/internal/agent"
 	"github.com/giantswarm/muster/v5/internal/agent/oauth"
 	"github.com/giantswarm/muster/v5/internal/api"
 	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
@@ -118,4 +119,40 @@ func TestCLIAuthUsesTheResolvedPlatformServerKey(t *testing.T) {
 	require.ErrorContains(t, err, "public-agents/ambiguous")
 	assert.Equal(t, 1, signInHandler.relogins, "the aggregator required a fresh session")
 	assert.Equal(t, before, statusReads.Load(), "the retry checks ambiguity before reading auth status")
+}
+
+func TestAgentAutoSignInKeepsTheQueuedServerKey(t *testing.T) {
+	server := mcpserver.NewMCPServer("queued auth fixture", "test")
+	server.AddResource(mcp.NewResource("auth://status", "authentication status"),
+		func(_ context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
+			return []mcp.ResourceContents{mcp.TextResourceContents{
+				URI: req.Params.URI, Text: `{"servers":[{"name":"slack","status":"auth_required","auth_tool":"core_auth_login"}]}`,
+			}}, nil
+		})
+	var attempts atomic.Int32
+	var platformSignIns atomic.Int32
+	server.AddTool(mcp.NewTool("call_tool", mcp.WithString("name"), mcp.WithObject("arguments")),
+		func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			attempts.Add(1)
+			args, _ := req.GetArguments()["arguments"].(map[string]any)
+			if req.GetArguments()["name"] != "core_auth_login" || args["server"] != "slack" {
+				return mcp.NewToolResultError("unexpected sign-in target"), nil
+			}
+			// The queued local connector is gone. An unpinned request
+			// would resolve to the platform connector at this point.
+			if args[api.ExactAuthServerArg] != true {
+				platformSignIns.Add(1)
+			}
+			return mcp.NewToolResultError("Server 'slack' not found."), nil
+		})
+	httpServer := httptest.NewServer(mcpserver.NewStreamableHTTPServer(server))
+	t.Cleanup(httpServer.Close)
+	logger := agent.NewDevNullLogger()
+	client := agent.NewClient(httpServer.URL+"/mcp", logger, agent.TransportStreamableHTTP)
+	require.NoError(t, client.Connect(t.Context()))
+	t.Cleanup(func() { _ = client.Close() })
+
+	triggerPendingRemoteAuth(t.Context(), client, logger)
+	assert.EqualValues(t, 1, attempts.Load())
+	assert.Zero(t, platformSignIns.Load())
 }

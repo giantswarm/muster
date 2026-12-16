@@ -47,7 +47,7 @@ func (p *Provider) toolsetServers(ctx context.Context, handler api.MetaToolsHand
 // exact key, including a server that provides resources and no tools.
 func (c *scopedCatalogue) admitsServer(server string) bool {
 	for _, l := range c.layers {
-		if !l.res.ContainsServer(server) && !namesServer(l.ts, server) {
+		if !l.res.ContainsServer(server) && !c.namesServer(l.ts, server) {
 			return false
 		}
 	}
@@ -77,17 +77,6 @@ func (p *Provider) toolsetCoreTools(ctx context.Context, handler api.MetaToolsHa
 		}
 	}
 	return false, true, nil
-}
-
-// namesServer reports whether a toolset names the server with a server:
-// selector.
-func namesServer(ts toolset.Toolset, server string) bool {
-	for _, s := range ts.Selectors {
-		if s.Kind == toolset.KindServer && s.Name == server {
-			return true
-		}
-	}
-	return false
 }
 
 var _ api.ToolsetServerScope = (*Adapter)(nil)

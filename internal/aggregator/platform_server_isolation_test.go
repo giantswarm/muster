@@ -10,6 +10,7 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/toolset"
+	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 func TestPlatformServerSelectorPrefersAnUnregisteredLocalDefinition(t *testing.T) {
@@ -31,6 +32,30 @@ func TestPlatformServerSelectorPrefersAnUnregisteredLocalDefinition(t *testing.T
 	require.True(t, login.IsError)
 	assert.Contains(t, resultText(login), "Cannot sign in to 'slack': the server's sign-in is not ready")
 	assert.Empty(t, challenges.challenged)
+}
+
+func TestScopedResourceReadRefusesAServerWithOnlyBlockedTools(t *testing.T) {
+	a := platformSelectorAggregator(t)
+	ctx := toolset.ContextWithBound(testSessionCtx(), []string{"server:" + platformSlack})
+	client := &selectorResourceClient{mockMCPClient: mockMCPClient{
+		tools:     []mcp.Tool{{Name: "read"}},
+		resources: []mcp.Resource{{URI: "slack://guide", Name: "guide"}},
+	}}
+	require.NoError(t, a.registry.Register(ctx, ServerRegistration{Name: platformSlack}, client))
+	registerApprovals(t, map[string]*api.MCPServerApproval{
+		platformSlack: {Rule: toolapproval.ApprovalBlock},
+	})
+	meta := registerPlatformSelectorMetaTools(t, a)
+	listed, err := meta.ExecuteTool(ctx, "list_tools", nil)
+	require.NoError(t, err)
+	require.False(t, listed.IsError)
+	assert.NotContains(t, resultText(listed), "x_slack_read")
+
+	result, err := meta.ExecuteTool(ctx, "get_resource", map[string]any{"uri": "slack://guide", "server": "slack"})
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	assert.Contains(t, resultText(result), "outside the toolset")
+	assert.Zero(t, client.reads)
 }
 
 func TestAmbiguousPlatformSelectorDoesNotAdoptHeldGrant(t *testing.T) {
@@ -138,4 +163,42 @@ func TestAuthLoginRetryKeepsTheElicitedPlatformTarget(t *testing.T) {
 	require.False(t, retry.IsError)
 	assert.Contains(t, mcpText(retry), platformSlack)
 	assert.Len(t, challenges.challenged, 1, "the retry stays on the server the person signed in to")
+}
+
+func TestPreUpgradeLoginRetryKeepsTheOriginalExactKey(t *testing.T) {
+	a := platformSelectorAggregator(t)
+	a.requestStates = testRequestStateSealer(t)
+	registerPlatformSelectorAuthServer(t, a, platformSlack)
+	challenges := &challengeMockOAuthHandler{issuerMockOAuthHandler: issuerMockOAuthHandler{enabled: true}}
+	api.RegisterOAuthHandler(challenges)
+	t.Cleanup(func() { api.RegisterOAuthHandler(nil) })
+	meta := registerPlatformSelectorMetaTools(t, a)
+	ctx := modernContext(api.WithSubject(t.Context(), "test-user"), urlElicitationCapabilities())
+	require.NoError(t, a.authStore.MarkAuthenticated(ctx, getSessionIDFromContext(ctx), "slack"))
+	for _, req := range []mcp.CallToolRequest{
+		{Params: mcp.CallToolParams{Name: "core_auth_login", Arguments: map[string]any{"server": "slack"}}},
+		{Params: mcp.CallToolParams{Name: "call_tool", Arguments: map[string]any{
+			"name": "core_auth_login", "arguments": map[string]any{"server": "slack"},
+		}}},
+	} {
+		req.Params.RequestState = sealedFor(t, a, ctx, req, sealedRequestState{
+			Kind: stateKindSignIn, SignIn: &signInRequestState{Server: "slack", Link: testAuthURL},
+		})
+		req.Params.InputResponses = mcp.InputResponses{
+			signInInputKey: mcp.NewElicitationInputResponse(mcp.ElicitationResult{
+				ElicitationResponse: mcp.ElicitationResponse{Action: mcp.ElicitationResponseActionAccept},
+			}),
+		}
+		handler := a.urlElicitation()(func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			if req.Params.Name == "call_tool" {
+				result, err := meta.ExecuteTool(ctx, req.Params.Name, req.GetArguments())
+				return convertToMCPResult(result), err
+			}
+			return a.CallToolInternal(ctx, req.Params.Name, req.GetArguments())
+		})
+		result, err := handler(ctx, req)
+		require.NoError(t, err)
+		assert.Contains(t, mcpText(result), "Server 'slack' not found")
+		assert.Empty(t, challenges.challenged)
+	}
 }
