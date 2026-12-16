@@ -41,6 +41,7 @@ func TestGovernance_ServerEntry(t *testing.T) {
 		{name: "kagent fork_session", server: "kagent", tool: "fork_session", governed: askGovernance, applyG: true},
 		{name: "floor, both modes", server: "agent-manager", tool: "add_organization_member", governed: askFloor, trusted: askFloor, applyG: true, applyT: true},
 		{name: "model floor", server: "model-manager", tool: "add_backend", governed: askFloor, trusted: askFloor, applyG: true, applyT: true},
+		{name: "model floor, serving backend", server: "model-manager", tool: "add_serving_backend", governed: askFloor, trusted: askFloor, applyG: true, applyT: true},
 		{name: "unknown server", server: "github", tool: "merge_pull_request"},
 		{name: "floor name on an unnamed server of a held role: asked on governed", server: "other-models", tool: "add_backend", governed: askGovernance, applyG: true},
 		{name: "look-alike of a floor of a role nobody holds", server: "other-vms", tool: "create_connector", ref: true},
@@ -215,7 +216,7 @@ func TestGovernance_RoleFloorsAddOnly(t *testing.T) {
 		"emptyRole":                nil,
 	})
 	assert.Equal(t, builtinRoleFloors[GovernanceRoleAgentManager], floors[GovernanceRoleAgentManager], "an empty list removes nothing")
-	assert.Equal(t, []string{"add_backend", "add_model_source"}, floors[GovernanceRoleModelManager])
+	assert.Equal(t, []string{"add_backend", "add_serving_backend", "add_model_source"}, floors[GovernanceRoleModelManager])
 	assert.Equal(t, []string{"do_thing"}, floors["exampleManager"])
 	assert.Equal(t, []string{}, floors["emptyRole"])
 
