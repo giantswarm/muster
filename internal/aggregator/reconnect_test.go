@@ -1,6 +1,7 @@
 package aggregator
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -98,9 +99,14 @@ func TestCallDuringReconnect_RemovalEndsTheWait(t *testing.T) {
 	}()
 
 	// The service is deleted while it reconnects: nothing to deregister, but
-	// the waiting call learns the server is gone.
+	// the waiting call learns the server is gone. A call that resolves the
+	// name only after the removal finds no route to it: the removal clears
+	// the routes of a deleted server's names.
 	require.Error(t, server.DeregisterServer("pagerduty"))
-	require.EqualError(t, <-called, "server not found: pagerduty")
+	err = <-called
+	var reconnecting *reconnectingError
+	require.False(t, errors.As(err, &reconnecting), "not answered as reconnecting: %v", err)
+	assert.Contains(t, []string{"server not found: pagerduty", "tool not found: " + exposed}, err.Error())
 }
 
 func TestReconnectTracker_KeepsFirstLoss(t *testing.T) {
