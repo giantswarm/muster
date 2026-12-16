@@ -620,8 +620,9 @@ muster:
     # A bound Session's sandbox calls muster itself as its person: the egress
     # gateway injects the actor's JWT on the muster host (an actor_jwt rule
     # with this audience), muster verifies it against Substrate's actor-JWT
-    # issuer and serves the request as the person whose binding lists the
-    # provider "muster". No credential is in the sandbox.
+    # issuer and serves the request as the person the actor is bound to, when
+    # the binding lists no providers or lists "muster". No credential is in
+    # the sandbox.
     actorBearer:
       enabled: false
       # iss of Substrate's actor JWTs (ate-api's --actor-jwt-issuer):

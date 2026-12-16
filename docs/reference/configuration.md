@@ -272,8 +272,12 @@ The data path stays the gateway's; muster only answers whose token, and only to 
   `PUT /session-bindings` with `{"actor": "spiffe://substrate-actor.local/actor/<atespace>/<actor>",
   "session": "<namespace>/<name>", "providers": ["github"], "toolset": ["preset:read-only"]}`
   binds the Session's sandbox actor to the caller (`204`; `403` when the actor is bound to
-  another person; `400` for a provider that is not releasable or a toolset that is not one;
-  `toolset` is optional, see [the toolset bound to a Session](toolsets.md#the-toolset-bound-to-a-session)), and `DELETE /session-bindings?actor=<id>` removes the caller's
+  another person; `400` for a provider that is not releasable or a toolset that is not one).
+  `providers` is optional: a binding without it allows every provider, and the egress policy
+  the actor runs under, which decides which providers the gateway asks muster for, is the
+  only gate; a binding that lists providers allows only those. `toolset` is optional, see
+  [the toolset bound to a Session](toolsets.md#the-toolset-bound-to-a-session).
+  `DELETE /session-bindings?actor=<id>` removes the caller's
   binding (`204`, also when there is none; `403` for another person's). A binding lives for
   `bindingTTL` after its last bind or answered fetch, in Valkey when muster runs on Valkey.
 - **FetchSecret.** On its own gRPC port, muster serves `CredentialProvider.FetchSecret` over
@@ -282,7 +286,7 @@ The data path stays the gateway's; muster only answers whose token, and only to 
   `base64("<user>:<token>")` (the gateway's rule adds `Basic `), `<user>` the provider's
   `gitUsers` entry or `x-access-token`, GitHub's; a GitLab instance sets `oauth2`, for
   `.../<provider>/api` the token itself (the rule adds `Bearer `), when the actor is bound,
-  the provider is in its binding and listed in `releasable`, and the person holds the grant.
+  its binding lists no providers or this one, the provider is listed in `releasable`, and the person holds the grant.
   Anything else is refused (`PERMISSION_DENIED`, or `NOT_FOUND` without a grant). For a
   provider App, the `NOT_FOUND` reason, which the gateway shows the actor, names the call that
   starts the person's sign-in: `core_auth_login` with `app "<provider>"`. Only the
@@ -297,9 +301,10 @@ The data path stays the gateway's; muster only answers whose token, and only to 
   MCP request (`/mcp`, `/sse`, `/message`) whose bearer names `actorBearer.issuer` as the
   person the actor is bound to. The JWT must be signed by a key of the issuer's key set
   (`jwksUrl`, default `<issuer>/openid/v1/jwks`), unexpired, for that audience, with the
-  subject `actor/<atespace>/<actor>`; the binding must list the reserved provider `muster`,
-  which a bind accepts only with the actor bearer on and `FetchSecret` never releases. A bad
-  token is `401`, an unbound actor or a binding without `muster` is `403`, a binding store
+  subject `actor/<atespace>/<actor>`; a binding that lists providers must list the reserved
+  provider `muster`, which a bind accepts only with the actor bearer on and `FetchSecret` never
+  releases. A bad token is `401`, an unbound actor or a binding that lists providers but not
+  `muster` is `403`, a binding store
   outage is `503`. Every accepted or refused request is an audit event
   (`[AUDIT] action=actor_bearer outcome=success|failure`) naming the person's truncated subject,
   the actor, the bound Session and its bound toolset, and, on a refusal, the reason. All requests of one actor are
