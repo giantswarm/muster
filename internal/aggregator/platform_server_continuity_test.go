@@ -211,22 +211,27 @@ func TestPlatformLoginKeepsShadowingConnectorPrivate(t *testing.T) {
 	require.ErrorContains(t, conflict, hidden)
 	require.ErrorContains(t, conflict, musterNamespace)
 	previous := api.GetMCPServerManager()
-	api.RegisterMCPServerManager(&stubMCPServerManager{servers: map[string]api.MCPServerInfo{
-		hidden: definitions[0],
-		platformSlack: {
-			Name: "slack", Namespace: "public-agents", Key: platformSlack, Error: conflict.Error(),
-		},
-	}})
 	t.Cleanup(func() { api.RegisterMCPServerManager(previous) })
-
-	result, err := NewAuthToolProvider(a).ExecuteTool(testSessionCtx(), "auth_login", map[string]any{"server": "slack"})
+	auth := NewAuthToolProvider(a)
+	args := map[string]any{"server": "slack"}
+	unavailable := api.MCPServerInfo{Name: "slack", Namespace: "public-agents", Key: platformSlack, State: string(api.StateStarting)}
+	api.RegisterMCPServerManager(&stubMCPServerManager{servers: map[string]api.MCPServerInfo{platformSlack: unavailable}})
+	ordinary, err := auth.ExecuteTool(testSessionCtx(), "auth_login", args)
 	require.NoError(t, err)
-	require.True(t, result.IsError)
-	message := resultText(result)
-	assert.Contains(t, message, platformSlack)
-	assert.Contains(t, message, "exposed names conflict")
-	assert.NotContains(t, message, hidden)
-	assert.NotContains(t, message, musterNamespace)
+	require.True(t, ordinary.IsError)
+	assert.Equal(t, "Cannot sign in to '"+platformSlack+"': the server's sign-in is not ready: muster has not connected to it yet", resultText(ordinary))
+
+	unavailable.Error = conflict.Error()
+	unavailable.State = string(api.StateFailed)
+	api.RegisterMCPServerManager(&stubMCPServerManager{servers: map[string]api.MCPServerInfo{
+		hidden: definitions[0], platformSlack: unavailable,
+	}})
+	shadowed, err := auth.ExecuteTool(testSessionCtx(), "auth_login", args)
+	require.NoError(t, err)
+	require.True(t, shadowed.IsError)
+	assert.Equal(t, resultText(ordinary), resultText(shadowed))
+	assert.NotContains(t, resultText(shadowed), hidden)
+	assert.NotContains(t, resultText(shadowed), musterNamespace)
 }
 
 func TestPlatformLoginChecksPresetLabelExclusionsBeforeSignIn(t *testing.T) {
