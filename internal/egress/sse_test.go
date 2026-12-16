@@ -62,10 +62,10 @@ func TestClientRecordsSSELifecycle(t *testing.T) {
 		return metrics
 	}
 	activeName := "muster.sse.client.active_streams"
-	resumedName := "muster.sse.client.resumed_streams"
+	resumeName := "muster.sse.client.resume_requests"
 	metrics := collect()
 	require.EqualValues(t, 1, metrics[activeName].(metricdata.Sum[int64]).DataPoints[0].Value)
-	resumes := metrics[resumedName].(metricdata.Sum[int64]).DataPoints
+	resumes := metrics[resumeName].(metricdata.Sum[int64]).DataPoints
 	require.Len(t, resumes, 1)
 	require.EqualValues(t, 1, resumes[0].Value)
 	require.Empty(t, resumes[0].Attributes.ToSlice())
@@ -81,6 +81,13 @@ func TestClientRecordsSSELifecycle(t *testing.T) {
 		require.NoError(t, response.Body.Close())
 	}
 	require.NoError(t, held.Body.Close())
+
+	request, err = http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/json", nil)
+	require.NoError(t, err)
+	request.Header.Set("Last-Event-ID", "other-private-event-id")
+	nonSSE, err := client.Do(request)
+	require.NoError(t, err)
+	require.NoError(t, nonSSE.Body.Close())
 
 	request, err = http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/truncated", nil)
 	require.NoError(t, err)
@@ -102,6 +109,7 @@ func TestClientRecordsSSELifecycle(t *testing.T) {
 	require.NoError(t, canceled.Body.Close())
 
 	metrics = collect()
+	require.EqualValues(t, 2, metrics[resumeName].(metricdata.Sum[int64]).DataPoints[0].Value)
 	active := metrics[activeName].(metricdata.Sum[int64]).DataPoints
 	require.Len(t, active, 1)
 	require.Zero(t, active[0].Value)

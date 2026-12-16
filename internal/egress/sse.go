@@ -19,7 +19,7 @@ import (
 type sseMetrics struct {
 	active   metric.Int64UpDownCounter
 	duration metric.Float64Histogram
-	resumed  metric.Int64Counter
+	resumes  metric.Int64Counter
 }
 
 func newSSEMetrics(meter metric.Meter) sseMetrics {
@@ -33,12 +33,12 @@ func newSSEMetrics(meter metric.Meter) sseMetrics {
 	if err != nil {
 		otel.Handle(err)
 	}
-	resumed, err := meter.Int64Counter("muster.sse.client.resumed_streams",
-		metric.WithDescription("Outbound SSE responses opened by a request containing Last-Event-ID."), metric.WithUnit("{stream}"))
+	resumes, err := meter.Int64Counter("muster.sse.client.resume_requests",
+		metric.WithDescription("Outbound HTTP GET requests containing an SSE resume cursor."), metric.WithUnit("{request}"))
 	if err != nil {
 		otel.Handle(err)
 	}
-	return sseMetrics{active: active, duration: duration, resumed: resumed}
+	return sseMetrics{active: active, duration: duration, resumes: resumes}
 }
 
 var outboundSSE = newSSEMetrics(otel.Meter(observability.TracerName))
@@ -49,6 +49,10 @@ type sseTransport struct {
 }
 
 func (t sseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	ctx := req.Context()
+	if req.Method == http.MethodGet && req.Header.Get("Last-Event-ID") != "" && t.metrics.resumes != nil {
+		t.metrics.resumes.Add(ctx, 1)
+	}
 	resp, err := t.base.RoundTrip(req)
 	if err != nil || resp == nil || resp.Body == nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return resp, err
@@ -59,12 +63,8 @@ func (t sseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return resp, nil
 	}
 
-	ctx := req.Context()
 	if t.metrics.active != nil {
 		t.metrics.active.Add(ctx, 1)
-	}
-	if req.Header.Get("Last-Event-ID") != "" && t.metrics.resumed != nil {
-		t.metrics.resumed.Add(ctx, 1)
 	}
 	resp.Body = &sseBody{ReadCloser: resp.Body, ctx: ctx, started: time.Now(), metrics: t.metrics}
 	return resp, nil
