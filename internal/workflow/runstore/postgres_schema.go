@@ -7,6 +7,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+
+	"github.com/giantswarm/muster/v5/pkg/observability"
 )
 
 // The tables of the run store.
@@ -204,7 +209,16 @@ var ErrSchemaNewer = errors.New("the workflow run store's schema is newer than t
 // schema owner has applied it. When runtimeRole names a separate login, it is
 // granted what the run store does on every start. Replicas migrating at once
 // serialise on an advisory lock; the second finds nothing left to do.
-func migrate(ctx context.Context, pool *pgxpool.Pool, runtimeRole string) error {
+func migrate(ctx context.Context, pool *pgxpool.Pool, runtimeRole string) (migrationErr error) {
+	ctx, span := otel.Tracer(observability.TracerName).Start(ctx, "postgres.migrate")
+	defer func() {
+		if migrationErr != nil {
+			span.SetAttributes(attribute.String("error.type", fmt.Sprintf("%T", migrationErr)))
+			span.SetStatus(codes.Error, "")
+		}
+		span.End()
+	}()
+
 	version, err := schemaVersion(ctx, pool)
 	if err != nil {
 		return err

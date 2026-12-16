@@ -9,6 +9,7 @@ import (
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/chatgptlogin"
 	configPkg "github.com/giantswarm/muster/v5/internal/config"
+	"github.com/giantswarm/muster/v5/internal/egress"
 	"github.com/giantswarm/muster/v5/pkg/logging"
 	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 )
@@ -24,7 +25,9 @@ type deviceCodeClient interface {
 
 // newChatGPTDeviceClient is the device-code sign-in of a chatgptDeviceCode App.
 func newChatGPTDeviceClient(app configPkg.ProviderAppConfig) deviceCodeClient {
-	return &chatgptlogin.Client{Issuer: app.Issuer, ClientID: app.ClientID, TokenEndpoint: app.TokenEndpoint}
+	client := egress.NewClient(egress.Platform)
+	client.Timeout = pkgoauth.DefaultHTTPTimeout
+	return &chatgptlogin.Client{Issuer: app.Issuer, ClientID: app.ClientID, TokenEndpoint: app.TokenEndpoint, HTTP: client}
 }
 
 // grantDeviceCodeApp answers core_auth_login app=<name> for a device-code App:

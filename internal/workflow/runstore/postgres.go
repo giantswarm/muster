@@ -12,6 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/giantswarm/muster/v5/pkg/observability"
 )
 
 // PostgresOptions name the database: the login muster runs as, and
@@ -42,7 +44,7 @@ func OpenPostgres(ctx context.Context, opts PostgresOptions) (*Postgres, error) 
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	pool, err := pgxpool.New(ctx, opts.DSN)
+	pool, err := openPostgresPool(ctx, opts.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("failed to configure the workflow run store's database: %w", err)
 	}
@@ -74,12 +76,21 @@ func (p *Postgres) asOwner(ctx context.Context, f func(*pgxpool.Pool) error) err
 	if p.opts.MigrateDSN == "" {
 		return f(p.pool)
 	}
-	owner, err := pgxpool.New(ctx, p.opts.MigrateDSN)
+	owner, err := openPostgresPool(ctx, p.opts.MigrateDSN)
 	if err != nil {
 		return fmt.Errorf("failed to configure the workflow run store's owner connection: %w", err)
 	}
 	defer owner.Close()
 	return f(owner)
+}
+
+func openPostgresPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	config.ConnConfig.Tracer = observability.NewPostgresTracer()
+	return pgxpool.NewWithConfig(ctx, config)
 }
 
 // Close implements Store.
