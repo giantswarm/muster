@@ -73,7 +73,11 @@ func (r *Registry) presetMaySelect(name string, u Unlisted, labels ServerLabels,
 	if !included {
 		return false
 	}
+	entry := Entry{Kind: KindEntryTool, Server: u.Server}
 	for _, rule := range p.Exclude {
+		if labelExclusionUnknown(rule, entry, labels) {
+			return false
+		}
 		if _, certain := ruleMayMatch(rule, u, labels); certain {
 			return false
 		}

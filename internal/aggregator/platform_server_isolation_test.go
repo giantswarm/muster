@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpgoserver "github.com/mark3labs/mcp-go/server"
@@ -72,9 +73,15 @@ func TestScopedResourceReadChecksPresetLabelExclusions(t *testing.T) {
 		resources: []mcp.Resource{{URI: "slack://guide", Name: "guide"}},
 	}}
 	require.NoError(t, a.registry.Register(ctx, ServerRegistration{Name: platformSlack}, client))
+	const chat = "public-agents/chat"
+	toolAndResource := &selectorResourceClient{mockMCPClient: mockMCPClient{
+		tools:     []mcp.Tool{{Name: "read"}},
+		resources: []mcp.Resource{{URI: "slack://guide", Name: "guide"}},
+	}}
+	require.NoError(t, a.registry.Register(ctx, ServerRegistration{Name: chat}, toolAndResource))
 	presets, err := toolset.NewRegistry(toolset.PresetsConfig{
 		"slack-resources": {
-			Include: []toolset.Rule{{Server: platformSlack}},
+			Include: []toolset.Rule{{Server: platformSlack}, {Server: chat}},
 			Exclude: []toolset.Rule{{Label: "unsafe"}},
 		},
 	})
@@ -91,6 +98,12 @@ func TestScopedResourceReadChecksPresetLabelExclusions(t *testing.T) {
 	require.True(t, result.IsError)
 	assert.Contains(t, resultText(result), "not found")
 	assert.Zero(t, client.reads)
+	args["server"] = chat
+	result, err = meta.ExecuteTool(ctx, "get_resource", args)
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	assert.Contains(t, resultText(result), "not found")
+	assert.Zero(t, toolAndResource.reads)
 
 	api.RegisterMCPServerManager(&stubMCPServerManager{servers: map[string]api.MCPServerInfo{
 		platformSlack: {Name: "slack", Key: platformSlack},
@@ -106,9 +119,10 @@ func TestPlatformServerSelectorReadsAConnectorWithoutToolsCapability(t *testing.
 	a := platformSelectorAggregator(t)
 	ctx := toolset.ContextWithBound(testSessionCtx(), []string{"server:" + platformSlack})
 	backend := mcpgoserver.NewMCPServer("slack", "1", mcpgoserver.WithResourceCapabilities(false, false))
-	backend.AddResource(mcp.NewResource("slack://guide", "guide"), func(_ context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
+	read := func(_ context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
 		return []mcp.ResourceContents{mcp.TextResourceContents{URI: req.Params.URI, Text: "guide from a resource-only connector"}}, nil
-	})
+	}
+	backend.AddResource(mcp.NewResource("slack://guide", "guide"), read)
 	httpServer := httptest.NewServer(mcpgoserver.NewStreamableHTTPServer(backend))
 	t.Cleanup(httpServer.Close)
 	client := internalmcp.NewStreamableHTTPClientWithHeaders(httpServer.URL+"/mcp", nil)
@@ -123,6 +137,13 @@ func TestPlatformServerSelectorReadsAConnectorWithoutToolsCapability(t *testing.
 	require.False(t, result.IsError, resultText(result))
 	assert.Equal(t, "guide from a resource-only connector", resultText(result))
 	assert.Equal(t, platformSlack, result.Meta[metatools.MetaKeyResolvedServer])
+
+	backend.AddResource(mcp.NewResource("slack://updated", "updated guide"), read)
+	a.refreshNonOAuthCapabilities(platformSlack, refreshByPoll)
+	result, err = meta.ExecuteTool(ctx, "get_resource", map[string]any{"uri": "slack://updated", "server": "slack"})
+	require.NoError(t, err)
+	require.False(t, result.IsError, resultText(result))
+	assert.Equal(t, "guide from a resource-only connector", resultText(result))
 }
 
 type selectorAuthStore struct {
@@ -158,13 +179,13 @@ func TestAmbiguousPlatformSelectorDoesNotAdoptHeldGrant(t *testing.T) {
 	api.RegisterOAuthHandler(handler)
 	t.Cleanup(func() { api.RegisterOAuthHandler(nil) })
 	meta := registerPlatformSelectorMetaTools(t, a)
-	scoped := toolset.ContextWithBound(ctx, []string{"server:" + platformSlack, "server:" + otherSlack, "tool:core_auth_login"})
+	scoped := toolset.ContextWithBound(ctx, []string{"server:" + platformSlack, "server:" + otherSlack, "tool:core_auth_login", "tool:core_auth_status"})
 
 	for _, scope := range []struct {
 		name      string
 		selectors []string
 	}{
-		{"exact", []string{"server:" + platformSlack, "server:" + otherSlack, "tool:core_auth_login"}},
+		{"exact", []string{"server:" + platformSlack, "server:" + otherSlack, "tool:core_auth_login", "tool:core_auth_status"}},
 		{"pattern", []string{"preset:full"}},
 	} {
 		t.Run(scope.name, func(t *testing.T) {
@@ -174,6 +195,7 @@ func TestAmbiguousPlatformSelectorDoesNotAdoptHeldGrant(t *testing.T) {
 				args map[string]any
 			}{
 				{"call_tool", map[string]any{"name": "core_auth_login", "arguments": map[string]any{"server": "slack"}}},
+				{"call_tool", map[string]any{"name": "core_auth_status", "arguments": map[string]any{"server": "slack", "auth_urls": true}}},
 				{"get_resource", map[string]any{"uri": "slack://guide", "server": "slack"}},
 			} {
 				result, err := meta.ExecuteTool(ctx, call.tool, call.args)
@@ -195,6 +217,38 @@ func TestAmbiguousPlatformSelectorDoesNotAdoptHeldGrant(t *testing.T) {
 	a.ListToolsForContext(scoped)
 	received := backend.received()
 	assert.NotZero(t, len(received[string(mcp.MethodInitialize)])+len(received[string(mcp.MethodServerDiscover)]))
+}
+
+func TestAmbiguousPlatformSelectorPreservesFamilyRoutes(t *testing.T) {
+	a := platformSelectorAggregator(t)
+	cache := oauthstore.NewInMemoryCapabilityStore(time.Hour)
+	t.Cleanup(cache.Stop)
+	a.capabilityStore = cache
+	registerPlatformSelectorAuthServer(t, a, platformSlack)
+	registerPlatformSelectorAuthServer(t, a, otherSlack)
+	require.NoError(t, a.registry.RegisterPendingAuth(PendingAuthRegistration{
+		ServerRegistration: ServerRegistration{Name: "k8s", Family: &api.MCPServerFamily{Name: "kubernetes", InstanceArg: "cluster"}},
+		URL:                "https://k8s.example.com",
+		AuthConfig:         &api.MCPServerAuth{ForwardToken: true},
+	}))
+	current := sessionContext("fresh", "alice")
+	older := sessionContext("older", "bob")
+	getServerInfo(t, a.registry, "k8s").MarkRolled()
+	require.NoError(t, cache.Set(current, "fresh", "k8s", &oauthstore.Capabilities{Tools: []mcp.Tool{mcp.NewTool("pods")}}))
+	require.NoError(t, cache.Set(older, "older", "k8s", &oauthstore.Capabilities{
+		Tools:    []mcp.Tool{mcp.NewTool("pods", mcp.WithString("cluster"))},
+		ListedAt: time.Now().Add(-time.Hour),
+	}))
+	a.ListToolsForContext(current)
+	const familyTool = "x_kubernetes_pods"
+	require.Equal(t, "cluster", a.registry.FamilyInstanceArgFor(familyTool))
+	meta := registerPlatformSelectorMetaTools(t, a)
+	older = toolset.ContextWithBound(older, []string{"preset:full"})
+
+	result, err := meta.ExecuteTool(older, "get_resource", map[string]any{"uri": "slack://guide", "server": "slack"})
+	require.NoError(t, err)
+	assert.Contains(t, resultText(result), "ambiguous")
+	assert.Equal(t, "cluster", a.registry.FamilyInstanceArgFor(familyTool))
 }
 
 func TestExactAuthLogoutDoesNotFollowAPlatformAlias(t *testing.T) {

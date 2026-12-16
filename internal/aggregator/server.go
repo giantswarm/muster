@@ -1978,7 +1978,7 @@ func (a *AggregatorServer) GetTools() []mcp.Tool {
 //
 // A server the caller of ctx may not see contributes nothing (visibility.go).
 func (a *AggregatorServer) GetToolsForSession(ctx context.Context, sessionID string, wait readyWait) []mcp.Tool {
-	return a.registry.ToolsForSessionViewOf(a.sessionView(ctx, sessionID, wait), seesFunc(api.CallerVisibility(ctx)))
+	return a.registry.toolsForSessionView(a.sessionView(ctx, sessionID, wait), seesFunc(api.CallerVisibility(ctx)), !api.UsesCatalogueSnapshot(ctx))
 }
 
 // GetResourcesForSession returns a session-specific view of all available resources.

@@ -225,12 +225,27 @@ func (r *Registry) resolvePreset(name string, entries []Entry, labels ServerLabe
 	}
 	for _, rule := range p.Exclude {
 		for i, e := range entries {
-			if ruleMatches(rule, e, labels) {
+			if labelExclusionUnknown(rule, e, labels) || ruleMatches(rule, e, labels) {
 				delete(matched, i)
 			}
 		}
 	}
 	return matched
+}
+
+// A preset cannot admit a connector when it cannot check a label exclusion.
+// The contributing member supplies the labels of a family tool.
+func labelExclusionUnknown(rule Rule, e Entry, labels ServerLabels) bool {
+	if rule.Label == "" || e.Kind != KindEntryTool {
+		return false
+	}
+	if labels == nil {
+		return true
+	}
+	if len(e.Servers) == 0 {
+		return labels(e.Server) == nil
+	}
+	return slices.ContainsFunc(e.Servers, func(server string) bool { return labels(server) == nil })
 }
 
 // ruleMatches evaluates one preset rule against one entry.

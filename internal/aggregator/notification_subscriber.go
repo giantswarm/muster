@@ -175,8 +175,8 @@ func closedConnection(err error) bool {
 		errors.Is(err, net.ErrClosed)
 }
 
-// relistDeclared lists what client serves: tools always, resources and
-// prompts only when the server declared the capability at its handshake. The
+// relistDeclared lists what client serves, using the last handshake to skip
+// tools on resource-only servers and to decide whether to list resources and prompts. The
 // protocol reserves resources/list and prompts/list for servers that offer
 // them, and most servers muster aggregates offer tools alone, so their
 // re-listing is one request instead of three. A failed tools listing is the
@@ -196,10 +196,10 @@ func closedConnection(err error) bool {
 // listing is safe to repeat. The repeat dials a new connection, which meets
 // the new process and recovers the session.
 func relistDeclared(ctx context.Context, client MCPClient, subject string, trigger refreshTrigger) ([]mcp.Tool, []mcp.Resource, []mcp.Prompt, error) {
-	tools, err := client.ListTools(ctx)
+	tools, err := listConnectorTools(ctx, client)
 	if err != nil && closedConnection(err) && ctx.Err() == nil {
 		logging.Debug("Aggregator", "Capability refresh (%s): listing tools for %s met a closed connection, listing again: %v", trigger, subject, err)
-		tools, err = client.ListTools(ctx)
+		tools, err = listConnectorTools(ctx, client)
 	}
 	if err != nil {
 		return nil, nil, nil, err

@@ -309,10 +309,12 @@ func TestPlatformServerSelectorResourceRead(t *testing.T) {
 	assert.Equal(t, mcp.BlobResourceContents{URI: "slack://logo", MIMEType: "image/png", Blob: "AAH/"}, embedded.Resource)
 
 	excluded := toolset.ContextWithBound(ctx, []string{"preset:excluded"})
+	excluded = toolset.ContextWithSource(excluded, toolset.Source{Present: true, Raw: "server:" + platformSlack})
 	refused, err := meta.ExecuteTool(excluded, "get_resource", args)
 	require.NoError(t, err)
 	require.True(t, refused.IsError)
 	assert.Contains(t, resultText(refused), "not found")
+	assert.Equal(t, 2, client.reads, "the request header cannot widen the bound toolset")
 
 	registerPlatformSelectorAuthServer(t, a, otherSlack)
 	result, err = meta.ExecuteTool(ctx, "get_resource", args)

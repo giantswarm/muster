@@ -1750,6 +1750,10 @@ func (r *ServerRegistry) ToolsForSessionView(caps map[string]*oauthstore.Capabil
 // (every server when sees is nil): a server the caller may not see
 // contributes nothing, as if it were not registered.
 func (r *ServerRegistry) ToolsForSessionViewOf(caps map[string]*oauthstore.Capabilities, sees func(serverName string) bool) []mcp.Tool {
+	return r.toolsForSessionView(caps, sees, true)
+}
+
+func (r *ServerRegistry) toolsForSessionView(caps map[string]*oauthstore.Capabilities, sees func(serverName string) bool, publishRoutes bool) []mcp.Tool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -1763,7 +1767,11 @@ func (r *ServerRegistry) ToolsForSessionViewOf(caps map[string]*oauthstore.Capab
 		}
 	}
 
-	return r.assembleExposedTools(contributions)
+	tools, pass := r.assembleExposedToolsPass(contributions)
+	if publishRoutes {
+		r.applyRouting(pass)
+	}
+	return tools
 }
 
 // sessionCapabilities reads what every server offered the session in one

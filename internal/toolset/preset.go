@@ -266,11 +266,8 @@ func (r *Registry) presetNamesServer(name, server string, labels ServerLabels) b
 	preset := r.presets[name]
 	entry := Entry{Kind: KindEntryTool, Server: server}
 	for _, rule := range preset.Exclude {
-		if rule.Label != "" && (labels == nil || labels(server) == nil) {
-			// A server grant cannot bypass a label exclusion we cannot check.
-			return false
-		}
-		if (rule.Server != "" || rule.Label != "") && ruleMatches(rule, entry, labels) {
+		if labelExclusionUnknown(rule, entry, labels) ||
+			(rule.Server != "" || rule.Label != "") && ruleMatches(rule, entry, labels) {
 			return false
 		}
 	}
