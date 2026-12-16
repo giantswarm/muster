@@ -320,7 +320,8 @@ type MCPServerFamily struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.providerApps) || size(self.providerApps) == 0 || (has(self.forwardToken) && self.forwardToken) || (has(self.forwardIdentity) && self.forwardIdentity)",message="providerApps attaches the person's App tokens to a connection made as the person, so it needs forwardToken or forwardIdentity"
 // +kubebuilder:validation:XValidation:rule="!has(self.grantScope) || self.grantScope != 'subject' || (self.type == 'oauth' && !(has(self.forwardToken) && self.forwardToken) && !(has(self.tokenExchange) && has(self.tokenExchange.enabled) && self.tokenExchange.enabled))",message="grantScope subject files the grant of a per-server OAuth sign-in under the person, so it needs type oauth and neither forwardToken nor tokenExchange"
 // +kubebuilder:validation:XValidation:rule="!has(self.grantScope) || !has(self.authorizationServer) || !has(self.authorizationServer.grantScope) || self.grantScope == self.authorizationServer.grantScope",message="grantScope and authorizationServer.grantScope disagree: set one of them, or both to the same value"
-// +kubebuilder:validation:XValidation:rule="!has(self.principalAudience) || ((!has(self.type) || self.type == 'none') && !(has(self.forwardToken) && self.forwardToken) && !(has(self.forwardIdentity) && self.forwardIdentity) && !has(self.tokenExchange) && !has(self.authorizationServer) && (!has(self.providerApps) || size(self.providerApps) == 0) && (!has(self.requiredAudiences) || size(self.requiredAudiences) == 0))",message="principalAudience reaches the server as the organization principal only, so it takes type none and no forwardToken, forwardIdentity, tokenExchange, authorizationServer, providerApps or requiredAudiences"
+// +kubebuilder:validation:XValidation:rule="!has(self.principalAudience) || ((!has(self.type) || self.type == 'none') && !(has(self.forwardToken) && self.forwardToken) && !(has(self.forwardIdentity) && self.forwardIdentity) && !has(self.tokenExchange) && !has(self.authorizationServer) && (!has(self.providerApps) || size(self.providerApps) == 0) && (!has(self.requiredAudiences) || size(self.requiredAudiences) == 0))",message="principalAudience reaches the server with the organization principal's token or a person's grant of grantApp only, so it takes type none and no forwardToken, forwardIdentity, tokenExchange, authorizationServer, providerApps or requiredAudiences"
+// +kubebuilder:validation:XValidation:rule="!has(self.grantApp) || has(self.principalAudience)",message="grantApp lets people reach a server for the organization principal with their grant of a provider App, so it needs principalAudience"
 // +kubebuilder:validation:XValidation:rule="!has(self.tokenExchange) || !has(self.tokenExchange.idJAG) || (self.type == 'oauth' && !(has(self.forwardToken) && self.forwardToken) && !(has(self.forwardIdentity) && self.forwardIdentity) && (!has(self.requiredAudiences) || size(self.requiredAudiences) == 0) && (!has(self.providerApps) || size(self.providerApps) == 0))",message="ID-JAG requires type oauth without forwarding, requiredAudiences or providerApps"
 type MCPServerAuth struct {
 	// Type specifies the authentication type.
@@ -473,16 +474,17 @@ type MCPServerAuth struct {
 	SigV4 *MCPServerSigV4 `json:"sigv4,omitempty" yaml:"sigv4,omitempty"`
 
 	// PrincipalAudience is this server's client ID at muster's Dex. Set, the
-	// server serves the organization principal of its namespace
-	// (muster's aggregator.oauth.server.organizationPrincipals) and no one
-	// else: muster reaches it only for calls made as that principal, on the
-	// principal's own connection, and refuses every other caller, a person
-	// included, without connecting.
+	// server is one for the organization principal of its namespace
+	// (muster's aggregator.oauth.server.organizationPrincipals): muster
+	// reaches it on the principal's own connection with the principal's token,
+	// and a person only through grantApp, with the person's own grant of a
+	// provider App. No Dex identity of a person ever goes to it.
 	//
-	// On every request muster sends `Authorization: Bearer <ID token>`, the
-	// principal's token from muster's Dex for this audience (client
-	// credentials with the scope audience:server:client_id:<principalAudience>),
-	// renewed before it expires. Its iss is muster's Dex, its aud
+	// On every request of the principal's connection muster sends
+	// `Authorization: Bearer <ID token>`, the principal's token from muster's
+	// Dex for this audience (client credentials with the scope
+	// audience:server:client_id:<principalAudience>), renewed before it
+	// expires. Its iss is muster's Dex, its aud
 	// [<principalAudience>, <principal's client ID>], its azp the principal's
 	// client ID and its sub Dex's encoding of that client; it names no
 	// organization, so the server maps azp to the organization in its own
@@ -501,6 +503,26 @@ type MCPServerAuth struct {
 	// +kubebuilder:validation:MaxLength=256
 	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9_-]+$`
 	PrincipalAudience string `json:"principalAudience,omitempty" yaml:"principalAudience,omitempty"`
+
+	// GrantApp names a provider App of muster's configuration
+	// (aggregator.providerApps[].name) and lets the people who see this
+	// server for the organization principal reach it too: each on a
+	// connection of their own, with their own grant of the App, its access
+	// token in `Authorization: Bearer`, refreshed by muster when it is due. A
+	// person who has not granted the App is answered auth_required with the
+	// App's sign-in (core_auth_login app=<grantApp>), and the server connects
+	// once they have granted it.
+	//
+	// muster sends the grant only to a URL the platform lists for the App in
+	// its own configuration (aggregator.providerApps[].serverURLs); a server
+	// naming an App that is not configured, or at a URL the App does not
+	// list, is Failed (reason GrantAppNotAllowed) and muster reads no grant
+	// for it.
+	//
+	// Only next to principalAudience. Allowed in an organization's namespace.
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`
+	GrantApp string `json:"grantApp,omitempty" yaml:"grantApp,omitempty"`
 }
 
 // MCPServerSigV4 configures AWS Signature Version 4 signing for an MCP server.

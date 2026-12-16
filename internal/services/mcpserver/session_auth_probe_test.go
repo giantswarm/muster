@@ -188,12 +188,12 @@ func TestStartSessionAuthServerAfterConfigurationUpdate(t *testing.T) {
 	assert.Equal(t, int32(1), hookCalls.Load(), "the restart with the new definition must register the server pending auth")
 }
 
-// TestStartPrincipalOnlyServerSendsNothing: a server that serves the
-// organization principal only refuses every request without the principal's
-// token, initialize included. muster opens no connection to it at start --
-// not even the anonymous probe a forwardToken server gets -- and the server
-// settles in Awaiting Session, registered for the principal's session.
-func TestStartPrincipalOnlyServerSendsNothing(t *testing.T) {
+// TestStartPrincipalServerSendsNothing: a server for the organization
+// principal refuses every request without a caller's own credential,
+// initialize included. muster opens no connection to it at start -- not even
+// the anonymous probe a forwardToken server gets -- and the server settles in
+// Awaiting Session, registered for the sessions of the callers it serves.
+func TestStartPrincipalServerSendsNothing(t *testing.T) {
 	var requests atomic.Int32
 	mcpServer := server.NewMCPServer("beekeeper", "1.0.0")
 	streamable := server.NewStreamableHTTPServer(mcpServer, server.WithStateful(true))

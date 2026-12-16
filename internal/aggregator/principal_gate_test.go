@@ -320,7 +320,7 @@ func TestDispatchLineNamesThePrincipal(t *testing.T) {
 	require.Empty(t, principalAttrs(context.Background()))
 }
 
-// While its principal-only server has no connection on the principal's
+// While its server for the principal has no connection on the principal's
 // session, the principal's call fails as the server being unavailable, not as
 // outside a toolset that names the server: the toolset sees listed tools only.
 // Once the server is connected, a tool the toolset refuses stays refused.
@@ -345,9 +345,9 @@ func TestPrincipalCallToAnUnavailableServer(t *testing.T) {
 	})
 }
 
-// A principal-only server's registration waits for no sign-in, and its log
-// line does not send anyone to core_auth_login.
-func TestRegisterPendingAuthNamesAPrincipalOnlyServer(t *testing.T) {
+// A server for an organization's principal waits for no sign-in at its
+// registration, and its log line does not send anyone to core_auth_login.
+func TestRegisterPendingAuthNamesAServerForAnOrganizationsPrincipal(t *testing.T) {
 	var buf bytes.Buffer
 	logging.InitForCLI(logging.LevelInfo, &buf)
 	t.Cleanup(func() { logging.InitForCLI(logging.LevelInfo, os.Stderr) })
@@ -357,6 +357,6 @@ func TestRegisterPendingAuthNamesAPrincipalOnlyServer(t *testing.T) {
 		URL:                beekeeperURL,
 		AuthConfig:         &api.MCPServerAuth{PrincipalAudience: "beekeeper"},
 	}))
-	require.Contains(t, buf.String(), "Registered principal-only server: org-bumblebee/beekeeper")
+	require.Contains(t, buf.String(), "Registered server for an organization's principal: org-bumblebee/beekeeper")
 	require.NotContains(t, buf.String(), "core_auth_login")
 }

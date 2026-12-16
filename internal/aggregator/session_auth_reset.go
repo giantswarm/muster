@@ -34,6 +34,8 @@ func sessionAuthInvalidated(previous, current *api.MCPServerAuth) (bool, string)
 	switch {
 	case prev.PrincipalAudience != cur.PrincipalAudience:
 		return true, "principalAudience"
+	case prev.GrantApp != cur.GrantApp:
+		return true, "grantApp"
 	case prev.ForwardToken != cur.ForwardToken:
 		return true, "forwardToken"
 	case prev.ForwardIdentity != cur.ForwardIdentity:

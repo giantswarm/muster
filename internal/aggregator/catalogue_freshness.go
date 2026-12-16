@@ -199,7 +199,7 @@ func (a *AggregatorServer) freshenSessionView(ctx context.Context, sessionID str
 func (a *AggregatorServer) dropRefusedEntries(ctx context.Context, caps map[string]*oauthstore.Capabilities) {
 	for serverName := range caps {
 		info, _ := a.registry.GetServerInfo(serverName)
-		if principalOnlyRefusal(ctx, info) != nil {
+		if principalServerAccessRefusal(ctx, info) != nil {
 			delete(caps, serverName)
 		}
 	}

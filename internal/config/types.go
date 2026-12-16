@@ -20,7 +20,8 @@ type MusterConfig struct {
 	// empty ({}), every namespace; otherwise the namespaces whose labels
 	// match. Workflow objects, events and the broker's default Secret
 	// namespace stay in Namespace. A server outside Namespace is keyed and
-	// exposed with its namespace and gets no identity from muster.
+	// exposed with its namespace and gets no person's Dex identity and no
+	// identity of muster (api.ValidateServerNamespace).
 	MCPServerNamespaceSelector *LabelSelector `yaml:"mcpServerNamespaceSelector,omitempty"`
 	// MCPServerNamespaceSelectors selects the same namespaces with a list of
 	// label selectors, ORed: a namespace is served when at least one entry
@@ -36,7 +37,7 @@ type MusterConfig struct {
 	// server of Namespace would, though its key stays "public-agents/slack".
 	// It changes the names only: a namespace selector or an organization
 	// principal still decides whether muster serves the namespace's
-	// MCPServers, and such a server still gets no identity from muster. A
+	// MCPServers, and such a server still gets no person's Dex identity. A
 	// server here that would share an exposed name with a server of
 	// Namespace, or that takes an organization namespace's prefix, is refused
 	// (Failed) while that one exists (api.ShadowingServer). Names, not a label selector: a label change must
@@ -329,6 +330,16 @@ type ProviderAppConfig struct {
 	// GitUser is the user name sent with the App's token for git (default
 	// "x-access-token", GitHub's; "oauth2" for GitLab).
 	GitUser string `yaml:"gitUser,omitempty"`
+
+	// ServerURLs are the MCP server URLs (spec.url) a person's grant of the
+	// App may be sent to, as the access token in Authorization, by an
+	// MCPServer that names the App in spec.auth.grantApp. Each is listed and
+	// compared as principalAudiences[].urls are (normalizeServerURL). The
+	// platform sets it in muster's configuration, which no one who writes
+	// MCPServers in an organization's namespace can change: without it, such
+	// a writer could have muster send people's grants to a URL of their
+	// choice. Empty: no MCPServer receives the App's grant in Authorization.
+	ServerURLs []string `yaml:"serverURLs,omitempty"`
 }
 
 // CredentialProviderConfig configures muster as a credential provider of

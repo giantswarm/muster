@@ -9,9 +9,6 @@ import (
 )
 
 func TestParseProcNetAddr(t *testing.T) {
-	if !peerProcessSupported {
-		t.Skip("Linux-only")
-	}
 	ip, port, ok := parseProcNetAddr("0100007F:1F90")
 	require.True(t, ok)
 	require.Equal(t, "127.0.0.1", ip.String())

@@ -97,10 +97,11 @@ func (a *AggregatorServer) sessionAuthStatus(ctx context.Context) pkgoauth.AuthS
 			}
 		}
 	}
-	// Nor, for anyone but an organization principal, is a server that serves
-	// the organization principal only.
+	// Nor is a server for an organization's principal the caller may not
+	// use: one without a credential for a person, or off the platform's
+	// lists.
 	for name, info := range servers {
-		if principalOnlyRefusal(ctx, info) != nil {
+		if principalServerAccessRefusal(ctx, info) != nil {
 			delete(servers, name)
 		}
 	}
@@ -139,7 +140,11 @@ func (a *AggregatorServer) sessionAuthStatus(ctx context.Context) pkgoauth.AuthS
 		}
 
 		var serverStatus pkgoauth.SessionServerStatus
-		if hasSession {
+		var appGrantError string
+		appGrant := reachedWithGrant(ctx, info)
+		if hasSession && appGrant {
+			serverStatus, appGrantError = a.appGrantStatus(ctx, sub, sessionID, info)
+		} else if hasSession {
 			serverStatus = a.determineSessionAuthStatus(sub, sessionID, name, info)
 		} else if info.RequiresSessionAuth() {
 			serverStatus = pkgoauth.SessionServerStatusAuthRequired
@@ -166,10 +171,21 @@ func (a *AggregatorServer) sessionAuthStatus(ctx context.Context) pkgoauth.AuthS
 		if ssoAttemptFailed && serverStatus != pkgoauth.SessionServerStatusConnected {
 			status.Error = a.ssoTracker.SSOFailureReason(sub, name)
 		}
+		if appGrant {
+			// A person reaches the server with their grant of its App, which
+			// belongs to them: core_auth_login grants the App.
+			status.Kind = pkgoauth.ServerAuthKindGrant
+			status.GrantScope = api.GrantScopeSubject
+			status.App = grantAppOf(info)
+			status.Error = appGrantError
+		}
 
 		switch status.Status {
 		case pkgoauth.SessionServerStatusAuthRequired, pkgoauth.SessionServerStatusReauthRequired:
-			if authInfo := info.GetAuthInfo(); authInfo != nil {
+			if app, ok := a.providerApps.get(status.App); ok {
+				status.Issuer = app.Issuer
+				status.Scope = app.Scopes
+			} else if authInfo := info.GetAuthInfo(); authInfo != nil {
 				status.Issuer = authInfo.Issuer
 				status.Scope = authInfo.Scope
 			} else {
@@ -217,8 +233,8 @@ func serverAuthKind(info *ServerInfo) pkgoauth.ServerAuthKind {
 // needsGrant reports whether the server is reached with a grant the person
 // obtains through core_auth_login: a server registered for interactive
 // authentication (only those carry an AuthConfig) that neither forwards nor
-// exchanges the person's muster token, nor serves the organization principal
-// only.
+// exchanges the person's muster token, nor is one for an organization's
+// principal (whose grant, for a person, is a provider App's: appGrantStatus).
 func needsGrant(info *ServerInfo) bool {
 	return info.RequiresSessionAuth() && !ShouldUseTokenExchange(info) && !ShouldUseTokenForwarding(info) && !ShouldUsePrincipalToken(info)
 }
@@ -578,7 +594,7 @@ func (a *AggregatorServer) establishSSOConnection(
 			return ssoConnectFailed
 		}
 	}
-	if err := principalOnlyRefusal(ctx, serverInfo); err != nil {
+	if err := principalServerAccessRefusal(ctx, serverInfo); err != nil {
 		logging.Info("Aggregator", "SSO: not connecting: %v", err)
 		return ssoConnectFailed
 	}
@@ -620,6 +636,9 @@ func (a *AggregatorServer) establishSSOConnection(
 
 	// Token exchange takes precedence over token forwarding
 	switch {
+	case ShouldUsePrincipalToken(serverInfo) && reachedWithGrant(ctx, serverInfo):
+		result, err = EstablishConnectionWithAppGrant(ctx, a, serverInfo)
+		ssoMethod = "the person's grant of provider App " + grantAppOf(serverInfo)
 	case ShouldUsePrincipalToken(serverInfo):
 		result, err = EstablishConnectionAsPrincipal(ctx, a, serverInfo)
 		ssoMethod = "the organization principal's token"

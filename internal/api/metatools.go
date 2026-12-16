@@ -136,6 +136,10 @@ type ServerAuthInfo struct {
 	// Family is the family the server's tools are grouped under; a call to
 	// one selects the server with the family's instance argument.
 	Family string `json:"family,omitempty"`
+	// App is the provider App whose grant connects the caller to the server
+	// (spec.auth.grantApp): core_auth_login, for the server or with
+	// app=<App>, answers the App's sign-in.
+	App string `json:"app,omitempty"`
 }
 
 // metaToolsDataProvider stores the registered MetaToolsDataProvider implementation.

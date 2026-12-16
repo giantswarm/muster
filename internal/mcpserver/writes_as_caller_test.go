@@ -55,6 +55,15 @@ func (s *stubMusterClient) store(obj *musterv1alpha1.MCPServer) {
 
 func (s *stubMusterClient) IsKubernetesMode() bool { return !s.filesystem }
 
+// ListMCPServers lists the existing server, as the API server would: a read,
+// so it does not weaken the guard on writes.
+func (s *stubMusterClient) ListMCPServers(context.Context, string) ([]musterv1alpha1.MCPServer, error) {
+	if s.existing == nil {
+		return nil, nil
+	}
+	return []musterv1alpha1.MCPServer{*s.existing.DeepCopy()}, nil
+}
+
 func (s *stubMusterClient) GetMCPServer(_ context.Context, name, namespace string) (*musterv1alpha1.MCPServer, error) {
 	if obj, ok := s.written[name]; ok {
 		return obj.DeepCopy(), nil

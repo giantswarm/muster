@@ -1,5 +1,5 @@
 name: "tool-approval-connector-settings"
-description: "An MCPServer's spec.approval sets Allow, Ask or Block per tool with a rule for the rest: list_tools, filter_tools and describe_tool report each tool's effective approval and whether the caller is a connector admin, a Block tool is hidden and refused by call_tool, and a server without approval is Allow, not reviewed, and a call that asks is refused where muster cannot ask"
+description: "An MCPServer's spec.approval sets Allow, Ask or Block per tool with a rule for the rest: list_tools, filter_tools and describe_tool report each tool's effective approval, a Block tool is hidden and refused by call_tool, and a server without approval is Allow, not reviewed, and a call that asks is refused where muster cannot ask"
 category: "behavioral"
 concept: "mcpserver"
 tags: ["approval", "metatools", "mcpserver"]
@@ -62,8 +62,7 @@ steps:
         name: "x_github_get_issue"
         approval.setting: "allow"
         approval.source: "tool"
-        connectorAdmin: true
-      not_contains: ["\"new\""]
+      not_contains: ["\"new\"", "connectorAdmin"]
 
   - id: "describe-tool-following-the-rule"
     tool: "test_call_meta_tool"
@@ -107,7 +106,7 @@ steps:
     expected:
       success: true
       contains: ["x_github_get_issue", "x_github_merge_pull_request"]
-      not_contains: ["x_github_delete_repository"]
+      not_contains: ["x_github_delete_repository", "connectorAdmin"]
 
   - id: "blocked-tool-refused"
     tool: "test_call_meta_tool"

@@ -87,3 +87,26 @@ func TestRegisterOrganizationPrincipals_PlainHTTPForHostsOfEveryNamespaceOnly(t 
 	require.NoError(t, register(config.PrivateHost{Host: "tools.internal.example.com"}))
 	require.ErrorContains(t, register(config.PrivateHost{Host: "tools.internal.example.com", Namespaces: []string{"public-agents"}}), "is not an https URL")
 }
+
+// The provider Apps' serverURLs reach the grant listing, and a URL that does
+// not validate stops muster at start. An App without serverURLs, as every App
+// of an installation from before them, lists nothing.
+func TestRegisterGrantAppListing(t *testing.T) {
+	t.Cleanup(func() { api.RegisterGrantAppListing(nil) })
+	apps := []config.ProviderAppConfig{
+		{Name: "my-workspaces-app", Issuer: "https://github.com/apps/my-workspaces-app", ServerURLs: []string{"https://beekeeper.example.com/mcp"}},
+		{Name: "gitlab", Issuer: "https://gitlab.example.com"},
+	}
+
+	require.NoError(t, registerGrantAppListing(apps, nil))
+	require.NoError(t, api.GrantAppRefusal("my-workspaces-app", "https://BEEKEEPER.example.com:443/mcp/"))
+	require.ErrorIs(t, api.GrantAppRefusal("my-workspaces-app", "https://evil.example.com/mcp"), api.ErrGrantAppNotAllowed)
+	require.ErrorIs(t, api.GrantAppRefusal("gitlab", "https://beekeeper.example.com/mcp"), api.ErrGrantAppNotAllowed)
+
+	require.NoError(t, registerGrantAppListing(nil, nil))
+	require.ErrorIs(t, api.GrantAppRefusal("my-workspaces-app", "https://beekeeper.example.com/mcp"), api.ErrGrantAppNotAllowed)
+
+	plain := []config.ProviderAppConfig{{Name: "my-workspaces-app", ServerURLs: []string{"http://tools.internal.example.com/mcp"}}}
+	require.ErrorContains(t, registerGrantAppListing(plain, nil), "providerApps my-workspaces-app: serverURLs: \"http://tools.internal.example.com/mcp\" is not an https URL")
+	require.NoError(t, registerGrantAppListing(plain, []string{"tools.internal.example.com"}))
+}

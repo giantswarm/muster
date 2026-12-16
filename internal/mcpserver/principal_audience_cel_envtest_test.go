@@ -17,7 +17,8 @@ import (
 
 // TestPrincipalAudienceCELEnvtest applies MCPServers to a real kube-apiserver
 // with the generated CRD: principalAudience is admitted on a streamable-http
-// server, and only without a person's sign-in, token or grants.
+// server, and only without a person's sign-in, token or grants other than
+// grantApp's, which needs principalAudience.
 // api.ValidatePrincipalAudience is the same rule for filesystem mode
 // (TestValidatePrincipalAudience).
 //
@@ -42,14 +43,14 @@ func TestPrincipalAudienceCELEnvtest(t *testing.T) {
 	k8s, err := kubernetesclient.New(cfg)
 	require.NoError(t, err)
 
-	const rejection = "principalAudience reaches the server as the organization principal only"
+	const rejection = "principalAudience reaches the server with the organization principal's token or a person's grant of grantApp only"
 	tests := []struct {
 		name       string
 		serverType string
 		auth       *musterv1alpha1.MCPServerAuth
 		rejected   string
 	}{
-		{name: "principal-only", auth: &musterv1alpha1.MCPServerAuth{PrincipalAudience: "beekeeper"}},
+		{name: "principal-audience", auth: &musterv1alpha1.MCPServerAuth{PrincipalAudience: "beekeeper"}},
 		{name: "type-none", auth: &musterv1alpha1.MCPServerAuth{Type: "none", PrincipalAudience: "pro"}},
 		{name: "sse", serverType: "sse", auth: &musterv1alpha1.MCPServerAuth{PrincipalAudience: "beekeeper"},
 			rejected: "auth.principalAudience is only allowed when type is streamable-http"},
@@ -59,6 +60,11 @@ func TestPrincipalAudienceCELEnvtest(t *testing.T) {
 		{name: "token-exchange", auth: &musterv1alpha1.MCPServerAuth{PrincipalAudience: "beekeeper",
 			TokenExchange: &musterv1alpha1.TokenExchangeConfig{Enabled: true, DexTokenEndpoint: "https://dex.example.com/token", ConnectorID: "muster"}}, rejected: rejection},
 		{name: "required-audiences", auth: &musterv1alpha1.MCPServerAuth{PrincipalAudience: "beekeeper", RequiredAudiences: []string{"k8s"}}, rejected: rejection},
+		{name: "grant-app", auth: &musterv1alpha1.MCPServerAuth{PrincipalAudience: "beekeeper", GrantApp: "my-workspaces-app"}},
+		{name: "grant-app-alone", auth: &musterv1alpha1.MCPServerAuth{GrantApp: "my-workspaces-app"},
+			rejected: "grantApp lets people reach a server for the organization principal with their grant of a provider App, so it needs principalAudience"},
+		{name: "grant-app-no-app-name", auth: &musterv1alpha1.MCPServerAuth{PrincipalAudience: "beekeeper", GrantApp: "My_App"}, rejected: "spec.auth.grantApp"},
+		{name: "grant-app-forwarding", auth: &musterv1alpha1.MCPServerAuth{PrincipalAudience: "beekeeper", GrantApp: "my-workspaces-app", ForwardToken: true}, rejected: rejection},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
