@@ -31,26 +31,25 @@ func TestGetResourceReadsFromTheSelectedPlatformServer(t *testing.T) {
 	const uri = "slack://guide"
 	const blobURI = "slack://logo"
 	const key = "public-agents/slack"
+	const local = "files"
 	server := mcpserver.NewMCPServer("resource fixture", "test")
 	var reads atomic.Int32
-	server.AddTool(mcp.NewTool("list_tools", mcp.WithString("resolve_server")),
-		func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			if req.GetArguments()["resolve_server"] != "slack" {
-				return mcp.NewToolResultError("unexpected selector"), nil
-			}
-			result := mcp.NewToolResultText("Server: " + key)
-			result.Meta = mcp.NewMetaFromMap(map[string]any{"io.giantswarm.muster/resolved-server": key})
-			return result, nil
-		})
 	server.AddTool(mcp.NewTool("describe_resource", mcp.WithString("uri"), mcp.WithString("server")),
 		func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			args := req.GetArguments()
-			if args["uri"] != uri || args["server"] != key {
+			if args["uri"] != uri {
 				return mcp.NewToolResultError("unexpected metadata request"), nil
 			}
-			return mcp.NewToolResultText(`{"uri":"slack://guide","server":"public-agents/slack","name":"Slack guide","description":"How to send a message","mimeType":"text/plain"}`), nil
+			switch args["server"] {
+			case "slack", key:
+				return mcp.NewToolResultText(`{"uri":"slack://guide","server":"public-agents/slack","name":"Slack guide","description":"How to send a message","mimeType":"text/plain"}`), nil
+			case local:
+				return mcp.NewToolResultText(`{"uri":"slack://guide","server":"files","name":"Slack guide","description":"How to send a message","mimeType":"text/plain"}`), nil
+			default:
+				return mcp.NewToolResultError("unexpected metadata selector"), nil
+			}
 		})
-	server.AddTool(mcp.NewTool("get_resource", mcp.WithString("uri"), mcp.WithString("server"), mcp.WithString("expected_server")),
+	server.AddTool(mcp.NewTool("get_resource", mcp.WithString("uri"), mcp.WithString("server")),
 		func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			reads.Add(1)
 			args := req.GetArguments()
@@ -58,18 +57,19 @@ func TestGetResourceReadsFromTheSelectedPlatformServer(t *testing.T) {
 				return mcp.NewToolResultError("unknown URI"), nil
 			}
 			switch args["server"] {
-			case "slack":
-				if args["expected_server"] != key {
-					return mcp.NewToolResultError("expected the preflight key"), nil
-				}
-				result := mcp.NewToolResultText("Send a message from the platform Slack connector.")
+			case "slack", key, local:
+				result := mcp.NewToolResultText("Send a message from the selected connector.")
 				if args["uri"] == blobURI {
 					result = mcp.NewToolResultText("[Binary data]")
 					result.Content = append(result.Content, mcp.NewEmbeddedResource(mcp.BlobResourceContents{
 						URI: blobURI, MIMEType: "image/png", Blob: "AAH/",
 					}))
 				}
-				result.Meta = mcp.NewMetaFromMap(map[string]any{"io.giantswarm.muster/resolved-server": key})
+				resolved := key
+				if args["server"] == local {
+					resolved = local
+				}
+				result.Meta = mcp.NewMetaFromMap(map[string]any{"io.giantswarm.muster/resolved-server": resolved})
 				return result, nil
 			case "org-a/slack":
 				return mcp.NewToolResultText("Organization Slack guide."), nil
@@ -80,37 +80,42 @@ func TestGetResourceReadsFromTheSelectedPlatformServer(t *testing.T) {
 	httpServer := httptest.NewServer(mcpserver.NewStreamableHTTPServer(server))
 	t.Cleanup(httpServer.Close)
 
-	previousFlags, previousServer := getFlags, getServer
-	serverFlag := getCmd.Flags().Lookup("server")
-	previousChanged := serverFlag.Changed
+	previousFlags, previousServer, previousRead := getFlags, getServer, getResourceContents
+	serverFlag, readFlag := getCmd.Flags().Lookup("server"), getCmd.Flags().Lookup("read")
+	previousServerChanged, previousReadChanged := serverFlag.Changed, readFlag.Changed
 	t.Cleanup(func() {
-		getFlags, getServer = previousFlags, previousServer
-		serverFlag.Changed = previousChanged
+		getFlags, getServer, getResourceContents = previousFlags, previousServer, previousRead
+		serverFlag.Changed, readFlag.Changed = previousServerChanged, previousReadChanged
 	})
 	getFlags = cli.CommandFlags{Endpoint: httpServer.URL + "/mcp", OutputFormat: "json", Quiet: true}
 	cmd := &cobra.Command{}
 	cmd.SetContext(t.Context())
-	require.NoError(t, getCmd.ParseFlags([]string{"--server", key}))
 	var err error
-	out := captureStdout(t, func() { err = runGet(cmd, []string{"resource", uri}) })
-	require.NoError(t, err)
-	var metadata map[string]string
-	require.NoError(t, json.Unmarshal([]byte(out), &metadata))
-	assert.Equal(t, "Slack guide", metadata["name"])
-	assert.Equal(t, "How to send a message", metadata["description"])
-	assert.Equal(t, key, metadata["server"])
-	assert.Zero(t, reads.Load(), "a full-key command describes the resource without reading from the backend")
+	selectors := []struct{ selector, key string }{{"slack", key}, {key, key}, {local, local}}
+	for _, selection := range selectors {
+		require.NoError(t, getCmd.ParseFlags([]string{"--server", selection.selector, "--read=false"}))
+		out := captureStdout(t, func() { err = runGet(cmd, []string{"resource", uri}) })
+		require.NoError(t, err)
+		var metadata map[string]string
+		require.NoError(t, json.Unmarshal([]byte(out), &metadata))
+		assert.Equal(t, "Slack guide", metadata["name"])
+		assert.Equal(t, "How to send a message", metadata["description"])
+		assert.Equal(t, selection.key, metadata["server"])
+	}
+	assert.Zero(t, reads.Load(), "the metadata path does not read the resource")
+	for _, selection := range selectors {
+		require.NoError(t, getCmd.ParseFlags([]string{"--server", selection.selector, "--read"}))
+		out := captureStdout(t, func() { err = runGet(cmd, []string{"resource", uri}) })
+		require.NoError(t, err)
+		var resource map[string]string
+		require.NoError(t, json.Unmarshal([]byte(out), &resource))
+		assert.Equal(t, map[string]string{
+			"uri": uri, "server": selection.key, "content": "Send a message from the selected connector.",
+		}, resource)
+	}
 
-	require.NoError(t, getCmd.ParseFlags([]string{"--server", "slack"}))
-	out = captureStdout(t, func() { err = runGet(cmd, []string{"resource", uri}) })
-	require.NoError(t, err)
-	var resource map[string]string
-	require.NoError(t, json.Unmarshal([]byte(out), &resource))
-	assert.Equal(t, map[string]string{
-		"uri": uri, "server": key, "content": "Send a message from the platform Slack connector.",
-	}, resource)
-
-	out = captureStdout(t, func() { err = runGet(cmd, []string{"resource", blobURI}) })
+	require.NoError(t, getCmd.ParseFlags([]string{"--server", "slack", "--read"}))
+	out := captureStdout(t, func() { err = runGet(cmd, []string{"resource", blobURI}) })
 	require.NoError(t, err)
 	var binary struct {
 		Server string

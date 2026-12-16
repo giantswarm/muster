@@ -48,7 +48,9 @@ func (a *AggregatorServer) bindAuthApproval(ctx context.Context, tool string, ar
 		return args, nil
 	}
 	selector, _ := args[resourceServerArg].(string)
-	if selector == "" {
+	// A namespaced key is already pinned. Keep its original arguments so
+	// an approval issued by an older replica can still be consumed.
+	if selector == "" || api.IsTenantMCPServerKey(selector) {
 		return args, nil
 	}
 	key, err := a.resolveAuthServer(ctx, tool, args, selector)
@@ -57,6 +59,8 @@ func (a *AggregatorServer) bindAuthApproval(ctx context.Context, tool string, ar
 	}
 	bound := maps.Clone(args)
 	bound[resourceServerArg] = key
-	bound[api.ExactAuthServerArg] = true
+	if !api.IsTenantMCPServerKey(key) {
+		bound[api.ExactAuthServerArg] = true
+	}
 	return bound, nil
 }

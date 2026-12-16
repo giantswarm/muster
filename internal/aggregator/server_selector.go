@@ -57,7 +57,7 @@ func (a *AggregatorServer) ResolveMCPServerSelector(ctx context.Context, selecto
 	if err != nil {
 		return "", err
 	}
-	if len(matches) == 0 && len(namespaceCandidates) == 1 && api.IsServerListingSelector(ctx) {
+	if len(matches) == 0 && len(namespaceCandidates) == 1 && api.AllowsServerSelectorRefresh(ctx) {
 		for key := range namespaceCandidates {
 			caps := load().caps
 			candidate := map[string]*oauthstore.Capabilities{key: caps[key]}

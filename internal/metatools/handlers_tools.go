@@ -81,7 +81,7 @@ type filterToolsOptions struct {
 // of a tool remain available through describe_tool.
 func (p *Provider) handleListTools(ctx context.Context, args map[string]any) (*api.CallToolResult, error) {
 	if selector, _ := args[ArgResolveServer].(string); selector != "" {
-		serverName, err := api.ResolveMCPServerSelector(api.WithServerListingSelector(ctx), selector)
+		serverName, err := api.ResolveMCPServerSelector(api.WithServerSelectorRefresh(ctx), selector)
 		switch {
 		case api.IsNotFound(err):
 			return textResult(err.Error()), nil

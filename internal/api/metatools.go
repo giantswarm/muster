@@ -207,16 +207,28 @@ func UsesCatalogueSnapshot(ctx context.Context) bool {
 	return snapshot
 }
 
-type selectorListingContextKey struct{}
+type selectorRefreshContextKey struct{}
 
-// WithServerListingSelector permits refreshing stale catalogue data for a
-// sole visible candidate in an interactive listing.
-func WithServerListingSelector(ctx context.Context) context.Context {
-	return context.WithValue(ctx, selectorListingContextKey{}, true)
+// WithServerSelectorRefresh permits refreshing stale catalogue data for a
+// sole visible candidate during discovery or resource selection.
+func WithServerSelectorRefresh(ctx context.Context) context.Context {
+	return context.WithValue(ctx, selectorRefreshContextKey{}, true)
 }
 
-func IsServerListingSelector(ctx context.Context) bool {
-	return ctx.Value(selectorListingContextKey{}) == true
+func AllowsServerSelectorRefresh(ctx context.Context) bool {
+	return ctx.Value(selectorRefreshContextKey{}) == true
+}
+
+type resourceServerSelectorContextKey struct{}
+
+// WithResourceServerSelector permits resource-only servers in selector scope.
+func WithResourceServerSelector(ctx context.Context) context.Context {
+	return context.WithValue(ctx, resourceServerSelectorContextKey{}, true)
+}
+
+// IsResourceServerSelector reports whether the scope is for a resource.
+func IsResourceServerSelector(ctx context.Context) bool {
+	return ctx.Value(resourceServerSelectorContextKey{}) == true
 }
 
 type resourceOnlyReadContextKey struct{}

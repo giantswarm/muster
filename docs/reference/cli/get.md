@@ -12,7 +12,7 @@ Available resource types:
   workflow            - Get workflow definition and details (by name)
   workflow-run        - Get a workflow run with its steps (by run ID)
   tool                - Get MCP tool details including input schema (by name)
-  resource            - Get MCP resource metadata or read from a platform server by bare name
+  resource            - Get MCP resource metadata or read its contents with --read
   prompt              - Get MCP prompt details including arguments (by name)
 
 Examples:
@@ -23,12 +23,12 @@ Examples:
   muster get tool core_service_list
   muster get resource auth://status
   muster get resource file:///readme --server files
+  muster get resource file:///readme --server files --read
   muster get prompt code_review
 
 A resource or prompt of an aggregated server is shown with that server.
 Use --server to select the server of a URI that several servers expose.
-A bare name that resolves to a platform server reads its contents.
-A server key selects the resource metadata.
+Use --read to retrieve contents. The default output is resource metadata.
 
 Note: The aggregator server must be running (use 'muster serve') before using these commands.
 
@@ -49,6 +49,7 @@ muster get <type> <name|uri|id>
       --no-headers[=true|false]   Suppress header row in table output
   -o, --output string             Output format (table, wide, json, yaml) (default "table")
   -q, --quiet[=true|false]        Suppress non-essential output
+      --read[=true|false]         Read resource contents (for resource only)
       --server string             Select the server of a resource (for resource only)
 ```
 

@@ -17,6 +17,8 @@ var getFlags cli.CommandFlags
 // getServer picks the server of a resource URI several servers expose.
 var getServer string
 
+var getResourceContents bool
+
 // Available resource types for autocompletion
 var getResourceTypes = []string{
 	api.ResourceTypeService,
@@ -216,7 +218,7 @@ Available resource types:
   workflow            - Get workflow definition and details (by name)
   workflow-run        - Get a workflow run with its steps (by run ID)
   tool                - Get MCP tool details including input schema (by name)
-  resource            - Get MCP resource metadata or read from a platform server by bare name
+  resource            - Get MCP resource metadata or read its contents with --read
   prompt              - Get MCP prompt details including arguments (by name)
 
 Examples:
@@ -227,12 +229,12 @@ Examples:
   muster get tool core_service_list
   muster get resource auth://status
   muster get resource file:///readme --server files
+  muster get resource file:///readme --server files --read
   muster get prompt code_review
 
 A resource or prompt of an aggregated server is shown with that server.
 Use --server to select the server of a URI that several servers expose.
-A bare name that resolves to a platform server reads its contents.
-A server key selects the resource metadata.
+Use --read to retrieve contents. The default output is resource metadata.
 
 Note: The aggregator server must be running (use 'muster serve') before using these commands.`,
 	Args: cobra.ExactArgs(2),
@@ -253,6 +255,7 @@ func init() {
 	rootCmd.AddCommand(getCmd)
 	cli.RegisterCommonFlags(getCmd, &getFlags)
 	getCmd.Flags().StringVar(&getServer, "server", "", "Select the server of a resource (for resource only)")
+	getCmd.Flags().BoolVar(&getResourceContents, "read", false, "Read resource contents (for resource only)")
 }
 
 func runGet(cmd *cobra.Command, args []string) error {
@@ -261,6 +264,9 @@ func runGet(cmd *cobra.Command, args []string) error {
 
 	if getServer != "" && getMCPResourceTypes[resourceType] != api.MCPPrimitiveResource {
 		return fmt.Errorf("--server applies to get resource only")
+	}
+	if getResourceContents && getMCPResourceTypes[resourceType] != api.MCPPrimitiveResource {
+		return fmt.Errorf("--read applies to get resource only")
 	}
 
 	// Check if this is an MCP primitive type
@@ -353,18 +359,12 @@ func runGetMCPTool(cmd *cobra.Command, executor *cli.ToolExecutor, name string) 
 // runGetMCPResource describes a resource or reads its contents from the selected server.
 func runGetMCPResource(cmd *cobra.Command, executor *cli.ToolExecutor, uri string) error {
 	ctx := cmd.Context()
-	if getServer != "" && !api.IsTenantMCPServerKey(getServer) {
-		key, err := executor.ResolveServer(ctx, getServer)
+	if getResourceContents {
+		read, err := executor.ReadMCPResource(ctx, uri, getServer)
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to read resource: %w", err)
 		}
-		if key != getServer {
-			read, err := executor.ReadMCPResource(ctx, uri, getServer, key)
-			if err != nil {
-				return fmt.Errorf("failed to read resource: %w", err)
-			}
-			return cli.FormatMCPResourceRead(read, executor.GetOptions().Format)
-		}
+		return cli.FormatMCPResourceRead(read, executor.GetOptions().Format)
 	}
 	resource, err := executor.GetMCPResource(ctx, uri, getServer)
 	if err != nil {

@@ -43,7 +43,7 @@ func (p *Provider) toolsetServers(ctx context.Context, handler api.MetaToolsHand
 		if cat.admitsServer(server, false) || awaitingSignIn()[server] {
 			return true
 		}
-		return cat.admitsServer(server, true) && api.ServerProvidesResourcesWithoutTools(ctx, server)
+		return api.IsResourceServerSelector(ctx) && cat.admitsServer(server, true) && api.ServerProvidesResourcesWithoutTools(ctx, server)
 	}, true, nil
 }
 

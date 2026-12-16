@@ -402,7 +402,7 @@ func resolveResourceServer(ctx context.Context, selector string) (string, error)
 	if api.IsTenantMCPServerKey(selector) {
 		return selector, nil
 	}
-	return api.ResolveMCPServerSelector(ctx, selector)
+	return api.ResolveMCPServerSelector(api.WithResourceServerSelector(api.WithServerSelectorRefresh(ctx)), selector)
 }
 
 // Only a resolved platform alias can use the resource-only exception.

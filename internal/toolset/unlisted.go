@@ -2,6 +2,7 @@ package toolset
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -35,12 +36,16 @@ func (r *Registry) MaySelect(ts Toolset, u Unlisted, labels ServerLabels) bool {
 
 // MaySelectAcross checks whether one unlisted tool can satisfy every layer.
 // When a layer can only match named tools, test those names against the
-// entire stack. Otherwise the server-wide discovery check remains optimistic
-// about tools and annotations the server has yet to advertise.
+// entire stack. For open-ended selectors, require a concrete name and
+// annotation consistent with the server and every layer.
 func (r *Registry) MaySelectAcross(layers []Toolset, u Unlisted, labels ServerLabels) bool {
-	if u.Name != "" {
-		return r.unlistedMatchesLayers(layers, u, labels)
+	if len(layers) == 0 {
+		return true
 	}
+	if u.Name != "" {
+		return r.unlistedWitness(layers, u, u.Name, labels)
+	}
+	var candidates []string
 	for _, layer := range layers {
 		var names []string
 		open := false
@@ -58,16 +63,39 @@ func (r *Registry) MaySelectAcross(layers []Toolset, u Unlisted, labels ServerLa
 		}
 		if !open {
 			for _, name := range names {
-				candidate := u
-				candidate.Name = name
-				if r.unlistedMatchesLayers(layers, candidate, labels) {
+				if r.unlistedWitness(layers, u, name, labels) {
 					return true
 				}
 			}
 			return false
 		}
+		candidates = append(candidates, names...)
 	}
-	return r.unlistedMatchesLayers(layers, u, labels)
+	if !r.unlistedMatchesLayers(layers, u, labels) {
+		return false
+	}
+	for _, suffix := range []string{"tool", "list", "read"} {
+		candidates = append(candidates, u.Prefix+suffix)
+	}
+	return slices.ContainsFunc(candidates, func(name string) bool {
+		return u.names(name) && r.unlistedWitness(layers, u, name, labels)
+	})
+}
+
+// unlistedWitness checks both possible read-only annotations on one tool.
+// The same annotation must satisfy the whole toolset stack.
+func (r *Registry) unlistedWitness(layers []Toolset, u Unlisted, name string, labels ServerLabels) bool {
+	entry := Entry{Kind: KindEntryTool, Name: name, Server: u.Server}
+	if u.Family != "" {
+		entry.Server, entry.Servers = u.Family, []string{u.Server}
+	}
+	for _, readOnly := range []bool{false, true} {
+		entry.ReadOnly = readOnly
+		if !slices.ContainsFunc(layers, func(layer Toolset) bool { return !r.selects(layer, entry, labels) }) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Registry) unlistedPresetIncludes(preset string, u Unlisted, labels ServerLabels, names []string, open bool) ([]string, bool) {
@@ -86,9 +114,27 @@ func (r *Registry) unlistedPresetIncludes(preset string, u Unlisted, labels Serv
 		default:
 			may, _ := ruleMayMatch(rule, u, labels)
 			open = open || may
+			if may && rule.Pattern != "" {
+				names = append(names, unlistedPatternExamples(rule.Pattern, u.Prefix)...)
+			}
 		}
 	}
 	return names, open
+}
+
+// unlistedPatternExamples derives candidates from an include glob. The
+// caller checks each one with ordinary matching before offering sign-in.
+func unlistedPatternExamples(pattern, prefix string) []string {
+	head := pattern[:strings.IndexAny(pattern, `*?[\`)]
+	var examples []string
+	for _, fill := range []string{"", "tool", strings.TrimPrefix(prefix, head)} {
+		sample := strings.NewReplacer("*", fill, "?", "a").Replace(pattern)
+		examples = append(examples, sample)
+		if strings.HasPrefix(prefix, head) {
+			examples = append(examples, prefix+strings.TrimPrefix(sample, head))
+		}
+	}
+	return examples
 }
 
 func (r *Registry) unlistedMatchesLayers(layers []Toolset, u Unlisted, labels ServerLabels) bool {

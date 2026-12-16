@@ -229,8 +229,8 @@ type ResourceBlob struct {
 }
 
 // ReadResource reads the selected resource and returns the canonical server key.
-func ReadResource(ctx context.Context, call ToolCaller, uri, server, expectedServer string) (ResourceRead, error) {
-	result, err := call(ctx, ToolGetResource, map[string]any{ArgServer: server, ArgExpectedServer: expectedServer, "uri": uri})
+func ReadResource(ctx context.Context, call ToolCaller, uri, server string) (ResourceRead, error) {
+	result, err := call(ctx, ToolGetResource, map[string]any{ArgServer: server, "uri": uri})
 	if err != nil {
 		return ResourceRead{}, fmt.Errorf("%s failed: %w", ToolGetResource, err)
 	}
