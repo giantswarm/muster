@@ -40,23 +40,16 @@ func (p *Provider) toolsetServers(ctx context.Context, handler api.MetaToolsHand
 		return admitted
 	})
 	return func(server string) bool {
-		if cat.admitsServer(server, false) || awaitingSignIn()[server] {
-			return true
-		}
-		return api.IsResourceServerSelector(ctx) && cat.admitsServer(server, true) && api.ServerProvidesResourcesWithoutTools(ctx, server)
+		return cat.admitsServer(server) || awaitingSignIn()[server]
 	}, true, nil
 }
 
 // admitsServer checks that every layer selects a tool on server or names its
-// exact key. Preset server rules can stand in for selected tools only
-// when the caller checks that the connector offers resources and no tools.
-func (c *scopedCatalogue) admitsServer(server string, resourceOnly bool) bool {
+// exact key inline.
+func (c *scopedCatalogue) admitsServer(server string) bool {
 	for _, l := range c.layers {
 		inline := slices.Contains(l.ts.Selectors, toolset.Selector{Kind: toolset.KindServer, Name: server})
-		if l.res.ContainsServer(server) || inline {
-			continue
-		}
-		if !resourceOnly || !c.namesServer(l.ts, server) {
+		if !l.res.ContainsServer(server) && !inline {
 			return false
 		}
 	}

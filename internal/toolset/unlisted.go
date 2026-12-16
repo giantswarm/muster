@@ -127,14 +127,62 @@ func (r *Registry) unlistedPresetIncludes(preset string, u Unlisted, labels Serv
 func unlistedPatternExamples(pattern, prefix string) []string {
 	head := pattern[:strings.IndexAny(pattern, `*?[\`)]
 	var examples []string
-	for _, fill := range []string{"", "tool", strings.TrimPrefix(prefix, head)} {
-		sample := strings.NewReplacer("*", fill, "?", "a").Replace(pattern)
+	for i, fill := range []string{"", "tool", strings.TrimPrefix(prefix, head)} {
+		sample := exampleGlobMatch(pattern, fill, i)
 		examples = append(examples, sample)
 		if strings.HasPrefix(prefix, head) {
 			examples = append(examples, prefix+strings.TrimPrefix(sample, head))
 		}
 	}
 	return examples
+}
+
+func exampleGlobMatch(pattern, fill string, variant int) string {
+	var example strings.Builder
+	for i := 0; i < len(pattern); i++ {
+		switch pattern[i] {
+		case '*':
+			example.WriteString(fill)
+		case '?':
+			example.WriteByte("abc"[variant])
+		case '\\':
+			i++
+			if i < len(pattern) {
+				example.WriteByte(pattern[i])
+			}
+		case '[':
+			class, sample := exampleGlobClass(pattern[i:], variant)
+			if class == "" {
+				return ""
+			}
+			example.WriteRune(sample)
+			i += len(class) - 1
+		default:
+			example.WriteByte(pattern[i])
+		}
+	}
+	return example.String()
+}
+
+func exampleGlobClass(pattern string, variant int) (string, rune) {
+	for end := 1; end < len(pattern); end++ {
+		if pattern[end] != ']' {
+			continue
+		}
+		class := pattern[:end+1]
+		if _, err := filepath.Match(class, "a"); err != nil {
+			continue
+		}
+		samples := []rune(class + "abcxyzABCXYZ019_-")
+		for i := range samples {
+			sample := samples[(i+variant)%len(samples)]
+			if matches, _ := filepath.Match(class, string(sample)); matches {
+				return class, sample
+			}
+		}
+		return "", 0
+	}
+	return "", 0
 }
 
 func (r *Registry) unlistedMatchesLayers(layers []Toolset, u Unlisted, labels ServerLabels) bool {

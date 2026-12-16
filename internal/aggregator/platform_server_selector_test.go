@@ -265,6 +265,7 @@ func TestPlatformServerSelectorResourceRead(t *testing.T) {
 	a := platformSelectorAggregator(t)
 	ctx := testSessionCtx()
 	client := &selectorResourceClient{mockMCPClient: mockMCPClient{
+		tools: []mcp.Tool{mcp.NewTool("read")},
 		resources: []mcp.Resource{
 			{URI: "slack://guide", Name: "guide"},
 			{URI: "slack://logo", Name: "logo"},

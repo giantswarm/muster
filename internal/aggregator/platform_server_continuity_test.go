@@ -3,9 +3,6 @@ package aggregator
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,11 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/muster/v5/internal/api"
-	internalmcp "github.com/giantswarm/muster/v5/internal/mcpserver"
 	"github.com/giantswarm/muster/v5/internal/metatools"
 	oauthstore "github.com/giantswarm/muster/v5/internal/oauth/store"
 	"github.com/giantswarm/muster/v5/internal/toolset"
-	"github.com/giantswarm/muster/v5/pkg/toolapproval"
 )
 
 type selectorCapabilityStore struct {
@@ -220,11 +215,6 @@ func TestPlatformServerSelectorKeepsLocalPrecedenceWhenConnectFinishes(t *testin
 	assert.Equal(t, 1, store.reads)
 }
 
-func TestPlatformResourceReadChecksToolsAfterReconnect(t *testing.T) {
-	t.Run("refresh reconnects", func(t *testing.T) { testPlatformResourceReadAfterReconnect(t, true) })
-	t.Run("read reconnects", func(t *testing.T) { testPlatformResourceReadAfterReconnect(t, false) })
-}
-
 func TestFullKeyResourceDispatchDiscoversPrincipalToolsOnFirstRequest(t *testing.T) {
 	const key = "org-bumblebee/beekeeper"
 	const uri = "bees://guide"
@@ -259,65 +249,6 @@ func TestFullKeyResourceDispatchDiscoversPrincipalToolsOnFirstRequest(t *testing
 			}
 		})
 	}
-}
-
-func testPlatformResourceReadAfterReconnect(t *testing.T, refresh bool) {
-	t.Helper()
-	a := platformSelectorAggregator(t)
-	ctx := toolset.ContextWithBound(testSessionCtx(), []string{"server:" + platformSlack})
-	var reads atomic.Int32
-	newBackend := func(hasTools bool) *mcpgoserver.StreamableHTTPServer {
-		backend := mcpgoserver.NewMCPServer("slack", "1", mcpgoserver.WithResourceCapabilities(false, false))
-		backend.AddResource(mcp.NewResource("slack://guide", "guide"), func(_ context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
-			reads.Add(1)
-			return []mcp.ResourceContents{mcp.TextResourceContents{URI: req.Params.URI, Text: "Slack guide"}}, nil
-		})
-		if hasTools {
-			backend.AddTool(mcp.NewTool("read"), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-				return mcp.NewToolResultText("Slack guide"), nil
-			})
-		}
-		return mcpgoserver.NewStreamableHTTPServer(backend,
-			mcpgoserver.WithStateful(true),
-			mcpgoserver.WithStreamableHTTPProtocolVersions(mcp.LATEST_LEGACY_PROTOCOL_VERSION),
-		)
-	}
-	var backend atomic.Pointer[mcpgoserver.StreamableHTTPServer]
-	backend.Store(newBackend(false))
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		backend.Load().ServeHTTP(w, r)
-	}))
-	t.Cleanup(server.Close)
-	client := internalmcp.NewStreamableHTTPClientWithHeaders(server.URL, nil)
-	t.Cleanup(func() { _ = client.Close() })
-	require.NoError(t, a.registry.Register(ctx, ServerRegistration{Name: platformSlack}, client))
-	require.Nil(t, client.ServerCapabilities().Tools)
-	registerApprovals(t, map[string]*api.MCPServerApproval{platformSlack: {Rule: toolapproval.ApprovalBlock}})
-	meta := registerPlatformSelectorMetaTools(t, a)
-	args := map[string]any{"uri": "slack://guide", "server": "slack"}
-
-	exactRead, err := meta.ExecuteTool(ctx, "get_resource", map[string]any{"uri": "slack://guide", "server": platformSlack})
-	require.NoError(t, err)
-	require.True(t, exactRead.IsError, resultText(exactRead))
-	assert.Contains(t, resultText(exactRead), "outside the toolset")
-	assert.Zero(t, reads.Load())
-
-	result, err := meta.ExecuteTool(ctx, "get_resource", args)
-	require.NoError(t, err)
-	require.False(t, result.IsError, resultText(result))
-	require.Equal(t, "Slack guide", resultText(result))
-	require.EqualValues(t, 1, reads.Load())
-
-	backend.Store(newBackend(true))
-	if refresh {
-		a.refreshNonOAuthCapabilities(platformSlack, refreshByPoll)
-	}
-	result, err = meta.ExecuteTool(ctx, "get_resource", args)
-	require.NoError(t, err)
-	require.True(t, result.IsError)
-	assert.Contains(t, resultText(result), "outside the toolset")
-	require.NotNil(t, client.ServerCapabilities().Tools, "the session recovered with the replacement backend")
-	assert.EqualValues(t, 1, reads.Load())
 }
 
 func TestPlatformLoginKeepsShadowingConnectorPrivate(t *testing.T) {

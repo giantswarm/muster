@@ -244,7 +244,7 @@ func (p *Provider) handleListResources(ctx context.Context, _ map[string]any) (*
 		return errResult, nil
 	}
 
-	resources, _, errResult := p.scopedResources(ctx, handler, "")
+	resources, _, errResult := p.scopedResources(ctx, handler)
 	if errResult != nil {
 		return errResult, nil
 	}
@@ -279,7 +279,7 @@ func (p *Provider) handleDescribeResource(ctx context.Context, args map[string]a
 		return errorResult(err.Error()), nil
 	}
 
-	resources, cat, errResult := p.scopedResources(ctx, handler, resolvedResourceAlias(selector, serverName))
+	resources, cat, errResult := p.scopedResources(ctx, handler)
 	if errResult != nil {
 		return errResult, nil
 	}
@@ -344,14 +344,11 @@ func (p *Provider) handleGetResource(ctx context.Context, args map[string]any) (
 	if err != nil {
 		return errorResult(err.Error()), nil
 	}
-	if expected, _ := args[ArgExpectedServer].(string); expected != "" && expected != serverName {
-		return errorResult(fmt.Sprintf("Server selection for %q changed. Resolve it again before reading the resource.", selector)), nil
-	}
 
 	// With a toolset bounding the request, a resource is readable only when
 	// its server is inside the toolset. Without one the read is unchanged.
 	if toolset.Scoped(ctx) {
-		resources, cat, errResult := p.scopedResources(ctx, handler, resolvedResourceAlias(selector, serverName))
+		resources, cat, errResult := p.scopedResources(ctx, handler)
 		if errResult != nil {
 			return errResult, nil
 		}
@@ -364,9 +361,6 @@ func (p *Provider) handleGetResource(ctx context.Context, args map[string]any) (
 		}
 		if !inside {
 			return cat.outsideError("resource", uri), nil
-		}
-		if serverName != "" && cat.isScoped() && !cat.res.ContainsServer(serverName) {
-			ctx = api.WithResourceOnlyRead(ctx)
 		}
 	}
 
@@ -402,16 +396,7 @@ func resolveResourceServer(ctx context.Context, selector string) (string, error)
 	if api.IsTenantMCPServerKey(selector) {
 		return selector, nil
 	}
-	return api.ResolveMCPServerSelector(api.WithResourceServerSelector(api.WithServerSelectorRefresh(ctx)), selector)
-}
-
-// Only a resolved platform alias can use the resource-only exception.
-// Exact resource calls keep the existing selected-tool requirement.
-func resolvedResourceAlias(selector, key string) string {
-	if selector != key {
-		return key
-	}
-	return ""
+	return api.ResolveMCPServerSelector(api.WithServerSelectorRefresh(ctx), selector)
 }
 
 // capabilityFilterArgs parses the arguments shared by filter_resources and
@@ -469,7 +454,7 @@ func (p *Provider) handleFilterResources(ctx context.Context, args map[string]an
 		return errResult, nil
 	}
 
-	resources, _, errResult := p.scopedResources(ctx, handler, "")
+	resources, _, errResult := p.scopedResources(ctx, handler)
 	if errResult != nil {
 		return errResult, nil
 	}

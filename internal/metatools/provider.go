@@ -337,11 +337,6 @@ func (p *Provider) GetTools() []api.ToolMetadata {
 					Required:    false,
 					Description: "Server to read from. Only needed when several servers expose the same URI; list_resources reports the server for every entry",
 				},
-				{
-					Name:        ArgExpectedServer,
-					Type:        api.ArgTypeString,
-					Description: "Previously resolved server key. The read is refused if the server selector now resolves to another key.",
-				},
 			},
 		},
 

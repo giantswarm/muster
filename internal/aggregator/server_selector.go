@@ -3,6 +3,7 @@ package aggregator
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -57,19 +58,31 @@ func (a *AggregatorServer) ResolveMCPServerSelector(ctx context.Context, selecto
 	if err != nil {
 		return "", err
 	}
-	if len(matches) == 0 && len(namespaceCandidates) == 1 && api.AllowsServerSelectorRefresh(ctx) {
+	// A decisive local key and a known ambiguity need no backend calls.
+	// Before selecting a platform key, recheck every stale same-name entry
+	// the caller may see. Another connector may now satisfy the toolset.
+	if api.AllowsServerSelectorRefresh(ctx) && len(matches) < 2 && len(namespaceCandidates) != 0 &&
+		(len(matches) == 0 || matches[0] != selector) {
+		caps := load().caps
+		candidates := make(map[string]*oauthstore.Capabilities, len(namespaceCandidates))
 		for key := range namespaceCandidates {
-			caps := load().caps
-			candidate := map[string]*oauthstore.Capabilities{key: caps[key]}
-			if a.freshenSessionView(ctx, sessionID, candidate, a.startReadyWait()) {
-				caps[key] = candidate[key]
-				refreshed, _ := api.ToolsetShows(scoped)
-				matches, err = a.serverSelectorCandidates(ctx, selector, func(key string) bool {
-					return view.Sees(key) && refreshed(key)
-				})
-				if err != nil {
-					return "", err
+			if caps[key] != nil {
+				candidates[key] = caps[key]
+			}
+		}
+		if a.freshenSessionView(ctx, sessionID, candidates, a.startReadyWait()) {
+			for key, entry := range candidates {
+				if info, ok := a.registry.GetServerInfo(key); ok && info.PredatesRoll(entry.ListedAt) {
+					return "", api.NewMCPServerNotFoundError(selector)
 				}
+			}
+			maps.Copy(caps, candidates)
+			refreshed, _ := api.ToolsetShows(scoped)
+			matches, err = a.serverSelectorCandidates(ctx, selector, func(key string) bool {
+				return view.Sees(key) && refreshed(key)
+			})
+			if err != nil {
+				return "", err
 			}
 		}
 	}
@@ -131,23 +144,4 @@ func (r *ServerRegistry) registeredSelectorKeys(selector string, namespaces []st
 		}
 	}
 	return exact, keys
-}
-
-// ServerProvidesResourcesWithoutTools reports whether the server listed
-// resources and zero tools, before the caller's approval settings apply.
-func (a *AggregatorServer) ServerProvidesResourcesWithoutTools(ctx context.Context, server string) bool {
-	info, exists := a.registry.GetServerInfo(server)
-	if !exists {
-		return false
-	}
-	if info.RequiresSessionAuth() {
-		if a.capabilityStore == nil {
-			return false
-		}
-		caps, err := a.capabilityStore.Get(ctx, getSessionIDFromContext(ctx), server)
-		return err == nil && caps != nil && !info.PredatesRoll(caps.ListedAt) && len(caps.Tools) == 0 && len(caps.Resources) > 0
-	}
-	info.mu.RLock()
-	defer info.mu.RUnlock()
-	return info.toolsVersion > 0 && len(info.Tools) == 0 && len(info.Resources) > 0
 }

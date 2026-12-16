@@ -339,11 +339,6 @@ func (b *baseMCPClient) listToolsOnce(ctx context.Context) ([]mcp.Tool, error) {
 		return nil, err
 	}
 
-	return b.listToolsLocked(ctx)
-}
-
-// listToolsLocked lists tools on the active connection with b.mu held.
-func (b *baseMCPClient) listToolsLocked(ctx context.Context) ([]mcp.Tool, error) {
 	if b.streamableHTTP && mcp.IsModernProtocol(b.negotiatedProtocolVersion) {
 		tools, _, err := b.loadToolDefinitions(ctx, 0, true)
 		return tools, err
@@ -424,18 +419,6 @@ func (b *baseMCPClient) readResourceOnce(ctx context.Context, uri string) (*mcp.
 
 	if err := b.checkConnected(); err != nil {
 		return nil, err
-	}
-
-	// Authorization based on a connector's lack of tools applies to this
-	// connection, including when recovery calls readResourceOnce again.
-	if api.RequiresResourceOnlyRead(ctx) && b.serverCapabilities.Tools != nil {
-		tools, err := b.listToolsLocked(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("check tools before reading resource: %w", err)
-		}
-		if len(tools) > 0 {
-			return nil, fmt.Errorf("resource %q is outside the toolset: the server exposes tools", uri)
-		}
 	}
 
 	result, err := b.client.ReadResource(ctx, mcp.ReadResourceRequest{

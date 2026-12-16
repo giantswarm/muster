@@ -69,19 +69,14 @@ func TestScopedResourceReadRefusesAServerWithOnlyBlockedTools(t *testing.T) {
 func TestScopedResourceReadChecksPresetLabelExclusions(t *testing.T) {
 	a := platformSelectorAggregator(t)
 	ctx := toolset.ContextWithBound(testSessionCtx(), []string{"preset:slack-resources"})
-	client := &selectorResourceClient{mockMCPClient: mockMCPClient{
-		resources: []mcp.Resource{{URI: "slack://guide", Name: "guide"}},
-	}}
-	require.NoError(t, a.registry.Register(ctx, ServerRegistration{Name: platformSlack}, client))
-	const chat = "public-agents/chat"
 	toolAndResource := &selectorResourceClient{mockMCPClient: mockMCPClient{
 		tools:     []mcp.Tool{{Name: "read"}},
 		resources: []mcp.Resource{{URI: "slack://guide", Name: "guide"}},
 	}}
-	require.NoError(t, a.registry.Register(ctx, ServerRegistration{Name: chat}, toolAndResource))
+	require.NoError(t, a.registry.Register(ctx, ServerRegistration{Name: platformSlack}, toolAndResource))
 	presets, err := toolset.NewRegistry(toolset.PresetsConfig{
 		"slack-resources": {
-			Include: []toolset.Rule{{Server: platformSlack}, {Server: chat}},
+			Include: []toolset.Rule{{Server: platformSlack}},
 			Exclude: []toolset.Rule{{Label: "unsafe"}},
 		},
 	})
@@ -94,12 +89,6 @@ func TestScopedResourceReadChecksPresetLabelExclusions(t *testing.T) {
 	args := map[string]any{"uri": "slack://guide", "server": platformSlack}
 
 	result, err := meta.ExecuteTool(ctx, "get_resource", args)
-	require.NoError(t, err)
-	require.True(t, result.IsError)
-	assert.Contains(t, resultText(result), "outside the toolset")
-	assert.Zero(t, client.reads)
-	args["server"] = chat
-	result, err = meta.ExecuteTool(ctx, "get_resource", args)
 	require.NoError(t, err)
 	require.True(t, result.IsError)
 	assert.Contains(t, resultText(result), "outside the toolset")
@@ -117,7 +106,7 @@ func TestScopedResourceReadChecksPresetLabelExclusions(t *testing.T) {
 
 func TestPlatformServerSelectorReadsAConnectorWithoutToolsCapability(t *testing.T) {
 	a := platformSelectorAggregator(t)
-	ctx := toolset.ContextWithBound(testSessionCtx(), []string{"server:" + platformSlack})
+	ctx := testSessionCtx()
 	backend := mcpgoserver.NewMCPServer("slack", "1", mcpgoserver.WithResourceCapabilities(false, false))
 	read := func(_ context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
 		return []mcp.ResourceContents{mcp.TextResourceContents{URI: req.Params.URI, Text: "guide from a resource-only connector"}}, nil

@@ -37,8 +37,6 @@ type scopedCatalogue struct {
 	// layers are the toolsets that bound the request, outermost first: the
 	// bound toolset, then the header's. Each resolved within the previous.
 	layers []scopeLayer
-	// namesServer checks exact server rules, including composed presets.
-	namesServer func(toolset.Toolset, string) bool
 	// ts and res are the innermost layer's, the toolset the request's tools
 	// were last resolved within.
 	ts  toolset.Toolset
@@ -104,9 +102,6 @@ func (p *Provider) catalogue(ctx context.Context, handler api.MetaToolsHandler) 
 		return cat, nil
 	}
 	labels := p.labelsFor(ctx)
-	cat.namesServer = func(ts toolset.Toolset, server string) bool {
-		return p.presets.NamesServer(ts, server, labels)
-	}
 	for i := range layers {
 		res, err := p.presets.ResolveWith(layers[i].ts, toolset.EntriesFromTools(cat.tools), labels)
 		if err != nil {
@@ -330,16 +325,14 @@ func (c *scopedCatalogue) refuse(ctx context.Context, name string, args map[stri
 }
 
 // resources narrows the session's resources to the servers inside the
-// toolset. A selected server can also be admitted by its exact key in
-// every layer, even when it exposes no tools.
-func (c *scopedCatalogue) resources(ctx context.Context, resources []api.ResourceOrigin, selectedServer string) []api.ResourceOrigin {
+// toolset.
+func (c *scopedCatalogue) resources(resources []api.ResourceOrigin) []api.ResourceOrigin {
 	if !c.isScoped() {
 		return resources
 	}
 	out := make([]api.ResourceOrigin, 0, len(resources))
-	resourceOnly := selectedServer != "" && c.admitsServer(selectedServer, true) && api.ServerProvidesResourcesWithoutTools(ctx, selectedServer)
 	for _, r := range resources {
-		if c.res.ContainsServer(r.Server) || resourceOnly && selectedServer == r.Server {
+		if c.res.ContainsServer(r.Server) {
 			out = append(out, r)
 		}
 	}
@@ -364,7 +357,7 @@ func (c *scopedCatalogue) prompts(prompts []api.PromptOrigin) []api.PromptOrigin
 // returned catalogue is nil-safe for unscoped requests (no toolset ⇒ the list
 // is untouched) and lets get_resource refuse a resource whose server is
 // outside the toolset.
-func (p *Provider) scopedResources(ctx context.Context, handler api.MetaToolsHandler, selectedServer string) ([]api.ResourceOrigin, *scopedCatalogue, *api.CallToolResult) {
+func (p *Provider) scopedResources(ctx context.Context, handler api.MetaToolsHandler) ([]api.ResourceOrigin, *scopedCatalogue, *api.CallToolResult) {
 	cat, errResult := p.scope(ctx, handler)
 	if errResult != nil {
 		return nil, nil, errResult
@@ -373,7 +366,7 @@ func (p *Provider) scopedResources(ctx context.Context, handler api.MetaToolsHan
 	if err != nil {
 		return nil, nil, errorResult(fmt.Sprintf("Failed to list resources: %v", err))
 	}
-	return cat.resources(ctx, resources, selectedServer), cat, nil
+	return cat.resources(resources), cat, nil
 }
 
 // scopedPrompts mirrors scopedResources for prompts.

@@ -249,36 +249,6 @@ func (r *Registry) Get(name string) (Preset, bool) {
 	return p, ok
 }
 
-// NamesServer reports whether ts explicitly includes a server by exact key.
-// For composed presets, a server or label exclusion takes precedence over
-// inclusion. Tool-specific rules cannot explicitly name a server.
-func (r *Registry) NamesServer(ts Toolset, server string, labels ServerLabels) bool {
-	for _, sel := range ts.Selectors {
-		if sel.Kind == KindServer && sel.Name == server ||
-			sel.Kind == KindPreset && r.presetNamesServer(sel.Name, server, labels) {
-			return true
-		}
-	}
-	return false
-}
-
-func (r *Registry) presetNamesServer(name, server string, labels ServerLabels) bool {
-	preset := r.presets[name]
-	entry := Entry{Kind: KindEntryTool, Server: server}
-	for _, rule := range preset.Exclude {
-		if labelExclusionUnknown(rule, entry, labels) ||
-			(rule.Server != "" || rule.Label != "") && ruleMatches(rule, entry, labels) {
-			return false
-		}
-	}
-	for _, rule := range preset.Include {
-		if rule.Server != "" && rule.Server == server || rule.Preset != "" && r.presetNamesServer(rule.Preset, server, labels) {
-			return true
-		}
-	}
-	return false
-}
-
 // Names lists every known preset: built-ins first, then configured presets
 // sorted by name. This is the order error messages and List use.
 func (r *Registry) Names() []string {

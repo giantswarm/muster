@@ -45,8 +45,9 @@ func TestPendingPlatformConnectorRequiresACommonSelectedTool(t *testing.T) {
 			Include: []toolset.Rule{{Tool: "x_slack_read"}},
 			Exclude: []toolset.Rule{{Tool: "x_slack_read"}},
 		},
-		"read": {Include: []toolset.Rule{{Pattern: "x_slack_read_*"}}},
-		"send": {Include: []toolset.Rule{{Pattern: "x_slack_send_*"}}},
+		"read":  {Include: []toolset.Rule{{Pattern: "x_slack_read_*"}}},
+		"send":  {Include: []toolset.Rule{{Pattern: "x_slack_send_*"}}},
+		"class": {Include: []toolset.Rule{{Pattern: "x_slack_channel_[ab]"}}},
 	})
 	require.NoError(t, err)
 	registerPlatformSelectorMetaTools(t, a, metatools.WithPresets(presets))
@@ -82,9 +83,16 @@ func TestPendingPlatformConnectorRequiresACommonSelectedTool(t *testing.T) {
 			require.NoError(t, a.registry.Deregister(platformSlack))
 		})
 	}
+	registerPlatformSelectorAuthServer(t, a, platformSlack)
+	ctx := toolset.ContextWithBound(testSessionCtx(), []string{"preset:class"})
+	result, err := NewAuthToolProvider(a).ExecuteTool(ctx, "auth_login", map[string]any{"server": "slack"})
+	require.NoError(t, err)
+	require.False(t, result.IsError, resultText(result))
+	require.Len(t, challenges.challenged, 1)
+	assert.Equal(t, platformSlack, challenges.challenged[0].ServerName)
 }
 
-func TestResourceOnlyPresetDoesNotExposeConnectorSettings(t *testing.T) {
+func TestScopedResourcesRequireASelectedToolForEitherSpelling(t *testing.T) {
 	a := platformSelectorAggregator(t)
 	ctx := toolset.ContextWithBound(testSessionCtx(), []string{"preset:documents"})
 	client := &selectorResourceClient{mockMCPClient: mockMCPClient{
@@ -100,42 +108,66 @@ func TestResourceOnlyPresetDoesNotExposeConnectorSettings(t *testing.T) {
 	shows, scoped := api.ToolsetShows(ctx)
 	require.True(t, scoped)
 	assert.False(t, shows(platformSlack), "connector configuration uses the ordinary toolset scope")
-	result, err := meta.ExecuteTool(ctx, "get_resource", map[string]any{"uri": "slack://guide", "server": "slack"})
-	require.NoError(t, err)
-	require.False(t, result.IsError, resultText(result))
-	assert.Equal(t, "the Slack guide", resultText(result))
-}
-
-func TestResourceReadRefusesAChangedPlatformSelection(t *testing.T) {
-	a := platformSelectorAggregator(t)
-	ctx := testSessionCtx()
-	add := func(key string) *selectorResourceClient {
-		client := &selectorResourceClient{mockMCPClient: mockMCPClient{
-			resources: []mcp.Resource{{URI: "slack://guide", Name: "guide"}},
-		}}
-		require.NoError(t, a.registry.Register(ctx, ServerRegistration{Name: key}, client))
-		return client
+	for _, selector := range []string{"slack", platformSlack} {
+		result, err := meta.ExecuteTool(ctx, "get_resource", map[string]any{"uri": "slack://guide", "server": selector})
+		require.NoError(t, err)
+		assert.True(t, result.IsError, resultText(result))
 	}
-	platform := add(platformSlack)
-	meta := registerPlatformSelectorMetaTools(t, a)
-	selection, err := meta.ExecuteTool(ctx, "list_tools", map[string]any{metatools.ArgResolveServer: "slack"})
-	require.NoError(t, err)
-	require.Equal(t, platformSlack, selection.Meta[metatools.MetaKeyResolvedServer])
-	local := add("slack")
-	result, err := meta.ExecuteTool(ctx, "get_resource", map[string]any{
-		"uri": "slack://guide", "server": "slack",
-		metatools.ArgExpectedServer: selection.Meta[metatools.MetaKeyResolvedServer],
-	})
-	require.NoError(t, err)
-	require.True(t, result.IsError, resultText(result))
-	assert.Contains(t, resultText(result), "selection")
-	assert.Zero(t, local.reads)
-	assert.Zero(t, platform.reads)
+	assert.Zero(t, client.reads)
+
+	require.NoError(t, a.registry.Deregister(platformSlack))
+	withTool := &selectorResourceClient{mockMCPClient: mockMCPClient{
+		tools: []mcp.Tool{mcp.NewTool("read")}, resources: client.resources,
+	}}
+	require.NoError(t, a.registry.Register(ctx, ServerRegistration{Name: platformSlack}, withTool))
+	for _, selector := range []string{"slack", platformSlack} {
+		result, err := meta.ExecuteTool(ctx, "get_resource", map[string]any{"uri": "slack://guide", "server": selector})
+		require.NoError(t, err)
+		require.False(t, result.IsError, resultText(result))
+		assert.Equal(t, "the Slack guide", resultText(result))
+	}
 }
 
 func TestPlatformListSelectorRefreshesASoleRolledConnector(t *testing.T) {
 	t.Run("list", func(t *testing.T) { testPlatformSelectorRefresh(t, false) })
 	t.Run("read", func(t *testing.T) { testPlatformSelectorRefresh(t, true) })
+}
+
+func TestResourceSelectorRefreshesBeforeChoosingBetweenPlatformConnectors(t *testing.T) {
+	a := platformSelectorAggregator(t)
+	cache := oauthstore.NewInMemoryCapabilityStore(time.Hour)
+	t.Cleanup(cache.Stop)
+	a.capabilityStore = cache
+	ctx := toolset.ContextWithBound(testSessionCtx(), []string{"tool:x_slack_channels", "tool:x_chat_channels"})
+	session := getSessionIDFromContext(ctx)
+	resource := mcp.NewResource("slack://guide", "guide")
+	first := &selectorResourceClient{mockMCPClient: mockMCPClient{
+		tools: []mcp.Tool{mcp.NewTool("channels")}, resources: []mcp.Resource{resource},
+	}}
+	require.NoError(t, a.registry.Register(ctx, ServerRegistration{Name: platformSlack}, first))
+	require.NoError(t, a.registry.RegisterPendingAuth(PendingAuthRegistration{
+		ServerRegistration: ServerRegistration{Name: otherSlack, ToolPrefix: "chat"},
+		URL:                "http://127.0.0.1:1/mcp", AuthConfig: &api.MCPServerAuth{Type: api.MCPServerAuthTypeOAuth},
+	}))
+	require.NoError(t, cache.Set(ctx, session, otherSlack, &oauthstore.Capabilities{
+		Tools: []mcp.Tool{mcp.NewTool("old")}, ListedAt: time.Now().Add(-time.Minute),
+	}))
+	require.NoError(t, a.authStore.MarkAuthenticated(ctx, session, otherSlack))
+	getServerInfo(t, a.registry, otherSlack).MarkRolled()
+	second := &rolledResourceClient{notifMockClient: notifMockClient{
+		tools: []mcp.Tool{mcp.NewTool("channels")}, resources: []mcp.Resource{resource}, capabilities: declaring(true, false),
+	}}
+	a.connPool.Put(session, otherSlack, second)
+	meta := registerPlatformSelectorMetaTools(t, a)
+
+	result, err := meta.ExecuteTool(ctx, "get_resource", map[string]any{"uri": resource.URI, "server": "slack"})
+	require.NoError(t, err)
+	require.True(t, result.IsError, resultText(result))
+	assert.Contains(t, resultText(result), "ambiguous")
+	assert.Contains(t, resultText(result), platformSlack)
+	assert.Contains(t, resultText(result), otherSlack)
+	assert.Zero(t, first.reads)
+	assert.Zero(t, second.reads)
 }
 
 func testPlatformSelectorRefresh(t *testing.T, read bool) {
@@ -152,7 +184,7 @@ func testPlatformSelectorRefresh(t *testing.T, read bool) {
 		Tools: []mcp.Tool{mcp.NewTool("old")}, ListedAt: time.Now().Add(-time.Minute),
 	}))
 	getServerInfo(t, a.registry, platformSlack).MarkRolled()
-	a.connPool.Put(session, platformSlack, &rolledResourceClient{notifMockClient{
+	a.connPool.Put(session, platformSlack, &rolledResourceClient{notifMockClient: notifMockClient{
 		tools: []mcp.Tool{mcp.NewTool("channels")}, resources: []mcp.Resource{mcp.NewResource("slack://guide", "guide")},
 		capabilities: declaring(true, false),
 	}})
@@ -176,9 +208,13 @@ func testPlatformSelectorRefresh(t *testing.T, read bool) {
 	assert.Contains(t, resultText(listed), "x_slack_channels")
 }
 
-type rolledResourceClient struct{ notifMockClient }
+type rolledResourceClient struct {
+	notifMockClient
+	reads int
+}
 
-func (*rolledResourceClient) ReadResource(_ context.Context, uri string) (*mcp.ReadResourceResult, error) {
+func (c *rolledResourceClient) ReadResource(_ context.Context, uri string) (*mcp.ReadResourceResult, error) {
+	c.reads++
 	return &mcp.ReadResourceResult{Contents: []mcp.ResourceContents{
 		mcp.TextResourceContents{URI: uri, Text: "Slack guide after rollout"},
 	}}, nil

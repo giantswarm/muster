@@ -184,15 +184,6 @@ type MCPServerSelectorResolver interface {
 	ResolveMCPServerSelector(ctx context.Context, selector string) (string, error)
 }
 
-// ServerProvidesResourcesWithoutTools checks the aggregator's capabilities
-// before approval filtering. Missing capability data does not qualify.
-func ServerProvidesResourcesWithoutTools(ctx context.Context, server string) bool {
-	provider, ok := GetMetaToolsDataProvider().(interface {
-		ServerProvidesResourcesWithoutTools(context.Context, string) bool
-	})
-	return ok && provider.ServerProvidesResourcesWithoutTools(ctx, server)
-}
-
 type catalogueSnapshotContextKey struct{}
 
 // WithCatalogueSnapshot asks for cached capabilities without connecting to
@@ -209,41 +200,14 @@ func UsesCatalogueSnapshot(ctx context.Context) bool {
 
 type selectorRefreshContextKey struct{}
 
-// WithServerSelectorRefresh permits refreshing stale catalogue data for a
-// sole visible candidate during discovery or resource selection.
+// WithServerSelectorRefresh permits refreshing stale catalogue data when
+// discovery or a resource read has yet to select a server.
 func WithServerSelectorRefresh(ctx context.Context) context.Context {
 	return context.WithValue(ctx, selectorRefreshContextKey{}, true)
 }
 
 func AllowsServerSelectorRefresh(ctx context.Context) bool {
 	return ctx.Value(selectorRefreshContextKey{}) == true
-}
-
-type resourceServerSelectorContextKey struct{}
-
-// WithResourceServerSelector permits resource-only servers in selector scope.
-func WithResourceServerSelector(ctx context.Context) context.Context {
-	return context.WithValue(ctx, resourceServerSelectorContextKey{}, true)
-}
-
-// IsResourceServerSelector reports whether the scope is for a resource.
-func IsResourceServerSelector(ctx context.Context) bool {
-	return ctx.Value(resourceServerSelectorContextKey{}) == true
-}
-
-type resourceOnlyReadContextKey struct{}
-
-// WithResourceOnlyRead marks a resource read that the toolset admits only
-// because the selected connector exposes no tools.
-func WithResourceOnlyRead(ctx context.Context) context.Context {
-	return context.WithValue(ctx, resourceOnlyReadContextKey{}, true)
-}
-
-// RequiresResourceOnlyRead reports whether the backend must still expose
-// no tools when it serves this read.
-func RequiresResourceOnlyRead(ctx context.Context) bool {
-	required, _ := ctx.Value(resourceOnlyReadContextKey{}).(bool)
-	return required
 }
 
 // ResolveMCPServerSelector translates a person-facing server argument for

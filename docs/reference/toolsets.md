@@ -225,10 +225,7 @@ fills the workflow tool's `readOnlyHint` annotation slot, so `describe_tool` sho
   of its tools is selected. `list_resources`, `filter_resources`, `describe_resource`,
   `list_prompts`, `filter_prompts`, `describe_prompt` hide the others; `get_resource` and
   `get_prompt` refuse them (`resource "<uri>" is outside the toolset […]`).
-  A bare name that resolves to a platform server can describe or read its
-  resources when the server exposes zero tools and every active toolset layer
-  names its exact key, inline or in a preset. Exact server arguments and
-  servers whose tools are hidden by approval settings require a selected tool.
+  The selected-tool requirement applies to bare names and full server keys.
 - `servers_requiring_auth` (`list_tools`; `filter_tools` for the servers its `pattern` could
   match) is neither narrowed by the toolset nor paged: it tells the caller which sign-in would
   make more of the toolset resolve.
