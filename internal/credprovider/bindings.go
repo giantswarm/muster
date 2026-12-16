@@ -65,8 +65,8 @@ func checkDelete(existing *Binding, subject, sender string) error {
 	return nil
 }
 
-// Binding ties a Session's sandbox actor to the person who started it and the
-// providers whose grants the Session may use.
+// Binding ties a Session's sandbox actor to the person who started it and,
+// optionally, the providers whose grants the Session may use.
 type Binding struct {
 	// Subject is the person's identity provider subject, the key their
 	// grants are filed under.
@@ -74,7 +74,8 @@ type Binding struct {
 	// Session names the Session, for the audit log.
 	Session string `json:"session"`
 	// Providers are the provider instances (credential URI first segment)
-	// the Session may use.
+	// the Session may use. Empty allows every provider: the egress policy
+	// the actor runs under decides which providers the gateway asks for.
 	Providers []string `json:"providers"`
 	// Toolset is the agent's toolset at the Session's start: the inline
 	// selectors that bound every request the actor makes to muster. nil binds
@@ -122,9 +123,10 @@ type Binding struct {
 	BoundAt time.Time `json:"boundAt"`
 }
 
-// Allows reports whether the binding lists the provider.
+// Allows reports whether the binding allows the provider: it lists no
+// providers, or it lists this one.
 func (b *Binding) Allows(provider string) bool {
-	return slices.Contains(b.Providers, provider)
+	return len(b.Providers) == 0 || slices.Contains(b.Providers, provider)
 }
 
 // Store keeps bindings keyed by actor SPIFFE id, each expiring ttl after its
