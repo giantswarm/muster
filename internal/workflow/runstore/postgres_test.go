@@ -8,6 +8,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/giantswarm/muster/v5/internal/workflow/runstore/pgtest"
 )
@@ -39,6 +43,41 @@ func TestPostgresStore(t *testing.T) {
 
 func TestPostgresStoreWithASeparateOwner(t *testing.T) {
 	testStore(t, func(t *testing.T) Store { return openTestPostgres(t, true) })
+}
+
+func TestPostgresPoolsTraceOperationsWithoutSQLOrArguments(t *testing.T) {
+	options := testDatabase(t, true)
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(provider)
+	t.Cleanup(func() {
+		otel.SetTracerProvider(previous)
+		require.NoError(t, provider.Shutdown(context.WithoutCancel(t.Context())))
+	})
+	for _, dsn := range []string{options.DSN, options.MigrateDSN} {
+		pool, err := openPostgresPool(t.Context(), dsn)
+		require.NoError(t, err)
+		t.Cleanup(pool.Close)
+		ctx, parent := provider.Tracer("test").Start(t.Context(), "workflow")
+		_, err = pool.Exec(ctx, "SELECT $1::text /* private-query */", "private-argument")
+		parent.End()
+		require.NoError(t, err)
+		var querySpans int
+		for _, span := range recorder.Ended() {
+			if span.SpanKind() != trace.SpanKindClient || span.Parent().SpanID() != parent.SpanContext().SpanID() {
+				continue
+			}
+			querySpans++
+			require.NotContains(t, span.Name(), "private-query")
+			for _, attr := range span.Attributes() {
+				require.NotContains(t, string(attr.Key), "db.query.text")
+				require.NotContains(t, attr.Value.String(), "private-query")
+				require.NotContains(t, attr.Value.String(), "private-argument")
+			}
+		}
+		require.Positive(t, querySpans)
+	}
 }
 
 func TestPostgresMigrateIsIdempotent(t *testing.T) {
