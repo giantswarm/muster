@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -49,6 +50,11 @@ func definedSignInNotReady(ctx context.Context, serverName string) error {
 		return err
 	}
 	if definition.Error != "" {
+		// The persisted conflict detail can name a different server that
+		// the login caller's visibility or toolset does not admit.
+		if strings.Contains(definition.Error, api.ErrShadowedServer.Error()) {
+			return fmt.Errorf("the server's exposed names conflict with existing names")
+		}
 		return fmt.Errorf("%s", definition.Error)
 	}
 	state := definition.State

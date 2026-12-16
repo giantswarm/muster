@@ -115,7 +115,7 @@ func (a *AggregatorServer) observeSessionRecovery(serverName, sessionID string, 
 // to date before they are served, within the request's Server ready wait.
 func (a *AggregatorServer) sessionView(ctx context.Context, sessionID string, wait readyWait) map[string]*oauthstore.Capabilities {
 	if api.UsesCatalogueSnapshot(ctx) {
-		return a.selectorCapabilities(ctx, sessionID)
+		return a.selectorSessionView(ctx, sessionID).caps
 	}
 	caps := sessionCapabilities(ctx, a.capabilityStore, sessionID)
 	a.freshenSessionView(ctx, sessionID, caps, wait)

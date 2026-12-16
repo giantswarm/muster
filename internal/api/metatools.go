@@ -207,6 +207,21 @@ func UsesCatalogueSnapshot(ctx context.Context) bool {
 	return snapshot
 }
 
+type resourceOnlyReadContextKey struct{}
+
+// WithResourceOnlyRead marks a resource read that the toolset admits only
+// because the selected connector exposes no tools.
+func WithResourceOnlyRead(ctx context.Context) context.Context {
+	return context.WithValue(ctx, resourceOnlyReadContextKey{}, true)
+}
+
+// RequiresResourceOnlyRead reports whether the backend must still expose
+// no tools when it serves this read.
+func RequiresResourceOnlyRead(ctx context.Context) bool {
+	required, _ := ctx.Value(resourceOnlyReadContextKey{}).(bool)
+	return required
+}
+
 // ResolveMCPServerSelector translates a person-facing server argument for
 // meta-tools. Without a resolver the selector is already the key.
 func ResolveMCPServerSelector(ctx context.Context, selector string) (string, error) {

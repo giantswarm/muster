@@ -114,6 +114,47 @@ func TestToolChangedFiresForNewAndChangedItems(t *testing.T) {
 	assert.Equal(t, []string{"2"}, keys(t, back), "an item that comes back is new again")
 }
 
+type savedSignInTools struct {
+	api.MetaToolsDataProvider
+	moved              bool
+	platformChallenges int
+}
+
+func (*savedSignInTools) ListToolsForContext(context.Context) []mcp.Tool {
+	return []mcp.Tool{mcp.NewTool("core_auth_login", mcp.WithReadOnlyHintAnnotation(true))}
+}
+
+func (s *savedSignInTools) CallToolInternal(ctx context.Context, _ string, args map[string]any) (*mcp.CallToolResult, error) {
+	if args["server"] != "slack" {
+		return mcp.NewToolResultError("unexpected server"), nil
+	}
+	if s.moved {
+		if api.UsesExactMCPServerKeys(ctx) {
+			return mcp.NewToolResultError("Server 'slack' not found"), nil
+		}
+		s.platformChallenges++
+	}
+	return mcp.NewToolResultText(`{"items":[{"id":"slack"}]}`), nil
+}
+
+func TestToolChangedKeepsSavedServerKeysAfterAMove(t *testing.T) {
+	tools := &savedSignInTools{}
+	saved := api.GetMetaToolsDataProvider()
+	api.RegisterMetaToolsDataProvider(tools)
+	t.Cleanup(func() { api.RegisterMetaToolsDataProvider(saved) })
+	args := map[string]any{
+		"tool": "core_auth_login", "arguments": map[string]any{"server": "slack"},
+		"items": ".items", "key": ".id",
+	}
+	first := pollTool(t, args, nil)
+	assert.Equal(t, []string{"slack"}, keys(t, first))
+
+	tools.moved = true
+	_, err := pollToolErr(args, first.Cursor, 0)
+	require.ErrorContains(t, err, "Server 'slack' not found")
+	assert.Zero(t, tools.platformChallenges)
+}
+
 func TestToolChangedPagesAndSkipsWhatExists(t *testing.T) {
 	tools := withTools(t)
 	tools.issues("1", "a", "2", "b", "3", "c")

@@ -83,19 +83,22 @@ A server outside muster's namespace has a full key such as `public-agents/slack`
 The `server` argument of `core_auth_login`, `core_auth_logout`, `core_auth_status`,
 `describe_resource` and `get_resource` accepts this key or a bare name such as
 `slack`. The same lookup applies to `--server` on `muster auth login|logout|status`,
-`muster get resource` and `muster list tool|resource|prompt`. With `--server`,
-`muster get resource` reads the resource contents and reports the server key.
-Binary contents are returned in base64 with their MIME type when available.
+`muster get resource` and `muster list tool|resource|prompt`. When a bare
+`--server` selects a platform server, `muster get resource` reads the
+contents and reports the full server key. A server key selects the resource
+metadata. Binary contents are returned in base64 with their MIME type when available.
 
 A server in muster's namespace takes precedence when the caller's visibility
 and the request's toolset admit it. A bare name can otherwise select a server
 in `platformNamespaces` that those same checks admit. If several such servers
 share the name, the command asks for one of their full keys. A server in an
 organization's namespace always needs its full key. In `muster list tool`,
-`core` and `workflow` select muster's own tools by kind.
+`core` and `workflow` select muster's own tools by kind when no visible
+connector matches.
 
 Stored references, including `server:` selectors in toolsets and approval
-settings, Workflow arguments, and sign-ins, use exact server keys.
+settings, Workflow and event subscription arguments, and sign-ins, use exact
+server keys.
 
 ### Protected Secrets
 

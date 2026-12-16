@@ -14,29 +14,30 @@ import (
 type ToolCaller func(ctx context.Context, name string, args map[string]any) (*mcp.CallToolResult, error)
 
 // ResolveServerSelector asks the aggregator to resolve a person-facing server
-// argument. When no key is returned (including by an older aggregator), the
-// caller keeps its original exact filter.
-func ResolveServerSelector(ctx context.Context, call ToolCaller, selector string) (string, error) {
+// argument. The bool reports whether the aggregator returned a canonical key.
+// Without one (including on older aggregators), the original filter is returned.
+func ResolveServerSelector(ctx context.Context, call ToolCaller, selector string) (string, bool, error) {
 	result, err := call(ctx, ToolListTools, map[string]any{ArgResolveServer: selector, ArgLimit: 1})
 	if err != nil {
-		return "", fmt.Errorf("resolve server %q: %w", selector, err)
+		return "", false, fmt.Errorf("resolve server %q: %w", selector, err)
 	}
 	if result == nil {
-		return "", fmt.Errorf("resolve server %q: empty result", selector)
+		return "", false, fmt.Errorf("resolve server %q: empty result", selector)
 	}
 	if result.IsError {
-		return "", fmt.Errorf("resolve server %q: %s", selector, resultText(result))
+		return "", false, fmt.Errorf("resolve server %q: %s", selector, resultText(result))
 	}
-	return resolvedServerKey(result, selector), nil
+	key, found := resolvedServerKey(result, selector)
+	return key, found, nil
 }
 
-func resolvedServerKey(result *mcp.CallToolResult, selector string) string {
+func resolvedServerKey(result *mcp.CallToolResult, selector string) (string, bool) {
 	if result.Meta != nil {
 		if key, _ := result.Meta.AdditionalFields[MetaKeyResolvedServer].(string); key != "" {
-			return key
+			return key, true
 		}
 	}
-	return selector
+	return selector, false
 }
 
 // listAllPageSize is the page ListAllTools asks list_tools for. Large enough
@@ -236,7 +237,8 @@ func ReadResource(ctx context.Context, call ToolCaller, uri, server string) (Res
 	if result.IsError {
 		return ResourceRead{}, fmt.Errorf("%s failed: %s", ToolGetResource, content)
 	}
-	read := ResourceRead{URI: uri, Server: resolvedServerKey(result, server), Content: content}
+	key, _ := resolvedServerKey(result, server)
+	read := ResourceRead{URI: uri, Server: key, Content: content}
 	for _, item := range result.Content {
 		if embedded, ok := mcp.AsEmbeddedResource(item); ok {
 			if blob, ok := mcp.AsBlobResourceContents(embedded.Resource); ok {

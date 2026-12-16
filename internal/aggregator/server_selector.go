@@ -11,17 +11,25 @@ import (
 	oauthstore "github.com/giantswarm/muster/v5/internal/oauth/store"
 )
 
-type selectorCapabilitiesKey struct{}
+type selectorViewKey struct{}
 
-// selectorCapabilities gives the listed tools and pending candidates the
+type selectorView struct {
+	caps       map[string]*oauthstore.Capabilities
+	connecting []string
+}
+
+// selectorSessionView gives the listed tools and pending candidates the
 // same view of a session, even if a connect finishes during resolution.
-func (a *AggregatorServer) selectorCapabilities(ctx context.Context, sessionID string) map[string]*oauthstore.Capabilities {
-	if load, ok := ctx.Value(selectorCapabilitiesKey{}).(func() map[string]*oauthstore.Capabilities); ok {
+func (a *AggregatorServer) selectorSessionView(ctx context.Context, sessionID string) selectorView {
+	if load, ok := ctx.Value(selectorViewKey{}).(func() selectorView); ok {
 		return load()
 	}
+	// A connection publishes capabilities before removing itself from the
+	// connecting set. Read the set first so neither view can miss it.
+	connecting := a.connects.servers(sessionID)
 	caps := sessionCapabilities(ctx, a.capabilityStore, sessionID)
 	a.dropRefusedEntries(ctx, caps)
-	return caps
+	return selectorView{caps: caps, connecting: connecting}
 }
 
 // ResolveMCPServerSelector resolves a person-facing argument within the
@@ -32,10 +40,10 @@ func (a *AggregatorServer) ResolveMCPServerSelector(ctx context.Context, selecto
 	// for a matching key the caller may see.
 	shows := sync.OnceValue(func() func(string) bool {
 		snapshot := api.WithCatalogueSnapshot(ctx)
-		load := sync.OnceValue(func() map[string]*oauthstore.Capabilities {
-			return a.selectorCapabilities(snapshot, getSessionIDFromContext(snapshot))
+		load := sync.OnceValue(func() selectorView {
+			return a.selectorSessionView(snapshot, getSessionIDFromContext(snapshot))
 		})
-		shows, _ := api.ToolsetShows(context.WithValue(snapshot, selectorCapabilitiesKey{}, load))
+		shows, _ := api.ToolsetShows(context.WithValue(snapshot, selectorViewKey{}, load))
 		return shows
 	})
 	matches, err := a.serverSelectorCandidates(ctx, selector, func(key string) bool {

@@ -66,6 +66,9 @@ type MCPFilterOptions struct {
 	// as the aggregator reports it ("files", "core", "workflow"), also spelled
 	// "x_files". Case-insensitive.
 	Server string
+	// resolvedServer distinguishes an MCPServer called core or workflow
+	// from the built-in tools of that kind.
+	resolvedServer bool
 }
 
 // IsEmpty returns true if no filters are set
@@ -135,8 +138,11 @@ func filterMCPTools(tools []cli.MCPToolInfo, opts MCPFilterOptions) []cli.MCPToo
 	var filtered []cli.MCPToolInfo
 	kind := builtInToolServer(opts.Server)
 	for _, tool := range tools {
-		if kind != "" && tool.Kind != "" && tool.Kind != kind {
-			continue
+		if kind != "" {
+			if opts.resolvedServer && tool.Kind == kind ||
+				!opts.resolvedServer && tool.Kind != "" && tool.Kind != kind {
+				continue
+			}
 		}
 		if matchesMCPFilter(tool.Name, tool.Description, tool.Server, opts) {
 			filtered = append(filtered, tool)
@@ -377,12 +383,12 @@ func runListMCP(cmd *cobra.Command, mcpType string) error {
 	// Bare server filters accept the legacy x_ spelling and are
 	// case-insensitive. Full keys already identify one server.
 	selector := strings.TrimPrefix(strings.ToLower(listServer), "x_")
-	builtIn := mcpType == api.MCPPrimitiveTool && builtInToolServer(listServer) != ""
-	if selector != "" && !builtIn && !api.IsTenantMCPServerKey(selector) {
-		key, err := executor.ResolveListServer(ctx, selector)
+	if selector != "" && !api.IsTenantMCPServerKey(selector) {
+		key, found, err := executor.ResolveServer(ctx, selector)
 		if err != nil {
 			return err
 		}
+		filterOpts.resolvedServer = found
 		if key != selector {
 			filterOpts.Server = key
 			if opts.Format == cli.OutputFormatTable && !opts.NoHeaders && !listFlags.Quiet {

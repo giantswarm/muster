@@ -21,8 +21,8 @@ type MCPToolInfo struct {
 	Kind   string
 }
 
-// ResolveListServer resolves a bare server filter through the aggregator.
-func (e *ToolExecutor) ResolveListServer(ctx context.Context, selector string) (string, error) {
+// ResolveServer resolves a bare server selector through the aggregator.
+func (e *ToolExecutor) ResolveServer(ctx context.Context, selector string) (string, bool, error) {
 	return metatools.ResolveServerSelector(ctx, e.client.CallTool, selector)
 }
 

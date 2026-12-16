@@ -21,6 +21,12 @@ func TestListToolResolvesPlatformServerSelector(t *testing.T) {
 	const platformCore = "public-agents/core"
 	const platformWorkflow = "public-agents/workflow"
 	var ordinaryLists atomic.Int32
+	var connectors atomic.Int32
+	const (
+		noConnector int32 = iota
+		localConnector
+		platformConnector
+	)
 	server := mcpserver.NewMCPServer("list fixture", "test", mcpserver.WithResourceCapabilities(false, false), mcpserver.WithPromptCapabilities(false))
 	server.AddTool(mcp.NewTool("list_tools", mcp.WithString("resolve_server")),
 		func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -30,7 +36,13 @@ func TestListToolResolvesPlatformServerSelector(t *testing.T) {
 				result.Meta = mcp.NewMetaFromMap(map[string]any{"io.giantswarm.muster/resolved-server": key})
 				return result, nil
 			case "core", "workflow":
-				key := "public-agents/" + req.GetArguments()["resolve_server"].(string)
+				key := req.GetArguments()["resolve_server"].(string)
+				switch connectors.Load() {
+				case noConnector:
+					return mcp.NewToolResultText("Server not found"), nil
+				case platformConnector:
+					key = "public-agents/" + key
+				}
 				result := mcp.NewToolResultText("Server: " + key)
 				result.Meta = mcp.NewMetaFromMap(map[string]any{"io.giantswarm.muster/resolved-server": key})
 				return result, nil
@@ -68,16 +80,24 @@ func TestListToolResolvesPlatformServerSelector(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.SetContext(t.Context())
 
-	for _, tc := range []struct{ selector, tool, server string }{
-		{"slack", "x_chat_channels", key},
-		{"x_SLACK", "x_chat_channels", key},
-		{key, "x_chat_channels", key},
-		{"core", "core_service_list", "core"},
-		{platformCore, "x_platform_health", platformCore},
-		{"workflow", "workflow_example", "workflow"},
-		{platformWorkflow, "x_platform_trigger", platformWorkflow},
+	for _, tc := range []struct {
+		selector, tool, server string
+		connectors             int32
+	}{
+		{"slack", "x_chat_channels", key, noConnector},
+		{"x_SLACK", "x_chat_channels", key, noConnector},
+		{key, "x_chat_channels", key, noConnector},
+		{"core", "x_local_health", "core", localConnector},
+		{"core", "x_platform_health", platformCore, platformConnector},
+		{"core", "core_service_list", "core", noConnector},
+		{platformCore, "x_platform_health", platformCore, platformConnector},
+		{"workflow", "x_local_trigger", "workflow", localConnector},
+		{"workflow", "x_platform_trigger", platformWorkflow, platformConnector},
+		{"workflow", "workflow_example", "workflow", noConnector},
+		{platformWorkflow, "x_platform_trigger", platformWorkflow, platformConnector},
 	} {
-		t.Run(tc.selector, func(t *testing.T) {
+		t.Run(tc.selector+"/"+tc.tool, func(t *testing.T) {
+			connectors.Store(tc.connectors)
 			listServer = tc.selector
 			var err error
 			out := captureStdout(t, func() { err = runList(cmd, []string{"tool"}) })

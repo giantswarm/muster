@@ -24,12 +24,17 @@ import (
 
 type selectorCapabilityStore struct {
 	oauthstore.CapabilityStore
-	reads int
+	reads     int
+	afterRead func()
 }
 
 func (s *selectorCapabilityStore) GetAll(ctx context.Context, sessionID string) (map[string]*oauthstore.Capabilities, error) {
 	s.reads++
-	return s.CapabilityStore.GetAll(ctx, sessionID)
+	caps, err := s.CapabilityStore.GetAll(ctx, sessionID)
+	if s.afterRead != nil {
+		s.afterRead()
+	}
+	return caps, err
 }
 
 func TestPlatformServerSelectorKeepsInFlightCandidates(t *testing.T) {
@@ -103,7 +108,46 @@ func TestExactPlatformLoginUsesLegacyRetryState(t *testing.T) {
 	require.Equal(t, platformSlack, challenges.challenged[0].ServerName)
 }
 
+func TestPlatformServerSelectorKeepsLocalPrecedenceWhenConnectFinishes(t *testing.T) {
+	a := platformSelectorAggregator(t)
+	a.config.ServerReadyWait = time.Second
+	cache := oauthstore.NewInMemoryCapabilityStore(time.Hour)
+	t.Cleanup(cache.Stop)
+	ctx := toolset.ContextWithBound(testSessionCtx(), []string{"preset:full"})
+	session := getSessionIDFromContext(ctx)
+	registerPlatformSelectorAuthServer(t, a, platformSlack)
+	require.NoError(t, a.registry.RegisterPendingAuth(PendingAuthRegistration{
+		ServerRegistration: ServerRegistration{Name: "slack"},
+		URL:                "http://127.0.0.1:1/mcp",
+		AuthConfig:         &api.MCPServerAuth{ForwardToken: true},
+	}))
+	finish := a.connects.begin(sessionServer{sessionID: session, server: "slack"})
+	t.Cleanup(finish)
+	store := &selectorCapabilityStore{CapabilityStore: cache}
+	store.afterRead = func() {
+		store.afterRead = nil
+		require.NoError(t, cache.Set(ctx, session, "slack", &oauthstore.Capabilities{
+			Tools: []mcp.Tool{mcp.NewTool("channels")},
+		}))
+		finish()
+	}
+	a.capabilityStore = store
+	meta := registerPlatformSelectorMetaTools(t, a)
+
+	result, err := meta.ExecuteTool(ctx, "list_tools", map[string]any{metatools.ArgResolveServer: "slack"})
+	require.NoError(t, err)
+	require.False(t, result.IsError, resultText(result))
+	assert.Equal(t, "slack", result.Meta[metatools.MetaKeyResolvedServer])
+	assert.Equal(t, 1, store.reads)
+}
+
 func TestPlatformResourceReadChecksToolsAfterReconnect(t *testing.T) {
+	t.Run("refresh reconnects", func(t *testing.T) { testPlatformResourceReadAfterReconnect(t, true) })
+	t.Run("read reconnects", func(t *testing.T) { testPlatformResourceReadAfterReconnect(t, false) })
+}
+
+func testPlatformResourceReadAfterReconnect(t *testing.T, refresh bool) {
+	t.Helper()
 	a := platformSelectorAggregator(t)
 	ctx := toolset.ContextWithBound(testSessionCtx(), []string{"server:" + platformSlack})
 	var reads atomic.Int32
@@ -144,13 +188,45 @@ func TestPlatformResourceReadChecksToolsAfterReconnect(t *testing.T) {
 	require.EqualValues(t, 1, reads.Load())
 
 	backend.Store(newBackend(true))
-	a.refreshNonOAuthCapabilities(platformSlack, refreshByPoll)
-	require.NotNil(t, client.ServerCapabilities().Tools, "resources/list recovered the session with the replacement backend")
+	if refresh {
+		a.refreshNonOAuthCapabilities(platformSlack, refreshByPoll)
+	}
 	result, err = meta.ExecuteTool(ctx, "get_resource", args)
 	require.NoError(t, err)
 	require.True(t, result.IsError)
 	assert.Contains(t, resultText(result), "outside the toolset")
+	require.NotNil(t, client.ServerCapabilities().Tools, "the session recovered with the replacement backend")
 	assert.EqualValues(t, 1, reads.Load())
+}
+
+func TestPlatformLoginKeepsShadowingConnectorPrivate(t *testing.T) {
+	a := platformSelectorAggregator(t)
+	const musterNamespace = "muster-system"
+	const hidden = "private-connector"
+	useVisibility(t, api.ServersOfNamespacesVisible(musterNamespace, []string{"public-agents"}))
+	definitions := []api.MCPServerInfo{{Name: hidden, Namespace: musterNamespace, ToolPrefix: "slack"}}
+	conflict := api.ValidateNotShadowed(t.Context(), "public-agents", "slack", "", musterNamespace,
+		func(context.Context) ([]api.MCPServerInfo, error) { return definitions, nil })
+	require.ErrorIs(t, conflict, api.ErrShadowedServer)
+	require.ErrorContains(t, conflict, hidden)
+	require.ErrorContains(t, conflict, musterNamespace)
+	previous := api.GetMCPServerManager()
+	api.RegisterMCPServerManager(&stubMCPServerManager{servers: map[string]api.MCPServerInfo{
+		hidden: definitions[0],
+		platformSlack: {
+			Name: "slack", Namespace: "public-agents", Key: platformSlack, Error: conflict.Error(),
+		},
+	}})
+	t.Cleanup(func() { api.RegisterMCPServerManager(previous) })
+
+	result, err := NewAuthToolProvider(a).ExecuteTool(testSessionCtx(), "auth_login", map[string]any{"server": "slack"})
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	message := resultText(result)
+	assert.Contains(t, message, platformSlack)
+	assert.Contains(t, message, "exposed names conflict")
+	assert.NotContains(t, message, hidden)
+	assert.NotContains(t, message, musterNamespace)
 }
 
 func TestPlatformLoginChecksPresetLabelExclusionsBeforeSignIn(t *testing.T) {

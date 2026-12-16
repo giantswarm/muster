@@ -3984,9 +3984,9 @@ func (a *AggregatorServer) ListServersRequiringAuth(ctx context.Context) []api.S
 	servers := a.registry.GetAllServers()
 	view := api.CallerVisibility(ctx)
 	snapshot := api.UsesCatalogueSnapshot(ctx)
-	var cached map[string]*oauthstore.Capabilities
+	var cached selectorView
 	if snapshot {
-		cached = a.selectorCapabilities(ctx, sessionID)
+		cached = a.selectorSessionView(ctx, sessionID)
 	}
 
 	var authRequired []api.ServerAuthInfo
@@ -3998,13 +3998,14 @@ func (a *AggregatorServer) ListServersRequiringAuth(ctx context.Context) []api.S
 		if info.IsDown() || !view.Sees(name) {
 			continue
 		}
-		var appGrant bool
+		var appGrant, connecting bool
 		if snapshot {
 			appGrant = reachedWithGrant(ctx, info) && principalServerAccessRefusal(ctx, info) == nil
+			_, connecting = slices.BinarySearch(cached.connecting, name)
 		} else {
 			appGrant = a.awaitsAppGrantFor(ctx, info, sessionID)
+			connecting = a.config.ServerReadyWait > 0 && a.serverConnecting(sessionID, name)
 		}
-		connecting := (snapshot || a.config.ServerReadyWait > 0) && a.serverConnecting(sessionID, name)
 		// Ordinary discovery names the server as connecting. Selector
 		// resolution still counts it while the tools are being fetched.
 		candidate := needsManualLogin(info) || appGrant || snapshot && connecting
@@ -4013,7 +4014,7 @@ func (a *AggregatorServer) ListServersRequiringAuth(ctx context.Context) []api.S
 		}
 
 		if snapshot {
-			if cached[name] != nil {
+			if cached.caps[name] != nil {
 				continue
 			}
 		} else if a.authStore != nil {

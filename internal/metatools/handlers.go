@@ -362,6 +362,9 @@ func (p *Provider) handleGetResource(ctx context.Context, args map[string]any) (
 		if !inside {
 			return cat.outsideError("resource", uri), nil
 		}
+		if serverName != "" && cat.isScoped() && !cat.res.ContainsServer(serverName) {
+			ctx = api.WithResourceOnlyRead(ctx)
+		}
 	}
 
 	result, err := handler.GetResource(ctx, uri, serverName)

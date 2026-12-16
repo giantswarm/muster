@@ -216,7 +216,7 @@ Available resource types:
   workflow            - Get workflow definition and details (by name)
   workflow-run        - Get a workflow run with its steps (by run ID)
   tool                - Get MCP tool details including input schema (by name)
-  resource            - Get MCP resource metadata or read its contents with --server
+  resource            - Get MCP resource metadata or read from a platform server by bare name
   prompt              - Get MCP prompt details including arguments (by name)
 
 Examples:
@@ -230,8 +230,9 @@ Examples:
   muster get prompt code_review
 
 A resource or prompt of an aggregated server is shown with that server.
-Use --server to read a resource's contents from a full server key or a bare
-name that selects one visible server. A URI several servers expose needs --server.
+Use --server to select the server of a URI that several servers expose.
+A bare name that resolves to a platform server reads its contents.
+A server key selects the resource metadata.
 
 Note: The aggregator server must be running (use 'muster serve') before using these commands.`,
 	Args: cobra.ExactArgs(2),
@@ -251,7 +252,7 @@ Note: The aggregator server must be running (use 'muster serve') before using th
 func init() {
 	rootCmd.AddCommand(getCmd)
 	cli.RegisterCommonFlags(getCmd, &getFlags)
-	getCmd.Flags().StringVar(&getServer, "server", "", "Read a resource's contents from this server (for resource only)")
+	getCmd.Flags().StringVar(&getServer, "server", "", "Select the server of a resource (for resource only)")
 }
 
 func runGet(cmd *cobra.Command, args []string) error {
@@ -351,14 +352,21 @@ func runGetMCPTool(cmd *cobra.Command, executor *cli.ToolExecutor, name string) 
 
 // runGetMCPResource describes a resource or reads its contents from the selected server.
 func runGetMCPResource(cmd *cobra.Command, executor *cli.ToolExecutor, uri string) error {
-	if getServer != "" {
-		read, err := executor.ReadMCPResource(cmd.Context(), uri, getServer)
+	ctx := cmd.Context()
+	if getServer != "" && !api.IsTenantMCPServerKey(getServer) {
+		key, _, err := executor.ResolveServer(ctx, getServer)
 		if err != nil {
-			return fmt.Errorf("failed to read resource: %w", err)
+			return err
 		}
-		return cli.FormatMCPResourceRead(read, executor.GetOptions().Format)
+		if key != getServer {
+			read, err := executor.ReadMCPResource(ctx, uri, key)
+			if err != nil {
+				return fmt.Errorf("failed to read resource: %w", err)
+			}
+			return cli.FormatMCPResourceRead(read, executor.GetOptions().Format)
+		}
 	}
-	resource, err := executor.GetMCPResource(cmd.Context(), uri, "")
+	resource, err := executor.GetMCPResource(ctx, uri, getServer)
 	if err != nil {
 		return fmt.Errorf("failed to get resource: %w", err)
 	}
