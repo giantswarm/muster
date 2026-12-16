@@ -143,6 +143,23 @@ func (r *ServerRegistry) ExposedToolName(serverName, toolName string) string {
 	return exposed
 }
 
+// ExposedToolNameOf is ExposedToolName for the registry entry info, read
+// earlier under serverName: the route is recorded only while info is still
+// the entry registered under that name, checked under the registry lock that
+// a removal holds while it clears routes. A lookup that read the entry before
+// the server was removed therefore cannot record a route to it afterwards,
+// one that would shadow a replacement registered under the same exposed
+// names. recorded is false when the entry is gone or replaced; the name is
+// returned either way.
+func (r *ServerRegistry) ExposedToolNameOf(serverName string, info *ServerInfo, toolName string) (exposed string, recorded bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if current, ok := r.servers[serverName]; !ok || current != info {
+		return r.PreviewExposedToolName(serverName, toolName), false
+	}
+	return r.ExposedToolName(serverName, toolName), true
+}
+
 // PreviewExposedToolName returns the fully prefixed name a tool of serverName
 // would carry without mutating the registry's reverse mapping.
 func (r *ServerRegistry) PreviewExposedToolName(serverName, toolName string) string {
@@ -515,7 +532,22 @@ func (r *ServerRegistry) Deregister(name string) error {
 // server in a state where core_auth_login reports "server not found" until the
 // process restarts.
 func (r *ServerRegistry) DeregisterRequestedAt(name string, requestedAt time.Time) error {
-	_, err := r.deregister(name, requestedAt, false)
+	_, err := r.deregister(name, requestedAt, false, false)
+	return err
+}
+
+// RemoveRequestedAt removes an MCP server for good, like DeregisterRequestedAt,
+// and also clears the routes of its solo tool and prompt names and of its
+// resource URIs. It does so also when the entry is already gone: a
+// deregistration on a state change (stopped, failed, reconnecting) removes the
+// entry and keeps its routes, so a call still finds the server and is told it
+// is not there or waits for it to reconnect. When the server's definition
+// goes, the routes must go too: a server that moves to another key (a
+// platform namespace) registers under the same exposed names, and the old
+// routes would shadow the replacement's tools or make its resources ambiguous.
+// An entry registered after requestedAt is kept with its routes.
+func (r *ServerRegistry) RemoveRequestedAt(name string, requestedAt time.Time) error {
+	_, err := r.deregister(name, requestedAt, false, true)
 	return err
 }
 
@@ -530,14 +562,22 @@ func (r *ServerRegistry) DeregisterRequestedAt(name string, requestedAt time.Tim
 // can land before the deregistration is timestamped. Deciding under the
 // registry lock does. Returns whether an entry was removed.
 func (r *ServerRegistry) DeregisterUnlessSessionAuth(name string, requestedAt time.Time) (bool, error) {
-	return r.deregister(name, requestedAt, true)
+	return r.deregister(name, requestedAt, true, false)
 }
 
-func (r *ServerRegistry) deregister(name string, requestedAt time.Time, keepSessionAuth bool) (bool, error) {
+// deregister removes name's entry. With clearRoutes it also clears the
+// server's solo and resource routes, also when the entry is already gone (see
+// RemoveRequestedAt). A deregistration that is skipped keeps them.
+func (r *ServerRegistry) deregister(name string, requestedAt time.Time, keepSessionAuth, clearRoutes bool) (bool, error) {
 	r.mu.Lock()
 
 	info, exists := r.servers[name]
 	if !exists {
+		if clearRoutes {
+			r.nameMu.Lock()
+			r.clearRoutesLocked(name)
+			r.nameMu.Unlock()
+		}
 		r.mu.Unlock()
 		return false, fmt.Errorf("server %s not found", name)
 	}
@@ -561,13 +601,16 @@ func (r *ServerRegistry) deregister(name string, requestedAt time.Time, keepSess
 	// instance. (assembleExposedTools withdraws entries of servers that stay
 	// registered but stop offering a tool.) Entries that still have
 	// surviving providers keep them; entries with no surviving providers are
-	// removed entirely. Solo
-	// nameMapping entries are intentionally left in place — callers that hit
-	// them get a "server not found" error from the dispatch layer, which is
-	// the long-standing semantic for "the server providing this tool is
-	// gone".
+	// removed entirely. Solo nameMapping and resourceMappings entries stay
+	// unless clearRoutes (RemoveRequestedAt): a call that hits them is told
+	// the server is not found, or waits for a reconnecting server to return.
+	// The listings record routes under r.mu for the servers they find there,
+	// so cleared routes are not recorded again for the removed entry.
 	r.nameMu.Lock()
 	delete(r.serverFamilies, name)
+	if clearRoutes {
+		r.clearRoutesLocked(name)
+	}
 	for exposed, bucket := range r.familyMappings {
 		filtered := bucket.providers[:0]
 		for _, p := range bucket.providers {
@@ -600,6 +643,31 @@ func (r *ServerRegistry) deregister(name string, requestedAt time.Time, keepSess
 
 	logging.Info("Aggregator", "Deregistered MCP server: %s", name)
 	return true, nil
+}
+
+// clearRoutesLocked drops the solo tool and prompt names (nameMapping) and
+// the resource providers (resourceMappings) that route to serverName. A URI
+// another server still provides keeps that provider. Caller must hold nameMu.
+func (r *ServerRegistry) clearRoutesLocked(serverName string) {
+	for exposed, m := range r.nameMapping {
+		if m.serverName == serverName {
+			delete(r.nameMapping, exposed)
+		}
+	}
+	for exposed, providers := range r.resourceMappings {
+		kept := make([]resolvedName, 0, len(providers))
+		for _, p := range providers {
+			if p.serverName != serverName {
+				kept = append(kept, p)
+			}
+		}
+		switch {
+		case len(kept) == 0:
+			delete(r.resourceMappings, exposed)
+		case len(kept) < len(providers):
+			r.resourceMappings[exposed] = kept
+		}
+	}
 }
 
 // GetClient returns the MCP client for a specific registered server.

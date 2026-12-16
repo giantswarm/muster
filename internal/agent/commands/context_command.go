@@ -123,19 +123,21 @@ var knownSubcommands = []string{"list", "ls", "use", "switch"}
 //
 // The ctx parameter is passed through to subcommands for cancellation support.
 func (c *ContextCommand) Execute(ctx context.Context, args []string) error {
-	if len(args) == 0 {
+	first, rest, ok := cutFirstArg(args)
+	if !ok {
 		return c.showCurrent(ctx)
 	}
 
-	subCmd := strings.ToLower(args[0])
+	subCmd := strings.ToLower(first)
 	switch subCmd {
 	case "list", "ls":
 		return c.listContexts(ctx)
 	case "use", "switch":
-		if len(args) < 2 {
+		name, _, ok := cutFirstArg(rest)
+		if !ok {
 			return fmt.Errorf("usage: context use <name>")
 		}
-		return c.switchContext(ctx, args[1])
+		return c.switchContext(ctx, name)
 	default:
 		// Check if this looks like a typo of a known subcommand
 		if suggestion := c.findSimilarSubcommand(subCmd); suggestion != "" {
@@ -143,8 +145,17 @@ func (c *ContextCommand) Execute(ctx context.Context, args []string) error {
 				subCmd, suggestion, subCmd, subCmd)
 		}
 		// Treat single argument as context name to switch to
-		return c.switchContext(ctx, args[0])
+		return c.switchContext(ctx, first)
 	}
+}
+
+// cutFirstArg splits args into its first element and the rest; ok is false
+// when args is empty.
+func cutFirstArg(args []string) (first string, rest []string, ok bool) {
+	if len(args) > 0 {
+		return args[0], args[1:], true
+	}
+	return "", nil, false
 }
 
 // findSimilarSubcommand checks if the input looks like a typo of a known subcommand.
