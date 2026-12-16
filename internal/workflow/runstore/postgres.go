@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/exaring/otelpgx"
+	"github.com/giantswarm/muster/v5/pkg/observability"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -88,11 +88,7 @@ func openPostgresPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, err
 	}
-	config.ConnConfig.Tracer = otelpgx.NewTracer(
-		otelpgx.WithDisableSQLStatementInAttributes(),
-		otelpgx.WithDisableConnectionDetailsInAttributes(),
-		otelpgx.WithSpanErrorFilter(func(error) bool { return false }),
-	)
+	config.ConnConfig.Tracer = observability.NewPostgresTracer()
 	return pgxpool.NewWithConfig(ctx, config)
 }
 
