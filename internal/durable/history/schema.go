@@ -7,6 +7,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+
+	"github.com/giantswarm/muster/v5/pkg/observability"
 )
 
 // TableName is the table that holds every run's history.
@@ -113,7 +118,16 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 // migrate grants the runtime login its privileges on every start when a
 // separate owner is configured. Keep the grants under the migration lock:
 // replicas starting together would otherwise update the same table ACLs.
-func migrate(ctx context.Context, pool *pgxpool.Pool, runtimeRole string) error {
+func migrate(ctx context.Context, pool *pgxpool.Pool, runtimeRole string) (migrationErr error) {
+	ctx, span := otel.Tracer(observability.TracerName).Start(ctx, "postgres.migrate")
+	defer func() {
+		if migrationErr != nil {
+			span.SetAttributes(attribute.String("error.type", fmt.Sprintf("%T", migrationErr)))
+			span.SetStatus(codes.Error, "")
+		}
+		span.End()
+	}()
+
 	version, err := schemaVersion(ctx, pool)
 	if err != nil {
 		return err

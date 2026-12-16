@@ -13,6 +13,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // postgresDSNEnv names an admin DSN of a Postgres server the tests create
@@ -256,4 +261,56 @@ func TestOpenPostgresFailsOnAnUnreachableServer(t *testing.T) {
 func TestPostgresRevisions(t *testing.T) {
 	s, _ := openTestStore(t)
 	testRevisions(t, s)
+}
+func TestPostgresMigrationsTraceStartup(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(provider)
+	t.Cleanup(func() {
+		otel.SetTracerProvider(previous)
+		require.NoError(t, provider.Shutdown(context.WithoutCancel(t.Context())))
+	})
+
+	for _, separateOwner := range []bool{false, true} {
+		options := testDatabase(t, separateOwner)
+		recorder.Reset()
+		store, err := OpenPostgres(t.Context(), options)
+		require.NoError(t, err)
+		t.Cleanup(store.Close)
+
+		spans := recorder.Ended()
+		var migration sdktrace.ReadOnlySpan
+		for _, span := range spans {
+			if span.Name() == "postgres.migrate" {
+				require.Nil(t, migration)
+				migration = span
+			}
+		}
+		require.NotNil(t, migration)
+		require.False(t, migration.Parent().IsValid())
+
+		var databaseChildren int
+		for _, span := range spans {
+			if span.Parent().SpanID() == migration.SpanContext().SpanID() && span.SpanKind() == trace.SpanKindClient {
+				databaseChildren++
+			}
+		}
+		require.Positive(t, databaseChildren)
+		if !separateOwner {
+			_, err := store.pool.Exec(t.Context(), "INSERT INTO "+schemaTable+" (version) VALUES ($1)", SchemaVersion()+1)
+			require.NoError(t, err)
+			recorder.Reset()
+
+			_, err = OpenPostgres(t.Context(), options)
+			require.ErrorIs(t, err, ErrSchemaNewer)
+			ended := recorder.Ended()
+			require.NotEmpty(t, ended)
+			last := ended[len(ended)-1]
+			require.Equal(t, "postgres.migrate", last.Name())
+			require.Equal(t, codes.Error, last.Status().Code)
+			require.Empty(t, last.Status().Description)
+			require.Empty(t, last.Events())
+		}
+	}
 }

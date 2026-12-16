@@ -37,7 +37,7 @@ Valkey command spans are off by default, since one discovery call sends dozens o
 
 Every outbound HTTP request is a client span, including requests to backends, authorization servers and Dex. An outbound SSE span ends when the response body reaches EOF or is closed. HTTP client request duration measures time to response headers. Inbound requests for event streams, `/healthz`, `/readyz` and `/metrics` are excluded from HTTP spans.
 
-The PostgreSQL durable history store records operation spans and metrics for runtime and migration connections. Query spans require a recording parent. Failed operations retain error status and PostgreSQL SQLSTATE where available. Spans omit SQL text, arguments, connection details and raw error messages. Operation metrics also cover calls without a recording parent.
+The PostgreSQL durable history store records operation spans and metrics for runtime and migration connections. Startup schema checks and migrations run under a `postgres.migrate` span. Query spans require a recording parent. Failed operations retain error status and PostgreSQL SQLSTATE where available. Spans omit SQL text, arguments, connection details and raw error messages. Operation metrics also cover calls without a recording parent.
 
 A workflow step opens a `workflow.step` span, and the step dispatch labels that span. The server span of a workflow call does not get the downstream attributes, because the steps reach more than one backend.
 
