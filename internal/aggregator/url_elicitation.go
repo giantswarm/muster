@@ -252,6 +252,9 @@ func (a *AggregatorServer) elicitSignIn(ctx context.Context, call mcp.CallToolRe
 	name := challenge.server
 	if app, ok := providerAppOfFlow(name); ok {
 		name = app
+		if challenge.loginTarget != "" {
+			name = fmt.Sprintf("provider App %s for %s", app, challenge.loginTarget)
+		}
 	}
 	message := fmt.Sprintf("Sign in to %s to continue.", name)
 	if challenge.reason != "" {
@@ -259,8 +262,13 @@ func (a *AggregatorServer) elicitSignIn(ctx context.Context, call mcp.CallToolRe
 	}
 
 	if mcp.IsModernProtocol(mcpserver.RequestProtocolVersion(ctx)) {
+		kind := stateKindSignIn
+		if challenge.loginTarget != "" {
+			// Replicas that cannot honor the pinned server must refuse the retry.
+			kind = stateKindServerSignIn
+		}
 		sealed, err := a.sealRequestState(ctx, call, sealedRequestState{
-			Kind:   stateKindSignIn,
+			Kind:   kind,
 			SignIn: &signInRequestState{Server: challenge.server, Link: challenge.authURL, LoginTarget: challenge.loginTarget},
 		})
 		if err != nil {

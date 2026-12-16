@@ -1596,11 +1596,10 @@ func (r *ServerRegistry) GetAllServers() map[string]*ServerInfo {
 //   - ctx: Context for the capability queries
 //   - info: ServerInfo structure to update with fresh capabilities
 //
-// Returns an error only if the tool query fails (tools are considered mandatory).
+// Returns an error when the tool query fails.
 // Resource and prompt query failures are logged but not treated as errors.
 func (r *ServerRegistry) refreshServerCapabilities(ctx context.Context, info *ServerInfo) error {
-	// Get tools (considered mandatory)
-	tools, err := info.Client.ListTools(ctx)
+	tools, err := listConnectorTools(ctx, info.Client)
 	if err != nil {
 		return fmt.Errorf("failed to list tools: %w", err)
 	}
@@ -1631,6 +1630,14 @@ func (r *ServerRegistry) refreshServerCapabilities(ctx context.Context, info *Se
 	info.UpdateEvents(listEventTypes(ctx, info.Name, info.Client))
 
 	return nil
+}
+
+// Servers declaring resources without tools can reject tools/list.
+func listConnectorTools(ctx context.Context, client MCPClient) ([]mcp.Tool, error) {
+	if caps := client.ServerCapabilities(); caps.Resources != nil && caps.Tools == nil {
+		return nil, nil
+	}
+	return client.ListTools(ctx)
 }
 
 // RegisterPendingAuth registers a server that is reachable but requires

@@ -140,7 +140,7 @@ func EstablishConnectionWithAppGrant(ctx context.Context, a *AggregatorServer, i
 		_ = client.Close()
 		return nil, transportUnlessAuth(fmt.Errorf("connect with the grant of provider App %s: %w", grantAppOf(info), err))
 	}
-	tools, err := client.ListTools(ctx)
+	tools, err := listConnectorTools(ctx, client)
 	if err != nil {
 		_ = client.Close()
 		return nil, transportUnlessAuth(fmt.Errorf("list the tools with the grant of provider App %s: %w", grantAppOf(info), err))

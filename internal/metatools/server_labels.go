@@ -43,7 +43,11 @@ func MCPServerLabels(ctx context.Context) toolset.ServerLabels {
 			// "<namespace>/<name>" outside it, so a tenant's server never
 			// takes the labels of a server for everyone with the same name.
 			for _, s := range servers {
-				labels[s.ServerKey()] = s.Labels
+				serverLabels := s.Labels
+				if serverLabels == nil {
+					serverLabels = map[string]string{}
+				}
+				labels[s.ServerKey()] = serverLabels
 			}
 		})
 		return labels[server]

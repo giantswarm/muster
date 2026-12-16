@@ -3983,6 +3983,11 @@ func (a *AggregatorServer) ListServersRequiringAuth(ctx context.Context) []api.S
 	sessionID := getSessionIDFromContext(ctx)
 	servers := a.registry.GetAllServers()
 	view := api.CallerVisibility(ctx)
+	snapshot := api.UsesCatalogueSnapshot(ctx)
+	var cached map[string]*oauthstore.Capabilities
+	if snapshot {
+		cached = sessionCapabilities(ctx, a.capabilityStore, sessionID)
+	}
 
 	var authRequired []api.ServerAuthInfo
 	// Evaluated only for a server awaiting a sign-in: the check logs every
@@ -3990,8 +3995,16 @@ func (a *AggregatorServer) ListServersRequiringAuth(ctx context.Context) []api.S
 	signInRefusal := sync.OnceValue(func() error { return api.SignInCheckRefusal(ctx) })
 
 	for name, info := range servers {
-		appGrant := a.awaitsAppGrantFor(ctx, info, sessionID)
-		if (!needsManualLogin(info) && !appGrant) || info.IsDown() || !view.Sees(name) {
+		if info.IsDown() || !view.Sees(name) {
+			continue
+		}
+		var appGrant bool
+		if snapshot {
+			appGrant = reachedWithGrant(ctx, info) && principalServerAccessRefusal(ctx, info) == nil
+		} else {
+			appGrant = a.awaitsAppGrantFor(ctx, info, sessionID)
+		}
+		if !needsManualLogin(info) && !appGrant {
 			continue
 		}
 		// A server the session is still connecting to awaits no sign-in:
@@ -4000,7 +4013,11 @@ func (a *AggregatorServer) ListServersRequiringAuth(ctx context.Context) []api.S
 			continue
 		}
 
-		if a.authStore != nil {
+		if snapshot {
+			if cached[name] != nil {
+				continue
+			}
+		} else if a.authStore != nil {
 			authenticated, _ := a.authStore.IsAuthenticated(ctx, sessionID, name)
 			if authenticated {
 				continue

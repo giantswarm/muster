@@ -33,9 +33,10 @@ const requestStateIssuer = "urn:muster:caller"
 
 // Kinds of state muster seals into a requestState.
 const (
-	stateKindSignIn   = "signIn"
-	stateKindBackend  = "backend"
-	stateKindApproval = "approval"
+	stateKindSignIn       = "signIn"
+	stateKindServerSignIn = "serverSignIn"
+	stateKindBackend      = "backend"
+	stateKindApproval     = "approval"
 )
 
 // errInvalidRequestState is a requestState muster did not seal for this
@@ -195,7 +196,9 @@ func (a *AggregatorServer) openRequestState(ctx context.Context, request mcp.Cal
 func (s sealedRequestState) valid() bool {
 	switch s.Kind {
 	case stateKindSignIn:
-		return s.SignIn != nil && s.Backend == nil && s.Approval == nil
+		return s.SignIn != nil && s.SignIn.LoginTarget == "" && s.Backend == nil && s.Approval == nil
+	case stateKindServerSignIn:
+		return s.SignIn != nil && s.SignIn.LoginTarget != "" && s.Backend == nil && s.Approval == nil
 	case stateKindBackend:
 		return s.Backend != nil && s.SignIn == nil && s.Approval == nil && s.Backend.Server != "" && s.Backend.Tool != ""
 	case stateKindApproval:
