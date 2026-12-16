@@ -43,6 +43,25 @@ func storeCases(t *testing.T) []storeCase {
 	}
 }
 
+func TestBindingAllows(t *testing.T) {
+	cases := map[string]struct {
+		providers []string
+		provider  string
+		want      bool
+	}{
+		"no list allows any provider": {nil, "github", true},
+		"an empty list allows any":    {[]string{}, MusterProvider, true},
+		"a listed provider":           {[]string{"github", MusterProvider}, MusterProvider, true},
+		"an unlisted provider":        {[]string{"github"}, MusterProvider, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			b := Binding{Subject: "alice", Providers: tc.providers}
+			require.Equal(t, tc.want, b.Allows(tc.provider))
+		})
+	}
+}
+
 func TestStoreBindingLifecycle(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range storeCases(t) {
