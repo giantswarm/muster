@@ -246,9 +246,12 @@ environments:
 
 ### Available Template Functions
 
-Templates have the full [Sprig](https://masterminds.github.io/sprig/) function
+Templates have the [Sprig](https://masterminds.github.io/sprig/) function
 library available in addition to the Go built-ins — there is no muster-specific
-function set. Common examples:
+function set. The exceptions are `env`, `expandenv` and `getHostByName`:
+templates cannot read the muster server's environment variables or resolve
+host names, and a template that calls one of them fails with a "function not
+defined" error. Common examples:
 
 ```yaml
 args:
