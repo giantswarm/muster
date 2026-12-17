@@ -84,7 +84,7 @@ var builtinRoleFloors = map[string][]string{
 		"set_organization_model", "set_organization_egress_policy", "replace_organization_credential"},
 	GovernanceRoleConnectorManager: {"create_connector", "update_connector", "set_connector_approval"},
 	GovernanceRoleToolchainManager: {"approve_source"},
-	GovernanceRoleModelManager:     {"add_backend", "add_serving_backend"},
+	GovernanceRoleModelManager:     {"add_backend", "add_serving_backend", "create_model", "update_model"},
 }
 
 // MergeRoleFloors returns the effective floor table: the built-in floors
