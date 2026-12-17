@@ -523,7 +523,7 @@ func (a *AggregatorServer) scheduleSSORetry(ctx context.Context, serverName, mus
 			return
 		}
 		info, ok := a.registry.GetServerInfo(serverName)
-		if !ok {
+		if !ok || !info.AuthConfig.UsesSessionAuth() {
 			return
 		}
 		retryCtx, cancel := context.WithTimeout(context.Background(), initSSOTimeout)

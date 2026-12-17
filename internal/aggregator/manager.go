@@ -469,6 +469,7 @@ func (am *AggregatorManager) RegisterServerPendingAuth(registration PendingAuthR
 	if err := am.aggregatorServer.GetRegistry().RegisterPendingAuth(registration); err != nil {
 		return err
 	}
+	am.aggregatorServer.reconnects.settled(registration.Name)
 
 	// Hand an operator-described authorization server (pre-registered client,
 	// pinned endpoints, subject-scoped grants) -- or the discovered issuer of
@@ -525,6 +526,42 @@ func (am *AggregatorManager) RegisterServerPendingAuth(registration PendingAuthR
 		am.aggregatorServer.wirePoolNotificationCallback(registration.Name)
 	}
 
+	return nil
+}
+
+// InvalidateServerAuth retires an entry that still uses the previous auth
+// configuration until the service reconnects with the replacement.
+func (am *AggregatorManager) InvalidateServerAuth(name string, auth *api.MCPServerAuth) error {
+	am.mu.Lock()
+	defer am.mu.Unlock()
+
+	server := am.aggregatorServer
+	if server == nil {
+		return nil
+	}
+	info, registered := server.registry.GetServerInfo(name)
+	if !registered {
+		return nil
+	}
+	previous := authOrEmpty(info.AuthConfig)
+	current := authOrEmpty(auth)
+	invalidated, changed := sessionAuthInvalidated(previous, current)
+	if !invalidated && previous.Type != current.Type {
+		invalidated, changed = true, "type"
+	}
+	if !invalidated {
+		return nil
+	}
+	server.reconnects.lost(name)
+	if err := server.registry.Deregister(name); err != nil {
+		server.reconnects.settled(name)
+		return err
+	}
+	server.resetSessionAuth(context.Background(), name, changed)
+	server.discovered.forget(name)
+	releaseCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	server.releaseAuthorizationServerDescription(releaseCtx, name, serverDescription(info))
 	return nil
 }
 
