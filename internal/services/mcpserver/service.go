@@ -710,6 +710,13 @@ func (s *Service) UpdateConfiguration(newConfig interface{}) error {
 		return fmt.Errorf("invalid configuration type for MCP server")
 	}
 
+	if authConfigChanged(s.definition.Auth, newDef.Auth) {
+		if aggregator := api.GetAggregator(); aggregator != nil {
+			if err := aggregator.InvalidateServerAuth(s.GetName(), newDef.Auth); err != nil {
+				return fmt.Errorf("invalidate MCP server auth: %w", err)
+			}
+		}
+	}
 	s.definition = newDef
 	s.warnIfTimeoutClamped()
 	return nil
