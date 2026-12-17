@@ -87,8 +87,9 @@ func New(opts Options) (*Transports, error) {
 		if err != nil {
 			return nil, fmt.Errorf("outbound transport: %w", err)
 		}
-		built[key] = rt
-		return rt, nil
+		transport := &sseTransport{base: rt, metrics: outboundSSE}
+		built[key] = transport
+		return transport, nil
 	}
 
 	guarded, err := build(opts.PrivateHosts)
@@ -248,7 +249,7 @@ func (c *Clients[T]) For(namespace string) T {
 // Platform is the transport of the destinations the operator chose: the
 // process transport, read at each request (--extra-ca-file replaces it at
 // start), with the cross-origin redirect rule applied.
-var Platform = Traced(platformTransport{})
+var Platform http.RoundTripper = &sseTransport{base: Traced(platformTransport{}), metrics: outboundSSE}
 
 type platformTransport struct{}
 
