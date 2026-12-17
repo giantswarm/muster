@@ -267,6 +267,14 @@ func (a *APIAdapter) DeregisterServer(name string) error {
 	return server.DeregisterServer(name)
 }
 
+// InvalidateServerAuth retires the registration if its auth settings changed.
+func (a *APIAdapter) InvalidateServerAuth(name string, auth *api.MCPServerAuth) error {
+	if a.service == nil || a.service.GetManager() == nil {
+		return nil
+	}
+	return a.service.GetManager().InvalidateServerAuth(name, auth)
+}
+
 // Register registers this adapter with the API package
 func (a *APIAdapter) Register() {
 	api.RegisterAggregator(a)

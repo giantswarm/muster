@@ -1,0 +1,66 @@
+name: "mcpserver-kubernetes-auth-change-during-outage"
+category: "behavioral"
+concept: "mcpserver"
+description: "Replacing forwarding with subject-scoped OAuth while the backend is down retires the previous auth registration"
+tags: ["kubernetes", "oauth", "forward-token", "regression"]
+timeout: "2m"
+
+pre_configuration:
+  mode: kubernetes
+  mcp_servers:
+    - name: "skills"
+      config:
+        type: "streamable-http"
+        expect_ready: false
+        oauth:
+          forward_token: true
+        tools:
+          - name: "ping"
+            description: "Checks the connection"
+            input_schema:
+              type: "object"
+              properties: {}
+            responses:
+              - response: { pong: true }
+
+steps:
+  - id: "forwarding-was-registered"
+    tool: "test_read_auth_status"
+    args:
+      server: "skills"
+    expected:
+      success: true
+      wait_for_state: "30s"
+      contains: ['"token_forwarding_enabled": true']
+
+  - id: "replace-forwarding-during-outage"
+    tool: "test_patch_cr"
+    args:
+      name: "skills"
+      patch:
+        spec:
+          url: "http://127.0.0.1:1/mcp"
+          auth:
+            type: "oauth"
+            forwardToken: false
+            grantScope: "subject"
+    expected:
+      success: true
+
+  - id: "replacement-probe-fails"
+    tool: "core_service_status"
+    args:
+      name: "skills"
+    expected:
+      success: true
+      wait_for_state: "30s"
+      json_path:
+        state: "failed"
+
+  - id: "old-forwarding-registration-is-unavailable"
+    tool: "test_read_auth_status"
+    args:
+      server: "skills"
+    expected:
+      success: false
+      error_contains: ["server 'skills' not found in auth status"]
