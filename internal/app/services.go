@@ -355,9 +355,10 @@ func InitializeServices(cfg *Config) (*Services, error) {
 				Config:  mergeOAuthServerConfig(cfg),
 			},
 			Admin: aggregator.AdminConfig{
-				Enabled:     cfg.MusterConfig.Aggregator.Admin.Enabled,
-				Port:        cfg.MusterConfig.Aggregator.Admin.Port,
-				BindAddress: cfg.MusterConfig.Aggregator.Admin.BindAddress,
+				Enabled:      cfg.MusterConfig.Aggregator.Admin.Enabled,
+				Port:         cfg.MusterConfig.Aggregator.Admin.Port,
+				BindAddress:  cfg.MusterConfig.Aggregator.Admin.BindAddress,
+				AllowedHosts: cfg.MusterConfig.Aggregator.Admin.AllowedHosts,
 			},
 			CredentialProvider: cfg.MusterConfig.Aggregator.CredentialProvider,
 			ProviderApps:       config.ProviderAppsWithDefaults(cfg.MusterConfig.Aggregator.ProviderApps),
@@ -382,6 +383,11 @@ func InitializeServices(cfg *Config) (*Services, error) {
 			if aggConfig.Admin.BindAddress == "" {
 				aggConfig.Admin.BindAddress = "127.0.0.1"
 			}
+			token, err := loadAdminToken(cfg.MusterConfig.Aggregator.Admin.TokenFile)
+			if err != nil {
+				return nil, err
+			}
+			aggConfig.Admin.Token = token
 		}
 
 		aggService := aggregatorService.NewAggregatorService(
