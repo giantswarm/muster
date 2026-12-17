@@ -280,9 +280,9 @@ func TestHandleMCPDetail_notFound(t *testing.T) {
 }
 
 func TestNewServer_missingDeps(t *testing.T) {
-	_, err := NewServer(Config{}, Deps{})
-	if err == nil {
-		t.Fatal("expected error for missing callbacks")
+	_, err := NewServer(Config{Token: testToken}, Deps{})
+	if err == nil || !strings.Contains(err.Error(), "Deps callbacks") {
+		t.Fatalf("error=%v, want one for missing callbacks", err)
 	}
 }
 

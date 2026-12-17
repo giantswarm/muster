@@ -1,6 +1,9 @@
 package admin
 
 import (
+	"bufio"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -30,6 +33,7 @@ func TestGuard_requestsToTheAdminListener(t *testing.T) {
 		{name: "wrong bearer", host: "127.0.0.1:9999", setup: func(r *http.Request) { r.Header.Set("Authorization", "Bearer nope") }, status: http.StatusUnauthorized},
 		{name: "token as basic password, any user", host: "localhost:9999", setup: func(r *http.Request) { r.SetBasicAuth("anyone", testToken) }, status: http.StatusOK},
 		{name: "token as bearer", host: "127.0.0.1:9999", setup: bearer, status: http.StatusOK},
+		{name: "bearer scheme in lower case", host: "127.0.0.1:9999", setup: func(r *http.Request) { r.Header.Set("Authorization", "bearer "+testToken) }, status: http.StatusOK},
 		{name: "IPv6 loopback", host: "[::1]:9999", setup: bearer, status: http.StatusOK},
 		{name: "localhost without port", host: "localhost", setup: bearer, status: http.StatusOK},
 		{name: "configured host, any case", host: "muster-admin.EXAMPLE:443", setup: bearer, status: http.StatusOK},
@@ -84,6 +88,36 @@ func TestGuard_refusesCrossSitePost(t *testing.T) {
 func TestNewServer_refusesEmptyToken(t *testing.T) {
 	if _, err := NewServer(Config{}, fakeDeps(func(*fakeDepsState) {})); err == nil {
 		t.Fatal("expected an error for a server without a token")
+	}
+}
+
+// net/http answers "OPTIONS *" by itself unless the server turns that off;
+// the admin listener sends it through the guard like every other request.
+func TestServer_generalOptionsRequestPassesTheGuard(t *testing.T) {
+	srv, err := NewServer(Config{Token: testToken}, fakeDeps(func(*fakeDepsState) {}))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	ts := httptest.NewUnstartedServer(nil)
+	ts.Config = srv.http
+	ts.Start()
+	defer ts.Close()
+
+	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := io.WriteString(conn, "OPTIONS * HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status=%d, want 401", resp.StatusCode)
 	}
 }
 

@@ -1,6 +1,9 @@
 package admin
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // The JSON views of the admin listener. Each handler converts the internal
 // struct into one of these types, so a field added to an internal struct (a
@@ -34,11 +37,18 @@ type serverEntryResponse struct {
 // sessionDetailResponse has no field for the raw tokens: only their decoded
 // header and payload, with the signature dropped (see DecodeJWT).
 type sessionDetailResponse struct {
-	SessionID     string                `json:"SessionID"`
-	Subject       string                `json:"Subject"`
-	Email         string                `json:"Email"`
-	Servers       []serverEntryResponse `json:"Servers"`
-	DecodedTokens []*DecodedJWT         `json:"decodedTokens"`
+	SessionID     string                 `json:"SessionID"`
+	Subject       string                 `json:"Subject"`
+	Email         string                 `json:"Email"`
+	Servers       []serverEntryResponse  `json:"Servers"`
+	DecodedTokens []decodedTokenResponse `json:"decodedTokens"`
+}
+
+type decodedTokenResponse struct {
+	Label   string          `json:"Label"`
+	Header  json.RawMessage `json:"Header"`
+	Payload json.RawMessage `json:"Payload"`
+	Error   string          `json:"Error"`
 }
 
 type mcpSummaryResponse struct {
@@ -70,12 +80,16 @@ func newSessionDetailResponse(d *SessionDetail, decoded []*DecodedJWT) sessionDe
 	for _, e := range d.Servers {
 		servers = append(servers, serverEntryResponse(e))
 	}
+	tokens := make([]decodedTokenResponse, 0, len(decoded))
+	for _, t := range decoded {
+		tokens = append(tokens, decodedTokenResponse(*t))
+	}
 	return sessionDetailResponse{
 		SessionID:     d.SessionID,
 		Subject:       d.Subject,
 		Email:         d.Email,
 		Servers:       servers,
-		DecodedTokens: decoded,
+		DecodedTokens: tokens,
 	}
 }
 

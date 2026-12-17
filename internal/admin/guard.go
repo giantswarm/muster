@@ -52,8 +52,9 @@ func tokenMatches(r *http.Request, want [sha256.Size]byte) bool {
 	var got string
 	if _, password, ok := r.BasicAuth(); ok {
 		got = password
-	} else if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
-		got = strings.TrimSpace(bearer)
+	} else if h := r.Header.Get("Authorization"); len(h) > len("Bearer ") && strings.EqualFold(h[:len("Bearer ")], "Bearer ") {
+		// The scheme name is case-insensitive (RFC 9110, section 11.1).
+		got = strings.TrimSpace(h[len("Bearer "):])
 	} else {
 		return false
 	}

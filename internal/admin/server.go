@@ -87,6 +87,9 @@ func NewServer(cfg Config, deps Deps) (*Server, error) {
 		Addr:              net.JoinHostPort(cfg.BindAddress, fmt.Sprintf("%d", cfg.Port)),
 		Handler:           s.routes(),
 		ReadHeaderTimeout: 5 * time.Second,
+		// Without this, net/http answers "OPTIONS *" itself, before the
+		// guard: every request must pass the guard.
+		DisableGeneralOptionsHandler: true,
 	}
 	return s, nil
 }
