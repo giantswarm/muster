@@ -27,7 +27,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 	})
 
 	if wantsJSON(r) {
-		writeJSON(w, http.StatusOK, sessions)
+		writeJSON(w, http.StatusOK, newSessionSummaryResponses(sessions))
 		return
 	}
 
@@ -68,10 +68,7 @@ func (s *Server) handleDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if wantsJSON(r) {
-		writeJSON(w, http.StatusOK, struct {
-			*SessionDetail
-			DecodedTokens []*DecodedJWT `json:"decodedTokens"`
-		}{SessionDetail: detail, DecodedTokens: decoded})
+		writeJSON(w, http.StatusOK, newSessionDetailResponse(detail, decoded))
 		return
 	}
 
@@ -112,7 +109,7 @@ func (s *Server) handleMCPList(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(servers, func(i, j int) bool { return servers[i].Name < servers[j].Name })
 
 	if wantsJSON(r) {
-		writeJSON(w, http.StatusOK, servers)
+		writeJSON(w, http.StatusOK, newMCPSummaryResponses(servers))
 		return
 	}
 
@@ -146,7 +143,7 @@ func (s *Server) handleMCPDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if wantsJSON(r) {
-		writeJSON(w, http.StatusOK, detail)
+		writeJSON(w, http.StatusOK, newMCPDetailResponse(detail))
 		return
 	}
 
