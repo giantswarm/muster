@@ -6,6 +6,9 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 )
 
+// SSEClientDuration measures an outbound SSE response body lifetime in seconds.
+const SSEClientDuration = "muster.sse.client.duration"
+
 // secondsHistogramBoundaries are the explicit bucket boundaries for every
 // muster histogram recorded in seconds. The SDK default boundaries top out
 // at 10000 and are spaced for milliseconds, which collapses second-scale
@@ -29,7 +32,7 @@ func SecondsHistogramBoundaries() []float64 {
 // Matching on unit rather than instrument name covers any seconds-unit
 // histogram without enumerating them.
 func SecondsHistogramView() sdkmetric.View {
-	return sdkmetric.NewView(
+	defaultView := sdkmetric.NewView(
 		sdkmetric.Instrument{
 			Kind: sdkmetric.InstrumentKindHistogram,
 			Unit: "s",
@@ -40,4 +43,13 @@ func SecondsHistogramView() sdkmetric.View {
 			},
 		},
 	)
+	return func(instrument sdkmetric.Instrument) (sdkmetric.Stream, bool) {
+		stream, ok := defaultView(instrument)
+		if ok && instrument.Name == SSEClientDuration {
+			stream.Aggregation = sdkmetric.AggregationExplicitBucketHistogram{
+				Boundaries: append(SecondsHistogramBoundaries(), 600, 900, 1800, 3600, 7200, 14400, 28800),
+			}
+		}
+		return stream, ok
+	}
 }
