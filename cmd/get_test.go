@@ -91,9 +91,10 @@ func TestGetResourceReadsFromTheSelectedPlatformServer(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.SetContext(t.Context())
 	var err error
+	require.NoError(t, readFlag.Value.Set(readFlag.DefValue))
 	selectors := []struct{ selector, key string }{{"slack", key}, {key, key}, {local, local}}
 	for _, selection := range selectors {
-		require.NoError(t, getCmd.ParseFlags([]string{"--server", selection.selector, "--read=false"}))
+		require.NoError(t, getCmd.ParseFlags([]string{"--server", selection.selector}))
 		out := captureStdout(t, func() { err = runGet(cmd, []string{"resource", uri}) })
 		require.NoError(t, err)
 		var metadata map[string]string

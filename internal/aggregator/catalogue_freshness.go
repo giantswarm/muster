@@ -138,7 +138,14 @@ func (a *AggregatorServer) freshenSessionView(ctx context.Context, sessionID str
 	var stale []string
 	for serverName, cached := range caps {
 		info, ok := a.registry.GetServerInfo(serverName)
-		if !ok || cached == nil || !info.RequiresSessionAuth() || info.IsDown() || !info.PredatesRoll(cached.ListedAt) {
+		if !ok || cached == nil || !info.RequiresSessionAuth() || info.IsDown() {
+			continue
+		}
+		if api.AllowsServerSelectorRefresh(ctx) {
+			if !info.selectorListingStale(cached.ListedAt) {
+				continue
+			}
+		} else if !info.PredatesRoll(cached.ListedAt) {
 			continue
 		}
 		stale = append(stale, serverName)
@@ -194,6 +201,13 @@ func (a *AggregatorServer) freshenSessionView(ctx context.Context, sessionID str
 	maps.Copy(caps, relisted)
 	mu.Unlock()
 	return true
+}
+
+// A catalogue read stamps a failed listing with RolledAt to suppress repeat
+// requests. A server selector still needs a successful listing.
+func (s *ServerInfo) selectorListingStale(listedAt time.Time) bool {
+	rolledAt := s.RolledAt()
+	return !rolledAt.IsZero() && !listedAt.After(rolledAt)
 }
 
 // dropRefusedEntries removes from caps the entries the caller may not be

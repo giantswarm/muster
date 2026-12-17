@@ -36,43 +36,36 @@ func (a *AggregatorServer) selectorSessionView(ctx context.Context, sessionID st
 // ResolveMCPServerSelector resolves a person-facing argument within the
 // caller's visibility and the toolsets bounding the request.
 func (a *AggregatorServer) ResolveMCPServerSelector(ctx context.Context, selector string) (string, error) {
+	keys, err := a.serverSelectorCandidates(ctx, selector)
+	if err != nil {
+		return "", err
+	}
 	view := api.CallerVisibility(ctx)
+	keys = slices.DeleteFunc(keys, func(key string) bool { return !view.Sees(key) })
+	if len(keys) == 0 {
+		return "", api.NewMCPServerNotFoundError(selector)
+	}
+
 	sessionID := getSessionIDFromContext(ctx)
 	snapshot := api.WithCatalogueSnapshot(ctx)
 	load := sync.OnceValue(func() selectorView { return a.selectorSessionView(snapshot, sessionID) })
 	scoped := context.WithValue(snapshot, selectorViewKey{}, load)
-	// Scope resolution can build the caller's tool catalogue. Only do it
-	// for a matching key the caller may see.
-	shows := sync.OnceValue(func() func(string) bool {
-		shows, _ := api.ToolsetShows(scoped)
-		return shows
-	})
-	namespaceCandidates := map[string]struct{}{}
-	matches, err := a.serverSelectorCandidates(ctx, selector, func(key string) bool {
-		if !view.Sees(key) {
-			return false
-		}
-		namespaceCandidates[key] = struct{}{}
-		return shows()(key)
-	})
-	if err != nil {
-		return "", err
-	}
-	// A decisive local key and a known ambiguity need no backend calls.
-	// Before selecting a platform key, recheck every stale same-name entry
-	// the caller may see. Another connector may now satisfy the toolset.
-	if api.AllowsServerSelectorRefresh(ctx) && len(matches) < 2 && len(namespaceCandidates) != 0 &&
-		(len(matches) == 0 || matches[0] != selector) {
+	shows, isScoped := api.ToolsetShows(scoped)
+	matches := matchingSelectorKeys(keys, shows)
+	// Every same-name candidate can change the decision when relisted,
+	// including candidates whose cached tools already make it ambiguous.
+	if isScoped && api.AllowsServerSelectorRefresh(ctx) &&
+		!api.IsTenantMCPServerKey(selector) && !api.UsesExactMCPServerKeys(ctx) {
 		caps := load().caps
-		candidates := make(map[string]*oauthstore.Capabilities, len(namespaceCandidates))
-		for key := range namespaceCandidates {
+		candidates := make(map[string]*oauthstore.Capabilities, len(keys))
+		for _, key := range keys {
 			if caps[key] != nil {
 				candidates[key] = caps[key]
 			}
 		}
 		if a.freshenSessionView(ctx, sessionID, candidates, a.startReadyWait()) {
 			for key, entry := range candidates {
-				if info, ok := a.registry.GetServerInfo(key); ok && info.PredatesRoll(entry.ListedAt) {
+				if info, ok := a.registry.GetServerInfo(key); ok && !info.IsDown() && info.selectorListingStale(entry.ListedAt) {
 					if len(matches) != 0 {
 						return "", fmt.Errorf("cannot resolve server %q: %w", selector, api.ErrMCPServerSelectorUnavailable)
 					}
@@ -80,13 +73,8 @@ func (a *AggregatorServer) ResolveMCPServerSelector(ctx context.Context, selecto
 				}
 			}
 			maps.Copy(caps, candidates)
-			refreshed, _ := api.ToolsetShows(scoped)
-			matches, err = a.serverSelectorCandidates(ctx, selector, func(key string) bool {
-				return view.Sees(key) && refreshed(key)
-			})
-			if err != nil {
-				return "", err
-			}
+			shows, _ = api.ToolsetShows(scoped)
+			matches = matchingSelectorKeys(keys, shows)
 		}
 	}
 	switch len(matches) {
@@ -100,19 +88,21 @@ func (a *AggregatorServer) ResolveMCPServerSelector(ctx context.Context, selecto
 	}
 }
 
-// serverSelectorCandidates considers served definitions during fallback
-// because a same-name server may be between connections or shadowed by
-// another candidate. A visible exact key wins over platform matches.
-func (a *AggregatorServer) serverSelectorCandidates(ctx context.Context, selector string, visible func(string) bool) ([]string, error) {
+func matchingSelectorKeys(keys []string, shows func(string) bool) []string {
+	return slices.DeleteFunc(slices.Clone(keys), func(key string) bool { return !shows(key) })
+}
+
+// serverSelectorCandidates checks for a local definition before considering
+// aliases. An exact key occupies the name even when it cannot be shown.
+func (a *AggregatorServer) serverSelectorCandidates(ctx context.Context, selector string) ([]string, error) {
 	var namespaces []string
 	if !api.UsesExactMCPServerKeys(ctx) && !api.IsTenantMCPServerKey(selector) {
 		namespaces = api.PlatformNamespaces()
 	}
 	exact, keys := a.registry.registeredSelectorKeys(selector, namespaces)
-	if exact && visible(selector) {
+	if exact {
 		return []string{selector}, nil
 	}
-	keys = slices.DeleteFunc(keys, func(key string) bool { return !visible(key) })
 	manager := api.GetMCPServerManager()
 	if len(namespaces) == 0 || manager == nil {
 		return keys, nil
@@ -124,11 +114,11 @@ func (a *AggregatorServer) serverSelectorCandidates(ctx context.Context, selecto
 	}
 	for _, definition := range definitions {
 		key := definition.ServerKey()
-		if key == selector && visible(key) {
+		if key == selector {
 			return []string{selector}, nil
 		}
 		ns, name := api.SplitMCPServerKey(key)
-		if name == selector && slices.Contains(namespaces, ns) && !slices.Contains(keys, key) && visible(key) {
+		if name == selector && slices.Contains(namespaces, ns) && !slices.Contains(keys, key) {
 			keys = append(keys, key)
 		}
 	}

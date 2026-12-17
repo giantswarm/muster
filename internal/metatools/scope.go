@@ -206,16 +206,15 @@ func (p *Provider) requiringAuth(ctx context.Context, pending []api.ServerAuthIn
 	var named []api.ServerAuthInfo
 	for _, server := range pending {
 		u := unlisted(server, "")
-		u.Owns = func(name string) bool {
-			if server.ToolPrefix == "" || !strings.HasPrefix(name, server.ToolPrefix) || listed(all, name) {
-				return false
+		for _, tool := range all {
+			if strings.HasPrefix(tool.Name, u.Prefix) {
+				u.ListedNames = append(u.ListedNames, tool.Name)
 			}
-			for _, other := range pending {
-				if len(other.ToolPrefix) > len(server.ToolPrefix) && strings.HasPrefix(name, other.ToolPrefix) {
-					return false
-				}
+		}
+		for _, other := range pending {
+			if len(other.ToolPrefix) > len(u.Prefix) && strings.HasPrefix(other.ToolPrefix, u.Prefix) {
+				u.LongerPrefixes = append(u.LongerPrefixes, other.ToolPrefix)
 			}
-			return true
 		}
 		if p.presets.MaySelectAcross(toolsets, u, labels) {
 			named = append(named, server)

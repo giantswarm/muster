@@ -75,7 +75,7 @@ func TestPresetExcludingAllConnectorToolsRefusesSignIn(t *testing.T) {
 	assert.Empty(t, challenges.challenged)
 }
 
-func TestScopedBareLogoutUsesTheSameConnectorAsStatus(t *testing.T) {
+func TestScopedBareLogoutRevokesTheLocalKeyOutsideTheToolset(t *testing.T) {
 	a := platformSelectorAggregator(t)
 	for _, key := range []string{"slack", platformSlack} {
 		registerPlatformSelectorAuthServer(t, a, key)
@@ -90,12 +90,12 @@ func TestScopedBareLogoutUsesTheSameConnectorAsStatus(t *testing.T) {
 	args := map[string]any{"server": "slack"}
 	status, err := auth.ExecuteTool(ctx, "auth_status", args)
 	require.NoError(t, err)
-	require.False(t, status.IsError, resultText(status))
-	require.Contains(t, resultText(status), `"name":"public-agents/slack"`)
+	require.True(t, status.IsError, resultText(status))
+	require.Contains(t, resultText(status), "not found")
 	logout, err := auth.ExecuteTool(ctx, "auth_logout", args)
 	require.NoError(t, err)
 	require.False(t, logout.IsError, resultText(logout))
-	for key, want := range map[string]bool{"slack": true, platformSlack: false} {
+	for key, want := range map[string]bool{"slack": false, platformSlack: true} {
 		authenticated, err := a.authStore.IsAuthenticated(ctx, session, key)
 		require.NoError(t, err)
 		assert.Equal(t, want, authenticated, key)

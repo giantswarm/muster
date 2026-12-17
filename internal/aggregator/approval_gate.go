@@ -345,6 +345,7 @@ func (a *AggregatorServer) ask(ctx context.Context, target api.ApprovalTarget, e
 			return nil, nil, decodeErr
 		}
 		approval.DefaultMetrics().Pending().Done(request.ID)
+		pinApprovedAuthServer(target, approved)
 		recordUsedApproval(ctx, request)
 		if request.Restored {
 			// Not counted again: the decision was counted on its first use.

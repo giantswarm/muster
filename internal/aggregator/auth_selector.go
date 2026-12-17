@@ -29,10 +29,10 @@ func (a *AggregatorServer) resolveAuthServer(ctx context.Context, tool string, a
 	if tool == authLogoutTool && (api.UsesExactMCPServerKeys(ctx) || api.IsTenantMCPServerKey(selector)) {
 		return selector, nil
 	}
-	key, err := a.ResolveMCPServerSelector(ctx, selector)
+	key, err := a.ResolveMCPServerSelector(api.WithServerSelectorRefresh(ctx), selector)
 	if api.IsNotFound(err) && tool != authStatusTool {
 		// Login can report why a definition is not ready. Logout can still
-		// revoke a visible local key when no in-scope alias matches it.
+		// revoke a visible local key outside the toolset.
 		return selector, nil
 	}
 	return key, err
@@ -57,10 +57,24 @@ func (a *AggregatorServer) bindAuthApproval(ctx context.Context, tool string, ar
 	if err != nil {
 		return nil, err
 	}
+	if key == selector {
+		return args, nil
+	}
 	bound := maps.Clone(args)
 	bound[resourceServerArg] = key
-	if !api.IsTenantMCPServerKey(key) {
-		bound[api.ExactAuthServerArg] = true
-	}
 	return bound, nil
+}
+
+// pinApprovedAuthServer preserves the exact meaning of a local key in old
+// approvals without changing the arguments used to find those approvals.
+func pinApprovedAuthServer(target api.ApprovalTarget, args map[string]any) {
+	if target.Kind != api.ApprovalTargetCore {
+		return
+	}
+	switch target.Name {
+	case authLoginTool, authLogoutTool, authStatusTool:
+		if server, _ := args[resourceServerArg].(string); server != "" && !api.IsTenantMCPServerKey(server) {
+			args[api.ExactAuthServerArg] = true
+		}
+	}
 }

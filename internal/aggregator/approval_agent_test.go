@@ -38,31 +38,35 @@ func boundAgent(rig *gateRig, settings *api.AgentApproval) context.Context {
 
 var mergeGrant = api.AgentApprovalGrant{Entry: "tool:x_github_merge_pull_request", Server: "github", UID: githubUID, Tools: []string{"merge_pull_request"}}
 
-func TestFullKeyLogoutHonorsApprovalIssuedBeforeUpgrade(t *testing.T) {
-	rig := newGateRig(t)
-	useVisibility(t, api.AllServersVisible())
-	registerPlatformSelectorAuthServer(t, rig.server, platformSlack)
-	ctx := boundAgent(rig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "tool:core_auth_logout", Setting: toolapproval.ApprovalAsk}}})
-	session := getSessionIDFromContext(ctx)
-	require.NoError(t, rig.server.authStore.MarkAuthenticated(ctx, session, platformSlack))
-	args := map[string]any{"server": platformSlack}
-	canonical, hash, err := approval.Canonical(args)
-	require.NoError(t, err)
-	now := time.Now()
-	request, err := rig.store.Create(ctx, &api.ApprovalRequest{
-		ID: "previous-replica", Identity: alice, SessionID: approvalSessionID(ctx), Agent: api.AgentOfContext(ctx),
-		Target:    api.ApprovalTarget{Kind: api.ApprovalTargetCore, Name: "core_auth_logout", Exposed: "core_auth_logout"},
-		Arguments: canonical, ArgumentsHash: hash, CreatedAt: now, ExpiresAt: now.Add(time.Minute),
-	})
-	require.NoError(t, err)
-	require.NoError(t, rig.store.Decide(ctx, request.ID, true, alice))
+func TestLogoutHonorsExactKeyApprovalIssuedBeforeUpgrade(t *testing.T) {
+	for _, key := range []string{"slack", platformSlack} {
+		t.Run(key, func(t *testing.T) {
+			rig := newGateRig(t)
+			useVisibility(t, api.AllServersVisible())
+			registerPlatformSelectorAuthServer(t, rig.server, key)
+			ctx := boundAgent(rig, &api.AgentApproval{Entries: []api.AgentApprovalEntry{{Entry: "tool:core_auth_logout", Setting: toolapproval.ApprovalAsk}}})
+			session := getSessionIDFromContext(ctx)
+			require.NoError(t, rig.server.authStore.MarkAuthenticated(ctx, session, key))
+			args := map[string]any{"server": key}
+			canonical, hash, err := approval.Canonical(args)
+			require.NoError(t, err)
+			now := time.Now()
+			request, err := rig.store.Create(ctx, &api.ApprovalRequest{
+				ID: "previous-replica", Identity: alice, SessionID: approvalSessionID(ctx), Agent: api.AgentOfContext(ctx),
+				Target:    api.ApprovalTarget{Kind: api.ApprovalTargetCore, Name: "core_auth_logout", Exposed: "core_auth_logout"},
+				Arguments: canonical, ArgumentsHash: hash, CreatedAt: now, ExpiresAt: now.Add(time.Minute),
+			})
+			require.NoError(t, err)
+			require.NoError(t, rig.store.Decide(ctx, request.ID, true, alice))
 
-	result, err := rig.server.CallToolInternal(ctx, "core_auth_logout", args)
-	require.NoError(t, err)
-	require.False(t, result.IsError, mcpText(result))
-	authenticated, err := rig.server.authStore.IsAuthenticated(ctx, session, platformSlack)
-	require.NoError(t, err)
-	assert.False(t, authenticated)
+			result, err := rig.server.CallToolInternal(ctx, "core_auth_logout", args)
+			require.NoError(t, err)
+			require.False(t, result.IsError, mcpText(result))
+			authenticated, err := rig.server.authStore.IsAuthenticated(ctx, session, key)
+			require.NoError(t, err)
+			assert.False(t, authenticated)
+		})
+	}
 }
 
 func TestBareLogoutApprovalCannotSwitchConnectors(t *testing.T) {

@@ -88,10 +88,12 @@ command returns metadata for either selector spelling. Add `--read` to
 retrieve contents and report the full server key. Binary contents are returned
 in base64 with their MIME type when available.
 
-A server in muster's namespace takes precedence when the caller's visibility
-and the request's toolset admit it. A bare name can otherwise select a server
-in `platformNamespaces` that those same checks admit. If several such servers
-share the name, the command asks for one of their full keys. A server in an
+A server in muster's namespace takes precedence. If the caller's visibility
+or toolset hides it, the command returns the usual missing-server response.
+Use a full key to select a same-name platform connector. When there is no
+local server with that name, a bare name can select a server in
+`platformNamespaces` that the caller can see and the toolset admits. If
+several such servers share the name, the command asks for one of their full keys. A server in an
 organization's namespace always needs its full key. In `muster list tool`,
 `core` and `workflow` include muster's own tools by kind, even when a
 visible connector has the same name. A full key selects only that connector.
