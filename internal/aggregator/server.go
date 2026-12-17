@@ -1276,8 +1276,10 @@ func (a *AggregatorServer) Start(ctx context.Context) error {
 	// already serving and we do not want admin problems to take it down.
 	if a.config.Admin.Enabled {
 		adminCfg := admin.Config{
-			BindAddress: a.config.Admin.BindAddress,
-			Port:        a.config.Admin.Port,
+			BindAddress:  a.config.Admin.BindAddress,
+			Port:         a.config.Admin.Port,
+			Token:        a.config.Admin.Token,
+			AllowedHosts: a.config.Admin.AllowedHosts,
 		}
 		adminSrv, err := admin.NewServer(adminCfg, a.adminDeps())
 		if err != nil {

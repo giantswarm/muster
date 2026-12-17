@@ -242,18 +242,30 @@ A session's tool catalogue is served from a cache for at most `MUSTER_SESSION_CA
 
 #### Admin Listener
 
-`aggregator.admin` starts a small web UI for sessions on a separate listener. It has no
-authentication of its own, so it is bound to the loopback address and reached with
-`kubectl port-forward` or from the host. See [HTTP endpoints](api.md#admin-listener) for
-the pages it serves.
+`aggregator.admin` starts a small web UI for sessions on a separate listener. It is bound
+to the loopback address by default and reached with `kubectl port-forward` or from the
+host. See [HTTP endpoints](api.md#admin-listener) for the pages it serves and how a client
+authenticates.
 
 ```yaml
 aggregator:
   admin:
-    enabled: true          # default: false
-    port: 9999             # default: 9999
-    bindAddress: 127.0.0.1 # default: 127.0.0.1; a wider bind exposes an unauthenticated UI
+    enabled: true                            # default: false
+    port: 9999                               # default: 9999
+    bindAddress: 127.0.0.1                   # default: 127.0.0.1
+    tokenFile: /etc/muster/admin/token       # required when enabled
+    allowedHosts: [muster-admin.example.com] # default: none besides the loopback names
 ```
+
+- `tokenFile` is the path of a file that holds the shared admin token, for example a key
+  of a mounted Kubernetes Secret. Every request to the listener carries this token,
+  also on the loopback address. Muster reads the file at start and refuses to start when
+  the admin listener is enabled and `tokenFile` is unset, missing or empty. Whitespace
+  around the token is ignored. To change the token, restart muster.
+- `allowedHosts` lists the host names that a request may name in its `Host` header besides
+  `localhost`, `127.0.0.1` and `::1` (any port). The listener refuses other hosts, so a web
+  page cannot reach it through DNS rebinding. Add a name only when the listener is
+  reached under it, for example through a Service.
 
 #### Credential Provider for Substrate's Egress Gateway
 
