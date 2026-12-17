@@ -255,10 +255,9 @@ type AggregatorConfig struct {
 	// - oauth.server: muster as OAuth resource server for protecting ITSELF
 	OAuth OAuthConfig `yaml:"oauth,omitempty"`
 
-	// Admin exposes a read-only web UI for listing and managing sessions on a
-	// separate HTTP listener. Disabled by default. When enabled, the listener
-	// binds to AdminBindAddress:AdminPort without authentication, so it is
-	// only safe when bound to a loopback address or reached via port-forward.
+	// Admin exposes a web UI for listing and managing sessions on a separate
+	// HTTP listener. Disabled by default. Every request to it carries the
+	// admin token read from Admin.TokenFile.
 	Admin AdminConfig `yaml:"admin,omitempty"`
 
 	// CredentialProvider serves Substrate's CredentialProvider.FetchSecret to
@@ -457,9 +456,8 @@ type ActorBearerConfig struct {
 // AdminConfig defines the configuration for the admin web UI.
 //
 // The admin surface exposes session management (list, inspect, delete) on a
-// dedicated HTTP listener. It does not implement authentication; rely on
-// network-level controls (loopback binding, kubectl port-forward RBAC) to
-// gate access.
+// dedicated HTTP listener. Every request carries a shared admin token, read
+// from TokenFile, and names an allowed host in its Host header.
 type AdminConfig struct {
 	// Enabled controls whether the admin listener is started. Default: false.
 	Enabled bool `yaml:"enabled,omitempty"`
@@ -468,8 +466,17 @@ type AdminConfig struct {
 	Port int `yaml:"port,omitempty"`
 
 	// BindAddress is the interface to bind to (default: "127.0.0.1").
-	// Change this at your own risk: the admin surface has no auth.
 	BindAddress string `yaml:"bindAddress,omitempty"`
+
+	// TokenFile is the path of a file holding the shared admin token, such as
+	// a key of a mounted Kubernetes Secret. Required when Enabled: muster
+	// refuses to start without it. Surrounding whitespace is ignored.
+	TokenFile string `yaml:"tokenFile,omitempty"`
+
+	// AllowedHosts lists the host names, besides localhost, 127.0.0.1 and
+	// ::1, that a request may name in its Host header (any port). Needed only
+	// when the listener is reached under another name, such as a Service.
+	AllowedHosts []string `yaml:"allowedHosts,omitempty"`
 }
 
 // OAuthConfig consolidates all OAuth-related configuration with explicit mcpClient/server roles.

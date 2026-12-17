@@ -490,6 +490,14 @@ type AdminConfig struct {
 
 	// BindAddress is the interface to bind the admin listener to (default: 127.0.0.1).
 	BindAddress string
+
+	// Token is the shared admin token every request carries. Required when
+	// Enabled.
+	Token string
+
+	// AllowedHosts are the Host header names accepted besides the loopback
+	// names.
+	AllowedHosts []string
 }
 
 // OAuthServerConfig holds OAuth server configuration for protecting the Muster Server.

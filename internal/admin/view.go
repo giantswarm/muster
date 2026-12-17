@@ -65,7 +65,7 @@ type MCPDetail struct {
 // decodes the payload for rendering; the raw value never leaves the server.
 type SessionToken struct {
 	Label string // e.g. "muster → github"
-	Raw   string // Compact JWT. Never rendered to the client.
+	Raw   string `json:"-"` // Compact JWT. Never rendered or serialized to the client.
 }
 
 // DecodedJWT is the header+payload view of a JWT. The signature segment is
