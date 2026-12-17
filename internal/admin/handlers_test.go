@@ -14,14 +14,22 @@ import (
 
 // newTestServer builds an admin.Server with fake Deps and returns an httptest
 // server that exercises the real router.
+// Every request carries the admin token, as a client of the admin listener
+// does; the guard's own tests cover requests without it.
 func newTestServer(t *testing.T, deps Deps) *httptest.Server {
 	t.Helper()
-	srv, err := NewServer(Config{BindAddress: "127.0.0.1", Port: 1}, deps)
+	srv, err := NewServer(Config{BindAddress: "127.0.0.1", Port: 1, Token: testToken}, deps)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
-	return httptest.NewServer(srv.routes())
+	h := srv.routes()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("Authorization", "Bearer "+testToken)
+		h.ServeHTTP(w, r)
+	}))
 }
+
+const testToken = "test-admin-token"
 
 func TestHandleList_html(t *testing.T) {
 	called := false
