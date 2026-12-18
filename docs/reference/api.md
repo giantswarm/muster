@@ -89,8 +89,22 @@ the port. [Observability](../explanation/observability.md) lists the metrics.
 ## Admin listener
 
 `aggregator.admin.enabled: true` starts a small web UI for sessions on its own listener,
-`127.0.0.1:9999` by default. It has no authentication of its own; keep it on the loopback
-address and reach it with `kubectl port-forward`.
+`127.0.0.1:9999` by default. Keep it on the loopback address and reach it with
+`kubectl port-forward`.
+
+Every request carries the admin token of `aggregator.admin.tokenFile`
+([configuration](configuration.md#admin-listener)), in one of two forms:
+
+- HTTP Basic auth with the token as the password and any user name. A browser prompts for
+  it, so `kubectl port-forward` and a browser keep working.
+- `Authorization: Bearer <token>`, for example with
+  `curl -H "Authorization: Bearer $(cat token)" -H "Accept: application/json" http://localhost:9999/sessions`.
+
+A request without the right token gets `401` with a Basic challenge. A request whose
+`Host` header is not `localhost`, `127.0.0.1`, `[::1]` or a name of
+`aggregator.admin.allowedHosts` gets `403`, and so does a `POST` sent from another site.
+With `Accept: application/json` the pages answer in JSON. The JSON of a session holds the
+decoded header and payload of its tokens, never a token itself or its signature.
 
 | Path | Purpose |
 |---|---|

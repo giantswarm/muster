@@ -52,6 +52,7 @@ func (s *stubAggregator) UpdateCapabilities()         {}
 func (s *stubAggregator) DeregisterServer(string) error {
 	return nil
 }
+func (s *stubAggregator) InvalidateServerAuth(string, *api.MCPServerAuth) error { return nil }
 
 // swapAggregatorHandler installs h as the global aggregator handler and
 // restores the previous one when the test ends.

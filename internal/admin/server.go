@@ -43,6 +43,13 @@ type Deps struct {
 type Config struct {
 	BindAddress string // default "127.0.0.1"
 	Port        int    // default 9999
+
+	// Token is the shared admin token every request must carry. Required.
+	Token string
+
+	// AllowedHosts are host names accepted in the Host header besides
+	// localhost, 127.0.0.1 and ::1 (any port).
+	AllowedHosts []string
 }
 
 // Server owns the admin HTTP listener.
@@ -59,6 +66,9 @@ func NewServer(cfg Config, deps Deps) (*Server, error) {
 		deps.DeleteSession == nil || deps.ReconnectServer == nil ||
 		deps.ListMCPServers == nil || deps.GetMCPDetail == nil {
 		return nil, errors.New("admin.NewServer: all Deps callbacks are required")
+	}
+	if cfg.Token == "" {
+		return nil, errors.New("admin.NewServer: a token is required")
 	}
 	if cfg.BindAddress == "" {
 		cfg.BindAddress = "127.0.0.1"
@@ -77,6 +87,9 @@ func NewServer(cfg Config, deps Deps) (*Server, error) {
 		Addr:              net.JoinHostPort(cfg.BindAddress, fmt.Sprintf("%d", cfg.Port)),
 		Handler:           s.routes(),
 		ReadHeaderTimeout: 5 * time.Second,
+		// Without this, net/http answers "OPTIONS *" itself, before the
+		// guard: every request must pass the guard.
+		DisableGeneralOptionsHandler: true,
 	}
 	return s, nil
 }
@@ -104,8 +117,8 @@ func (s *Server) Stop(ctx context.Context) error {
 	return s.http.Shutdown(shutdownCtx)
 }
 
-// routes builds the request router. Static assets live under /static/;
-// everything else renders HTML templates.
+// routes builds the request router behind the guard (see guard). Static
+// assets live under /static/; everything else renders HTML templates.
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 
@@ -127,5 +140,5 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /mcps", s.handleMCPList)
 	mux.HandleFunc("GET /mcps/{name}", s.handleMCPDetail)
 
-	return mux
+	return guard(mux, s.cfg.Token, s.cfg.AllowedHosts)
 }

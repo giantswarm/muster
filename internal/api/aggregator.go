@@ -146,6 +146,10 @@ type AggregatorHandler interface {
 	//
 	// Returns an error if the server is not registered.
 	DeregisterServer(name string) error
+
+	// InvalidateServerAuth retires a registration whose credential selection
+	// changed, preserving stored grants while the backend reconnects.
+	InvalidateServerAuth(name string, auth *MCPServerAuth) error
 }
 
 // PendingAuthRegistration describes a remote MCP server that responded with
