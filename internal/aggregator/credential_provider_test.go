@@ -187,3 +187,53 @@ func TestSessionBindingsStayOnTheMainPortByDefault(t *testing.T) {
 	off := false
 	assert.False(t, config.SessionBindingsConfig{OnMainPort: &off}.MainPort())
 }
+
+// Local runners fetch on the aggregator's port, behind the person's
+// authentication, and only when the configuration names a client and muster
+// signs people in with Dex.
+func TestLocalRunnerRoute(t *testing.T) {
+	dex := config.OAuthServerConfig{Provider: "dex", Dex: config.DexConfig{IssuerURL: "https://dex.example.com"}}
+	serve := func(t *testing.T, a *AggregatorServer) *http.ServeMux {
+		t.Helper()
+		mux := http.NewServeMux()
+		authenticate := func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") == "" {
+					http.Error(w, "unauthorized", http.StatusUnauthorized)
+					return
+				}
+				next.ServeHTTP(w, r.WithContext(api.WithSubject(r.Context(), "alice")))
+			})
+		}
+		require.NoError(t, a.registerSessionBindingRoutes(mux, authenticate))
+		return mux
+	}
+	post := func(mux *http.ServeMux, bearer string) int {
+		req := httptest.NewRequest(http.MethodPost, credprovider.LocalRunnerPath, strings.NewReader(`{"session":"s","provider":"github","use":"git"}`))
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	a := &AggregatorServer{}
+	a.config.CredentialProvider = credentialProviderConfig()
+	a.config.OAuthServer = OAuthServerConfig{Enabled: true, Config: dex}
+	assert.Equal(t, http.StatusNotFound, post(serve(t, a), "token"), "off without clients")
+
+	a = &AggregatorServer{}
+	a.config.CredentialProvider = credentialProviderConfig()
+	a.config.CredentialProvider.LocalRunners.Clients = []string{"beekeeper-runner"}
+	a.config.OAuthServer = OAuthServerConfig{Enabled: true, Config: dex}
+	mux := serve(t, a)
+	assert.Equal(t, http.StatusUnauthorized, post(mux, ""), "needs the person's bearer")
+	assert.Equal(t, http.StatusForbidden, post(mux, "muster-access-token"), "and a local runner's sign-in")
+
+	a = &AggregatorServer{}
+	a.config.CredentialProvider = credentialProviderConfig()
+	a.config.CredentialProvider.LocalRunners.Clients = []string{"beekeeper-runner"}
+	a.config.OAuthServer = OAuthServerConfig{Enabled: true, Config: config.OAuthServerConfig{Provider: "google"}}
+	assert.ErrorContains(t, a.registerSessionBindingRoutes(http.NewServeMux(), func(h http.Handler) http.Handler { return h }), "issuer", "only with Dex")
+}
