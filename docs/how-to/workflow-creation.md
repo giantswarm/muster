@@ -35,7 +35,8 @@ step fails and is not marked `allowFailure`, the workflow stops and its
 ## Templating
 
 Step arguments are Go templates (with [sprig](https://masterminds.github.io/sprig/)
-functions) rendered at execution time. The template context has exactly these
+functions, except `env`, `expandenv` and `getHostByName`) rendered at execution
+time. The template context has exactly these
 top-level keys:
 
 | Key | Description |
