@@ -144,7 +144,14 @@ func (p *Provider) handleCallTool(ctx context.Context, args map[string]any) (*ap
 	// whether the tool needs a person before its toolset and audits refusals.
 	var cat *scopedCatalogue
 	if _, principal := api.OrganizationPrincipalFromContext(ctx); !principal {
-		if cat, errResult = p.scope(ctx, handler); errResult != nil {
+		scopeCtx := ctx
+		switch name {
+		case "core_auth_login", "core_auth_logout", "core_auth_status":
+			if selector, _ := toolArgs[ArgServer].(string); selector != "" {
+				scopeCtx = api.WithCatalogueSnapshot(ctx)
+			}
+		}
+		if cat, errResult = p.scope(scopeCtx, handler); errResult != nil {
 			return errResult, nil
 		}
 	}
@@ -258,12 +265,18 @@ func (p *Provider) handleDescribeResource(ctx context.Context, args map[string]a
 		return errorResult("uri argument is required"), nil
 	}
 
-	// Optional: disambiguates a URI exposed by more than one server.
-	serverName, _ := args[ArgServer].(string)
-
 	handler, errResult := p.getHandler()
 	if errResult != nil {
 		return errResult, nil
+	}
+
+	selector, _ := args[ArgServer].(string)
+	serverName, err := resolveResourceServer(ctx, selector)
+	if err != nil {
+		if api.IsNotFound(err) {
+			return errorResult(resourceNotFound + uri), nil
+		}
+		return errorResult(err.Error()), nil
 	}
 
 	resources, cat, errResult := p.scopedResources(ctx, handler)
@@ -283,16 +296,16 @@ func (p *Provider) handleDescribeResource(ctx context.Context, args map[string]a
 	// advertise the same one. Report the choice instead of describing whichever
 	// happened to be listed first.
 	resource := matches[0]
-	if len(matches) > 1 {
-		if serverName == "" {
-			servers := make([]string, len(matches))
-			for i, m := range matches {
-				servers[i] = m.Server
-			}
-			sort.Strings(servers)
-			return errorResult(fmt.Sprintf("Resource %s is exposed by servers %s; the \"server\" argument is required",
-				uri, strings.Join(servers, ", "))), nil
+	if serverName == "" && len(matches) > 1 {
+		servers := make([]string, len(matches))
+		for i, m := range matches {
+			servers[i] = m.Server
 		}
+		sort.Strings(servers)
+		return errorResult(fmt.Sprintf("Resource %s is exposed by servers %s; the \"server\" argument is required",
+			uri, strings.Join(servers, ", "))), nil
+	}
+	if serverName != "" {
 		found := false
 		for _, m := range matches {
 			if m.Server == serverName {
@@ -301,7 +314,7 @@ func (p *Provider) handleDescribeResource(ctx context.Context, args map[string]a
 			}
 		}
 		if !found {
-			return errorResult(fmt.Sprintf("Resource %s is not available on server %q", uri, serverName)), nil
+			return errorResult(resourceNotFound + uri), nil
 		}
 	}
 
@@ -321,12 +334,15 @@ func (p *Provider) handleGetResource(ctx context.Context, args map[string]any) (
 		return errorResult("uri argument is required"), nil
 	}
 
-	// Optional: disambiguates a URI exposed by more than one server.
-	serverName, _ := args[ArgServer].(string)
-
 	handler, errResult := p.getHandler()
 	if errResult != nil {
 		return errResult, nil
+	}
+
+	selector, _ := args[ArgServer].(string)
+	serverName, err := resolveResourceServer(ctx, selector)
+	if err != nil {
+		return errorResult(err.Error()), nil
 	}
 
 	// With a toolset bounding the request, a resource is readable only when
@@ -355,15 +371,32 @@ func (p *Provider) handleGetResource(ctx context.Context, args map[string]any) (
 
 	// Format contents for different content types
 	var contentTexts []string
+	var blobs []any
 	for _, content := range result.Contents {
 		if textContent, ok := mcp.AsTextResourceContents(content); ok {
 			contentTexts = append(contentTexts, textContent.Text)
 		} else if blobContent, ok := mcp.AsBlobResourceContents(content); ok {
 			contentTexts = append(contentTexts, fmt.Sprintf("[Binary data: %d bytes]", len(blobContent.Blob)))
+			blobs = append(blobs, mcp.NewEmbeddedResource(*blobContent))
 		}
 	}
 
-	return textResult(strings.Join(contentTexts, "\n")), nil
+	answer := textResult(strings.Join(contentTexts, "\n"))
+	answer.Content = append(answer.Content, blobs...)
+	if serverName != "" {
+		answer.Meta = map[string]any{MetaKeyResolvedServer: serverName}
+	}
+	return answer, nil
+}
+
+// A full key already selects the backend. The normal resource catalogue
+// checks visibility and toolset membership, and can connect a new session to
+// discover the tools that grant access.
+func resolveResourceServer(ctx context.Context, selector string) (string, error) {
+	if api.IsTenantMCPServerKey(selector) {
+		return selector, nil
+	}
+	return api.ResolveMCPServerSelector(api.WithServerSelectorRefresh(ctx), selector)
 }
 
 // capabilityFilterArgs parses the arguments shared by filter_resources and

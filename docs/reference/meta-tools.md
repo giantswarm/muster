@@ -498,6 +498,10 @@ Costly: the catalogue can hold hundreds of tools and every page stays in your co
       "default": 0,
       "description": "Number of tools to skip before this page",
       "type": "number"
+    },
+    "resolve_server": {
+      "description": "Resolve a bare server name or full key against the servers you can see. Returns the key in result metadata instead of listing tools.",
+      "type": "string"
     }
   },
   "required": [],

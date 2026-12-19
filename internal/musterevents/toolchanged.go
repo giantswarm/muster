@@ -230,7 +230,7 @@ func callTool(ctx context.Context, provider api.MetaToolsDataProvider, args tool
 	if arguments == nil {
 		arguments = map[string]any{}
 	}
-	result, err := provider.CallToolInternal(ctx, args.Tool, arguments)
+	result, err := provider.CallToolInternal(api.WithExactMCPServerKeys(ctx), args.Tool, arguments)
 	if refusal, ok := errors.AsType[*api.OrganizationPrincipalCallRefusal](err); ok {
 		return nil, api.NewMCPEventError(api.MCPEventsForbidden, refusal.Error(), nil)
 	}

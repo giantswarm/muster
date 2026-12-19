@@ -178,6 +178,48 @@ func GetMetaToolsDataProvider() MetaToolsDataProvider {
 	return metaToolsDataProvider
 }
 
+// MCPServerSelectorResolver resolves a person-facing server argument through
+// the registered aggregator. Stored server references use exact keys.
+type MCPServerSelectorResolver interface {
+	ResolveMCPServerSelector(ctx context.Context, selector string) (string, error)
+}
+
+type catalogueSnapshotContextKey struct{}
+
+// WithCatalogueSnapshot asks for cached capabilities without connecting to
+// backends. Server selector checks use it before a target has been chosen.
+func WithCatalogueSnapshot(ctx context.Context) context.Context {
+	return context.WithValue(ctx, catalogueSnapshotContextKey{}, true)
+}
+
+// UsesCatalogueSnapshot reports whether the request must use cached capabilities.
+func UsesCatalogueSnapshot(ctx context.Context) bool {
+	snapshot, _ := ctx.Value(catalogueSnapshotContextKey{}).(bool)
+	return snapshot
+}
+
+type selectorRefreshContextKey struct{}
+
+// WithServerSelectorRefresh permits refreshing stale catalogue data when
+// discovery or a resource read has yet to select a server.
+func WithServerSelectorRefresh(ctx context.Context) context.Context {
+	return context.WithValue(ctx, selectorRefreshContextKey{}, true)
+}
+
+func AllowsServerSelectorRefresh(ctx context.Context) bool {
+	return ctx.Value(selectorRefreshContextKey{}) == true
+}
+
+// ResolveMCPServerSelector translates a person-facing server argument for
+// meta-tools. Without a resolver the selector is already the key.
+func ResolveMCPServerSelector(ctx context.Context, selector string) (string, error) {
+	resolver, ok := GetMetaToolsDataProvider().(MCPServerSelectorResolver)
+	if !ok || selector == "" {
+		return selector, nil
+	}
+	return resolver.ResolveMCPServerSelector(ctx, selector)
+}
+
 // MetaToolsHandler provides server-side meta-tool functionality for AI assistants.
 // It enables tool discovery, execution, and resource/prompt access through
 // a unified interface that can be used by the metatools package.

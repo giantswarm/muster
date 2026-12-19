@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"sort"
@@ -66,6 +67,9 @@ type MCPFilterOptions struct {
 	// as the aggregator reports it ("files", "core", "workflow"), also spelled
 	// "x_files". Case-insensitive.
 	Server string
+	// builtInKind keeps the documented core or workflow items in the
+	// listing when the same filter also resolves to a connector.
+	builtInKind string
 }
 
 // IsEmpty returns true if no filters are set
@@ -134,11 +138,23 @@ func filterMCPTools(tools []cli.MCPToolInfo, opts MCPFilterOptions) []cli.MCPToo
 	}
 	var filtered []cli.MCPToolInfo
 	for _, tool := range tools {
-		if matchesMCPFilter(tool.Name, tool.Description, tool.Server, opts) {
+		builtIn := opts.builtInKind != "" && (tool.Kind == opts.builtInKind ||
+			tool.Kind == "" && strings.HasPrefix(tool.Name, opts.builtInKind+"_"))
+		if matchesWildcard(tool.Name, opts.Pattern) && matchesDescription(tool.Description, opts.Description) &&
+			(builtIn || matchesServer(tool.Name, tool.Server, opts.Server)) {
 			filtered = append(filtered, tool)
 		}
 	}
 	return filtered
+}
+
+// builtInToolServer returns the built-in kind named by a tool server filter.
+func builtInToolServer(filter string) string {
+	kind := strings.TrimPrefix(strings.ToLower(filter), "x_")
+	if kind == "core" || kind == "workflow" {
+		return kind
+	}
+	return ""
 }
 
 // filterMCPResources filters resources by name pattern, description and server
@@ -205,7 +221,8 @@ Filtering (for MCP primitives only: tool, resource, prompt):
   --description <text>     - Filter by description content (case-insensitive substring)
   --server <name>          - Filter by the server an item belongs to as the aggregator
                              reports it (e.g. "files", also spelled "x_files"; "core" and
-                             "workflow" for muster's own tools).
+                             "workflow" for muster's own tools). A bare name can select
+                             a single visible server in a platform namespace.
 
 Output options:
   --output/-o <format>     - Output format: table (default), wide, json, yaml
@@ -358,6 +375,25 @@ func runListMCP(cmd *cobra.Command, mcpType string) error {
 		Pattern:     listFilter,
 		Description: listDescription,
 		Server:      listServer,
+	}
+
+	// Bare server filters accept the legacy x_ spelling and are
+	// case-insensitive. Full keys already identify one server.
+	selector := strings.TrimPrefix(strings.ToLower(listServer), "x_")
+	if mcpType == api.MCPPrimitiveTool {
+		filterOpts.builtInKind = builtInToolServer(listServer)
+	}
+	if selector != "" && !api.IsTenantMCPServerKey(selector) {
+		key, err := executor.ResolveServer(ctx, selector)
+		if err != nil && (filterOpts.builtInKind == "" || !errors.Is(err, api.ErrMCPServerSelectorUnavailable)) {
+			return err
+		}
+		if err == nil && key != selector {
+			filterOpts.Server = key
+			if opts.Format == cli.OutputFormatTable && !opts.NoHeaders && !listFlags.Quiet {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Server: %s\n", key)
+			}
+		}
 	}
 
 	switch mcpType {

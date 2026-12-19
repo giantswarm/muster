@@ -1483,24 +1483,24 @@ func (r *ServerRegistry) ResolveResourceNameOf(exposedURI string, sees func(stri
 // ResolveToolNameForServer: an ambiguous URI resolves here rather than being
 // guessed at.
 //
-// Returns an error if the URI is unknown, or if the requested server is not
-// among the servers exposing it.
-func (r *ServerRegistry) ResolveResourceNameForServer(exposedURI, serverName string) (originalURI string, err error) {
+// sees bounds the servers that can be used or named in the error. A nil
+// predicate admits every server.
+func (r *ServerRegistry) ResolveResourceNameForServer(exposedURI, serverName string, sees func(string) bool) (originalURI string, err error) {
 	r.nameMu.RLock()
 	defer r.nameMu.RUnlock()
 
-	providers, ok := r.resourceMappings[exposedURI]
-	if !ok {
-		return "", fmt.Errorf("unknown name: %s", exposedURI)
-	}
-	for _, p := range providers {
+	var available []string
+	for _, p := range r.resourceMappings[exposedURI] {
+		if sees != nil && !sees(p.serverName) {
+			continue
+		}
 		if p.serverName == serverName {
 			return p.originalName, nil
 		}
+		available = append(available, p.serverName)
 	}
-	available := make([]string, len(providers))
-	for i, p := range providers {
-		available[i] = p.serverName
+	if len(available) == 0 {
+		return "", fmt.Errorf("unknown name: %s", exposedURI)
 	}
 	sort.Strings(available)
 	return "", fmt.Errorf("resource %s is not available on server %q (available: %s)",
@@ -1596,11 +1596,10 @@ func (r *ServerRegistry) GetAllServers() map[string]*ServerInfo {
 //   - ctx: Context for the capability queries
 //   - info: ServerInfo structure to update with fresh capabilities
 //
-// Returns an error only if the tool query fails (tools are considered mandatory).
+// Returns an error when the tool query fails.
 // Resource and prompt query failures are logged but not treated as errors.
 func (r *ServerRegistry) refreshServerCapabilities(ctx context.Context, info *ServerInfo) error {
-	// Get tools (considered mandatory)
-	tools, err := info.Client.ListTools(ctx)
+	tools, err := listConnectorTools(ctx, info.Client)
 	if err != nil {
 		return fmt.Errorf("failed to list tools: %w", err)
 	}
@@ -1631,6 +1630,18 @@ func (r *ServerRegistry) refreshServerCapabilities(ctx context.Context, info *Se
 	info.UpdateEvents(listEventTypes(ctx, info.Name, info.Client))
 
 	return nil
+}
+
+// Servers declaring resources without tools can reject tools/list.
+func listConnectorTools(ctx context.Context, client MCPClient) ([]mcp.Tool, error) {
+	if declaresResourcesWithoutTools(client.ServerCapabilities()) {
+		return nil, nil
+	}
+	return client.ListTools(ctx)
+}
+
+func declaresResourcesWithoutTools(caps mcp.ServerCapabilities) bool {
+	return caps.Resources != nil && caps.Tools == nil
 }
 
 // RegisterPendingAuth registers a server that is reachable but requires
@@ -1743,6 +1754,10 @@ func (r *ServerRegistry) ToolsForSessionView(caps map[string]*oauthstore.Capabil
 // (every server when sees is nil): a server the caller may not see
 // contributes nothing, as if it were not registered.
 func (r *ServerRegistry) ToolsForSessionViewOf(caps map[string]*oauthstore.Capabilities, sees func(serverName string) bool) []mcp.Tool {
+	return r.toolsForSessionView(caps, sees, true)
+}
+
+func (r *ServerRegistry) toolsForSessionView(caps map[string]*oauthstore.Capabilities, sees func(serverName string) bool, publishRoutes bool) []mcp.Tool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -1756,7 +1771,11 @@ func (r *ServerRegistry) ToolsForSessionViewOf(caps map[string]*oauthstore.Capab
 		}
 	}
 
-	return r.assembleExposedTools(contributions)
+	tools, pass := r.assembleExposedToolsPass(contributions)
+	if publishRoutes {
+		r.applyRouting(pass)
+	}
+	return tools
 }
 
 // sessionCapabilities reads what every server offered the session in one

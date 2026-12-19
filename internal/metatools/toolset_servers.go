@@ -3,6 +3,7 @@ package metatools
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/giantswarm/muster/v5/internal/api"
@@ -31,7 +32,6 @@ func (p *Provider) toolsetServers(ctx context.Context, handler api.MetaToolsHand
 	if !cat.isScoped() {
 		return nil, false, nil
 	}
-	layers := cat.layers
 	awaitingSignIn := sync.OnceValue(func() map[string]bool {
 		admitted := map[string]bool{}
 		for _, s := range p.requiringAuth(ctx, cat.pending(), cat.all, cat.toolsets()...) {
@@ -40,13 +40,20 @@ func (p *Provider) toolsetServers(ctx context.Context, handler api.MetaToolsHand
 		return admitted
 	})
 	return func(server string) bool {
-		for _, l := range layers {
-			if !l.res.ContainsServer(server) && !namesServer(l.ts, server) {
-				return awaitingSignIn()[server]
-			}
-		}
-		return true
+		return cat.admitsServer(server) || awaitingSignIn()[server]
 	}, true, nil
+}
+
+// admitsServer checks that every layer selects a tool on server or names its
+// exact key inline.
+func (c *scopedCatalogue) admitsServer(server string) bool {
+	for _, l := range c.layers {
+		inline := slices.Contains(l.ts.Selectors, toolset.Selector{Kind: toolset.KindServer, Name: server})
+		if !l.res.ContainsServer(server) && !inline {
+			return false
+		}
+	}
+	return true
 }
 
 // ToolsetCoreTools implements api.ToolsetServerScope: whether the tools left
@@ -72,17 +79,6 @@ func (p *Provider) toolsetCoreTools(ctx context.Context, handler api.MetaToolsHa
 		}
 	}
 	return false, true, nil
-}
-
-// namesServer reports whether a toolset names the server with a server:
-// selector.
-func namesServer(ts toolset.Toolset, server string) bool {
-	for _, s := range ts.Selectors {
-		if s.Kind == toolset.KindServer && s.Name == server {
-			return true
-		}
-	}
-	return false
 }
 
 var _ api.ToolsetServerScope = (*Adapter)(nil)

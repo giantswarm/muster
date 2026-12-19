@@ -66,7 +66,7 @@ func runAuthStatus(cmd *cobra.Command, args []string) error {
 	// If specific server is requested, show that server's status
 	// Note: --server takes precedence over just showing the aggregator endpoint status
 	if statusServer != "" {
-		return showMCPServerStatus(cmd.Context(), handler, aggregatorEndpoint, statusServer)
+		return showMCPServerStatus(cmd.Context(), aggregatorEndpoint, statusServer)
 	}
 
 	// Show aggregator status
@@ -78,7 +78,7 @@ func runAuthStatus(cmd *cobra.Command, args []string) error {
 	// token is available. This replaces the previous local-only token check
 	// that could not refresh tokens.
 	ctx, cancel := context.WithTimeout(cmd.Context(), DefaultStatusCheckTimeout)
-	authStatus, serverErr := getAuthStatusFromAggregator(ctx, handler, aggregatorEndpoint)
+	authStatus, serverErr := getAuthStatusFromAggregator(ctx, aggregatorEndpoint, "")
 	cancel()
 
 	if serverErr == nil {
@@ -167,8 +167,8 @@ func printConnectionError(err error, endpoint string) {
 
 // showMCPServerStatus shows the authentication status of a specific MCP server.
 // The mcp-go transport handles token refresh automatically.
-func showMCPServerStatus(ctx context.Context, handler api.AuthHandler, aggregatorEndpoint, serverName string) error {
-	authStatus, err := getAuthStatusFromAggregator(ctx, handler, aggregatorEndpoint)
+func showMCPServerStatus(ctx context.Context, aggregatorEndpoint, serverName string) error {
+	authStatus, err := getAuthStatusFromAggregator(ctx, aggregatorEndpoint, serverName)
 	if err != nil {
 		if pkgoauth.IsOAuthUnauthorizedError(err) {
 			return fmt.Errorf("not authenticated to aggregator. Run 'muster auth login' first")
@@ -176,35 +176,29 @@ func showMCPServerStatus(ctx context.Context, handler api.AuthHandler, aggregato
 		return fmt.Errorf("failed to get server status: %w", err)
 	}
 
-	// Find the requested server
-	for _, srv := range authStatus.Servers {
-		if srv.Name == serverName {
-			authPrint("\nMCP Server: %s\n", srv.Name)
-			authPrint("  Status:   %s\n", formatMCPServerStatus(srv.Status))
-			if ssoType := getSSOType(srv); ssoType != "" {
-				authPrint("  SSO:      %s\n", ssoType)
-			}
-			if srv.Issuer != "" {
-				authPrint("  Issuer:   %s\n", srv.Issuer)
-			}
-			if srv.Error != "" {
-				authPrint("  Reason:   %s\n", srv.Error)
-			}
-			if srv.Status == pkgoauth.SessionServerStatusAuthRequired {
-				if srv.SSOAttemptFailed && (srv.TokenForwardingEnabled || srv.TokenExchangeEnabled) {
-					authPrint("  Action:   SSO failed - check server configuration\n")
-				} else if srv.AuthTool != "" {
-					authPrint("  Action:   Run: muster auth login --server %s\n", srv.Name)
-				}
-			}
-			if srv.Status == pkgoauth.SessionServerStatusSSOPending {
-				authPrint("  Action:   Waiting for SSO to complete...\n")
-			}
-			return nil
+	srv := authStatus.Servers[0]
+	authPrint("\nMCP Server: %s\n", srv.Name)
+	authPrint("  Status:   %s\n", formatMCPServerStatus(srv.Status))
+	if ssoType := getSSOType(srv); ssoType != "" {
+		authPrint("  SSO:      %s\n", ssoType)
+	}
+	if srv.Issuer != "" {
+		authPrint("  Issuer:   %s\n", srv.Issuer)
+	}
+	if srv.Error != "" {
+		authPrint("  Reason:   %s\n", srv.Error)
+	}
+	if srv.Status == pkgoauth.SessionServerStatusAuthRequired {
+		if srv.SSOAttemptFailed && (srv.TokenForwardingEnabled || srv.TokenExchangeEnabled) {
+			authPrint("  Action:   SSO failed - check server configuration\n")
+		} else if srv.AuthTool != "" {
+			authPrint("  Action:   Run: muster auth login --server %s\n", srv.Name)
 		}
 	}
-
-	return fmt.Errorf("server '%s' not found. Use 'muster auth status' to see available servers", serverName)
+	if srv.Status == pkgoauth.SessionServerStatusSSOPending {
+		authPrint("  Action:   Waiting for SSO to complete...\n")
+	}
+	return nil
 }
 
 // printMCPServerStatuses prints the status of all MCP servers.

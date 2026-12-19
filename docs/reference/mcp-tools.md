@@ -293,7 +293,10 @@ muster declares no capability at the `initialize` of a 2025-11-25 server: such a
 | `describe_resource` | Get resource metadata, not its contents | `{"uri": "resource_uri", "server": "..."}` |
 | `get_resource` | Read resource contents | `{"uri": "resource_uri", "server": "..."}` |
 
-`server` on `describe_resource` and `get_resource` is needed only when several servers expose the same URI; `list_resources` reports the server of every entry.
+`server` on `describe_resource` and `get_resource` is needed only when several servers expose
+the same URI. It accepts a full server key or a bare name, using the
+[platform namespace lookup rules](configuration.md#server-names-in-commands).
+`list_resources` reports the full server key of every entry.
 
 ### Prompt Access
 
@@ -362,6 +365,10 @@ authorization server has forgotten the client. Other users' tokens from that aut
 may need a fresh sign-in afterwards.
 
 ### `core_auth_status` — every server's sign-in state, and the links that start the missing grants
+
+Set `server` to report one server by full key or bare name, using the
+[platform namespace lookup rules](configuration.md#server-names-in-commands).
+With `server` and `auth_urls: true`, the call can issue a sign-in link for that server.
 
 A client that gets a person ready before the agent needs them (a chat front-end right after its
 sign-in) reads the person's state on every server in one call. The answer is the

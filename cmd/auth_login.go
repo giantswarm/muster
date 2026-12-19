@@ -241,15 +241,13 @@ func signsInAgain(server pkgoauth.ServerAuthStatus, force bool) bool {
 func loginToMCPServer(ctx context.Context, handler api.AuthHandler, aggregatorEndpoint, serverName string, force bool) error {
 	// Try fetching auth status directly -- the mcp-go transport handles token
 	// refresh transparently, so this also serves as the connectivity check.
-	authStatus, err := ensureAuthenticatedAndGetStatus(ctx, handler, aggregatorEndpoint)
+	authStatus, err := ensureAuthenticatedAndGetStatus(ctx, handler, aggregatorEndpoint, serverName)
 	if err != nil {
 		return err
 	}
 
-	serverInfo := findServerAuthStatus(authStatus, serverName)
-	if serverInfo == nil {
-		return fmt.Errorf("server '%s' not found. Use 'muster auth status' to see available servers", serverName)
-	}
+	serverInfo := authStatus.Servers[0]
+	serverName = serverInfo.Name
 
 	// SSO-enabled servers cannot be authenticated via manual login.
 	// Token forwarding/exchange is managed by the admin, not the user.
@@ -262,7 +260,7 @@ func loginToMCPServer(ctx context.Context, handler api.AuthHandler, aggregatorEn
 		return nil
 	}
 
-	if signsInAgain(*serverInfo, force) {
+	if signsInAgain(serverInfo, force) {
 		if err := signOutOfMCPServer(ctx, aggregatorEndpoint, serverName); err != nil {
 			return err
 		}
@@ -308,7 +306,7 @@ func loginToMCPServer(ctx context.Context, handler api.AuthHandler, aggregatorEn
 func loginToAll(ctx context.Context, handler api.AuthHandler, aggregatorEndpoint string) error {
 	// Fetch auth status directly -- the mcp-go transport handles token
 	// refresh transparently. Falls back to interactive login on 401.
-	authStatus, err := ensureAuthenticatedAndGetStatus(ctx, handler, aggregatorEndpoint)
+	authStatus, err := ensureAuthenticatedAndGetStatus(ctx, handler, aggregatorEndpoint, "")
 	if err != nil {
 		authPrint("\nWarning: Could not verify authentication status: %v\n", err)
 		authPrintln("Authentication may have succeeded. Please retry if issues persist.")

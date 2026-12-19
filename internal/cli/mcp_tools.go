@@ -18,6 +18,12 @@ type MCPToolInfo struct {
 	// the aggregator names it. muster's own tools carry their kind instead:
 	// "core" or "workflow".
 	Server string
+	Kind   string
+}
+
+// ResolveServer resolves a bare server selector through the aggregator.
+func (e *ToolExecutor) ResolveServer(ctx context.Context, selector string) (string, error) {
+	return metatools.ResolveServerSelector(ctx, e.client.CallTool, selector)
 }
 
 // ListMCPTools returns the caller's tool catalogue by paging through the
@@ -42,6 +48,7 @@ func newMCPToolInfo(t metatools.ToolInfo) MCPToolInfo {
 	return MCPToolInfo{
 		MCPTool: MCPTool{Name: t.Name, Description: t.Text()},
 		Server:  toolServer(t),
+		Kind:    t.Kind,
 	}
 }
 

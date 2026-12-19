@@ -1980,7 +1980,7 @@ func (a *AggregatorServer) GetTools() []mcp.Tool {
 //
 // A server the caller of ctx may not see contributes nothing (visibility.go).
 func (a *AggregatorServer) GetToolsForSession(ctx context.Context, sessionID string, wait readyWait) []mcp.Tool {
-	return a.registry.ToolsForSessionViewOf(a.sessionView(ctx, sessionID, wait), seesFunc(api.CallerVisibility(ctx)))
+	return a.registry.toolsForSessionView(a.sessionView(ctx, sessionID, wait), seesFunc(api.CallerVisibility(ctx)), !api.UsesCatalogueSnapshot(ctx))
 }
 
 // GetResourcesForSession returns a session-specific view of all available resources.
@@ -2434,7 +2434,11 @@ func (a *AggregatorServer) callCoreToolDirectly(ctx context.Context, toolName st
 	if isWorkflowRun(toolName) {
 		ctx, args, answer, err = a.gateWorkflow(ctx, toolName, args)
 	} else {
+		requested, _ := args[resourceServerArg].(string)
 		args, answer, err = a.gateCoreTool(ctx, toolName, args)
+		if key, _ := args[resourceServerArg].(string); requested != "" && key != "" && key != requested {
+			ctx = context.WithValue(ctx, authAliasApprovalKey{}, true)
+		}
 	}
 	if err != nil || answer != nil {
 		return answer, err
@@ -3758,22 +3762,26 @@ func (a *AggregatorServer) ListToolsForContext(ctx context.Context) []mcp.Tool {
 	}
 	start := time.Now()
 	wait := a.startReadyWait()
+	principal, isPrincipal := api.OrganizationPrincipalFromContext(ctx)
+	snapshot := api.UsesCatalogueSnapshot(ctx)
 
 	// A listing shows what the session's start connects, so it waits for the
 	// fan-out when one is still running; a person's subject-scoped grants make
 	// their servers' tools visible to every session of that person, not only
 	// to the one that logged in. Both waits end with the Server ready wait.
-	a.awaitSessionBootstrap(ctx, sessionID, wait)
-	principal, isPrincipal := api.OrganizationPrincipalFromContext(ctx)
-	if isPrincipal {
-		// An organization principal holds no person's grant; the servers
-		// that serve it are connected with its own token.
-		a.connectPrincipalServers(ctx, principal)
-	} else {
-		a.adoptSubjectGrantsWithin(ctx, sessionID, getUserSubjectFromContext(ctx), wait)
+	var allTools []mcp.Tool
+	var cached bool
+	if !snapshot {
+		a.awaitSessionBootstrap(ctx, sessionID, wait)
+		if isPrincipal {
+			// A principal's servers connect with its own token.
+			a.connectPrincipalServers(ctx, principal)
+		} else {
+			a.adoptSubjectGrantsWithin(ctx, sessionID, getUserSubjectFromContext(ctx), wait)
+		}
+		allTools, cached = a.cachedSessionTools(ctx, sessionID, wait)
 	}
 
-	allTools, cached := a.cachedSessionTools(ctx, sessionID, wait)
 	if !cached {
 		mcpServerTools := a.GetToolsForSession(ctx, sessionID, wait)
 		coreTools, workflowSteps := a.coreTools()
@@ -3836,13 +3844,15 @@ func (a *AggregatorServer) ListPromptsForContext(ctx context.Context) []api.Prom
 // A per-user server's resource is read through the calling session's own
 // connection, as a tool call of the session is made (clientForRead).
 func (a *AggregatorServer) ReadResource(ctx context.Context, uri, serverName string) (*mcp.ReadResourceResult, error) {
+	view := api.CallerVisibility(ctx)
+	sees := seesFunc(view)
 	// Resolve the exposed URI back to server and original URI
 	resolve := func() (string, string, error) {
 		if serverName != "" {
-			originalURI, err := a.registry.ResolveResourceNameForServer(uri, serverName)
+			originalURI, err := a.registry.ResolveResourceNameForServer(uri, serverName, sees)
 			return serverName, originalURI, err
 		}
-		return a.registry.ResolveResourceNameOf(uri, seesFunc(api.CallerVisibility(ctx)))
+		return a.registry.ResolveResourceNameOf(uri, sees)
 	}
 	resolvedServer, originalURI, err := resolve()
 	if sessionID := getSessionIDFromContext(ctx); err != nil && sessionID != "" {
@@ -3866,7 +3876,7 @@ func (a *AggregatorServer) ReadResource(ctx context.Context, uri, serverName str
 		return nil, fmt.Errorf("failed to resolve resource URI: %w", err)
 	}
 	serverName = resolvedServer
-	if view := api.CallerVisibility(ctx); !view.Sees(serverName) {
+	if !view.Sees(serverName) {
 		return nil, unseenError(view, "failed to resolve resource URI: resource not found: "+uri)
 	}
 
@@ -3979,6 +3989,11 @@ func (a *AggregatorServer) ListServersRequiringAuth(ctx context.Context) []api.S
 	sessionID := getSessionIDFromContext(ctx)
 	servers := a.registry.GetAllServers()
 	view := api.CallerVisibility(ctx)
+	snapshot := api.UsesCatalogueSnapshot(ctx)
+	var cached selectorView
+	if snapshot {
+		cached = a.selectorSessionView(ctx, sessionID)
+	}
 
 	var authRequired []api.ServerAuthInfo
 	// Evaluated only for a server awaiting a sign-in: the check logs every
@@ -3986,17 +4001,29 @@ func (a *AggregatorServer) ListServersRequiringAuth(ctx context.Context) []api.S
 	signInRefusal := sync.OnceValue(func() error { return api.SignInCheckRefusal(ctx) })
 
 	for name, info := range servers {
-		appGrant := a.awaitsAppGrantFor(ctx, info, sessionID)
-		if (!needsManualLogin(info) && !appGrant) || info.IsDown() || !view.Sees(name) {
+		if info.IsDown() || !view.Sees(name) {
 			continue
 		}
-		// A server the session is still connecting to awaits no sign-in:
-		// the listing names it connecting.
-		if a.config.ServerReadyWait > 0 && a.serverConnecting(sessionID, name) {
+		var appGrant, connecting bool
+		if snapshot {
+			appGrant = reachedWithGrant(ctx, info) && principalServerAccessRefusal(ctx, info) == nil
+			_, connecting = slices.BinarySearch(cached.connecting, name)
+		} else {
+			appGrant = a.awaitsAppGrantFor(ctx, info, sessionID)
+			connecting = a.config.ServerReadyWait > 0 && a.serverConnecting(sessionID, name)
+		}
+		// Ordinary discovery names the server as connecting. Selector
+		// resolution still counts it while the tools are being fetched.
+		candidate := needsManualLogin(info) || appGrant || snapshot && connecting
+		if !candidate || connecting && !snapshot {
 			continue
 		}
 
-		if a.authStore != nil {
+		if snapshot {
+			if cached.caps[name] != nil {
+				continue
+			}
+		} else if a.authStore != nil {
 			authenticated, _ := a.authStore.IsAuthenticated(ctx, sessionID, name)
 			if authenticated {
 				continue
