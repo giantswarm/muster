@@ -618,7 +618,7 @@ muster:
     # SPIFFE id of the egress gateway, the only caller answered:
     # spiffe://cluster.local/ns/<substrate namespace>/sa/<substrate release>-atenet-egress
     gatewayIdentity: ""
-    # Credential URI authority (ate-secret://<authority>/<provider>/<git|api>).
+    # Credential URI authority (ate-secret://<authority>/[<namespace>/]<provider>/<git|api>).
     authority: "muster.giantswarm.io"
     # Binding lifetime without use: the platform's Session idle TTL.
     bindingTTL: "336h"
