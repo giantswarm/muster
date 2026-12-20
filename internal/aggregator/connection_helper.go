@@ -194,7 +194,7 @@ func establishConnection(
 	}
 
 	// Fetch tools from the server
-	tools, err := client.ListTools(ctx)
+	tools, err := listConnectorTools(ctx, client)
 	if err != nil {
 		_ = client.Close()
 		return nil, fmt.Errorf("failed to list tools: %w", err)
@@ -441,7 +441,7 @@ func EstablishConnectionWithTokenForwarding(
 	emitTokenForwardingEvent(serverInfo.Name, serverInfo.GetNamespace(), true, "")
 
 	// Fetch tools from the server
-	tools, err := client.ListTools(ctx)
+	tools, err := listConnectorTools(ctx, client)
 	if err != nil {
 		_ = client.Close()
 		return nil, transportUnlessAuth(fmt.Errorf("failed to list tools after token forwarding: %w", err))
@@ -790,7 +790,7 @@ func EstablishConnectionWithTokenExchange(
 	}
 
 	// Fetch tools from the server
-	tools, err := client.ListTools(ctx)
+	tools, err := listConnectorTools(ctx, client)
 	if err != nil {
 		_ = client.Close()
 		return nil, transportUnlessAuth(fmt.Errorf("failed to list tools after token exchange: %w", err))

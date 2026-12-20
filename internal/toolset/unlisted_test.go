@@ -1,7 +1,6 @@
 package toolset
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -76,7 +75,7 @@ func TestMaySelect_AnyToolOfTheServer(t *testing.T) {
 		"shorter":      {Include: []Rule{{Pattern: "x_g"}}},
 	})
 	require.NoError(t, err)
-	gh := Unlisted{Server: "gh", Prefix: "x_gh_", Owns: func(name string) bool { return strings.HasPrefix(name, "x_gh_") }}
+	gh := Unlisted{Server: "gh", Prefix: "x_gh_"}
 
 	for _, tc := range []struct {
 		toolset string

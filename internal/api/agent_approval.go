@@ -185,7 +185,7 @@ func (a *AgentApproval) Decide(ctx context.Context, t AgentTarget) (setting, ent
 	best := -1
 	for _, e := range a.Entries {
 		kind, name, _ := strings.Cut(e.Entry, ":")
-		if !t.selectedBy(ctx, kind, name) {
+		if !t.selectedBy(ctx, kind, name, e.Setting) {
 			continue
 		}
 		rank := entryRank(kind)
@@ -229,7 +229,7 @@ func (a *AgentApproval) Granted(entry, server, uid, original string) (AgentAppro
 }
 
 // selectedBy reports whether the selector kind:name selects the target.
-func (t AgentTarget) selectedBy(ctx context.Context, kind, name string) bool {
+func (t AgentTarget) selectedBy(ctx context.Context, kind, name, setting string) bool {
 	switch kind {
 	case "tool":
 		return t.toolNamed(name)
@@ -238,7 +238,7 @@ func (t AgentTarget) selectedBy(ctx context.Context, kind, name string) bool {
 	case "server":
 		return t.Kind == AgentTargetTool && (name == t.Server || (t.Family != "" && name == t.Family))
 	case "preset":
-		return PresetSelects(ctx, name, t)
+		return PresetSelects(ctx, name, t, setting != toolapproval.ApprovalAllow)
 	}
 	return false
 }
@@ -391,7 +391,7 @@ func AgentDisplayNameOfContext(ctx context.Context) string {
 }
 
 // PresetSelector reports whether a toolset preset selects a target.
-type PresetSelector func(ctx context.Context, preset string, t AgentTarget) bool
+type PresetSelector func(ctx context.Context, preset string, t AgentTarget, restrictive bool) bool
 
 var presetSelector PresetSelector
 
@@ -401,11 +401,11 @@ func RegisterPresetSelector(s PresetSelector) { presetSelector = s }
 
 // PresetSelects resolves a preset: entry; without a registered selector a
 // preset selects nothing.
-func PresetSelects(ctx context.Context, preset string, t AgentTarget) bool {
+func PresetSelects(ctx context.Context, preset string, t AgentTarget, restrictive bool) bool {
 	if presetSelector == nil {
 		return false
 	}
-	return presetSelector(ctx, preset, t)
+	return presetSelector(ctx, preset, t, restrictive)
 }
 
 // MaxAgentReasonRunes bounds the reason an agent gives with a call.

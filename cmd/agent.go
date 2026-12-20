@@ -10,6 +10,7 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/agent"
 	"github.com/giantswarm/muster/v5/internal/agent/oauth"
+	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/cli"
 	"github.com/giantswarm/muster/v5/internal/config"
 
@@ -517,7 +518,8 @@ func triggerPendingRemoteAuth(ctx context.Context, client *agent.Client, logger 
 
 		// Call core_auth_login with the server name as argument
 		result, err := client.CallTool(ctx, "core_auth_login", map[string]interface{}{
-			"server": serverName,
+			"server":               serverName,
+			api.ExactAuthServerArg: true,
 		})
 		if err != nil {
 			logger.Error("Failed to call core_auth_login for %s: %v", serverName, err)

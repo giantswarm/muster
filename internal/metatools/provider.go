@@ -97,6 +97,11 @@ func (p *Provider) GetTools() []api.ToolMetadata {
 					Description: "Number of tools to skip before this page",
 					Default:     0,
 				},
+				{
+					Name:        ArgResolveServer,
+					Type:        api.ArgTypeString,
+					Description: "Resolve a bare server name or full key against the servers you can see. Returns the key in result metadata instead of listing tools.",
+				},
 			},
 		},
 		{

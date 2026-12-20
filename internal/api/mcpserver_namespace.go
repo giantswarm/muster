@@ -19,6 +19,10 @@ const mcpServerKeySeparator = "/"
 // names a server whose names carry no namespace can take (ShadowingServer).
 var ErrShadowedServer = errors.New("an MCPServer outside muster's namespace may not share its exposed names with a server whose names carry no namespace")
 
+// ErrMCPServerSelectorUnavailable indicates discovery could not check the
+// candidates of a bare server selector.
+var ErrMCPServerSelectorUnavailable = errors.New("server lookup temporarily unavailable")
+
 // ErrIdentityOutsideNamespace reports a server outside muster's namespace that
 // asks muster for an identity: the person's Dex token, muster's own
 // signature, a family or an audience in the login. A person's grant of a
@@ -56,6 +60,23 @@ func MCPServerObject(key, musterNamespace string) (namespace, name string) {
 		namespace = musterNamespace
 	}
 	return namespace, name
+}
+
+type exactMCPServerKeysContextKey struct{}
+
+// ExactAuthServerArg marks a preselected key in a CLI authentication request.
+const ExactAuthServerArg = "exact_server"
+
+// WithExactMCPServerKeys marks calls whose server arguments are already keys,
+// such as stored Workflow arguments and internally selected sign-in targets.
+func WithExactMCPServerKeys(ctx context.Context) context.Context {
+	return context.WithValue(ctx, exactMCPServerKeysContextKey{}, true)
+}
+
+// UsesExactMCPServerKeys reports whether ctx carries exact server references.
+func UsesExactMCPServerKeys(ctx context.Context) bool {
+	exact, _ := ctx.Value(exactMCPServerKeysContextKey{}).(bool)
+	return exact
 }
 
 // ShadowingServer returns the key (MCPServerKey) of the first, by key, of

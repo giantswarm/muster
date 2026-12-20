@@ -256,6 +256,10 @@ func (a *AggregatorServer) gateCoreTool(ctx context.Context, toolName string, ar
 	if name == "core_mcpserver_set_approval" {
 		args = a.bindPreset(ctx, args)
 	}
+	args, err := a.bindAuthApproval(ctx, name, args)
+	if err != nil {
+		return nil, mcp.NewToolResultError(err.Error()), nil
+	}
 	target := api.ApprovalTarget{Kind: api.ApprovalTargetCore, Name: name, Exposed: toolName}
 	return a.ask(ctx, target, effective, args, func() api.ApprovalDisplay {
 		return a.coreDisplay(ctx, name, args)
@@ -341,6 +345,7 @@ func (a *AggregatorServer) ask(ctx context.Context, target api.ApprovalTarget, e
 			return nil, nil, decodeErr
 		}
 		approval.DefaultMetrics().Pending().Done(request.ID)
+		pinApprovedAuthServer(target, approved)
 		recordUsedApproval(ctx, request)
 		if request.Restored {
 			// Not counted again: the decision was counted on its first use.

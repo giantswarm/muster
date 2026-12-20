@@ -141,6 +141,11 @@ rule sets **exactly one** key:
 | `preset: <name>` | Composition: everything another preset selects. `include` only. |
 | `label: <key>=<value>` / `label: <key>` | Tools of every MCPServer whose resource carries that label — `metadata.labels` in both storage modes, read live on each request, so a server gaining or losing the label changes the resolution on the next request without a restart. `<key>=<value>` matches the value, `<key>` alone matches presence, `<key>=` matches an empty value. A family tool joins on the members providing it that carry the label. Presets only — inline `label:` is rejected. |
 
+If muster cannot look up a connector's labels, a label include does not match.
+A preset with a label exclusion also withholds the connector from the toolset
+until the exclusion can be checked. For agent approval settings, a matching
+`Block` or `Ask` still applies while the exclusion's labels are unavailable.
+
 The two platform presets are defined by the tool-group label every platform-shipped MCPServer
 carries (`agent-platform.giantswarm.io/tool-group: infrastructure | agent-platform`; see the
 fleet chart), so a new manager or a fourth infrastructure family joins its preset with no values
@@ -225,6 +230,7 @@ fills the workflow tool's `readOnlyHint` annotation slot, so `describe_tool` sho
   of its tools is selected. `list_resources`, `filter_resources`, `describe_resource`,
   `list_prompts`, `filter_prompts`, `describe_prompt` hide the others; `get_resource` and
   `get_prompt` refuse them (`resource "<uri>" is outside the toolset […]`).
+  The selected-tool requirement applies to bare names and full server keys.
 - `servers_requiring_auth` (`list_tools`; `filter_tools` for the servers its `pattern` could
   match) is neither narrowed by the toolset nor paged: it tells the caller which sign-in would
   make more of the toolset resolve.
@@ -240,7 +246,11 @@ fills the workflow tool's `readOnlyHint` annotation slot, so `describe_tool` sho
   `server:<name>`, or could select one of its tools once the session signs in to it (the servers
   `servers_requiring_auth` reports); `core_mcpserver_get`, `core_service_status`, `_start`,
   `_stop`, `_restart` and `core_auth_login` answer for any other server as for a missing one.
-  muster's own service (`mcp-aggregator`) is shown only when the toolsets select at least one
+  A bare `core_auth_logout` request returns the usual missing-server response
+  when the toolset hides the local server. A full key or a previously selected
+  local key with `exact_server: true` can still sign out of a server visible to
+  the caller when the toolset admits `core_auth_logout`.
+  Muster's own service (`mcp-aggregator`) is shown only when the toolsets select at least one
   core tool. A toolset that cannot be resolved shows no server; a request without a toolset is
   unchanged.
 - `tools/list` — the meta-tools themselves — is unchanged.

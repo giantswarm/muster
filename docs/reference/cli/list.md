@@ -20,7 +20,8 @@ Filtering (for MCP primitives only: tool, resource, prompt):
   --description <text>     - Filter by description content (case-insensitive substring)
   --server <name>          - Filter by the server an item belongs to as the aggregator
                              reports it (e.g. "files", also spelled "x_files"; "core" and
-                             "workflow" for muster's own tools).
+                             "workflow" for muster's own tools). A bare name can select
+                             a single visible server in a platform namespace.
 
 Output options:
   --output/-o <format>     - Output format: table (default), wide, json, yaml
