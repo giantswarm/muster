@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
@@ -368,6 +369,34 @@ func TestLifecycleAsCaller_ForbiddenMapsToPermissionError(t *testing.T) {
 					t.Errorf("403 mapping %q does not mention %q", text, want)
 				}
 			}
+		})
+	}
+}
+
+// With the MCPServer core tools read-only, start, stop and restart refuse
+// the write with the configured message and touch nothing.
+func TestLifecycleAsCaller_ReadOnlyRefusesWrites(t *testing.T) {
+	tests := []struct {
+		action string
+		server *musterv1alpha1.MCPServer
+	}{
+		{action: "start", server: suspendedServer()},
+		{action: "stop", server: existingServer()},
+		{action: "restart", server: existingServer()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.action, func(t *testing.T) {
+			h := newCallerHarness(t, tt.server, nil)
+			h.adapter.SetReadOnly("Suspend and restart connectors with the connector tools.")
+			ctx := server.ContextWithIDToken(t.Context(), testJWT(t, callerwrite.DefaultKubernetesAudience))
+
+			result, handled, err := lifecycleCall(t, h.adapter, ctx, tt.action, "test-server")
+			require.NoError(t, err)
+			require.True(t, handled)
+			require.True(t, result.IsError)
+			require.Equal(t, "core_service_"+tt.action+" would write the MCPServer test-server, which muster does not do on this installation. Suspend and restart connectors with the connector tools.", resultText(t, result))
+			require.Empty(t, h.updatedObjs)
+			require.Empty(t, h.tokensSeen)
 		})
 	}
 }
