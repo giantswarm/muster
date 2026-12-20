@@ -250,6 +250,10 @@ type Adapter struct {
 	// muster's own controller writes are unaffected.
 	gate callerwrite.Gate
 
+	// readOnlyMessage, when set, hides the tools that write and is the
+	// answer to a call of one (SetReadOnly).
+	readOnlyMessage string
+
 	// approvalSchema remembers whether the API server's MCPServer CRD knows
 	// spec.approval (approval_schema.go).
 	approvalSchema approvalSchemaCache
@@ -745,8 +749,9 @@ func (a *Adapter) convertRequestToCRD(req *api.MCPServerCreateRequest) *musterv1
 
 // ToolProvider implementation
 
-// GetTools returns all tools this provider offers
-func (a *Adapter) GetTools() []api.ToolMetadata {
+// allTools returns every tool of the category, the writes included
+// (SetReadOnly).
+func (a *Adapter) allTools() []api.ToolMetadata {
 	return append([]api.ToolMetadata{
 		{
 			Name:        "mcpserver_list",
@@ -804,6 +809,9 @@ func (a *Adapter) GetTools() []api.ToolMetadata {
 
 // ExecuteTool executes a tool by name
 func (a *Adapter) ExecuteTool(ctx context.Context, toolName string, args map[string]interface{}) (*api.CallToolResult, error) {
+	if refused := a.RefusedTool(toolName); refused != nil {
+		return refused, nil
+	}
 	switch toolName {
 	case "mcpserver_list":
 		return a.handleMCPServerList(ctx, args)

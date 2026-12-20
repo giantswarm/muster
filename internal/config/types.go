@@ -13,6 +13,9 @@ type MusterConfig struct {
 	Namespace      string               `yaml:"namespace,omitempty"`      // Namespace for MCPServer and Workflow discovery
 	Kubernetes     bool                 `yaml:"kubernetes,omitempty"`     // Enable Kubernetes CRD mode (uses CRDs instead of filesystem)
 	WritesAsCaller WritesAsCallerConfig `yaml:"writesAsCaller,omitempty"` // Caller-identity writes: kubernetesAudience override
+	// CoreTools changes muster's own core_* tools by category
+	// (CoreToolsConfig.Validate).
+	CoreTools CoreToolsConfig `yaml:"coreTools,omitempty"`
 	// MCPServerNamespaceSelector selects, in Kubernetes mode, the namespaces
 	// besides Namespace whose MCPServer objects muster serves: unset, none;
 	// empty ({}), every namespace; otherwise the namespaces whose labels

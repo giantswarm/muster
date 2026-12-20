@@ -95,3 +95,16 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
+
+  - it: drops create on Secrets with read-only MCPServer core tools
+    set:
+      muster.coreTools.mcpserver.readOnly: true
+      muster.coreTools.mcpserver.message: "Write connectors elsewhere."
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - apiGroups: ["muster.giantswarm.io"]
+              resources: ["mcpservers"]
+              verbs: ["create", "update", "patch", "delete"]
+        documentIndex: 0
