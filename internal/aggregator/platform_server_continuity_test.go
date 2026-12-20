@@ -35,7 +35,7 @@ func TestFullKeyLogoutWithToolOnlyScope(t *testing.T) {
 		exact     bool
 	}{
 		{"qualified key", platformSlack, false},
-		{"local key", "slack", false},
+		{"hidden bare key", "slack", false},
 		{"previously selected local key", "slack", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -44,6 +44,14 @@ func TestFullKeyLogoutWithToolOnlyScope(t *testing.T) {
 				"name": "core_auth_logout", "arguments": map[string]any{"server": tt.key, api.ExactAuthServerArg: tt.exact},
 			})
 			require.NoError(t, err)
+			if tt.key == "slack" && !tt.exact {
+				require.True(t, result.IsError, resultText(result))
+				assert.Contains(t, resultText(result), "not found")
+				authenticated, err := a.authStore.IsAuthenticated(ctx, session, tt.key)
+				require.NoError(t, err)
+				assert.True(t, authenticated)
+				return
+			}
 			require.False(t, result.IsError, resultText(result))
 			authenticated, err := a.authStore.IsAuthenticated(ctx, session, tt.key)
 			require.NoError(t, err)
@@ -75,30 +83,34 @@ func TestPresetExcludingAllConnectorToolsRefusesSignIn(t *testing.T) {
 	assert.Empty(t, challenges.challenged)
 }
 
-func TestScopedBareLogoutRevokesTheLocalKeyOutsideTheToolset(t *testing.T) {
+func TestScopedBareLogoutHidesLocalServerAndPreservesBothSignIns(t *testing.T) {
 	a := platformSelectorAggregator(t)
-	for _, key := range []string{"slack", platformSlack} {
-		registerPlatformSelectorAuthServer(t, a, key)
-	}
 	registerPlatformSelectorMetaTools(t, a)
 	ctx := toolset.ContextWithBound(testSessionCtx(), []string{"tool:core_auth_logout", "server:" + platformSlack})
-	session := getSessionIDFromContext(ctx)
-	for _, key := range []string{"slack", platformSlack} {
-		require.NoError(t, a.authStore.MarkAuthenticated(ctx, session, key))
-	}
 	auth := NewAuthToolProvider(a)
 	args := map[string]any{"server": "slack"}
+	absent, err := auth.ExecuteTool(ctx, "auth_logout", args)
+	require.NoError(t, err)
+	require.True(t, absent.IsError)
+	require.Contains(t, resultText(absent), "not found")
+
+	session := getSessionIDFromContext(ctx)
+	keys := []string{"slack", platformSlack}
+	for _, key := range keys {
+		registerPlatformSelectorAuthServer(t, a, key)
+		require.NoError(t, a.authStore.MarkAuthenticated(ctx, session, key))
+	}
 	status, err := auth.ExecuteTool(ctx, "auth_status", args)
 	require.NoError(t, err)
 	require.True(t, status.IsError, resultText(status))
 	require.Contains(t, resultText(status), "not found")
 	logout, err := auth.ExecuteTool(ctx, "auth_logout", args)
 	require.NoError(t, err)
-	require.False(t, logout.IsError, resultText(logout))
-	for key, want := range map[string]bool{"slack": false, platformSlack: true} {
+	assert.Equal(t, absent, logout)
+	for _, key := range keys {
 		authenticated, err := a.authStore.IsAuthenticated(ctx, session, key)
 		require.NoError(t, err)
-		assert.Equal(t, want, authenticated, key)
+		assert.True(t, authenticated, key)
 	}
 }
 

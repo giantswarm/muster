@@ -30,9 +30,8 @@ func (a *AggregatorServer) resolveAuthServer(ctx context.Context, tool string, a
 		return selector, nil
 	}
 	key, err := a.ResolveMCPServerSelector(api.WithServerSelectorRefresh(ctx), selector)
-	if api.IsNotFound(err) && tool != authStatusTool {
-		// Login can report why a definition is not ready. Logout can still
-		// revoke a visible local key outside the toolset.
+	if api.IsNotFound(err) && tool == authLoginTool {
+		// Login checks visibility again before reporting a definition's readiness.
 		return selector, nil
 	}
 	return key, err
