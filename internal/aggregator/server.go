@@ -2424,6 +2424,10 @@ func (a *AggregatorServer) callCoreToolDirectly(ctx context.Context, toolName st
 	logging.DebugWithAttrs("Aggregator", "callCoreToolDirectly called",
 		slog.String("tool", toolName))
 
+	if refused := refusedCoreTool(toolName); refused != nil {
+		return refused, nil
+	}
+
 	var answer *mcp.CallToolResult
 	if isWorkflowRun(toolName) {
 		ctx, args, answer, err = a.gateWorkflow(ctx, toolName, args)

@@ -261,6 +261,19 @@ data:
     mcpServerSelector:
       {{- toYaml .Values.muster.mcpServerSelector | nindent 6 }}
     {{- end }}
+    {{- with .Values.muster.coreTools.mcpserver }}
+    {{- if .readOnly }}
+    {{- if not (trim (.message | default "")) }}
+    {{- fail "muster.coreTools.mcpserver.readOnly needs muster.coreTools.mcpserver.message: the answer a refused call gets" }}
+    {{- end }}
+    coreTools:
+      mcpserver:
+        readOnly: true
+        message: {{ .message | quote }}
+    {{- else if .message }}
+    {{- fail "muster.coreTools.mcpserver.message is set without muster.coreTools.mcpserver.readOnly" }}
+    {{- end }}
+    {{- end }}
     {{- $protectedSecrets := include "muster.protectedSecrets" . | fromJsonArray }}
     {{- if or .Values.mcpServerSecretReferences.enabled $protectedSecrets }}
     secretBinding:
