@@ -1212,6 +1212,10 @@ type ValkeyConfig struct {
 	// URL is the Valkey server address (e.g., "valkey.namespace.svc:6379").
 	URL string `yaml:"url,omitempty"`
 
+	// Username is the ACL user muster logs in as; empty logs in as the
+	// server's default user.
+	Username string `yaml:"username,omitempty"`
+
 	// Password is the optional password for Valkey authentication.
 	// For production, use PasswordFile instead to avoid secrets in config files.
 	Password string `yaml:"password,omitempty"`
