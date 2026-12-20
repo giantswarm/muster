@@ -50,6 +50,7 @@ func New(cfg config.ValkeyConfig) (valkey.Client, error) {
 	opts := valkey.ClientOption{
 		InitAddress:  []string{cfg.URL},
 		DisableCache: true,
+		Username:     cfg.Username,
 		Password:     cfg.Password,
 		SelectDB:     cfg.DB,
 		Dialer: net.Dialer{
