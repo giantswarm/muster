@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/pkg/logging"
@@ -179,7 +180,7 @@ func (p *Provider) FetchSecret(ctx context.Context, req *credproviderpb.FetchSec
 	if caller := callerIdentity(ctx); caller != p.gateway {
 		return nil, refuse(codes.PermissionDenied, "caller is not the egress gateway", slog.String("caller", caller))
 	}
-	provider, use, err := p.parseURI(req.GetUri())
+	namespace, provider, use, err := p.parseURI(req.GetUri())
 	if err != nil {
 		return nil, refuse(codes.InvalidArgument, err.Error())
 	}
@@ -187,8 +188,14 @@ func (p *Provider) FetchSecret(ctx context.Context, req *credproviderpb.FetchSec
 	if !ok {
 		return nil, refuse(codes.PermissionDenied, "provider is not releasable", slog.String("provider", provider))
 	}
-	if !strings.HasPrefix(actor, actorSPIFFEPrefix) {
+	atespace, ok := actorAtespace(actor)
+	if !ok {
 		return nil, refuse(codes.InvalidArgument, "actor is not a Substrate actor SPIFFE id")
+	}
+	// A namespace-qualified URI comes from an EgressPolicy, which only Agents
+	// of its own namespace reference: the actor's atespace is that namespace.
+	if namespace != "" && namespace != atespace {
+		return nil, refuse(codes.PermissionDenied, "credential namespace is not the actor's", slog.String("namespace", namespace), slog.String("atespace", atespace))
 	}
 
 	binding, err := p.store.Get(ctx, actor)
@@ -238,20 +245,48 @@ func (p *Provider) noGrantReason(provider string) string {
 	return fmt.Sprintf("the person holds no grant for %s: call muster's core_auth_login tool with app %q, which asks the person to sign in, then retry", provider, provider)
 }
 
-// parseURI splits ate-secret://<authority>/<provider>/<git|api>.
-func (p *Provider) parseURI(raw string) (provider, use string, err error) {
+// parseURI splits ate-secret://<authority>/[<namespace>/]<provider>/<git|api>.
+// kagent compiles an EgressPolicy's credentialProvider with the policy's
+// namespace first; the two-segment form, without it, stays accepted. An empty
+// namespace means the URI named none.
+func (p *Provider) parseURI(raw string) (namespace, provider, use string, err error) {
+	invalid := fmt.Errorf("credential URI is not ate-secret://%s/[<namespace>/]<provider>/<git|api>", p.authority)
 	u, err := url.Parse(raw)
 	if err != nil {
-		return "", "", fmt.Errorf("credential URI does not parse")
+		return "", "", "", fmt.Errorf("credential URI does not parse")
 	}
 	if u.Scheme != "ate-secret" || u.Host != p.authority || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", "", fmt.Errorf("credential URI is not ate-secret://%s/<provider>/<git|api>", p.authority)
+		return "", "", "", invalid
 	}
 	parts := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
-	if len(parts) != 2 || parts[0] == "" || (parts[1] != useGit && parts[1] != useAPI) {
-		return "", "", fmt.Errorf("credential URI is not ate-secret://%s/<provider>/<git|api>", p.authority)
+	switch len(parts) {
+	case 2:
+	case 3:
+		namespace, parts = parts[0], parts[1:]
+		if len(validation.IsDNS1123Label(namespace)) > 0 {
+			return "", "", "", invalid
+		}
+	default:
+		return "", "", "", invalid
 	}
-	return parts[0], parts[1], nil
+	if parts[0] == "" || (parts[1] != useGit && parts[1] != useAPI) {
+		return "", "", "", invalid
+	}
+	return namespace, parts[0], parts[1], nil
+}
+
+// actorAtespace is the atespace of a Substrate actor identity
+// spiffe://substrate-actor.local/actor/<atespace>/<name>.
+func actorAtespace(actor string) (string, bool) {
+	rest, ok := strings.CutPrefix(actor, actorSPIFFEPrefix)
+	if !ok {
+		return "", false
+	}
+	atespace, name, ok := strings.Cut(rest, "/")
+	if !ok || atespace == "" || name == "" {
+		return "", false
+	}
+	return atespace, true
 }
 
 // validateSPIFFE checks a spiffe://<trust domain>/<path> URI.
