@@ -461,7 +461,8 @@ muster:
   # muster's own core_* tools, by category. mcpserver.readOnly hides the
   # core_mcpserver_* tools that write (create, update, connect, set_approval,
   # delete and any later one) and refuses a call of one with
-  # mcpserver.message: on this installation MCPServers are written by
+  # mcpserver.message, and so do core_service_start, stop and restart when
+  # they would write an MCPServer: on this installation MCPServers are written by
   # something else, which the message names. The tools that read stay.
   # Kubernetes mode only; muster refuses to start with readOnly and no
   # message. readOnly also drops create on Secrets from the mcpserver-editor
