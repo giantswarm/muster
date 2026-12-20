@@ -265,6 +265,23 @@ muster:
           existingSecret: muster-oauth   # key valkey-password
 ```
 
+To keep muster away from other clients' keys on a shared Valkey, give it its own ACL user and set
+`muster.oauth.server.storage.valkey.username`. Every key muster writes is under its `keyPrefix`
+(default `muster:`), and it uses one pub/sub channel, `<keyPrefix>approval:{a}:completed`. With the
+default prefix:
+
+```text
+ACL SETUSER muster on >PASSWORD resetkeys ~muster:* resetchannels &muster:approval:{a}:completed
+  -@all +hello +client|setinfo +ping +info
+  +get +set +del +exists +getdel +incr +expire +pexpire +pttl +persist +scan
+  +hget +hset +hdel +hexists +hgetall +hkeys +hlen
+  +sadd +srem +smembers +sismember +zadd +zrem +zrange +zcard +zremrangebyscore
+  +eval +evalsha +publish +subscribe +unsubscribe +punsubscribe +sunsubscribe +discard
+```
+
+Add `+select` when `db` is not 0. `INFO` serves the family revocation index migration
+([Confidential OAuth clients](../how-to/confidential-clients.md)).
+
 A muster whose configured Valkey is unreachable at startup waits for it and exits if it does not
 come; it never falls back to in-memory stores, because that would split sessions across replicas.
 

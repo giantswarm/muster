@@ -132,6 +132,9 @@ data:
             {{- if eq .Values.muster.oauth.server.storage.type "valkey" }}
             valkey:
               url: {{ .Values.muster.oauth.server.storage.valkey.url | quote }}
+              {{- with .Values.muster.oauth.server.storage.valkey.username }}
+              username: {{ . | quote }}
+              {{- end }}
               {{- /* Only reference password file if Valkey password is configured */}}
               {{- if or .Values.muster.oauth.server.storage.valkey.existingSecret .Values.muster.oauth.server.existingSecret .Values.muster.oauth.server.storage.valkey.password }}
               passwordFile: {{ printf "%s/valkey-password" $secretsPath | quote }}

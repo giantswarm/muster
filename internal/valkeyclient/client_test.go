@@ -208,3 +208,16 @@ func acceptAndHold(l net.Listener) {
 		held = append(held, conn)
 	}
 }
+
+func TestNew_LogsInAsTheConfiguredUser(t *testing.T) {
+	server := miniredis.RunT(t)
+	server.RequireUserAuth("muster", "secret")
+
+	client, err := New(config.ValkeyConfig{URL: server.Addr(), Username: "muster", Password: "secret"})
+	require.NoError(t, err)
+	t.Cleanup(client.Close)
+	require.NoError(t, client.Do(t.Context(), client.B().Set().Key("muster:k").Value("v").Build()).Error())
+
+	_, err = New(config.ValkeyConfig{URL: server.Addr(), Password: "secret"})
+	require.Error(t, err, "the default user has no password on this server")
+}
