@@ -981,11 +981,14 @@ return it as `displayName`.
 
 ### Creating Servers via CLI
 
-In Kubernetes mode, an installation can set `coreTools.mcpserver.readOnly`
-when another service manages connectors. If `muster create mcpserver` refuses
-the write, follow its guidance. On Giant Swarm Agent Platform installations
-that use Connector Manager, run `muster call x_connector-manager_create_connector`
-with the connector arguments. Use `muster call --help` for JSON input.
+Where another service writes MCPServer objects, a Kubernetes-mode
+installation sets `coreTools.mcpserver.readOnly` with a `message`
+([configuration reference](../reference/configuration.md#top-level-configuration)).
+muster then refuses `muster create mcpserver`, and every other command that
+writes an MCPServer (update, connect, set approval, delete, and service
+start, stop or restart), with that message, which names the tool that writes
+instead. Call that tool with `muster call <tool> --json '<arguments>'`; see
+`muster call --help`.
 
 Create a stdio server:
 ```bash
