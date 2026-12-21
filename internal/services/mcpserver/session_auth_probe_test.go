@@ -139,7 +139,7 @@ func TestStartAnonymousBackendWithoutSessionAuthConnects(t *testing.T) {
 			require.NoError(t, err)
 
 			require.NoError(t, svc.Start(t.Context()))
-			t.Cleanup(func() { _ = svc.Stop(t.Context()) })
+			t.Cleanup(func() { _ = svc.Stop(context.WithoutCancel(t.Context())) })
 
 			assert.Equal(t, services.StateConnected, svc.GetState())
 			assert.True(t, svc.IsClientReady())
