@@ -46,6 +46,7 @@ blockquote.says{margin:0;padding:.5rem .8rem;border:1px solid #8c959f;border-rad
 {{end}}
 {{if .Request}}<p class="muted">Asks because: {{.Request.Display.Source}} setting · {{if $.Installation}}Installation {{$.Installation}} · {{end}}{{.Request.CallerKind}}{{if .Request.Agent}} · Agent {{if .Request.AgentDisplayName}}{{visible .Request.AgentDisplayName}} <code>{{visible .Request.Agent}}</code>{{else}}{{visible .Request.Agent}}{{end}}{{end}} · Session {{.Session}}{{if .Client}} · Client {{visible .Client}}{{end}} · Expires in {{.ExpiresIn}} min</p>
 <details><summary>Show details</summary><pre>{{visible .Details}}</pre><p class="muted">SHA-256 {{.Request.ArgumentsHash}}</p></details>
+{{if .Reveal}}<details><summary>Reveal hidden values</summary><p class="muted">Values the tool marks writeOnly, such as passwords, are hidden above to keep them off screen. These are the exact arguments you approve or decline; only you see them, on this page.</p><pre>{{visible .Reveal}}</pre></details>{{end}}
 {{if .Token}}
 <form id="decide" method="post" action="{{.Action}}">
 <input type="hidden" name="token" value="{{.Token}}">
@@ -73,7 +74,11 @@ type pageData struct {
 	ExpiresIn int
 	// Details are the canonical arguments with writeOnly values hidden
 	// (ShownDetails).
-	Details     string
+	Details string
+	// Reveal is the exact canonical arguments when Details hides values:
+	// shown on demand to the person deciding, on this page only, never in
+	// the decision API's view.
+	Reveal      string
 	Action      string
 	Token       string
 	ScriptNonce string
@@ -117,12 +122,24 @@ func (p *Page) renderRequest(w http.ResponseWriter, request *api.ApprovalRequest
 		Client:       boundClient(request.SessionID),
 		ExpiresIn:    int(math.Ceil(request.ExpiresAt.Sub(p.now()).Minutes())),
 		Details:      ShownDetails(request),
+		Reveal:       revealed(request),
 		Action:       p.URL(request.ID),
 		Token:        flow.Token,
 		ScriptNonce:  rand.Text(),
 		ReturnOrigin: originOf(flow.Redirect),
 	}
 	p.render(w, http.StatusOK, data)
+}
+
+// revealed returns the exact canonical arguments of a request that hides
+// writeOnly values, "" for one that hides none. Only renderRequest uses it,
+// after it checked that the browser is signed in as the person the request
+// was made for, the one who decides.
+func revealed(request *api.ApprovalRequest) string {
+	if request.Display.Details == "" {
+		return ""
+	}
+	return request.Arguments
 }
 
 // requester names the person a request was made for: their email or name,

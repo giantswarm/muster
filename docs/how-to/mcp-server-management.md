@@ -712,18 +712,30 @@ decide. Agents' own settings and grants:
 #### writeOnly arguments are hidden
 
 An argument whose property in the tool's input schema says `"writeOnly": true`
-(JSON Schema), such as a password or a secret's values, is never shown. The
-page, the details under *Show details* and the decision API's view (`arguments`,
+(JSON Schema), such as a password or a secret's values, is hidden. The page,
+the details under *Show details* and the decision API's view (`arguments`,
 `canonicalArguments`, `steps`, `changes`) show `hidden (writeOnly), N bytes`
-instead, N being the value's size in canonical JSON, and keep its type. Only
-the display changes: muster stores, hashes (`argumentsHash`) and binds the exact
-canonical arguments, so a call with another secret asks again, and the approved
-call runs with the exact values. A writeOnly property nested in an object
-(`properties`) or in an array (`items`) is hidden the same way; schemas reached
-through `$ref`, `allOf`/`anyOf`/`oneOf` or `additionalProperties` are not
-followed. muster's own core tools mark their secrets (such as
-`clientCredentials`) writeOnly. A workflow step's argument is hidden when the
-step's tool marks it writeOnly, a template included.
+instead, N being the value's size in canonical JSON, and keep its type.
+
+- A property counts as writeOnly when it says so, when a local `$ref` it points
+  to (`#/$defs/...` or `#/definitions/...`) does, or when any branch of its
+  `allOf`, `anyOf` or `oneOf` does, such as an optional secret written as
+  `{"anyOf":[{"type":"string","writeOnly":true},{"type":"null"}]}`. A property
+  nested in an object (`properties`) or an array (`items`) is hidden the same
+  way. Other refs and `additionalProperties` are not followed. muster's own
+  core tools mark their secrets (such as `clientCredentials`) writeOnly.
+- In a workflow, a step's argument is hidden when the step's tool marks it
+  writeOnly, a template included, and so is every workflow input such a
+  template reads (`{{ .input.pw }}`, `{{ index .input "pw" }}`), also through
+  a called workflow.
+- The person deciding on muster's page can open *Reveal hidden values* to
+  check the exact arguments an agent chose. It is closed by default, and only
+  the page of the person the request was made for has it. The decision API's
+  view, and so a trusted client, never shows the values: a value decided
+  there is approved without being seen.
+- Only the display changes: muster stores, hashes (`argumentsHash`) and binds
+  the exact canonical arguments, so a call with another secret asks again, and
+  the approved call runs with the exact values.
 
 #### Trusted clients
 

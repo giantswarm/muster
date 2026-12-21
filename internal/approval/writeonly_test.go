@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,8 +28,9 @@ func writeOnlyRequest(t *testing.T, id string) *api.ApprovalRequest {
 	return request
 }
 
-// The page shows neither the value nor the details of a writeOnly argument;
-// the hash of the exact arguments stays.
+// The page hides a writeOnly argument in its value and its details; the
+// person deciding can reveal the exact arguments in a closed <details>, and
+// nobody else gets them.
 func TestPage_HidesWriteOnlyArguments(t *testing.T) {
 	p := &Page{PublicURL: "https://muster.example.com"}
 	request := writeOnlyRequest(t, "req-hidden")
@@ -36,10 +38,35 @@ func TestPage_HidesWriteOnlyArguments(t *testing.T) {
 	w := httptest.NewRecorder()
 	p.renderRequest(w, request, &api.ApprovalPageFlow{Identity: alice, Token: "t"})
 	body := w.Body.String()
-	assert.NotContains(t, body, "hunter2")
 	assert.Contains(t, body, "hidden (writeOnly), 9 bytes")
 	assert.Contains(t, body, `&#34;web&#34;`, "a value not writeOnly is shown")
 	assert.Contains(t, body, request.ArgumentsHash)
+	reveal := strings.Index(body, "<details><summary>Reveal hidden values</summary>")
+	require.Positive(t, reveal, "the person deciding can reveal the values")
+	assert.Equal(t, 1, strings.Count(body, "hunter2"), "the secret is only in the reveal")
+	assert.Greater(t, strings.Index(body, "hunter2"), reveal)
+	assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+
+	for name, render := range map[string]func(w http.ResponseWriter){
+		"another person": func(w http.ResponseWriter) {
+			p.renderRequest(w, request, &api.ApprovalPageFlow{Identity: bob, Token: "t"})
+		},
+		"decided": func(w http.ResponseWriter) {
+			decided := *request
+			decided.Status = api.ApprovalStatusApproved
+			p.renderRequest(w, &decided, &api.ApprovalPageFlow{Identity: alice, Token: "t"})
+		},
+	} {
+		w := httptest.NewRecorder()
+		render(w)
+		assert.NotContains(t, w.Body.String(), "hunter2", name)
+	}
+
+	plain := newRequest(t, "req-plain", alice, "s1", map[string]any{"pr": 1.0})
+	plain.Status = api.ApprovalStatusPending
+	w = httptest.NewRecorder()
+	p.renderRequest(w, plain, &api.ApprovalPageFlow{Identity: alice, Token: "t"})
+	assert.NotContains(t, w.Body.String(), "Reveal hidden values", "nothing hidden, nothing to reveal")
 }
 
 // The decision API's view (approval_get's too) hides it the same way, and a
@@ -56,6 +83,8 @@ func TestDecisionAPI_ViewHidesWriteOnlyArguments(t *testing.T) {
 	assert.Equal(t, "hidden (writeOnly), 9 bytes", view.Arguments[1].Value)
 	assert.Equal(t, `"web"`, view.Arguments[0].Value)
 	assert.Equal(t, request.ArgumentsHash, view.ArgumentsHash, "the hash is the exact arguments'")
+	rec := rig.serve(t, alice, http.MethodGet, PathPrefix+request.ID, nil)
+	assert.NotContains(t, rec.Body.String(), "hunter2", "the decision API never reveals")
 
 	status, answer := rig.decide(t, alice, request.ID, "approve", view.Digest)
 	require.Equal(t, http.StatusOK, status, answer)
