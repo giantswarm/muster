@@ -144,8 +144,14 @@ type ApprovalDisplay struct {
 	Connector string `json:"connector,omitempty"`
 	// ChangesData is true for a tool not annotated read-only.
 	ChangesData bool `json:"changesData,omitempty"`
-	// Arguments are the call's canonical arguments, labelled.
+	// Arguments are the call's canonical arguments, labelled. The value of
+	// an argument its input schema marks writeOnly is never shown: a
+	// placeholder naming its size stands in for it.
 	Arguments []ApprovalArgument `json:"arguments,omitempty"`
+	// Details are the canonical arguments as the page's details show them,
+	// writeOnly values replaced by the placeholder; empty when the call has
+	// none, and the canonical arguments are shown as they are.
+	Details string `json:"details,omitempty"`
 	// Changes are the fields an edit changes, when muster could read the
 	// current object; empty when it could not (the arguments are shown).
 	Changes []ApprovalChange `json:"changes,omitempty"`

@@ -45,7 +45,7 @@ blockquote.says{margin:0;padding:.5rem .8rem;border:1px solid #8c959f;border-rad
 {{if .Display.Steps}}<h2>Steps</h2><ol>{{range .Display.Steps}}<li{{if .Asks}} class="asks"{{end}}>{{if .Workflow}}<span class="muted">in workflow {{visible .Workflow}}:</span> {{end}}{{visible .Label}} <code>{{visible .Tool}}</code>{{range .Arguments}}<br><span class="muted">{{visible .Label}}: {{visible .Value}}</span>{{end}}</li>{{end}}</ol>{{end}}
 {{end}}
 {{if .Request}}<p class="muted">Asks because: {{.Request.Display.Source}} setting · {{if $.Installation}}Installation {{$.Installation}} · {{end}}{{.Request.CallerKind}}{{if .Request.Agent}} · Agent {{if .Request.AgentDisplayName}}{{visible .Request.AgentDisplayName}} <code>{{visible .Request.Agent}}</code>{{else}}{{visible .Request.Agent}}{{end}}{{end}} · Session {{.Session}}{{if .Client}} · Client {{visible .Client}}{{end}} · Expires in {{.ExpiresIn}} min</p>
-<details><summary>Show details</summary><pre>{{visible .Request.Arguments}}</pre><p class="muted">SHA-256 {{.Request.ArgumentsHash}}</p></details>
+<details><summary>Show details</summary><pre>{{visible .Details}}</pre><p class="muted">SHA-256 {{.Request.ArgumentsHash}}</p></details>
 {{if .Token}}
 <form id="decide" method="post" action="{{.Action}}">
 <input type="hidden" name="token" value="{{.Token}}">
@@ -69,8 +69,11 @@ type pageData struct {
 	Session      string
 	// Client is the calling client the approval is bound to (the OAuth
 	// client or acting party), when the binding names one.
-	Client      string
-	ExpiresIn   int
+	Client    string
+	ExpiresIn int
+	// Details are the canonical arguments with writeOnly values hidden
+	// (ShownDetails).
+	Details     string
 	Action      string
 	Token       string
 	ScriptNonce string
@@ -113,6 +116,7 @@ func (p *Page) renderRequest(w http.ResponseWriter, request *api.ApprovalRequest
 		Session:      logging.TruncateIdentifier(request.SessionID),
 		Client:       boundClient(request.SessionID),
 		ExpiresIn:    int(math.Ceil(request.ExpiresAt.Sub(p.now()).Minutes())),
+		Details:      ShownDetails(request),
 		Action:       p.URL(request.ID),
 		Token:        flow.Token,
 		ScriptNonce:  rand.Text(),

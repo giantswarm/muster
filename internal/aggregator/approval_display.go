@@ -38,12 +38,14 @@ func (a *AggregatorServer) toolDisplay(ctx context.Context, exposed string, info
 		title = toolTitle(tool, original)
 		changesData = tool.Annotations.ReadOnlyHint == nil || !*tool.Annotations.ReadOnlyHint
 	}
+	arguments, details := shownArguments(inputSchema(tool), args)
 	return api.ApprovalDisplay{
 		Message:     approvalMessage(ctx, title, connector),
 		Title:       title,
 		Connector:   connector,
 		ChangesData: changesData,
-		Arguments:   labelledArguments(tool.InputSchema, args),
+		Arguments:   arguments,
+		Details:     details,
 	}
 }
 
@@ -58,17 +60,19 @@ func (a *AggregatorServer) coreDisplay(ctx context.Context, name string, args ma
 		title = toolTitle(tool, name)
 		changesData = tool.Annotations.ReadOnlyHint == nil || !*tool.Annotations.ReadOnlyHint
 	}
+	arguments, details := shownArguments(inputSchema(tool), args)
 	display := api.ApprovalDisplay{
 		Message:     approvalMessage(ctx, title, "muster"),
 		Title:       title,
 		Connector:   "muster",
 		ChangesData: changesData,
-		Arguments:   labelledArguments(tool.InputSchema, args),
+		Arguments:   arguments,
+		Details:     details,
 	}
 	server, _ := args["name"].(string)
 	switch name {
 	case "core_mcpserver_update", "core_mcpserver_connect", "core_mcpserver_set_approval":
-		display.Changes = connectorChanges(ctx, server, args)
+		display.Changes = connectorChanges(ctx, server, inputSchema(tool), args)
 	}
 	if preset, _ := args["preset"].(string); preset != "" {
 		display.Preset = a.presetDisplay(ctx, server, preset, name == "core_mcpserver_set_approval")
@@ -80,8 +84,9 @@ func (a *AggregatorServer) coreDisplay(ctx context.Context, name string, args ma
 
 // connectorChanges lists the arguments that change a connector's current
 // field values. A connector muster cannot read shows no changes: the page
-// shows the full arguments.
-func connectorChanges(ctx context.Context, server string, args map[string]any) []api.ApprovalChange {
+// shows the full arguments. A writeOnly field shows the placeholder for both
+// values.
+func connectorChanges(ctx context.Context, server string, schema mcp.ToolInputSchema, args map[string]any) []api.ApprovalChange {
 	info, err := connectorInfo(ctx, server)
 	if err != nil || info == nil {
 		return nil
@@ -99,11 +104,13 @@ func connectorChanges(ctx context.Context, server string, args map[string]any) [
 		if key == "name" || key == "preset" {
 			continue
 		}
-		oldValue, newValue := displayValue(current[key]), displayValue(args[key])
+		changed := current[key] == nil || displayValue(current[key]) != displayValue(args[key])
+		property, _ := schema.Properties[key].(map[string]any)
+		oldValue, newValue := shownValue(property, current[key]), shownValue(property, args[key])
 		if current[key] == nil {
 			oldValue = "(not set)"
 		}
-		if oldValue != newValue {
+		if changed {
 			changes = append(changes, api.ApprovalChange{Field: readable(key), Old: oldValue, New: newValue})
 		}
 	}
@@ -190,17 +197,18 @@ func approvalMessage(ctx context.Context, title, connector string) string {
 }
 
 // labelledArguments labels each argument by the input schema's title or its
-// key made readable; values are shown in full.
+// key made readable. Values are shown in full, except what the schema marks
+// writeOnly (maskWriteOnly): a writeOnly argument shows the placeholder
+// unquoted, which no shown string is, and keeps its type.
 func labelledArguments(schema mcp.ToolInputSchema, args map[string]any) []api.ApprovalArgument {
 	shown := make([]api.ApprovalArgument, 0, len(args))
 	for _, key := range sortedKeys(args) {
 		label := readable(key)
-		if property, ok := schema.Properties[key].(map[string]any); ok {
-			if title, ok := property["title"].(string); ok && title != "" {
-				label = title
-			}
+		property, _ := schema.Properties[key].(map[string]any)
+		if title, ok := property["title"].(string); ok && title != "" {
+			label = title
 		}
-		shown = append(shown, api.ApprovalArgument{Key: key, Label: label, Value: displayValue(args[key]), Type: jsonType(args[key])})
+		shown = append(shown, api.ApprovalArgument{Key: key, Label: label, Value: shownValue(property, args[key]), Type: jsonType(args[key])})
 	}
 	return shown
 }

@@ -64,10 +64,13 @@ func (r *workflowRun) check(toolName string, effective api.ToolApproval) error {
 
 // workflowPlan is the up-front check's result.
 type workflowPlan struct {
-	shown   map[string]bool
-	steps   []api.ApprovalStep
-	asks    []api.ToolApproval
-	blocked string
+	shown map[string]bool
+	steps []api.ApprovalStep
+	// stepArgs are each step's arguments as the definition writes them,
+	// labelled when the run asks (labelSteps).
+	stepArgs []map[string]any
+	asks     []api.ToolApproval
+	blocked  string
 	// nested records the definition hash of every workflow a run calls, by
 	// name: the approval binds them with the workflow's own.
 	nested map[string]string
@@ -122,12 +125,15 @@ func (a *AggregatorServer) gateWorkflow(ctx context.Context, toolName string, ar
 	strictest := api.StrictestApproval(plan.asks...)
 	approved, answer, err := a.ask(ctx, target, strictest, args, func() api.ApprovalDisplay {
 		title := "workflow " + name
+		schemas := a.inputSchemas(ctx)
+		arguments, details := shownArguments(schemas[toolName], args)
 		return api.ApprovalDisplay{
 			Message:     approvalMessage(ctx, title, ""),
 			Title:       title,
 			ChangesData: true,
-			Arguments:   labelledArguments(mcp.ToolInputSchema{}, args),
-			Steps:       plan.steps,
+			Arguments:   arguments,
+			Details:     details,
+			Steps:       plan.labelSteps(schemas),
 		}
 	})
 	if err != nil || answer != nil {
@@ -240,7 +246,8 @@ func (a *AggregatorServer) planStep(ctx context.Context, owner, id, tool, descri
 	if label == "" {
 		label = a.stepLabel(tool)
 	}
-	plan.steps = append(plan.steps, api.ApprovalStep{ID: id, Label: label, Tool: tool, Asks: asks, Workflow: owner, Arguments: labelledArguments(mcp.ToolInputSchema{}, args)})
+	plan.steps = append(plan.steps, api.ApprovalStep{ID: id, Label: label, Tool: tool, Asks: asks, Workflow: owner})
+	plan.stepArgs = append(plan.stepArgs, args)
 	return nil
 }
 
