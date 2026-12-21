@@ -208,6 +208,11 @@ func InitializeServices(cfg *Config) (*Services, error) {
 		}
 	}
 
+	coreTools := cfg.MusterConfig.CoreTools
+	if err := coreTools.Validate(musterClient.IsKubernetesMode()); err != nil {
+		return nil, err
+	}
+
 	// Create and register Workflow adapter using the muster client
 	workflowAdapter := workflow.NewAdapterWithClient(musterClient, namespace, toolCaller, toolChecker, cfg.ConfigPath)
 	if musterClient.IsKubernetesMode() {
@@ -233,6 +238,9 @@ func InitializeServices(cfg *Config) (*Services, error) {
 	// Initialize and register MCPServer adapter using the muster client
 	mcpServerAdapter := mcpserverPkg.NewAdapterWithClient(musterClient, namespace)
 	mcpServerAdapter.SetScope(scope)
+	if coreTools.MCPServer.ReadOnly {
+		mcpServerAdapter.SetReadOnly(strings.TrimSpace(coreTools.MCPServer.Message))
+	}
 	if musterClient.IsKubernetesMode() {
 		mcpServerAdapter.EnableWritesAsCaller(callerFactory, cfg.MusterConfig.WritesAsCaller.KubernetesAudience)
 	}

@@ -92,16 +92,19 @@ func (a *Adapter) lifecycleTarget(ctx context.Context, name string) (*musterv1al
 // continuously), maps authn/authz failures exactly like create/update/delete,
 // and emits the CRD events operators look for in `kubectl describe`.
 func (a *Adapter) commitLifecycleWrite(ctx context.Context, existing *musterv1alpha1.MCPServer, action, okMsg string, mutate func(*musterv1alpha1.MCPServer)) (*api.CallToolResult, error) {
-	writer, gateResult := a.mutationWriter(ctx)
-	if gateResult != nil {
-		return gateResult, nil
-	}
-
 	objectName, namespace := existing.Name, existing.Namespace
 	if namespace == "" {
 		namespace = a.namespace
 	}
 	name := api.MCPServerKey(namespace, objectName, a.namespace)
+	if a.readOnlyMessage != "" {
+		return simpleError(fmt.Sprintf("core_service_%s would write the MCPServer %s, which muster does not do on this installation. %s", action, name, a.readOnlyMessage))
+	}
+
+	writer, gateResult := a.mutationWriter(ctx)
+	if gateResult != nil {
+		return gateResult, nil
+	}
 	mutate(existing)
 	err := writer.UpdateMCPServer(ctx, existing)
 	if errors.IsConflict(err) {
