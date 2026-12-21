@@ -17,6 +17,31 @@ tests:
           path: data["config.yaml"]
           pattern: 'serverReadyWait: "0"'
 
+  - it: leaves an unset resource identifier to muster
+    set:
+      muster.oauth.server.enabled: true
+      muster.oauth.server.baseUrl: "https://muster.example.com/"
+      muster.oauth.server.existingSecret: "muster-oauth"
+      muster.oauth.server.dex.issuerUrl: "https://dex.example.com"
+      muster.oauth.server.dex.clientId: "muster"
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'resourceIdentifier:'
+
+  - it: keeps a resource identifier the installation names
+    set:
+      muster.oauth.server.enabled: true
+      muster.oauth.server.baseUrl: "https://muster.example.com"
+      muster.oauth.server.resourceIdentifier: "https://mcp.example.com/mcp"
+      muster.oauth.server.existingSecret: "muster-oauth"
+      muster.oauth.server.dex.issuerUrl: "https://dex.example.com"
+      muster.oauth.server.dex.clientId: "muster"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'resourceIdentifier: "https://mcp.example.com/mcp"'
+
   - it: renders allowed browser origins into config.yaml
     set:
       muster.oauth.server.enabled: true

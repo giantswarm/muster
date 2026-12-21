@@ -303,5 +303,5 @@ func TestOAuthHTTPServer_ValidatedSubjectCarriesTheSignInIdentity(t *testing.T) 
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/session-bindings", nil))
 	require.Equal(t, http.StatusUnauthorized, rec.Code, "no validated user, no identity")
-	require.Contains(t, rec.Header().Get("WWW-Authenticate"), `resource_metadata="https://muster.example.com/.well-known/oauth-protected-resource"`)
+	require.Contains(t, rec.Header().Get("WWW-Authenticate"), `resource_metadata="https://muster.example.com/.well-known/oauth-protected-resource/mcp"`)
 }

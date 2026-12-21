@@ -1886,7 +1886,7 @@ func (a *AggregatorServer) createOAuthProtectedMux(mcpHandler http.Handler) (htt
 		return nil, err
 	}
 	a.registerApprovalPage(outerMux, cfg.BaseURL, oauthHTTPServer.ValidateTokenWithSubject)
-	metadataConfiguration := oauth.ServerConfig{Issuer: cfg.BaseURL, ResourceIdentifier: cfg.ResourceIdentifier}
+	metadataConfiguration := oauth.ServerConfig{ResourceIdentifier: cfg.EffectiveResourceIdentifier()}
 	challenge := fmt.Sprintf(`Bearer resource_metadata=%q`, metadataConfiguration.ProtectedResourceMetadataEndpoint())
 	if err := a.registerActorBearerRoutes(outerMux, mcpHandler, oauthMux, onAuthenticated, challenge); err != nil {
 		return nil, err
