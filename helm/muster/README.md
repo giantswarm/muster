@@ -6,7 +6,7 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 
 ## Maintainers
 
-| Name | Email | Url |
+| Name | Email | URL |
 | ---- | ------ | --- |
 | Giant Swarm | <team-bumblebee@giantswarm.io> |  |
 

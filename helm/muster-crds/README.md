@@ -6,7 +6,7 @@ CRD-only chart for muster - ships the MCPServer and Workflow CustomResourceDefin
 
 ## Maintainers
 
-| Name | Email | Url |
+| Name | Email | URL |
 | ---- | ------ | --- |
 | Giant Swarm | <team-bumblebee@giantswarm.io> |  |
 

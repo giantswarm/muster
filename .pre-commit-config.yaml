@@ -265,7 +265,7 @@ repos:
   # writes to the repo's own charts, so the vendored subtree stays untouched
   # like it does for the base hooks above.
   - repo: https://github.com/norwoodj/helm-docs
-    rev: "v1.14.2"
+    rev: "v1.15.1"
     hooks:
       - id: helm-docs
         # The upstream script hook uses helm-docs from PATH. Build this rev
