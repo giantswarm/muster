@@ -148,8 +148,8 @@ github.com/fxamacker/cbor/v2 v2.9.4 h1:xwjVlxEMR3S605oUlgBjKLTTeGFciYPGYCtF/35LK
 github.com/fxamacker/cbor/v2 v2.9.4/go.mod h1:vM4b+DJCtHn+zz7h3FFp/hDAI9WNWCsZj23V5ytsSxQ=
 github.com/giantswarm/go-selfupdate v1.7.7 h1:VU9EUr+VRlnd/XRPNLy4SVnObdqwuXE7Fnz5mBE88SQ=
 github.com/giantswarm/go-selfupdate v1.7.7/go.mod h1:nqRW1Io8Ixo3x8tSnLKkpfenWn2PRf/Zcu548PZp780=
-github.com/giantswarm/k8senv v0.3.1-0.20261214220105-f01dd8a4375b h1:tB87pMXd7kjtFnnJJZIrrKGI0H3F9wMgFi/gcjMqwyk=
-github.com/giantswarm/k8senv v0.3.1-0.20261214220105-f01dd8a4375b/go.mod h1:ZDdJ1KUvYQ0awdgi97Tyqml5Bnb0D+8MdHwdZnRC7VU=
+github.com/giantswarm/k8senv v0.3.1-0.20261219215806-6272bccdebaf h1:2snDgO9XOmIphZRa7J88zToHYhlh8kf8vGww6DEIm84=
+github.com/giantswarm/k8senv v0.3.1-0.20261219215806-6272bccdebaf/go.mod h1:ZDdJ1KUvYQ0awdgi97Tyqml5Bnb0D+8MdHwdZnRC7VU=
 github.com/giantswarm/mcp-oauth v1.39.1 h1:jP7YxKtRYbvvqL2aI1fhGGC8XV3ARcQh21t54JpBQ7Q=
 github.com/giantswarm/mcp-oauth v1.39.1/go.mod h1:0y0hTq3IdXhgKOZv45aqwPsOAzOU703dpyZczcdlU+c=
 github.com/giantswarm/mcp-toolkit v0.23.6 h1:os5xk96oi0zznED0oXhPU4xoVYolzxvLsy/J4aLzCf8=

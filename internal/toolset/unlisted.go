@@ -1,7 +1,8 @@
 package toolset
 
 import (
-	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -18,9 +19,10 @@ type Unlisted struct {
 	Prefix string
 	// Name is the exposed tool name. Empty asks about any tool of the server.
 	Name string
-	// Owns reports whether an exposed name is one of the server's tools; it
-	// answers tool selectors and rules when Name is empty.
-	Owns func(exposedName string) bool
+	// ListedNames and LongerPrefixes describe names already owned by a
+	// listed tool or by a pending server with a more specific prefix.
+	ListedNames    []string
+	LongerPrefixes []string
 }
 
 // MaySelect reports whether ts could select the unlisted tool (or, with an
@@ -30,112 +32,95 @@ type Unlisted struct {
 // MaySelect is true whenever the resolution after sign-in could hold the
 // tool, and false only when no listing can put it in the toolset.
 func (r *Registry) MaySelect(ts Toolset, u Unlisted, labels ServerLabels) bool {
-	for _, sel := range ts.Selectors {
-		switch sel.Kind {
-		case KindTool:
-			if u.names(sel.Name) {
-				return true
+	return r.MaySelectAcross([]Toolset{ts}, u, labels)
+}
+
+// MaySelectAcross checks whether one unlisted tool can satisfy every layer.
+// When a layer can only match named tools, test those names against the
+// entire stack. For open-ended selectors, require a concrete name and
+// annotation consistent with the server and every layer.
+func (r *Registry) MaySelectAcross(layers []Toolset, u Unlisted, labels ServerLabels) bool {
+	if len(layers) == 0 {
+		return true
+	}
+	if u.Name != "" {
+		return r.unlistedWitness(layers, u, u.Name, labels)
+	}
+	if u.Prefix == "" {
+		return false
+	}
+	expressions := map[string]struct{}{}
+	exactNames := map[string]struct{}{}
+	visited := map[string]bool{}
+	for _, layer := range layers {
+		for _, sel := range layer.Selectors {
+			switch sel.Kind {
+			case KindTool:
+				exactNames[sel.Name] = struct{}{}
+			case KindPreset:
+				r.addUnlistedExpressions(sel.Name, expressions, exactNames, visited)
 			}
-		case KindServer:
-			if u.servedBy(sel.Name) {
-				return true
-			}
-		case KindPreset:
-			if r.presetMaySelect(sel.Name, u, labels, map[string]bool{}) {
-				return true
-			}
+		}
+	}
+	accept := func(name string) bool {
+		return u.owns(name) && r.unlistedWitness(layers, u, name, labels)
+	}
+	for name := range exactNames {
+		if accept(name) {
+			return true
+		}
+		expressions[regexp.QuoteMeta(name)] = struct{}{}
+	}
+	for _, name := range u.ListedNames {
+		expressions[regexp.QuoteMeta(name)] = struct{}{}
+	}
+	for _, prefix := range u.LongerPrefixes {
+		expressions[regexp.QuoteMeta(prefix)+"(?s:.*)"] = struct{}{}
+	}
+	return anyMatchingName(u.Prefix, expressions, accept)
+}
+
+// unlistedWitness checks both possible read-only annotations on one tool.
+// The same annotation must satisfy the whole toolset stack.
+func (r *Registry) unlistedWitness(layers []Toolset, u Unlisted, name string, labels ServerLabels) bool {
+	entry := Entry{Kind: KindEntryTool, Name: name, Server: u.Server}
+	if u.Family != "" {
+		entry.Server, entry.Servers = u.Family, []string{u.Server}
+	}
+	for _, readOnly := range []bool{false, true} {
+		entry.ReadOnly = readOnly
+		if !slices.ContainsFunc(layers, func(layer Toolset) bool { return !r.selects(layer, entry, labels) }) {
+			return true
 		}
 	}
 	return false
 }
 
-// presetMaySelect is MaySelect for one preset: some include may match and no
-// exclude certainly does.
-func (r *Registry) presetMaySelect(name string, u Unlisted, labels ServerLabels, visiting map[string]bool) bool {
-	p, ok := r.presets[name]
-	if !ok || visiting[name] {
-		return false
+// The name tests in a preset partition the space of possible tool names.
+// Server, label and annotation tests do not depend on the name.
+func (r *Registry) addUnlistedExpressions(preset string, expressions, exactNames map[string]struct{}, visited map[string]bool) {
+	if visited[preset] {
+		return
 	}
-	visiting[name] = true
-	defer delete(visiting, name)
-
-	included := false
-	for _, rule := range p.Include {
-		if rule.Preset != "" {
-			included = r.presetMaySelect(rule.Preset, u, labels, visiting)
-		} else {
-			included, _ = ruleMayMatch(rule, u, labels)
-		}
-		if included {
-			break
-		}
-	}
-	if !included {
-		return false
-	}
-	for _, rule := range p.Exclude {
-		if _, certain := ruleMayMatch(rule, u, labels); certain {
-			return false
+	visited[preset] = true
+	p := r.presets[preset]
+	for _, rules := range [][]Rule{p.Include, p.Exclude} {
+		for _, rule := range rules {
+			switch {
+			case rule.Preset != "":
+				r.addUnlistedExpressions(rule.Preset, expressions, exactNames, visited)
+			case rule.Tool != "":
+				exactNames[rule.Tool] = struct{}{}
+			case rule.Pattern != "" && !strings.ContainsAny(rule.Pattern, `*?[\`):
+				exactNames[rule.Pattern] = struct{}{}
+			case rule.Pattern != "":
+				expressions[globExpression(rule.Pattern)] = struct{}{}
+			}
 		}
 	}
-	return true
 }
 
-// ruleMayMatch evaluates a preset rule against an unlisted tool: may when the
-// rule could match it once listed, certain when it matches whatever the
-// listing says (with an empty Name: every tool of the server).
-func ruleMayMatch(rule Rule, u Unlisted, labels ServerLabels) (may, certain bool) {
-	switch {
-	case rule.Tool != "":
-		matched := u.names(rule.Tool)
-		return matched, matched && u.Name != ""
-	case rule.Pattern != "":
-		if u.Name != "" {
-			matched, _ := filepath.Match(rule.Pattern, u.Name)
-			return matched, matched
-		}
-		return patternMayCoverPrefix(rule.Pattern, u.Prefix)
-	case rule.Server != "":
-		matched := u.servedBy(rule.Server)
-		return matched, matched
-	case rule.ReadOnly != nil:
-		return *rule.ReadOnly, false
-	case rule.Label != "":
-		matched := entryLabelled(Entry{Kind: KindEntryTool, Server: u.Server}, rule.Label, labels)
-		return matched, matched
-	}
-	return false, false
-}
-
-// patternMayCoverPrefix tells, for a glob and a name prefix, whether the glob
-// may match some name carrying the prefix and whether it matches all of them.
-// The glob's literal head (up to its first meta character) decides the first:
-// the head and the prefix must agree where both are defined. It matches all
-// of them when the head is a prefix of the prefix and the rest is "*".
-func patternMayCoverPrefix(pattern, prefix string) (may, all bool) {
-	head := pattern
-	if i := strings.IndexAny(pattern, `*?[\`); i >= 0 {
-		head = pattern[:i]
-	}
-	if head == pattern {
-		return strings.HasPrefix(pattern, prefix), false
-	}
-	if !strings.HasPrefix(prefix, head) && !strings.HasPrefix(head, prefix) {
-		return false, false
-	}
-	return true, pattern == head+"*" && strings.HasPrefix(prefix, head)
-}
-
-// names reports whether an exact tool name designates the unlisted tool.
-func (u Unlisted) names(name string) bool {
-	if u.Name != "" {
-		return name == u.Name
-	}
-	return u.Owns != nil && u.Owns(name)
-}
-
-// servedBy reports whether a server: selector or rule names the tool's
-// server, or the family its tools are grouped under.
-func (u Unlisted) servedBy(server string) bool {
-	return server == u.Server || (u.Family != "" && server == u.Family)
+func (u Unlisted) owns(name string) bool {
+	return strings.HasPrefix(name, u.Prefix) && !slices.Contains(u.ListedNames, name) &&
+		!slices.ContainsFunc(u.LongerPrefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) })
 }

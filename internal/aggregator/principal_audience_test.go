@@ -132,6 +132,11 @@ func newBeekeeperBackendAccepting(t *testing.T, legacy bool, accepted []string, 
 			return mcp.NewToolResultText("offered"), nil
 		})
 	}
+	return serveBeekeeperBackend(t, backend, legacy, accepted)
+}
+
+func serveBeekeeperBackend(t *testing.T, backend *mcpgoserver.MCPServer, legacy bool, accepted []string) *beekeeperBackend {
+	t.Helper()
 	// Reached as an organization's destination, under a listed private
 	// address (egresstest.Serve), not under its loopback Host.
 	streamable := mcpgoserver.NewStreamableHTTPServer(backend, mcpgoserver.WithStateful(true), mcpgoserver.WithDisableLocalhostProtection(true))

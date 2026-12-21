@@ -153,7 +153,7 @@ func EstablishConnectionAsPrincipal(ctx context.Context, a *AggregatorServer, in
 		_ = client.Close()
 		return nil, transportUnlessAuth(fmt.Errorf("connect as %s: %w", sub, err))
 	}
-	tools, err := client.ListTools(ctx)
+	tools, err := listConnectorTools(ctx, client)
 	if err != nil {
 		_ = client.Close()
 		return nil, transportUnlessAuth(fmt.Errorf("list the tools as %s: %w", sub, err))

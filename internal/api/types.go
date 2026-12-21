@@ -237,6 +237,16 @@ type ArgMetadata struct {
 	Sensitive bool
 }
 
+// ToolRefuser is a ToolProvider that refuses some of its tools whoever calls
+// them and with any arguments, so the aggregator refuses such a call before it
+// asks anybody to approve it.
+type ToolRefuser interface {
+	// RefusedTool returns the answer to a call of toolName (as the provider
+	// names it, without the core_ prefix) when the tool is refused, nil when
+	// it is served.
+	RefusedTool(toolName string) *CallToolResult
+}
+
 // ToolProvider interface defines the contract for components that can provide tools
 // to the MCP ecosystem. This interface is implemented by workflow and other
 // tool-providing packages.

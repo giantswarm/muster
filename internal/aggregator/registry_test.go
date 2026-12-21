@@ -900,7 +900,7 @@ func TestServerRegistry_ResolveResourceName(t *testing.T) {
 		registry.ExposedResourceURI("boardsB", "board://schema")
 
 		for _, server := range []string{"boardsA", "boardsB"} {
-			original, err := registry.ResolveResourceNameForServer("board://schema", server)
+			original, err := registry.ResolveResourceNameForServer("board://schema", server, nil)
 			require.NoError(t, err, "server %s must remain reachable", server)
 			assert.Equal(t, "board://schema", original)
 		}
@@ -920,9 +920,11 @@ func TestServerRegistry_ResolveResourceName(t *testing.T) {
 		registry := newRegistry()
 		registry.ExposedResourceURI("boardsA", "board://schema")
 
-		_, err := registry.ResolveResourceNameForServer("board://schema", "boardsB")
+		_, err := registry.ResolveResourceNameForServer("board://schema", "boardsB", nil)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "boardsA")
+		_, err = registry.ResolveResourceNameForServer("board://schema", "boardsB", func(key string) bool { return key == "boardsB" })
+		require.EqualError(t, err, "unknown name: board://schema")
 	})
 
 	t.Run("unknown URI is rejected", func(t *testing.T) {

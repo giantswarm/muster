@@ -281,6 +281,24 @@
                     "type": "object",
                     "additionalProperties": true
                 },
+                "coreTools": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "mcpserver": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "message": {
+                                    "type": "string"
+                                },
+                                "readOnly": {
+                                    "type": "boolean"
+                                }
+                            }
+                        }
+                    }
+                },
                 "credentialProvider": {
                     "type": "object",
                     "additionalProperties": false,
@@ -871,6 +889,9 @@
                                                     "type": "boolean"
                                                 },
                                                 "url": {
+                                                    "type": "string"
+                                                },
+                                                "username": {
                                                     "type": "string"
                                                 }
                                             }

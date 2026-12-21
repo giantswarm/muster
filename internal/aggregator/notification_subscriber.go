@@ -175,9 +175,9 @@ func closedConnection(err error) bool {
 		errors.Is(err, net.ErrClosed)
 }
 
-// relistDeclared lists what client serves: tools always, resources and
-// prompts only when the server declared the capability at its handshake. The
-// protocol reserves resources/list and prompts/list for servers that offer
+// relistDeclared lists what client serves. It skips tools on resource-only
+// servers and uses the last handshake to decide whether to list resources and
+// prompts. The protocol reserves resources/list and prompts/list for servers that offer
 // them, and most servers muster aggregates offer tools alone, so their
 // re-listing is one request instead of three. A failed tools listing is the
 // error; a failed resources or prompts listing, and one not asked for, leaves
@@ -189,23 +189,19 @@ func closedConnection(err error) bool {
 // redeploy that adds a capability the old process lacked is seen at the next
 // handshake, which the session recovery performs when the new process
 // refuses the old session.
-//
-// A tools listing lost on a kept-alive connection the backend closed (a
-// redeploy replaced the process) is sent once more: net/http repeats such a
-// request only when it is idempotent, which a JSON-RPC POST is not, while a
-// listing is safe to repeat. The repeat dials a new connection, which meets
-// the new process and recovers the session.
 func relistDeclared(ctx context.Context, client MCPClient, subject string, trigger refreshTrigger) ([]mcp.Tool, []mcp.Resource, []mcp.Prompt, error) {
-	tools, err := client.ListTools(ctx)
-	if err != nil && closedConnection(err) && ctx.Err() == nil {
-		logging.Debug("Aggregator", "Capability refresh (%s): listing tools for %s met a closed connection, listing again: %v", trigger, subject, err)
-		tools, err = client.ListTools(ctx)
-	}
-	if err != nil {
-		return nil, nil, nil, err
+	declared := client.ServerCapabilities()
+	skippedTools := declaresResourcesWithoutTools(declared)
+	var tools []mcp.Tool
+	var err error
+	if !skippedTools {
+		tools, err = relistConnectorTools(ctx, client, subject, trigger)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		declared = client.ServerCapabilities()
 	}
 
-	declared := client.ServerCapabilities()
 	var resources []mcp.Resource
 	if declared.Resources != nil {
 		if resources, err = client.ListResources(ctx); err != nil {
@@ -220,7 +216,26 @@ func relistDeclared(ctx context.Context, client MCPClient, subject string, trigg
 			prompts = nil
 		}
 	}
+	// Either optional listing can recover a lost session. Check the new
+	// declaration before recording the connector as resource-only.
+	if skippedTools && client.ServerCapabilities().Tools != nil {
+		tools, err = relistConnectorTools(ctx, client, subject, trigger)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
 	return tools, resources, prompts, nil
+}
+
+// A tools listing lost on a kept-alive connection can be repeated safely.
+// net/http will not repeat the JSON-RPC POST on its own.
+func relistConnectorTools(ctx context.Context, client MCPClient, subject string, trigger refreshTrigger) ([]mcp.Tool, error) {
+	tools, err := listConnectorTools(ctx, client)
+	if err != nil && closedConnection(err) && ctx.Err() == nil {
+		logging.Debug("Aggregator", "Capability refresh (%s): listing tools for %s met a closed connection, listing again: %v", trigger, subject, err)
+		return listConnectorTools(ctx, client)
+	}
+	return tools, err
 }
 
 // refreshNonOAuthCapabilities re-fetches tools, resources, and prompts from a

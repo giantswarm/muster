@@ -718,3 +718,50 @@ tests:
       - matchRegex:
           path: data["config.yaml"]
           pattern: "valkey:\n(\\s+.*\n)*?\\s+tracing: true\n"
+
+  - it: renders the Valkey username when it is set
+    set:
+      <<: *valkeyStorage
+      muster.oauth.server.storage.valkey.username: muster
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "valkey:\n\\s+url: \"valkey:6379\"\n\\s+username: \"muster\"\n"
+
+  - it: leaves the Valkey username out when it is empty
+    set:
+      <<: *valkeyStorage
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "username:"
+
+  - it: renders no coreTools by default
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "coreTools:"
+
+  - it: renders read-only MCPServer core tools with their message
+    set:
+      muster.coreTools.mcpserver.readOnly: true
+      muster.coreTools.mcpserver.message: "Write connectors with x_connector-manager_create_connector."
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "\ncoreTools:\n  mcpserver:\n    readOnly: true\n    message: \"Write connectors with x_connector-manager_create_connector.\"\n"
+
+  - it: refuses read-only MCPServer core tools without a message
+    set:
+      muster.coreTools.mcpserver.readOnly: true
+      muster.coreTools.mcpserver.message: "  "
+    asserts:
+      - failedTemplate:
+          errorMessage: "muster.coreTools.mcpserver.readOnly needs muster.coreTools.mcpserver.message: the answer a refused call gets"
+
+  - it: refuses a message without read-only MCPServer core tools
+    set:
+      muster.coreTools.mcpserver.message: "Write connectors elsewhere."
+    asserts:
+      - failedTemplate:
+          errorMessage: "muster.coreTools.mcpserver.message is set without muster.coreTools.mcpserver.readOnly"

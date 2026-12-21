@@ -458,6 +458,20 @@ muster:
   # ones, as a label selector on their labels: null, every one.
   mcpServerSelector: null  # @schema type: [object, null] ; additionalProperties: true
 
+  # muster's own core_* tools, by category. mcpserver.readOnly hides the
+  # core_mcpserver_* tools that write (create, update, connect, set_approval,
+  # delete and any later one) and refuses a call of one with
+  # mcpserver.message, and so do core_service_start, stop and restart when
+  # they would write an MCPServer: on this installation MCPServers are written by
+  # something else, which the message names. The tools that read stay.
+  # Kubernetes mode only; muster refuses to start with readOnly and no
+  # message. readOnly also drops create on Secrets from the mcpserver-editor
+  # Role: no write tool writes a connector's client any more.
+  coreTools:
+    mcpserver:
+      readOnly: false
+      message: ""
+
   # Secrets muster never reads for an MCPServer (spec.headersFrom and the
   # clientCredentialsSecretRef of spec.auth), whoever writes it. Which
   # Secrets an MCPServer may name at all is mcpServerSecretReferences.
@@ -924,6 +938,12 @@ muster:
           # Valkey server URL (e.g., "valkey.namespace.svc:6379")
           # Required when using Valkey storage
           url: ""
+
+          # ACL user muster logs in as. Empty logs in as the server's default
+          # user. The user needs muster's key prefix (keyPrefix), the channel
+          # <keyPrefix>approval:{a}:completed, and the commands in
+          # docs/operations/installation.md.
+          username: ""
 
           # Valkey password for authentication (optional)
           # Should be set via existingSecret for production security

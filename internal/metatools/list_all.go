@@ -7,11 +7,42 @@ import (
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
+
+	"github.com/giantswarm/muster/v5/internal/api"
 )
 
 // ToolCaller invokes a meta-tool by name — the shape every MCP client in this
 // repository exposes for a direct (unwrapped) tool call.
 type ToolCaller func(ctx context.Context, name string, args map[string]any) (*mcp.CallToolResult, error)
+
+// ResolveServerSelector asks the aggregator to resolve a person-facing server
+// argument. Without a canonical key (including on older aggregators), the
+// original filter is returned.
+func ResolveServerSelector(ctx context.Context, call ToolCaller, selector string) (string, error) {
+	result, err := call(ctx, ToolListTools, map[string]any{ArgResolveServer: selector, ArgLimit: 1})
+	if err != nil {
+		return "", fmt.Errorf("resolve server %q: %w", selector, err)
+	}
+	if result == nil {
+		return "", fmt.Errorf("resolve server %q: empty result", selector)
+	}
+	if result.IsError {
+		if result.Meta != nil && result.Meta.AdditionalFields[metaKeyServerLookupUnavailable] == true {
+			return "", fmt.Errorf("resolve server %q: %w", selector, api.ErrMCPServerSelectorUnavailable)
+		}
+		return "", fmt.Errorf("resolve server %q: %s", selector, resultText(result))
+	}
+	return resolvedServerKey(result, selector), nil
+}
+
+func resolvedServerKey(result *mcp.CallToolResult, selector string) string {
+	if result.Meta != nil {
+		if key, _ := result.Meta.AdditionalFields[MetaKeyResolvedServer].(string); key != "" {
+			return key
+		}
+	}
+	return selector
+}
 
 // listAllPageSize is the page ListAllTools asks list_tools for. Large enough
 // that a typical catalogue arrives in one round trip, so the listing is a
@@ -180,6 +211,45 @@ func DescribeResource(ctx context.Context, call ToolCaller, uri, server string) 
 		args[ArgServer] = server
 	}
 	return describe[ResourceInfo](ctx, call, ToolDescribeResource, args, resourceNotFound)
+}
+
+// ResourceRead is the contents read from the selected server.
+type ResourceRead struct {
+	URI     string         `json:"uri" yaml:"uri"`
+	Server  string         `json:"server" yaml:"server"`
+	Content string         `json:"content" yaml:"content"`
+	Blobs   []ResourceBlob `json:"blobs,omitempty" yaml:"blobs,omitempty"`
+}
+
+// ResourceBlob carries a binary resource and its base64 payload.
+type ResourceBlob struct {
+	URI      string `json:"uri" yaml:"uri"`
+	MIMEType string `json:"mimeType,omitempty" yaml:"mimeType,omitempty"`
+	Blob     string `json:"blob" yaml:"blob"`
+}
+
+// ReadResource reads the selected resource and returns the canonical server key.
+func ReadResource(ctx context.Context, call ToolCaller, uri, server string) (ResourceRead, error) {
+	result, err := call(ctx, ToolGetResource, map[string]any{ArgServer: server, "uri": uri})
+	if err != nil {
+		return ResourceRead{}, fmt.Errorf("%s failed: %w", ToolGetResource, err)
+	}
+	if result == nil {
+		return ResourceRead{}, fmt.Errorf("nil result from %s", ToolGetResource)
+	}
+	content := resultText(result)
+	if result.IsError {
+		return ResourceRead{}, fmt.Errorf("%s failed: %s", ToolGetResource, content)
+	}
+	read := ResourceRead{URI: uri, Server: resolvedServerKey(result, server), Content: content}
+	for _, item := range result.Content {
+		if embedded, ok := mcp.AsEmbeddedResource(item); ok {
+			if blob, ok := mcp.AsBlobResourceContents(embedded.Resource); ok {
+				read.Blobs = append(read.Blobs, ResourceBlob{URI: blob.URI, MIMEType: blob.MIMEType, Blob: blob.Blob})
+			}
+		}
+	}
+	return read, nil
 }
 
 // describe calls a describe meta-tool and decodes its JSON answer. The

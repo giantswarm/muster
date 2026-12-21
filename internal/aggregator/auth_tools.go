@@ -115,11 +115,29 @@ func (p *AuthToolProvider) handleAuthLogin(ctx context.Context, args map[string]
 		return errResult, nil
 	}
 
+	requested := serverName
+	serverName, err := p.aggregator.resolveAuthServer(ctx, authLoginTool, args, requested)
+	if err != nil {
+		return &api.CallToolResult{Content: []any{err.Error()}, IsError: true}, nil
+	}
+	// On a miss, login still checks the exact key for a definition whose
+	// sign-in is not ready yet.
 	result := p.login(ctx, sessionID, sub, serverName, resetClientRegistration, p.rateLimited)
+	if requested != serverName || ctx.Value(authAliasApprovalKey{}) == true {
+		nameAuthServer(result, serverName)
+	}
 	if authURL := challengeURL(result); authURL != "" {
-		recordSignInChallenge(ctx, signInChallenge{sessionID: sessionID, server: challengeKey(serverName, result), authURL: authURL})
+		recordSignInChallenge(ctx, signInChallenge{sessionID: sessionID, server: challengeKey(serverName, result), authURL: authURL, loginTarget: serverName})
 	}
 	return result, nil
+}
+
+// nameAuthServer makes the resolved key explicit even when the response is
+// about a provider App grant or an error that names only the sign-in step.
+func nameAuthServer(result *api.CallToolResult, serverName string) {
+	if !strings.Contains(resultText(result), serverName) {
+		result.Content = append([]any{fmt.Sprintf("Server: %s", serverName)}, result.Content...)
+	}
 }
 
 // rateLimited answers the refusal for a caller over the authentication rate
@@ -539,14 +557,21 @@ func (p *AuthToolProvider) handleAuthLogout(ctx context.Context, args map[string
 		return errResult, nil
 	}
 
+	requested := serverName
+	serverName, err := p.aggregator.resolveAuthServer(ctx, authLogoutTool, args, requested)
+	if err != nil {
+		return &api.CallToolResult{Content: []any{err.Error()}, IsError: true}, nil
+	}
+	view := api.CallerVisibility(ctx)
+	serverInfo, exists := p.aggregator.registry.GetServerInfo(serverName)
+
 	if p.aggregator.authMetrics != nil {
 		p.aggregator.authMetrics.RecordLogoutAttempt(serverName, sub)
 	}
 
 	logging.Info("AuthTools", "Handling auth logout for server: %s (user=%s)", serverName, sub)
 
-	serverInfo, exists := p.aggregator.registry.GetServerInfo(serverName)
-	if !exists {
+	if !exists || !view.Sees(serverName) {
 		return &api.CallToolResult{
 			Content: []any{fmt.Sprintf("Server '%s' not found.", serverName)},
 			IsError: true,
@@ -561,7 +586,11 @@ func (p *AuthToolProvider) handleAuthLogout(ctx context.Context, args map[string
 		// server and every other that receives it: signing out of the
 		// server drops it, as for a subject-scoped issuer, or the next
 		// listing would connect the server again from it.
-		return p.disconnectProviderApp(ctx, sessionID, sub, grantAppOf(serverInfo)), nil
+		result := p.disconnectProviderApp(ctx, sessionID, sub, grantAppOf(serverInfo))
+		if requested != serverName || ctx.Value(authAliasApprovalKey{}) == true {
+			nameAuthServer(result, serverName)
+		}
+		return result, nil
 	}
 
 	// SSO servers are connected/disconnected automatically -- manual logout is not supported.

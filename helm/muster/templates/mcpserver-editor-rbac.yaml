@@ -35,14 +35,17 @@ rules:
   - apiGroups: ["muster.giantswarm.io"]
     resources: ["mcpservers"]
     verbs: ["create", "update", "patch", "delete"]
+  {{- if not .Values.muster.coreTools.mcpserver.readOnly }}
   # A connector's client entered in the portal is written as the editor to a
   # Secret owned by the MCPServer. create only:
   # get, update or delete would reach every Secret of the namespace, muster's
   # own included; mcpserver-client-secrets.yaml holds the create to such
-  # client Secrets.
+  # client Secrets. With muster.coreTools.mcpserver.readOnly no muster tool
+  # writes such a client.
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["create"]
+  {{- end }}
 
 {{- with .Values.rbac.mcpServerEditor.subjects }}
 ---

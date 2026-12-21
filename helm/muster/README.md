@@ -113,6 +113,8 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | muster.mcpServerNamespaceSelectors | list | `[]` |  |
 | muster.platformNamespaces | list | `[]` |  |
 | muster.mcpServerSelector | string | `nil` |  |
+| muster.coreTools.mcpserver.readOnly | bool | `false` |  |
+| muster.coreTools.mcpserver.message | string | `""` |  |
 | muster.secretBinding.protectedSecrets | list | `[]` |  |
 | muster.governance | object | `{}` |  |
 | muster.approval | object | `{}` |  |
@@ -176,6 +178,7 @@ muster, the aggregating MCP server - one authenticated endpoint for every MCP se
 | muster.oauth.server.existingSecretChecksum | string | `""` |  |
 | muster.oauth.server.storage.type | string | `"memory"` |  |
 | muster.oauth.server.storage.valkey.url | string | `""` |  |
+| muster.oauth.server.storage.valkey.username | string | `""` |  |
 | muster.oauth.server.storage.valkey.password | string | `""` |  |
 | muster.oauth.server.storage.valkey.tls.enabled | bool | `false` |  |
 | muster.oauth.server.storage.valkey.keyPrefix | string | `"muster:"` |  |

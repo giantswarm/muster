@@ -787,6 +787,7 @@ func createOAuthServer(cfg config.OAuthServerConfig, opts []oauth.ServerOption) 
 
 		valkeyConfig := valkey.Config{
 			Address:   cfg.Storage.Valkey.URL,
+			Username:  cfg.Storage.Valkey.Username,
 			Password:  cfg.Storage.Valkey.Password,
 			DB:        cfg.Storage.Valkey.DB,
 			KeyPrefix: cfg.Storage.Valkey.KeyPrefix,

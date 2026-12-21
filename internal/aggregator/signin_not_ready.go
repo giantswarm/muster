@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -29,8 +30,8 @@ func signInNotReadyMessage(serverName string, reason error) string {
 // definedSignInNotReady returns why the sign-in of a server that has no
 // registry entry cannot start, or nil when there is no definition of it (the
 // server does not exist) or, in muster's namespace, for a server without a
-// sign-in. The reason is the pin Secret muster cannot read, else the
-// definition's last error, else its state.
+// sign-in. The client Secret diagnostic describes the selected server.
+// Platform definitions use a generic refusal for other unavailable states.
 func definedSignInNotReady(ctx context.Context, serverName string) error {
 	manager := api.GetMCPServerManager()
 	if manager == nil {
@@ -47,6 +48,12 @@ func definedSignInNotReady(ctx context.Context, serverName string) error {
 	}
 	if err := pinSecretReadable(ctx, serverName, definition); err != nil {
 		return err
+	}
+	namespace, _ := api.SplitMCPServerKey(serverName)
+	// A platform definition's state or error can reveal an owner that
+	// the login caller's visibility or toolset does not admit.
+	if api.IsPlatformNamespace(namespace) || strings.Contains(definition.Error, api.ErrShadowedServer.Error()) {
+		return errors.New("muster has not connected to it yet")
 	}
 	if definition.Error != "" {
 		return fmt.Errorf("%s", definition.Error)

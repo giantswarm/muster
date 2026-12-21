@@ -12,6 +12,10 @@
               "description": "Name of the provider App to grant (a provider instance, e.g. github or gitlab); set server or app",
               "type": "string"
             },
+            "exact_server": {
+              "description": "Treat server as an exact key when retrying or acting on a previously selected server.",
+              "type": "boolean"
+            },
             "reset_client_registration": {
               "description": "Register muster's client anew first (RFC 7591); only when sign-ins fail with invalid_client. Other users may have to sign in again.",
               "type": "boolean"
@@ -30,6 +34,10 @@
               "description": "Name of the provider App to disconnect; set server or app",
               "type": "string"
             },
+            "exact_server": {
+              "description": "Treat server as an exact key when acting on a previously selected server.",
+              "type": "boolean"
+            },
             "server": {
               "description": "Name of the MCP server to log out from; set server or app",
               "type": "string"
@@ -43,6 +51,10 @@
             "auth_urls": {
               "description": "Also issue the sign-in link (auth_url) of each server in auth_required or reauth_required; links are yours alone and expire in minutes.",
               "type": "boolean"
+            },
+            "server": {
+              "description": "Show status for this MCP server only, by bare name or full key.",
+              "type": "string"
             }
           },
           "type": "object"
