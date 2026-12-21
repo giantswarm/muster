@@ -981,6 +981,12 @@ return it as `displayName`.
 
 ### Creating Servers via CLI
 
+In Kubernetes mode, an installation can set `coreTools.mcpserver.readOnly`
+when another service manages connectors. If `muster create mcpserver` refuses
+the write, follow its guidance. On Giant Swarm Agent Platform installations
+that use Connector Manager, run `muster call x_connector-manager_create_connector`
+with the connector arguments. Use `muster call --help` for JSON input.
+
 Create a stdio server:
 ```bash
 muster create mcpserver filesystem-tools \
