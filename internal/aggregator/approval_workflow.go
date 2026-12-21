@@ -126,14 +126,15 @@ func (a *AggregatorServer) gateWorkflow(ctx context.Context, toolName string, ar
 	approved, answer, err := a.ask(ctx, target, strictest, args, func() api.ApprovalDisplay {
 		title := "workflow " + name
 		schemas := a.inputSchemas(ctx)
-		arguments, details := shownArguments(schemas[toolName], args)
+		hidden := plan.hiddenInputs(name, schemas)
+		arguments, details := shownArguments(withWriteOnly(schemas[toolName], hidden[name]), args)
 		return api.ApprovalDisplay{
 			Message:     approvalMessage(ctx, title, ""),
 			Title:       title,
 			ChangesData: true,
 			Arguments:   arguments,
 			Details:     details,
-			Steps:       plan.labelSteps(schemas),
+			Steps:       plan.labelSteps(schemas, hidden),
 		}
 	})
 	if err != nil || answer != nil {

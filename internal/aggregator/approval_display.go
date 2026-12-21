@@ -99,14 +99,14 @@ func connectorChanges(ctx context.Context, server string, schema mcp.ToolInputSc
 	if json.Unmarshal(raw, &current) != nil {
 		return nil
 	}
+	hider := newWriteOnlySchema(schema)
 	var changes []api.ApprovalChange
 	for _, key := range sortedKeys(args) {
 		if key == "name" || key == "preset" {
 			continue
 		}
 		changed := current[key] == nil || displayValue(current[key]) != displayValue(args[key])
-		property, _ := schema.Properties[key].(map[string]any)
-		oldValue, newValue := shownValue(property, current[key]), shownValue(property, args[key])
+		oldValue, newValue := hider.shownValue(key, current[key]), hider.shownValue(key, args[key])
 		if current[key] == nil {
 			oldValue = "(not set)"
 		}
@@ -198,17 +198,17 @@ func approvalMessage(ctx context.Context, title, connector string) string {
 
 // labelledArguments labels each argument by the input schema's title or its
 // key made readable. Values are shown in full, except what the schema marks
-// writeOnly (maskWriteOnly): a writeOnly argument shows the placeholder
+// writeOnly (writeOnlySchema): a writeOnly argument shows the placeholder
 // unquoted, which no shown string is, and keeps its type.
 func labelledArguments(schema mcp.ToolInputSchema, args map[string]any) []api.ApprovalArgument {
+	hider := newWriteOnlySchema(schema)
 	shown := make([]api.ApprovalArgument, 0, len(args))
 	for _, key := range sortedKeys(args) {
 		label := readable(key)
-		property, _ := schema.Properties[key].(map[string]any)
-		if title, ok := property["title"].(string); ok && title != "" {
+		if title, ok := hider.property(key)["title"].(string); ok && title != "" {
 			label = title
 		}
-		shown = append(shown, api.ApprovalArgument{Key: key, Label: label, Value: shownValue(property, args[key]), Type: jsonType(args[key])})
+		shown = append(shown, api.ApprovalArgument{Key: key, Label: label, Value: hider.shownValue(key, args[key]), Type: jsonType(args[key])})
 	}
 	return shown
 }

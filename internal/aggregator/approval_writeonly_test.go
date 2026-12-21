@@ -121,19 +121,70 @@ func TestShownArguments_NothingHidden(t *testing.T) {
 
 // Array items and values the schema does not describe are followed as far
 // as the schema goes; the arguments are never modified.
-func TestMaskWriteOnly(t *testing.T) {
+func TestWriteOnlySchema_Mask(t *testing.T) {
+	s := newWriteOnlySchema(mcp.ToolInputSchema{})
 	schema := map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{
 		"key": map[string]any{"writeOnly": true},
 	}}}
 	value := []any{map[string]any{"key": "k1", "id": 1.0}, map[string]any{"id": 2.0}}
-	masked, hidden := maskWriteOnly(schema, value)
+	masked, hidden := s.mask([]map[string]any{schema}, value)
 	assert.True(t, hidden)
 	assert.Equal(t, []any{map[string]any{"key": `hidden (writeOnly), 4 bytes`, "id": 1.0}, map[string]any{"id": 2.0}}, masked)
 	assert.Equal(t, "k1", value[0].(map[string]any)["key"], "the arguments are not modified")
 
-	_, hidden = maskWriteOnly(nil, "plain")
+	_, hidden = s.mask(nil, "plain")
 	assert.False(t, hidden)
-	assert.Equal(t, "hidden (writeOnly), 4 bytes", shownValue(map[string]any{"writeOnly": true}, 1234.0))
+	s.properties = map[string]any{"pin": map[string]any{"writeOnly": true}}
+	assert.Equal(t, "hidden (writeOnly), 4 bytes", s.shownValue("pin", 1234.0))
+}
+
+// Optional secrets as Pydantic writes them (anyOf with null), local refs
+// into $defs and definitions, and allOf branches count as writeOnly; a ref
+// cycle ends.
+func TestWriteOnlySchema_CombinatorsAndRefs(t *testing.T) {
+	schema := mcp.ToolInputSchema{Type: "object",
+		Defs: map[string]any{
+			"Credentials": map[string]any{"type": "object", "properties": map[string]any{
+				"user":     map[string]any{"type": "string"},
+				"password": map[string]any{"anyOf": []any{map[string]any{"type": "string", "writeOnly": true}, map[string]any{"type": "null"}}},
+			}},
+			"Loop":  map[string]any{"$ref": "#/$defs/Loop2"},
+			"Loop2": map[string]any{"$ref": "#/$defs/Loop"},
+		},
+		AdditionalFields: map[string]any{"definitions": map[string]any{"Token": map[string]any{"type": "string", "writeOnly": true}}},
+		Properties: map[string]any{
+			"apiKey":      map[string]any{"anyOf": []any{map[string]any{"type": "string", "format": "password", "writeOnly": true}, map[string]any{"type": "null"}}, "default": nil},
+			"credentials": map[string]any{"$ref": "#/$defs/Credentials"},
+			"token":       map[string]any{"$ref": "#/definitions/Token"},
+			"both":        map[string]any{"allOf": []any{map[string]any{"type": "string"}, map[string]any{"writeOnly": true}}},
+			"loop":        map[string]any{"$ref": "#/$defs/Loop"},
+			"remote":      map[string]any{"$ref": "https://example.com/schema.json"},
+		}}
+	args := map[string]any{
+		"apiKey":      "k-1",
+		"credentials": map[string]any{"user": "alice", "password": "hunter2"},
+		"token":       "t-1",
+		"both":        "b-1",
+		"loop":        "visible",
+		"remote":      "visible too",
+	}
+	arguments, details := shownArguments(schema, args)
+	shown := map[string]string{}
+	for _, argument := range arguments {
+		shown[argument.Key] = argument.Value
+	}
+	assert.Equal(t, map[string]string{
+		"apiKey":      "hidden (writeOnly), 5 bytes",
+		"both":        "hidden (writeOnly), 5 bytes",
+		"credentials": `{"password":"hidden (writeOnly), 9 bytes","user":"alice"}`,
+		"loop":        `"visible"`,
+		"remote":      `"visible too"`,
+		"token":       "hidden (writeOnly), 5 bytes",
+	}, shown)
+	for _, secret := range []string{"k-1", "hunter2", "t-1", "b-1"} {
+		assert.NotContains(t, details, secret)
+	}
+	assert.Contains(t, details, `"user":"alice"`)
 }
 
 // A workflow step's argument the step tool's schema marks writeOnly is
@@ -167,4 +218,41 @@ func TestInputSchema_Raw(t *testing.T) {
 	assert.Equal(t, "hidden (writeOnly), 9 bytes", arguments[0].Value)
 	assert.Equal(t, `{"password":"hidden (writeOnly), 9 bytes"}`, details)
 	assert.Empty(t, inputSchema(mcp.Tool{RawInputSchema: []byte("not json")}).Properties)
+}
+
+// A workflow input a step passes into a writeOnly argument is hidden among
+// the workflow's own arguments and in the details, also through a called
+// workflow; other inputs are shown.
+func TestWorkflowGate_InputsPassedIntoWriteOnlyArgumentsAreHidden(t *testing.T) {
+	rig := newWriteOnlyRig(t)
+	workflows := &fakeWorkflows{server: rig.server, defs: map[string]*api.Workflow{
+		"ship": {Name: "ship", Args: map[string]api.ArgDefinition{"pw": {Type: "string"}, "release": {Type: "string"}}, Steps: []api.WorkflowStep{
+			{ID: "deploy", Tool: "x_apps_deploy", Args: map[string]any{"name": "{{ .input.release }}", "password": "{{ .input.pw }}"}},
+		}},
+		"outer": {Name: "outer", Args: map[string]api.ArgDefinition{"secret": {Type: "string"}}, Steps: []api.WorkflowStep{
+			{ID: "inner", Tool: "workflow_ship", Args: map[string]any{"pw": `{{ index .input "secret" }}`, "release": "web"}},
+		}},
+	}}
+	previous := api.GetWorkflow()
+	api.RegisterWorkflow(workflows)
+	t.Cleanup(func() { api.RegisterWorkflow(previous) })
+
+	result, err := rig.server.CallToolInternal(rig.ctx, "workflow_ship", map[string]any{"pw": "hunter2", "release": "web"})
+	require.NoError(t, err)
+	request, err := rig.store.Get(context.Background(), approvalIDOf(t, result))
+	require.NoError(t, err)
+	assert.Equal(t, []api.ApprovalArgument{
+		{Key: "pw", Label: "Pw", Value: "hidden (writeOnly), 9 bytes", Type: "string"},
+		{Key: "release", Label: "Release", Value: `"web"`, Type: "string"},
+	}, request.Display.Arguments)
+	assert.Equal(t, `{"pw":"hidden (writeOnly), 9 bytes","release":"web"}`, request.Display.Details)
+	assert.NotContains(t, approval.ShownDetails(request), "hunter2")
+	assert.Equal(t, `{"pw":"hunter2","release":"web"}`, request.Arguments, "the exact inputs are bound")
+
+	result, err = rig.server.CallToolInternal(rig.ctx, "workflow_outer", map[string]any{"secret": "s3cret"})
+	require.NoError(t, err)
+	request, err = rig.store.Get(context.Background(), approvalIDOf(t, result))
+	require.NoError(t, err)
+	assert.Equal(t, "hidden (writeOnly), 8 bytes", request.Display.Arguments[0].Value, "an input passed into a called workflow's hidden input")
+	assert.NotContains(t, approval.ShownDetails(request), "s3cret")
 }
