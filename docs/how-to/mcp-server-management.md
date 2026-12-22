@@ -660,7 +660,8 @@ An `Ask` call runs only after its person approved that exact call:
    `-32042` before), else as a tool error `approval_required`.
 2. The person opens the link and signs in to muster's identity provider; only
    that person sees the call. The page shows the tool, connector, whether it
-   changes data and every argument in full. After the decision, the session that
+   changes data and every argument in full, except
+   [writeOnly arguments](#writeonly-arguments-are-hidden). After the decision, the session that
    got the `-32042` elicitation receives `notifications/elicitation/complete`
    with the `elicitationId` only, via the shared Valkey store, whichever replica
    serves the page. If the store does not take the notice the decision still
@@ -707,6 +708,34 @@ decide. Agents' own settings and grants:
   person and can approve.
 - Every request, decision, use and refusal is an `[AUDIT]` log line with issuer,
   full subject, caller kind and approval id.
+
+#### writeOnly arguments are hidden
+
+An argument whose property in the tool's input schema says `"writeOnly": true`
+(JSON Schema), such as a password or a secret's values, is hidden. The page,
+the details under *Show details* and the decision API's view (`arguments`,
+`canonicalArguments`, `steps`, `changes`) show `hidden (writeOnly), N bytes`
+instead, N being the value's size in canonical JSON, and keep its type.
+
+- A property counts as writeOnly when it says so, when a local `$ref` it points
+  to (`#/$defs/...` or `#/definitions/...`) does, or when any branch of its
+  `allOf`, `anyOf` or `oneOf` does, such as an optional secret written as
+  `{"anyOf":[{"type":"string","writeOnly":true},{"type":"null"}]}`. A property
+  nested in an object (`properties`) or an array (`items`) is hidden the same
+  way. Other refs and `additionalProperties` are not followed. muster's own
+  core tools mark their secrets (such as `clientCredentials`) writeOnly.
+- In a workflow, a step's argument is hidden when the step's tool marks it
+  writeOnly, a template included, and so is every workflow input such a
+  template reads (`{{ .input.pw }}`, `{{ index .input "pw" }}`), also through
+  a called workflow.
+- The person deciding on muster's page can open *Reveal hidden values* to
+  check the exact arguments an agent chose. It is closed by default, and only
+  the page of the person the request was made for has it. The decision API's
+  view, and so a trusted client, never shows the values: a value decided
+  there is approved without being seen.
+- Only the display changes: muster stores, hashes (`argumentsHash`) and binds
+  the exact canonical arguments, so a call with another secret asks again, and
+  the approved call runs with the exact values.
 
 #### Trusted clients
 
@@ -773,7 +802,8 @@ POST /approvals/<id>/decision        (same headers)
 -> 200 {"status": "approved" | "declined"}
 ```
 
-The view is what the page shows. Invisible, bidi and blank look-alike characters
+The view is what the page shows, writeOnly arguments hidden
+([writeOnly arguments are hidden](#writeonly-arguments-are-hidden)). Invisible, bidi and blank look-alike characters
 are marked `⟨U+XXXX⟩`; render it as text, never markup. A decision with another
 `digest` is refused (409 `changed`), so a client cannot approve something it did
 not show.

@@ -20,7 +20,7 @@ require (
 	github.com/giantswarm/go-selfupdate v1.7.7
 	github.com/giantswarm/k8senv v0.3.1-0.20261219215806-6272bccdebaf
 	github.com/giantswarm/mcp-oauth v1.39.1
-	github.com/giantswarm/mcp-toolkit v0.23.6
+	github.com/giantswarm/mcp-toolkit v0.26.0
 	github.com/giantswarm/mcp-toolkit/telemetry v0.3.0
 	github.com/giantswarm/pagekit v0.4.0
 	github.com/giantswarm/selfupdate-cosign v0.3.31
