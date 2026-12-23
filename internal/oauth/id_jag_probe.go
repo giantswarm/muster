@@ -19,6 +19,7 @@ func (e *TokenExchanger) probeIDJAG(ctx context.Context, configuration *api.Toke
 	if err != nil {
 		return &api.TokenExchangeCredentialsError{Err: err}
 	}
+	ctx = withTrustedOrigins(ctx, source.Issuer, configuration.IDJAG.Resource)
 	probeError := e.Probe(ctx, &api.TokenExchangeConfig{Enabled: true, DexTokenEndpoint: source.TokenEndpoint, ConnectorID: configuration.ConnectorID, ClientID: source.ClientID, ClientSecret: source.ClientSecret})
 	switch api.ClassifyTokenExchangeError(probeError) {
 	case api.TokenExchangeFailureNone:
