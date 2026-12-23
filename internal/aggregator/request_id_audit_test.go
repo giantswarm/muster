@@ -2,6 +2,7 @@ package aggregator
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -156,7 +157,7 @@ func TestCreateHTTPMux_ForwardedIDTokenAuditCarriesRequestAndSessionID(t *testin
 	})
 	handler, err := a.createHTTPMux(mcpHandler)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = a.oauthHTTPServer.Shutdown(t.Context()) })
+	t.Cleanup(func() { _ = a.oauthHTTPServer.Shutdown(context.WithoutCancel(t.Context())) })
 
 	const requestID = "req-1628"
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", nil)
