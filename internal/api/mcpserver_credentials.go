@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -46,6 +47,67 @@ var ErrSecretOutsideNamespace = errors.New("an MCPServer outside muster's namesp
 // CRD's CEL rule on spec.headers names the same set.
 var credentialHeaders = []string{"Authorization", "Proxy-Authorization", "Cookie", "X-API-Key"}
 
+// credentialHeader returns the canonical spelling of name when its value is a
+// credential, "" otherwise.
+func credentialHeader(name string) string {
+	for _, credential := range credentialHeaders {
+		if strings.EqualFold(name, credential) {
+			return credential
+		}
+	}
+	return ""
+}
+
+// ownCredentialHeaders returns the credential headers muster fills for every
+// caller: those of spec.headersFrom, and in filesystem mode of spec.headers.
+// It is empty where a caller brings a credential (a sign-in with auth type
+// oauth, forwardToken, tokenExchange, principalAudience): such a header then
+// serves muster's own connection only.
+func (m *MCPServer) ownCredentialHeaders() []string {
+	if m.Auth != nil && (m.Auth.UsesSessionAuth() || (m.Auth.Type != "" && m.Auth.Type != "none")) {
+		return nil
+	}
+	var own []string
+	for _, h := range m.HeadersFrom {
+		if credential := credentialHeader(h.Name); credential != "" {
+			own = append(own, credential)
+		}
+	}
+	for name, value := range m.Headers {
+		if credential := credentialHeader(name); credential != "" && value != "" {
+			own = append(own, credential)
+		}
+	}
+	return own
+}
+
+// SendsOwnCredential reports whether muster authenticates to the server with
+// a credential of its own for every caller: a machine identity (sigv4) or a
+// credential header.
+func (m *MCPServer) SendsOwnCredential() bool {
+	return (m.Auth != nil && m.Auth.Type == MCPServerAuthTypeSigV4) || len(m.ownCredentialHeaders()) > 0
+}
+
+// CanAuthenticateInteractively reports whether a 401 from the server can be
+// resolved by a person completing a login flow. It is the default: a 401 from
+// a server without auth configuration is what triggers OAuth discovery.
+//
+// It is false where muster's own credential takes the place of a person's
+// token: a machine identity, or an Authorization header. A 401 to a request
+// with an Authorization header refuses that credential (RFC 9110, section
+// 15.5.2). Every consumer of the auth-required signal has to agree on that,
+// or the CR reports "Auth Required" while the aggregator refuses to register
+// the server.
+//
+// An API key in another header leaves Authorization free for a person's
+// token, so there the server's challenge decides.
+func (m *MCPServer) CanAuthenticateInteractively() bool {
+	if m.Auth != nil && m.Auth.Type == MCPServerAuthTypeSigV4 {
+		return false
+	}
+	return !slices.Contains(m.ownCredentialHeaders(), "Authorization")
+}
+
 // urlUserInfo matches a URL with a user name or password. The CRD's CEL rule
 // on spec.url is the same regex: CEL's URL library has no user-info accessor.
 var urlUserInfo = regexp.MustCompile(`^[^:/?#]+://[^/?#]*@`)
@@ -70,13 +132,8 @@ func ValidateNoInlineCredential(serverType, rawURL string, headers, env map[stri
 		return nil
 	}
 	for name, value := range headers {
-		if value == "" {
-			continue
-		}
-		for _, credential := range credentialHeaders {
-			if strings.EqualFold(name, credential) {
-				return fmt.Errorf("%w: header %s holds a credential; put it in a Secret and refer to it in headersFrom", ErrCredentialInDefinition, credential)
-			}
+		if credential := credentialHeader(name); credential != "" && value != "" {
+			return fmt.Errorf("%w: header %s holds a credential; put it in a Secret and refer to it in headersFrom", ErrCredentialInDefinition, credential)
 		}
 	}
 	if urlUserInfo.MatchString(rawURL) {

@@ -1349,7 +1349,7 @@ func TestSigV4FailuresAreRetryable(t *testing.T) {
 		},
 		{
 			name: "a 401 from a machine identity as Start returns it",
-			err: fmt.Errorf("failed to start MCP server: %w", &machineIdentityUnauthorizedError{
+			err: fmt.Errorf("failed to start MCP server: %w", &credentialRefusedError{
 				authErr: &mcpserver.AuthRequiredError{
 					URL: "https://aws-mcp.eu-central-1.api.aws/mcp",
 					Err: errors.New("unauthorized"),

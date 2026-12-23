@@ -15,6 +15,8 @@ type stubAuthRequiredService struct {
 	name      string
 	namespace string
 	auth      *api.MCPServerAuth
+
+	headersFrom []api.MCPServerHeaderFrom
 }
 
 func (s *stubAuthRequiredService) GetName() string            { return s.name }
@@ -31,6 +33,8 @@ func (s *stubAuthRequiredService) GetServiceData() map[string]interface{} {
 		"family":     (*api.MCPServerFamily)(nil),
 		"meta":       map[string]string{"team": "test"},
 		"auth":       s.auth,
+
+		"headersFrom": s.headersFrom,
 	}
 	if s.namespace != "" {
 		data["namespace"] = s.namespace
@@ -92,6 +96,23 @@ func TestAttemptPendingRegistrations_HealsAuthRequired(t *testing.T) {
 		after, exists := reg.GetServerInfo("registered-oauth")
 		assert.True(t, exists)
 		assert.Same(t, before, after, "an existing entry must not be replaced (it carries discovered AuthInfo)")
+	})
+
+	t.Run("refuses a server that muster sends a key to", func(t *testing.T) {
+		reg := NewServerRegistry("x")
+		svc := &stubAuthRequiredService{
+			name:        "keyed-server",
+			headersFrom: []api.MCPServerHeaderFrom{{Name: "Authorization"}},
+		}
+		am := &AggregatorManager{
+			aggregatorServer: &AggregatorServer{registry: reg},
+			serviceRegistry:  &stubTypedServiceRegistry{services: []api.ServiceInfo{svc}},
+		}
+
+		am.attemptPendingRegistrations(context.Background())
+
+		_, exists := reg.GetServerInfo("keyed-server")
+		assert.False(t, exists)
 	})
 
 	t.Run("refuses a non-interactive auth type", func(t *testing.T) {

@@ -13,7 +13,7 @@ func TestServesOrganizationPrincipal(t *testing.T) {
 	principal := &MCPServerAuth{PrincipalAudience: "beekeeper"}
 	require.True(t, principal.ServesOrganizationPrincipal())
 	require.True(t, principal.UsesSessionAuth(), "no shared client may exist for a server that serves the principal only")
-	require.True(t, principal.CanAuthenticateInteractively())
+	require.True(t, (&MCPServer{Auth: principal}).CanAuthenticateInteractively())
 }
 
 func TestValidatePrincipalAudience(t *testing.T) {

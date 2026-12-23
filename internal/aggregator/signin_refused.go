@@ -98,6 +98,11 @@ func (am *AggregatorManager) signInRefused(serverName string) bool {
 	}
 	switch service.GetState() {
 	case api.StateFailed, api.StateUnreachable:
+		// The server refuses the key muster sends for every caller: no
+		// person's sign-in takes its place.
+		if service.GetServiceData()[api.ServiceDataFailureReason] == api.FailureReasonCredentialRefused {
+			return true
+		}
 		// A policy not in force refuses every Secret read, often only
 		// while a chart upgrade replaces it: the server is Failed and
 		// answers with the reason, but keeps its entry and pins.
