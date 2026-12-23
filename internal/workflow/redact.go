@@ -2,14 +2,9 @@ package workflow
 
 import (
 	"maps"
-	"regexp"
 
 	"github.com/giantswarm/muster/v5/internal/api"
 )
-
-// inputReference finds the workflow inputs a templated step argument reads:
-// {{.input.name}} and {{index .input "name"}}.
-var inputReference = regexp.MustCompile(`\.` + api.FieldInput + `\.([A-Za-z_][A-Za-z0-9_]*)|index\s+\.` + api.FieldInput + `\s+"([^"]+)"`)
 
 // recordedInput returns the workflow inputs a run keeps, and whether it
 // redacted any: an input passed into a sensitive argument of a step's tool
@@ -21,7 +16,7 @@ func recordedInput(workflow *api.Workflow, args map[string]interface{}) (map[str
 	visit := func(tool string, stepArgs map[string]interface{}) {
 		for _, name := range api.SensitiveToolArgs(tool) {
 			if value, ok := stepArgs[name]; ok {
-				collectInputReferences(value, sensitive)
+				api.CollectInputReferences(value, sensitive)
 			}
 		}
 	}
@@ -54,27 +49,4 @@ func recordedInput(workflow *api.Workflow, args map[string]interface{}) (map[str
 		}
 	}
 	return recorded, redacted
-}
-
-// collectInputReferences adds the inputs every template string in value
-// reads to into.
-func collectInputReferences(value interface{}, into map[string]struct{}) {
-	switch v := value.(type) {
-	case string:
-		for _, match := range inputReference.FindAllStringSubmatch(v, -1) {
-			for _, name := range match[1:] {
-				if name != "" {
-					into[name] = struct{}{}
-				}
-			}
-		}
-	case map[string]interface{}:
-		for _, item := range v {
-			collectInputReferences(item, into)
-		}
-	case []interface{}:
-		for _, item := range v {
-			collectInputReferences(item, into)
-		}
-	}
 }
