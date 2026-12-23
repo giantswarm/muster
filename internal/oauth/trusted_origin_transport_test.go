@@ -21,7 +21,7 @@ func guardedIDJAGFixture(t *testing.T, respond func(*http.Request) *http.Respons
 	t.Helper()
 	fixture, request, _ := idJAGFixture(t)
 	exchanger := NewTokenExchangerWithOptions(TokenExchangerOptions{ClientAssertionSigner: fixture.clientAssertionSigner})
-	transport, ok := exchanger.idJAGHTTPClient.Transport.(*originTransport)
+	transport, ok := exchanger.idJAGHTTPClient.Transport.(*trustedOriginTransport)
 	require.True(t, ok)
 	transport.platform = idJAGTransport(func(outgoing *http.Request) (*http.Response, error) {
 		if respond != nil {
