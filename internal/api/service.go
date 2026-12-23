@@ -350,8 +350,9 @@ const ServiceDataHealthCheckFailures = "consecutiveHealthCheckFailures"
 const (
 	// ServiceDataFailureReason is a string: the class of the failure the
 	// service is in (a TokenExchangeFailureClass,
-	// FailureReasonAuthorizationServerConflict or
-	// FailureReasonPrincipalAudienceNotAllowed), present only while the
+	// FailureReasonAuthorizationServerConflict,
+	// FailureReasonPrincipalAudienceNotAllowed or
+	// FailureReasonSharedCredentialRefused), present only while the
 	// state is Failed for a reason other than the endpoint itself.
 	ServiceDataFailureReason = "failureReason"
 	// ServiceDataLastTokenExchangeSucceededAt is a time.Time: when a caller's
@@ -369,3 +370,8 @@ const FailureReasonAuthorizationServerConflict = "AuthorizationServerConflict"
 // a server Failed with ErrPrincipalAudienceNotAllowed, and the reason of its
 // Ready condition.
 const FailureReasonPrincipalAudienceNotAllowed = "PrincipalAudienceNotAllowed"
+
+// FailureReasonSharedCredentialRefused is the ServiceDataFailureReason of a
+// server that answered 401 to its shared credential
+// (MCPServer.SharedCredentialHeader), and the reason of its Ready condition.
+const FailureReasonSharedCredentialRefused = "SharedCredentialRefused" //nolint:gosec // the name of a condition reason

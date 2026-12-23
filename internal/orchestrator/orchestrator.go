@@ -327,16 +327,16 @@ func (o *Orchestrator) registerMCPServerFromDefinition(name string) (services.Se
 // definition so that registrations after a configuration update and restart
 // carry the updated URL, tool prefix, family, and auth settings.
 func (o *Orchestrator) handleAuthRequiredServer(definition *api.MCPServer, authErr *mcpserverPkg.AuthRequiredError) {
-	// The service layer already declines to report auth-required for an auth
-	// type with no login flow, so this hook should never see one. Refuse it
+	// The service layer already declines to report auth-required for a server
+	// that no sign-in connects, so this hook should never see one. Refuse it
 	// anyway: registering here sets ServerInfo.AuthConfig, which flips
 	// RequiresSessionAuth to true and routes every later call through the
 	// session-scoped clients — and those carry no signing transport, so the
 	// server would stay broken for the process lifetime while telling users to
 	// run core_auth_login against an endpoint that has no OAuth.
-	if !definition.Auth.CanAuthenticateInteractively() {
+	if !definition.CanAuthenticateInteractively() {
 		logging.Error("Orchestrator", nil,
-			"Refusing to register MCPServer %s for interactive auth: its auth type has no login flow. "+
+			"Refusing to register MCPServer %s for interactive auth: muster sends a credential of its own. "+
 				"This should have been classified as a connection failure earlier.", definition.Name)
 		return
 	}
