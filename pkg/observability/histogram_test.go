@@ -1,6 +1,7 @@
 package observability_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -22,7 +23,7 @@ func collectBounds(t *testing.T, unit string) []float64 {
 		sdkmetric.WithReader(reader),
 		sdkmetric.WithView(observability.SecondsHistogramView()),
 	)
-	t.Cleanup(func() { require.NoError(t, mp.Shutdown(t.Context())) })
+	t.Cleanup(func() { require.NoError(t, mp.Shutdown(context.WithoutCancel(t.Context()))) })
 
 	h, err := mp.Meter("test").Float64Histogram("test.duration", metric.WithUnit(unit))
 	require.NoError(t, err)
