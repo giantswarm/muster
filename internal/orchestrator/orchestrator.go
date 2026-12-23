@@ -328,8 +328,8 @@ func (o *Orchestrator) registerMCPServerFromDefinition(name string) (services.Se
 // carry the updated URL, tool prefix, family, and auth settings.
 func (o *Orchestrator) handleAuthRequiredServer(definition *api.MCPServer, authErr *mcpserverPkg.AuthRequiredError) {
 	// The service layer already declines to report auth-required for a server
-	// that no sign-in connects, so this hook should never see one. Refuse it
-	// anyway: registering here sets ServerInfo.AuthConfig, which flips
+	// that refuses muster's own credential, so this hook should never see one.
+	// Refuse it anyway: registering here sets ServerInfo.AuthConfig, which flips
 	// RequiresSessionAuth to true and routes every later call through the
 	// session-scoped clients — and those carry no signing transport, so the
 	// server would stay broken for the process lifetime while telling users to
