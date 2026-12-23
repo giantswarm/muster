@@ -2,21 +2,21 @@ package mcpserver
 
 import "github.com/giantswarm/muster/v5/internal/mcpserver"
 
-// machineIdentityUnauthorizedError is a 401 from a server whose auth type has
-// no interactive login (a machine identity such as SigV4). It carries the
+// credentialRefusedError is a 401 to the credential muster sent to the server
+// for every caller (api.MCPServer.SendsOwnCredential). It carries the
 // AuthRequiredError's message for the status and the failure event, but not
 // its marker: there is no user to send to a login flow, so no caller that
 // classifies a start result with api.IsAuthRequiredError may take the server
 // for one awaiting a sign-in. The underlying transport error stays reachable
 // through Unwrap.
-type machineIdentityUnauthorizedError struct {
+type credentialRefusedError struct {
 	authErr *mcpserver.AuthRequiredError
 }
 
-func (e *machineIdentityUnauthorizedError) Error() string {
-	return e.authErr.Error()
+func (e *credentialRefusedError) Error() string {
+	return "credential refused: " + e.authErr.Err.Error()
 }
 
-func (e *machineIdentityUnauthorizedError) Unwrap() error {
+func (e *credentialRefusedError) Unwrap() error {
 	return e.authErr.Err
 }

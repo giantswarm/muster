@@ -394,6 +394,10 @@ func (am *AggregatorManager) registerSingleServer(ctx context.Context, serverNam
 		return fmt.Errorf("invalid MCP client type for %s", serverName)
 	}
 
+	if err := am.retirePendingAuth(ctx, serverName); err != nil {
+		return fmt.Errorf("failed to retire the pending sign-in of %s: %w", serverName, err)
+	}
+
 	registration := ServerRegistration{
 		Name:            serverName,
 		Namespace:       namespace,
@@ -581,7 +585,42 @@ func (am *AggregatorManager) isServerAuthRequired(serverName string) bool {
 		return false
 	}
 
-	return info.RequiresSessionAuth() && !am.signInRefused(serverName)
+	return info.RequiresSessionAuth() && !am.signInRefused(serverName) && !am.holdsOwnClient(serverName)
+}
+
+// holdsOwnClient reports whether the server's service holds a connection of
+// its own. A Connected state alone does not say so: a session's sign-in is
+// synced to the service too (issue #1211). A service that serves its sessions
+// only never keeps a client.
+func (am *AggregatorManager) holdsOwnClient(serverName string) bool {
+	if am.serviceRegistry == nil {
+		return false
+	}
+	service, exists := am.serviceRegistry.Get(serverName)
+	return exists && service != nil && service.GetServiceData()["client"] != nil
+}
+
+// retirePendingAuth removes the pending-auth entry of a server whose service
+// connected on its own after all: a refused key was replaced, or the backend
+// stopped asking for a sign-in. Stored grants stay.
+func (am *AggregatorManager) retirePendingAuth(ctx context.Context, serverName string) error {
+	registry := am.aggregatorServer.GetRegistry()
+	info, exists := registry.GetServerInfo(serverName)
+	if !exists || !info.RequiresSessionAuth() {
+		return nil
+	}
+	if err := registry.Deregister(serverName); err != nil {
+		return err
+	}
+	am.aggregatorServer.resetSessionAuth(ctx, serverName, "connection")
+	if store := am.aggregatorServer.capabilityStore; store != nil {
+		if err := store.DeleteServer(ctx, serverName); err != nil {
+			logging.Warn("Aggregator-Manager", "Failed to delete the session capabilities of %s: %v", serverName, err)
+		}
+	}
+	am.aggregatorServer.discovered.forget(serverName)
+	am.aggregatorServer.releaseAuthorizationServerDescription(ctx, serverName, serverDescription(info))
+	return nil
 }
 
 // isServerSSOBased checks if a server is configured for session-level auth (token forwarding
@@ -1012,10 +1051,11 @@ func (am *AggregatorManager) registerPendingAuthFromService(service api.ServiceI
 	timeout, _ := serviceData["timeout"].(time.Duration)
 	maxCallDuration, _ := serviceData["maxCallDuration"].(time.Duration)
 
-	// Mirror the orchestrator hook's guard: an auth type with no login flow
-	// must not be registered for interactive authentication.
-	if !authConfig.CanAuthenticateInteractively() {
-		return fmt.Errorf("auth type of %s has no interactive login flow", service.GetName())
+	// Mirror the orchestrator hook's guard: a server that refuses muster's own
+	// credential must not be registered for interactive authentication.
+	definition := &api.MCPServer{Auth: authConfig, Headers: headers, HeadersFrom: headersFrom}
+	if !definition.CanAuthenticateInteractively() {
+		return fmt.Errorf("%s has no interactive login flow", service.GetName())
 	}
 
 	return am.RegisterServerPendingAuth(PendingAuthRegistration{

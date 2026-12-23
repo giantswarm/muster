@@ -597,7 +597,9 @@ func convertCRDToInfo(server *musterv1alpha1.MCPServer) api.MCPServerInfo {
 	info.Auth = convertCRDAuthToAPI(server.Spec.Auth)
 
 	// Generate user-friendly status message based on state and error
-	info.StatusMessage = generateStatusMessage(info.State, info.Error, server.Name, info.Auth)
+	info.StatusMessage = generateStatusMessage(info.State, info.Error, &api.MCPServer{
+		Name: server.Name, Auth: info.Auth, Headers: info.Headers, HeadersFrom: info.HeadersFrom,
+	})
 
 	info.DisplayName = server.Annotations[api.DisplayNameAnnotation]
 	info.Tags = api.ParseTags(server.Annotations[api.TagsAnnotation])
@@ -640,7 +642,7 @@ func emailFromContext(ctx context.Context) string {
 //   - Starting/Connecting: In progress
 //   - Stopped/Disconnected: Not running (no message needed)
 //   - Failed: Infrastructure unavailable (include error context)
-func generateStatusMessage(state, errorMsg, serverName string, auth *api.MCPServerAuth) string {
+func generateStatusMessage(state, errorMsg string, server *api.MCPServer) string {
 	switch state {
 	case "Running", "Connected":
 		return ""
@@ -651,7 +653,7 @@ func generateStatusMessage(state, errorMsg, serverName string, auth *api.MCPServ
 	case string(musterv1alpha1.MCPServerStateAwaitingSession):
 		return "Served per session with the caller's own identity; no session is connected"
 	case "Failed":
-		return generateFailedMessage(errorMsg, serverName, auth)
+		return generateFailedMessage(errorMsg, server)
 	default:
 		return ""
 	}
@@ -659,11 +661,11 @@ func generateStatusMessage(state, errorMsg, serverName string, auth *api.MCPServ
 
 // generateFailedMessage creates a user-friendly message for failed servers.
 //
-// auth decides what a 401 means. For an auth type with no interactive login the
+// server decides what a 401 means. Where muster sends a credential of its own the
 // advice cannot be "run muster auth login" — there is no user credential to
-// obtain, and the real cause is the signing configuration or the identity muster
-// signs as.
-func generateFailedMessage(errorMsg, serverName string, auth *api.MCPServerAuth) string {
+// obtain, and the real cause is the key, or the signing configuration or
+// identity muster signs with.
+func generateFailedMessage(errorMsg string, server *api.MCPServer) string {
 	if errorMsg == "" {
 		return "Server failed to start"
 	}
@@ -683,10 +685,16 @@ func generateFailedMessage(errorMsg, serverName string, auth *api.MCPServerAuth)
 	case strings.Contains(lowerErr, "permission denied"):
 		return "Permission denied - check file permissions"
 	case strings.Contains(lowerErr, "401") || strings.Contains(lowerErr, "unauthorized"):
-		if !auth.CanAuthenticateInteractively() {
-			return "Endpoint rejected muster's credential - check the signing region, the assumed role and its policy"
+		if server.SendsOwnCredential() {
+			if server.Auth != nil && server.Auth.Type == api.MCPServerAuthTypeSigV4 {
+				return "Endpoint rejected muster's credential - check the signing region, the assumed role and its policy"
+			}
+			if len(server.HeadersFrom) == 0 {
+				return "Endpoint rejected muster's credential - replace the key in spec.headers"
+			}
+			return "Endpoint rejected muster's credential - replace the key in the Secret that headersFrom names"
 		}
-		return fmt.Sprintf("Authentication required - run: muster auth login --server %s", serverName)
+		return fmt.Sprintf("Authentication required - run: muster auth login --server %s", server.Name)
 	case strings.Contains(lowerErr, "403") || strings.Contains(lowerErr, "forbidden"):
 		return "Access forbidden - check server permissions and credentials"
 	case isUpstream5xx(lowerErr):

@@ -253,6 +253,14 @@ refers to it in `headersFrom`. muster reads the value each time it connects; it
 never shows the value in the MCPServer, in `core_service_*` or in
 `core_mcpserver_*` output.
 
+A server that answers 401 to a key in the `Authorization` header is `Failed`
+with the reason `CredentialRefused`, and nobody is asked to sign in. The same
+holds for a key in `Proxy-Authorization`, `Cookie` or `X-API-Key`, unless the
+401 names OAuth metadata (`resource_metadata`): then a person can sign in next
+to the key. Replace the value in the Secret: muster reads it again at every
+retry, at most two minutes apart. With `auth.type: oauth` a 401 always leads to
+the sign-in.
+
 muster's own connection to the server reads the Secret at the connect only. A
 rotated value reaches it at the next connect: set `restartRequestedAt`, or wait
 for a reconnect. A person's session connection reads the Secret each time it

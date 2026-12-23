@@ -91,7 +91,7 @@ func TestStartSessionAuthServerAcceptingAnonymousProbe(t *testing.T) {
 			require.ErrorAs(t, err, &authErr, "an accepted anonymous probe must still end in Awaiting Session for a session-auth server")
 			assert.True(t, api.IsAuthRequiredError(err), "the reconciler must classify the result as awaiting a caller, not as a failed start")
 			assert.Equal(t, def.URL, authErr.URL)
-			assert.False(t, authErr.HasValidChallenge(), "no challenge was received; per-session connections need none")
+			assert.False(t, authErr.OffersOAuth(), "no challenge was received; per-session connections need none")
 
 			assert.Equal(t, services.StateAwaitingSession, svc.GetState(), "CR state must read Awaiting Session, not Connected")
 			assert.NotContains(t, states, services.StateConnected, "the server must never pass through Connected")
