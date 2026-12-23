@@ -258,6 +258,20 @@ func TestFetchSecretRefusals(t *testing.T) {
 	})
 }
 
+// A binding without providers is released for any releasable provider, and
+// only for those.
+func TestFetchSecretBindingWithoutProviders(t *testing.T) {
+	grants := fakeGrants{"alice": {testIssuer: {AccessToken: "ghu_alice"}, testLoginIssuer: {AccessToken: "ghu_login"}}}
+	p, store := newTestProvider(t, grants)
+	pki := newTestPKI(t)
+	gateway, _ := pki.leaf(t, "gateway", "", testGateway)
+	conn := newFetchSecretTestConn(t, p, pki, gateway)
+	require.NoError(t, store.Put(t.Context(), testActor, Binding{Subject: "alice", Session: "kagent/s1"}, time.Hour))
+
+	requireFetchSecretStatus(t, conn, &credproviderpb.FetchSecretRequest{Uri: testAPIURI, ActorSpiffeId: testActor}, codes.OK)
+	requireFetchSecretStatus(t, conn, &credproviderpb.FetchSecretRequest{Uri: "ate-secret://muster.giantswarm.io/login/api", ActorSpiffeId: testActor}, codes.PermissionDenied)
+}
+
 var fetchSecretMethods = [...]string{
 	credproviderpb.CredentialProvider_FetchSecret_FullMethodName,
 	"/substrate.credprovider.v1.CredentialProvider/FetchSecret",
