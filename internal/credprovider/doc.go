@@ -13,12 +13,14 @@
 //     and every answered fetch, in Valkey when muster runs on Valkey.
 //   - CredentialProvider.FetchSecret, on a gRPC listener of its own that
 //     requires the egress gateway's pod certificate (mutual TLS, one SPIFFE
-//     id). For ate-secret://<authority>/<provider>/<git|api> and the actor the
-//     gateway verified, it answers the bound person's current access token
+//     id). For ate-secret://<authority>/[<namespace>/]<provider>/<git|api> and
+//     the actor the gateway verified, it answers the bound person's current access token
 //     of the provider's grant -- base64 of x-access-token:<token> for git
 //     (the gateway adds "Basic "), the token itself for the API (it adds
 //     "Bearer ") -- when the actor is bound, the provider is in the binding
-//     and on the configured releasable list. The refresh token never leaves
+//     and on the configured releasable list, and a namespace the URI names is
+//     the actor's atespace (an EgressPolicy's credentialProvider, which kagent
+//     compiles with the policy's namespace first). The refresh token never leaves
 //     muster. Every answer and every refusal is logged.
 //
 // The grant itself is muster's OAuth proxy grant (grantScope: subject),
