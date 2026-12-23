@@ -94,7 +94,7 @@ func NewTokenExchangerWithOptions(opts TokenExchangerOptions) *TokenExchanger {
 	}
 	if !opts.AllowPrivateIP {
 		routed := *httpClient
-		routed.Transport = &originTransport{platform: egress.Platform, guarded: cmp.Or(httpClient.Transport, http.DefaultTransport)}
+		routed.Transport = &trustedOriginTransport{platform: egress.Platform, guarded: cmp.Or(httpClient.Transport, http.DefaultTransport)}
 		httpClient = &routed
 	}
 
