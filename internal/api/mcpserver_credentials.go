@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -57,36 +58,54 @@ func credentialHeader(name string) string {
 	return ""
 }
 
-// SharedCredentialHeader returns the header that carries the one credential
-// muster sends to the server for every caller, "" when there is none: a
-// credential header of spec.headersFrom, or of spec.headers in filesystem
-// mode, on a server whose auth names no credential of the caller's own. With
-// auth type oauth a person signs in, and such a header serves muster's own
-// connection only.
-func (m *MCPServer) SharedCredentialHeader() string {
+// ownCredentialHeaders returns the credential headers muster fills for every
+// caller: those of spec.headersFrom, and in filesystem mode of spec.headers.
+// It is empty where a caller brings a credential (a sign-in with auth type
+// oauth, forwardToken, tokenExchange, principalAudience): such a header then
+// serves muster's own connection only.
+func (m *MCPServer) ownCredentialHeaders() []string {
 	if m.Auth != nil && (m.Auth.UsesSessionAuth() || (m.Auth.Type != "" && m.Auth.Type != "none")) {
-		return ""
+		return nil
 	}
+	var own []string
 	for _, h := range m.HeadersFrom {
 		if credential := credentialHeader(h.Name); credential != "" {
-			return credential
+			own = append(own, credential)
 		}
 	}
 	for name, value := range m.Headers {
 		if credential := credentialHeader(name); credential != "" && value != "" {
-			return credential
+			own = append(own, credential)
 		}
 	}
-	return ""
+	return own
 }
 
-// CanAuthenticateInteractively reports whether a person signing in can resolve
-// a 401 from the server. It is false where muster sends a credential of its
-// own: a machine identity (MCPServerAuth.CanAuthenticateInteractively) or a
-// shared credential. A 401 then refuses that credential, and only whoever
-// maintains it can put it right.
+// SendsOwnCredential reports whether muster authenticates to the server with
+// a credential of its own for every caller: a machine identity (sigv4) or a
+// credential header.
+func (m *MCPServer) SendsOwnCredential() bool {
+	return (m.Auth != nil && m.Auth.Type == MCPServerAuthTypeSigV4) || len(m.ownCredentialHeaders()) > 0
+}
+
+// CanAuthenticateInteractively reports whether a 401 from the server can be
+// resolved by a person completing a login flow. It is the default: a 401 from
+// a server without auth configuration is what triggers OAuth discovery.
+//
+// It is false where muster's own credential takes the place of a person's
+// token: a machine identity, or an Authorization header. A 401 to a request
+// with an Authorization header refuses that credential (RFC 9110, section
+// 15.5.2). Every consumer of the auth-required signal has to agree on that,
+// or the CR reports "Auth Required" while the aggregator refuses to register
+// the server.
+//
+// An API key in another header leaves Authorization free for a person's
+// token, so there the server's challenge decides.
 func (m *MCPServer) CanAuthenticateInteractively() bool {
-	return m.Auth.CanAuthenticateInteractively() && m.SharedCredentialHeader() == ""
+	if m.Auth != nil && m.Auth.Type == MCPServerAuthTypeSigV4 {
+		return false
+	}
+	return !slices.Contains(m.ownCredentialHeaders(), "Authorization")
 }
 
 // urlUserInfo matches a URL with a user name or password. The CRD's CEL rule

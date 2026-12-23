@@ -663,8 +663,8 @@ func generateStatusMessage(state, errorMsg string, server *api.MCPServer) string
 //
 // server decides what a 401 means. Where muster sends a credential of its own the
 // advice cannot be "run muster auth login" — there is no user credential to
-// obtain, and the real cause is the shared credential, or the signing
-// configuration or identity muster signs with.
+// obtain, and the real cause is the key, or the signing configuration or
+// identity muster signs with.
 func generateFailedMessage(errorMsg string, server *api.MCPServer) string {
 	if errorMsg == "" {
 		return "Server failed to start"
@@ -685,11 +685,14 @@ func generateFailedMessage(errorMsg string, server *api.MCPServer) string {
 	case strings.Contains(lowerErr, "permission denied"):
 		return "Permission denied - check file permissions"
 	case strings.Contains(lowerErr, "401") || strings.Contains(lowerErr, "unauthorized"):
-		if header := server.SharedCredentialHeader(); header != "" {
-			return fmt.Sprintf("Endpoint rejected the shared credential in header %s - replace the credential", header)
-		}
-		if !server.Auth.CanAuthenticateInteractively() {
-			return "Endpoint rejected muster's credential - check the signing region, the assumed role and its policy"
+		if server.SendsOwnCredential() {
+			if server.Auth != nil && server.Auth.Type == api.MCPServerAuthTypeSigV4 {
+				return "Endpoint rejected muster's credential - check the signing region, the assumed role and its policy"
+			}
+			if len(server.HeadersFrom) == 0 {
+				return "Endpoint rejected muster's credential - replace the key in spec.headers"
+			}
+			return "Endpoint rejected muster's credential - replace the key in the Secret that headersFrom names"
 		}
 		return fmt.Sprintf("Authentication required - run: muster auth login --server %s", server.Name)
 	case strings.Contains(lowerErr, "403") || strings.Contains(lowerErr, "forbidden"):

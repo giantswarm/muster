@@ -540,25 +540,6 @@ func (i MCPServerInfo) ToMCPServer() *MCPServer {
 	}
 }
 
-// CanAuthenticateInteractively reports whether a 401 from a server with this
-// auth configuration can be resolved by a user completing a login flow.
-//
-// It is false for a machine identity: the credential is muster's own, so there
-// is no user to send to an authorization server and no pending-auth state to
-// reach. A 401 from such a server is an ordinary connect failure — the region,
-// the assumed role or its policy is wrong — and every consumer of the
-// auth-required signal has to agree on that, or the CR reports "Auth Required"
-// while the aggregator refuses to register it.
-//
-// A nil receiver means no auth is configured, which is the OAuth-capable
-// default: a 401 from an unconfigured server is what triggers discovery.
-func (a *MCPServerAuth) CanAuthenticateInteractively() bool {
-	if a == nil {
-		return true
-	}
-	return a.Type != MCPServerAuthTypeSigV4
-}
-
 // UsesSessionAuth reports whether the server is reached with the caller's own
 // identity — SSO token forwarding, RFC 8693 token exchange or the organization
 // principal's token (PrincipalAudience) — so every session opens its own

@@ -353,7 +353,7 @@ const (
 	// FailureReasonAuthorizationServerConflict,
 	// FailureReasonPrincipalAudienceNotAllowed,
 	// FailureReasonGrantAppNotAllowed or
-	// FailureReasonSharedCredentialRefused), present only while the
+	// FailureReasonCredentialRefused), present only while the
 	// state is Failed for a reason other than the endpoint itself.
 	ServiceDataFailureReason = "failureReason"
 	// ServiceDataLastTokenExchangeSucceededAt is a time.Time: when a caller's
@@ -376,7 +376,7 @@ const FailureReasonPrincipalAudienceNotAllowed = "PrincipalAudienceNotAllowed"
 // Failed with ErrGrantAppNotAllowed, and the reason of its Ready condition.
 const FailureReasonGrantAppNotAllowed = "GrantAppNotAllowed"
 
-// FailureReasonSharedCredentialRefused is the ServiceDataFailureReason of a
-// server that answered 401 to its shared credential
-// (MCPServer.SharedCredentialHeader), and the reason of its Ready condition.
-const FailureReasonSharedCredentialRefused = "SharedCredentialRefused" //nolint:gosec // the name of a condition reason
+// FailureReasonCredentialRefused is the ServiceDataFailureReason of a
+// server that answered 401 to the credential muster sent
+// (MCPServer.SendsOwnCredential), and the reason of its Ready condition.
+const FailureReasonCredentialRefused = "CredentialRefused" //nolint:gosec // the name of a condition reason

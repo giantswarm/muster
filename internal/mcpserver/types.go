@@ -98,12 +98,14 @@ func (e *AuthRequiredError) AuthRequired() bool {
 	return true
 }
 
-// HasValidChallenge returns true if the error contains valid auth challenge information.
-func (e *AuthRequiredError) HasValidChallenge() bool {
+// OffersOAuth reports whether the 401 pointed to OAuth metadata: an issuer or
+// an RFC 9728 resource_metadata URL.
+func (e *AuthRequiredError) OffersOAuth() bool {
 	if e == nil {
 		return false
 	}
-	return e.AuthInfo.Issuer != "" || e.AuthInfo.ResourceMetadataURL != ""
+	return e.AuthInfo.Issuer != "" || e.AuthInfo.ResourceMetadataURL != "" ||
+		(e.Challenge != nil && e.Challenge.ResourceMetadataURL != "")
 }
 
 // GetIssuer returns the OAuth issuer URL from the error.

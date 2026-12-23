@@ -98,7 +98,7 @@ func TestAttemptPendingRegistrations_HealsAuthRequired(t *testing.T) {
 		assert.Same(t, before, after, "an existing entry must not be replaced (it carries discovered AuthInfo)")
 	})
 
-	t.Run("refuses a server with a shared credential", func(t *testing.T) {
+	t.Run("refuses a server that muster sends a key to", func(t *testing.T) {
 		reg := NewServerRegistry("x")
 		svc := &stubAuthRequiredService{
 			name:        "keyed-server",
