@@ -1,6 +1,7 @@
 package mock
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -23,7 +24,7 @@ func TestReferenceBackendAuthorization(t *testing.T) {
 			authorizationServer := NewOAuthServer(OAuthServerConfig{SignTokens: true, TokenLifetime: time.Hour, AutoApprove: true})
 			_, err := authorizationServer.Start(t.Context())
 			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, authorizationServer.Stop(t.Context())) })
+			t.Cleanup(func() { require.NoError(t, authorizationServer.Stop(context.WithoutCancel(t.Context()))) })
 			issuer := authorizationServer.GetIssuerURL()
 			configuration := ProtectedMCPServerConfig{
 				Name: "reference-backend", OAuthServer: authorizationServer, Issuer: issuer,
@@ -47,7 +48,7 @@ func TestReferenceBackendAuthorization(t *testing.T) {
 			require.NoError(t, err)
 			_, err = backend.Start(t.Context())
 			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, backend.Stop(t.Context())) })
+			t.Cleanup(func() { require.NoError(t, backend.Stop(context.WithoutCancel(t.Context()))) })
 			consumer, err := client.NewStreamableHttpClient(backend.Endpoint(), transport.WithHTTPHeaders(map[string]string{"Authorization": "Bearer " + accessToken}))
 			require.NoError(t, err)
 			require.NoError(t, consumer.Start(t.Context()))

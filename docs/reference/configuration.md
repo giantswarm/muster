@@ -291,7 +291,11 @@ The data path stays the gateway's; muster only answers whose token, and only to 
   `bindingTTL` after its last bind or answered fetch, in Valkey when muster runs on Valkey.
 - **FetchSecret.** On its own gRPC port, muster serves `CredentialProvider.FetchSecret` over
   mutual TLS and answers only a client certificate that chains to `clientCAFile` and names
-  `gatewayIdentity`. For `ate-secret://<authority>/<provider>/git` it answers
+  `gatewayIdentity`. A URI names the provider and its use, optionally after a namespace:
+  `ate-secret://<authority>/[<namespace>/]<provider>/<git|api>`. kagent compiles an
+  EgressPolicy's `credentialProvider` with the policy's namespace first; muster answers it
+  only for an actor of that namespace (the atespace of its SPIFFE id), since only Agents of
+  the policy's own namespace reference it. For `ate-secret://<authority>/<provider>/git` it answers
   `base64("<user>:<token>")` (the gateway's rule adds `Basic `), `<user>` the provider's
   `gitUsers` entry or `x-access-token`, GitHub's; a GitLab instance sets `oauth2`, for
   `.../<provider>/api` the token itself (the rule adds `Bearer `), when the actor is bound,
@@ -468,7 +472,7 @@ codex's browser sign-in, which redirects to a listener on the person's machine.
   cross-replica refresh lock: OpenAI rotates the refresh token on every use, so muster must
   be the login's only refresher. The access token's lifetime is read from its `exp`, since
   OpenAI's answer carries no `expires_in`. The credential provider releases the access token
-  as `ate-secret://<authority>/chatgpt/api`; the refresh token never leaves muster. The
+  as `ate-secret://<authority>/[<namespace>/]chatgpt/api`; the refresh token never leaves muster. The
   ChatGPT account id is in the grant's ID token (`https://api.openai.com/auth` →
   `chatgpt_account_id`).
 - **Disconnecting.** `core_auth_logout app=chatgpt` ends an outstanding code, on every

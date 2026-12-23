@@ -286,6 +286,51 @@ func requireFetchSecretStatus(t *testing.T, conn *grpc.ClientConn, request *cred
 	}
 }
 
+// An EgressPolicy's credentialProvider reaches muster as
+// ate-secret://<authority>/<policy namespace>/<provider>/<use>: the same
+// answer as the two-segment form for an actor of that namespace, a refusal
+// for an actor of another.
+func TestFetchSecretNamespaceQualifiedURI(t *testing.T) {
+	grants := fakeGrants{"alice": {testIssuer: {AccessToken: "ghu_alice"}}}
+	ctx := t.Context()
+	p, store := newTestProvider(t, grants)
+	pki := newTestPKI(t)
+	gateway, _ := pki.leaf(t, "gateway", "", testGateway)
+	conn := newFetchSecretTestConn(t, p, pki, gateway)
+	client := credproviderpb.NewCredentialProviderClient(conn)
+	orgActor := "spiffe://substrate-actor.local/actor/agents-acme/session-o"
+	require.NoError(t, store.Put(ctx, testActor, Binding{Subject: "alice", Providers: []string{"github"}}, time.Hour))
+	require.NoError(t, store.Put(ctx, orgActor, Binding{Subject: "alice", Providers: []string{"github"}}, time.Hour))
+
+	for uri, want := range map[string]string{
+		"ate-secret://muster.giantswarm.io/kagent/github/git": base64.StdEncoding.EncodeToString([]byte("x-access-token:ghu_alice")),
+		"ate-secret://muster.giantswarm.io/kagent/github/api": "ghu_alice",
+	} {
+		resp, err := client.FetchSecret(ctx, &credproviderpb.FetchSecretRequest{Uri: uri, ActorSpiffeId: testActor})
+		require.NoError(t, err, uri)
+		assert.Equal(t, want, string(resp.GetOpaqueBytes()), uri)
+	}
+	resp, err := client.FetchSecret(ctx, &credproviderpb.FetchSecretRequest{Uri: "ate-secret://muster.giantswarm.io/agents-acme/github/api", ActorSpiffeId: orgActor})
+	require.NoError(t, err)
+	assert.Equal(t, "ghu_alice", string(resp.GetOpaqueBytes()), "an organization actor fetches through its own namespace's policy")
+
+	for _, tc := range []struct {
+		name, uri, actor string
+		code             codes.Code
+	}{
+		{"another namespace's policy", "ate-secret://muster.giantswarm.io/agents-acme/github/api", testActor, codes.PermissionDenied},
+		{"the platform's policy for an organization actor", "ate-secret://muster.giantswarm.io/kagent/github/git", orgActor, codes.PermissionDenied},
+		{"a namespace that is no DNS label", "ate-secret://muster.giantswarm.io/Kagent/github/git", testActor, codes.InvalidArgument},
+		{"a fourth segment", "ate-secret://muster.giantswarm.io/kagent/github/git/extra", testActor, codes.InvalidArgument},
+		{"an empty provider", "ate-secret://muster.giantswarm.io/kagent//git", testActor, codes.InvalidArgument},
+		{"an actor without a name", "ate-secret://muster.giantswarm.io/kagent/github/git", "spiffe://substrate-actor.local/actor/kagent", codes.InvalidArgument},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requireFetchSecretStatus(t, conn, &credproviderpb.FetchSecretRequest{Uri: tc.uri, ActorSpiffeId: tc.actor}, tc.code)
+		})
+	}
+}
+
 func TestFetchSecretNoGrantNamesTheSignInOfAProviderAppOnly(t *testing.T) {
 	store := NewMemoryStore()
 	p, err := NewProvider(Options{

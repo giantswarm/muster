@@ -47,7 +47,9 @@ type RequestView struct {
 	Session      string `json:"session"`
 	Client       string `json:"client,omitempty"`
 	Installation string `json:"installation,omitempty"`
-	// CanonicalArguments and ArgumentsHash are the page's details.
+	// CanonicalArguments and ArgumentsHash are the page's details: the
+	// canonical arguments with writeOnly values hidden (ShownDetails), and
+	// the SHA-256 of the exact canonical arguments the approval binds.
 	CanonicalArguments string    `json:"canonicalArguments"`
 	ArgumentsHash      string    `json:"argumentsHash"`
 	ExpiresAt          time.Time `json:"expiresAt"`
@@ -129,7 +131,7 @@ func buildView(request *api.ApprovalRequest, installation string) RequestView {
 		Session:            logging.TruncateIdentifier(request.SessionID),
 		Client:             Visible(boundClient(request.SessionID)),
 		Installation:       installation,
-		CanonicalArguments: Visible(request.Arguments),
+		CanonicalArguments: Visible(ShownDetails(request)),
 		ArgumentsHash:      request.ArgumentsHash,
 		ExpiresAt:          request.ExpiresAt.UTC(),
 	}
@@ -173,4 +175,15 @@ func viewDigest(v RequestView) string {
 // request on an installation.
 func DisplayDigest(request *api.ApprovalRequest, installation string) string {
 	return buildView(request, installation).Digest
+}
+
+// ShownDetails returns the canonical arguments as the page's details and the
+// decision API show them: with the values the tool's input schema marks
+// writeOnly hidden (Display.Details) when the call has any, else as they
+// are. The approval still binds the exact canonical arguments.
+func ShownDetails(request *api.ApprovalRequest) string {
+	if request.Display.Details != "" {
+		return request.Display.Details
+	}
+	return request.Arguments
 }
