@@ -50,7 +50,7 @@ func TestBindingAllows(t *testing.T) {
 		want      bool
 	}{
 		"no list allows any provider": {nil, "github", true},
-		"an empty list allows any":    {[]string{}, MusterProvider, true},
+		"an empty list allows none":   {[]string{}, MusterProvider, false},
 		"a listed provider":           {[]string{"github", MusterProvider}, MusterProvider, true},
 		"an unlisted provider":        {[]string{"github"}, MusterProvider, false},
 	}

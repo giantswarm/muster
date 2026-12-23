@@ -283,7 +283,8 @@ The data path stays the gateway's; muster only answers whose token, and only to 
   another person; `400` for a provider that is not releasable or a toolset that is not one).
   `providers` is optional: a binding without it allows every provider, and the egress policy
   the actor runs under, which decides which providers the gateway asks muster for, is the
-  only gate; a binding that lists providers allows only those. `toolset` is optional, see
+  only gate; a binding that lists providers allows only those, and an empty list is refused
+  (`400`). `toolset` is optional, see
   [the toolset bound to a Session](toolsets.md#the-toolset-bound-to-a-session).
   `DELETE /session-bindings?actor=<id>` removes the caller's
   binding (`204`, also when there is none; `403` for another person's). A binding lives for

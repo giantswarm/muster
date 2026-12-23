@@ -47,8 +47,9 @@ type BindRequest struct {
 	Actor string `json:"actor"`
 	// Session names the Session (<namespace>/<name>), for the audit log.
 	Session string `json:"session"`
-	// Providers are the provider instances the Session may use. Absent or
-	// empty allows every provider the actor's egress policy asks for.
+	// Providers are the provider instances the Session may use. Absent, the
+	// actor's egress policy alone decides which ones the gateway asks for. An
+	// empty list is refused: it would read as none and allow every one.
 	Providers []string `json:"providers,omitempty"`
 	// Toolset is the agent's toolset, the inline selectors that bound every
 	// request the actor makes to muster (X-Muster-Toolset grammar). Absent
@@ -110,6 +111,10 @@ func (p *Provider) HandleBind(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Session == "" {
 		http.Error(w, "bad request: session is required", http.StatusBadRequest)
+		return
+	}
+	if req.Providers != nil && len(req.Providers) == 0 {
+		http.Error(w, "bad request: providers is empty: name the providers the Session may use, or leave the field out to let the actor's egress policy decide", http.StatusBadRequest)
 		return
 	}
 	for _, provider := range req.Providers {
