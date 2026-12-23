@@ -32,6 +32,8 @@ endpoints (muster's Dex, token exchange and broker targets) use the process
 transport: the operator wrote them, and they may be in-cluster services.
 An organization's `MCPServer` cannot use token exchange, token forwarding or
 SigV4, so those calls only ever go to the operator's endpoints.
+[ID-JAG](id-jag.md) uses the process transport for the origins of muster's Dex
+and the server, and refuses a private address at any other origin.
 
 ### Private destinations
 
