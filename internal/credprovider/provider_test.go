@@ -258,6 +258,20 @@ func TestFetchSecretRefusals(t *testing.T) {
 	})
 }
 
+var fetchSecretMethods = [...]string{
+	credproviderpb.CredentialProvider_FetchSecret_FullMethodName,
+	"/substrate.credprovider.v1.CredentialProvider/FetchSecret",
+}
+
+// Both public RPC names must enforce the same credential access policy.
+func requireFetchSecretStatus(t *testing.T, conn *grpc.ClientConn, request *credproviderpb.FetchSecretRequest, want codes.Code) {
+	t.Helper()
+	for _, method := range fetchSecretMethods {
+		err := conn.Invoke(t.Context(), method, request, new(credproviderpb.FetchSecretResponse))
+		require.Equal(t, want, status.Code(err), "%s: %v", method, err)
+	}
+}
+
 // An EgressPolicy's credentialProvider reaches muster as
 // ate-secret://<authority>/<policy namespace>/<provider>/<use>: the same
 // answer as the two-segment form for an actor of that namespace, a refusal
@@ -300,20 +314,6 @@ func TestFetchSecretNamespaceQualifiedURI(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			requireFetchSecretStatus(t, conn, &credproviderpb.FetchSecretRequest{Uri: tc.uri, ActorSpiffeId: tc.actor}, tc.code)
 		})
-	}
-}
-
-var fetchSecretMethods = [...]string{
-	credproviderpb.CredentialProvider_FetchSecret_FullMethodName,
-	"/substrate.credprovider.v1.CredentialProvider/FetchSecret",
-}
-
-// Both public RPC names must enforce the same credential access policy.
-func requireFetchSecretStatus(t *testing.T, conn *grpc.ClientConn, request *credproviderpb.FetchSecretRequest, want codes.Code) {
-	t.Helper()
-	for _, method := range fetchSecretMethods {
-		err := conn.Invoke(t.Context(), method, request, new(credproviderpb.FetchSecretResponse))
-		require.Equal(t, want, status.Code(err), "%s: %v", method, err)
 	}
 }
 
