@@ -279,8 +279,13 @@ func (s *Service) start(ctx, connectCtx context.Context) error {
 		// registry and the event stream from disagreeing about whether the
 		// server is waiting for a user. It falls through to the failure
 		// handling below instead.
+		//
+		// A shared credential (spec.headersFrom) is excluded for the same
+		// reason: the 401 refuses the credential muster sent.
 		if authErr, ok := err.(*mcpserver.AuthRequiredError); ok {
-			if !s.definition.Auth.CanAuthenticateInteractively() {
+			if header := s.definition.SharedCredentialHeader(); header != "" {
+				err = &sharedCredentialRefusedError{header: header, authErr: authErr}
+			} else if !s.definition.Auth.CanAuthenticateInteractively() {
 				s.LogWarn("Server answered 401, but auth type %q has no interactive login: "+
 					"treating it as a connection failure. Check the signing region, the assumed role and its policy",
 					s.definition.Auth.Type)
@@ -381,6 +386,8 @@ func (s *Service) failStart(err error) error {
 		conflict := errors.Is(err, api.ErrAuthorizationServerConflict)
 		var unavailableErr *api.TokenEndpointUnavailableError
 		tokenEndpoint := errors.As(err, &unavailableErr)
+		var refusedCredentialErr *sharedCredentialRefusedError
+		credentialRefused := errors.As(err, &refusedCredentialErr)
 		retryAfter := retryAfterFromError(err)
 
 		s.failureMutex.Lock()
@@ -408,9 +415,10 @@ func (s *Service) failStart(err error) error {
 		// operator can tell an upstream 504 from a refused connection, and
 		// see when muster looks again, without the logs (issue #1163). A
 		// missing credentials Secret or a token endpoint that does not answer
-		// is not the MCP endpoint's fault: the server stays Failed, on the
-		// same schedule, and never reads unreachable.
-		if failures >= UnreachableThreshold && !credentials && !headerSecret && !pinSecret && !conflict && !tokenEndpoint {
+		// is not the MCP endpoint's fault, and an endpoint that refuses the
+		// shared credential is up: the server stays Failed, on the same
+		// schedule, and never reads unreachable.
+		if failures >= UnreachableThreshold && !credentials && !headerSecret && !pinSecret && !conflict && !tokenEndpoint && !credentialRefused {
 			s.UpdateState(services.StateUnreachable, services.HealthUnknown, err)
 			s.generateEvent(events.ReasonMCPServerFailed, events.EventData{
 				Error: fmt.Sprintf("server unreachable after %d consecutive failures (%s): %s", failures, schedule, err.Error()),
@@ -435,6 +443,10 @@ func (s *Service) failStart(err error) error {
 		case conflict:
 			s.generateEvent(events.ReasonMCPServerFailed, events.EventData{
 				Error: fmt.Sprintf("no sign-in works while another MCPServer describes its authorization server differently (%s): %s", schedule, err.Error()),
+			})
+		case credentialRefused:
+			s.generateEvent(events.ReasonMCPServerFailed, events.EventData{
+				Error: fmt.Sprintf("the server cannot connect until its shared credential is replaced (%s): %s", schedule, err.Error()),
 			})
 		case tokenEndpoint:
 			s.generateEvent(events.ReasonMCPServerFailed, events.EventData{
@@ -725,6 +737,16 @@ func (s *Service) UpdateConfiguration(newConfig interface{}) error {
 			}
 		}
 	}
+	// A server that no longer takes a person's sign-in keeps no entry that
+	// asks for one: the aggregator does not register it for every caller
+	// while that entry exists.
+	if s.definition.CanAuthenticateInteractively() && !newDef.CanAuthenticateInteractively() {
+		if aggregator := api.GetAggregator(); aggregator != nil {
+			if err := aggregator.DeregisterServer(s.GetName()); err != nil {
+				s.LogDebug("Nothing to deregister for the changed credential: %v", err)
+			}
+		}
+	}
 	s.definition = newDef
 	s.warnIfTimeoutClamped()
 	return nil
@@ -918,7 +940,10 @@ func (s *Service) GetServiceData() map[string]interface{} {
 	s.healthEventMutex.Unlock()
 
 	s.sessionAuthServiceData(data)
+	var refusedCredentialErr *sharedCredentialRefusedError
 	switch lastErr := s.GetLastError(); {
+	case errors.As(lastErr, &refusedCredentialErr):
+		data[api.ServiceDataFailureReason] = api.FailureReasonSharedCredentialRefused
 	case errors.Is(lastErr, api.ErrAuthorizationServerConflict):
 		data[api.ServiceDataFailureReason] = api.FailureReasonAuthorizationServerConflict
 	case errors.Is(lastErr, api.ErrPrincipalAudienceNotAllowed):
@@ -1360,9 +1385,12 @@ func (s *Service) isTransientConnectivityError(err error) bool {
 	// interactive path returns before the failure handling. For a machine
 	// identity that means the signing configuration or the credential is wrong,
 	// both of which change without a restart, so keep retrying with backoff.
+	// The same goes for a shared credential, whose Secret is read again at
+	// every attempt.
 	var machineErr *machineIdentityUnauthorizedError
+	var sharedErr *sharedCredentialRefusedError
 	var authErr *mcpserver.AuthRequiredError
-	if errors.As(err, &machineErr) || errors.As(err, &authErr) {
+	if errors.As(err, &machineErr) || errors.As(err, &sharedErr) || errors.As(err, &authErr) {
 		return true
 	}
 

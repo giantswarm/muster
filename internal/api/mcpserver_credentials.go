@@ -46,6 +46,49 @@ var ErrSecretOutsideNamespace = errors.New("an MCPServer outside muster's namesp
 // CRD's CEL rule on spec.headers names the same set.
 var credentialHeaders = []string{"Authorization", "Proxy-Authorization", "Cookie", "X-API-Key"}
 
+// credentialHeader returns the canonical spelling of name when its value is a
+// credential, "" otherwise.
+func credentialHeader(name string) string {
+	for _, credential := range credentialHeaders {
+		if strings.EqualFold(name, credential) {
+			return credential
+		}
+	}
+	return ""
+}
+
+// SharedCredentialHeader returns the header that carries the one credential
+// muster sends to the server for every caller, "" when there is none: a
+// credential header of spec.headersFrom, or of spec.headers in filesystem
+// mode, on a server whose auth names no credential of the caller's own. With
+// auth type oauth a person signs in, and such a header serves muster's own
+// connection only.
+func (m *MCPServer) SharedCredentialHeader() string {
+	if m.Auth != nil && (m.Auth.UsesSessionAuth() || (m.Auth.Type != "" && m.Auth.Type != "none")) {
+		return ""
+	}
+	for _, h := range m.HeadersFrom {
+		if credential := credentialHeader(h.Name); credential != "" {
+			return credential
+		}
+	}
+	for name, value := range m.Headers {
+		if credential := credentialHeader(name); credential != "" && value != "" {
+			return credential
+		}
+	}
+	return ""
+}
+
+// CanAuthenticateInteractively reports whether a person signing in can resolve
+// a 401 from the server. It is false where muster sends a credential of its
+// own: a machine identity (MCPServerAuth.CanAuthenticateInteractively) or a
+// shared credential. A 401 then refuses that credential, and only whoever
+// maintains it can put it right.
+func (m *MCPServer) CanAuthenticateInteractively() bool {
+	return m.Auth.CanAuthenticateInteractively() && m.SharedCredentialHeader() == ""
+}
+
 // urlUserInfo matches a URL with a user name or password. The CRD's CEL rule
 // on spec.url is the same regex: CEL's URL library has no user-info accessor.
 var urlUserInfo = regexp.MustCompile(`^[^:/?#]+://[^/?#]*@`)
@@ -70,13 +113,8 @@ func ValidateNoInlineCredential(serverType, rawURL string, headers, env map[stri
 		return nil
 	}
 	for name, value := range headers {
-		if value == "" {
-			continue
-		}
-		for _, credential := range credentialHeaders {
-			if strings.EqualFold(name, credential) {
-				return fmt.Errorf("%w: header %s holds a credential; put it in a Secret and refer to it in headersFrom", ErrCredentialInDefinition, credential)
-			}
+		if credential := credentialHeader(name); credential != "" && value != "" {
+			return fmt.Errorf("%w: header %s holds a credential; put it in a Secret and refer to it in headersFrom", ErrCredentialInDefinition, credential)
 		}
 	}
 	if urlUserInfo.MatchString(rawURL) {

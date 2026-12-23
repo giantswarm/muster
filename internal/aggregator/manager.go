@@ -1012,10 +1012,11 @@ func (am *AggregatorManager) registerPendingAuthFromService(service api.ServiceI
 	timeout, _ := serviceData["timeout"].(time.Duration)
 	maxCallDuration, _ := serviceData["maxCallDuration"].(time.Duration)
 
-	// Mirror the orchestrator hook's guard: an auth type with no login flow
+	// Mirror the orchestrator hook's guard: a server that no sign-in connects
 	// must not be registered for interactive authentication.
-	if !authConfig.CanAuthenticateInteractively() {
-		return fmt.Errorf("auth type of %s has no interactive login flow", service.GetName())
+	definition := &api.MCPServer{Auth: authConfig, Headers: headers, HeadersFrom: headersFrom}
+	if !definition.CanAuthenticateInteractively() {
+		return fmt.Errorf("%s has no interactive login flow", service.GetName())
 	}
 
 	return am.RegisterServerPendingAuth(PendingAuthRegistration{
