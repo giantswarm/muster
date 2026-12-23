@@ -57,6 +57,7 @@ func (e *TokenExchanger) exchangeIDJAG(ctx context.Context, request *ExchangeReq
 		return nil, err
 	}
 	client := e.idJAGHTTPClient
+	ctx = withIDJAGOrigins(ctx, source.Issuer, configuration.Resource)
 	metadata, err := e.discoverResourceAuthorizationServer(ctx, configuration.Issuer)
 	if err != nil {
 		return nil, err

@@ -32,7 +32,7 @@ func (m *Manager) resolveIDJAGSource(ctx context.Context, configuration *api.Tok
 	if configuration.IDJAG.Issuer == source.IssuerURL {
 		return nil, fmt.Errorf("an ID-JAG is redeemed at the resource authorization server, never back at Dex")
 	}
-	metadata, err := m.tokenExchanger.idJAGMetadataClient.DiscoverMetadata(ctx, source.IssuerURL)
+	metadata, err := m.tokenExchanger.idJAGMetadataClient.DiscoverMetadata(withIDJAGOrigins(ctx, source.IssuerURL), source.IssuerURL)
 	if err != nil || metadata.Issuer != source.IssuerURL {
 		return nil, &api.TokenEndpointUnavailableError{Endpoint: source.IssuerURL, Err: fmt.Errorf("ID-JAG source metadata discovery failed")}
 	}
