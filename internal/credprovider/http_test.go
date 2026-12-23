@@ -109,6 +109,7 @@ func TestBindRejectsBadRequests(t *testing.T) {
 		"unknown field":                   {"alice", `{"actor":"` + testActor + `","session":"s","providers":["github"],"subject":"bob"}`, http.StatusBadRequest},
 		"not an actor":                    {"alice", `{"actor":"spiffe://cluster.local/ns/x/sa/y","session":"s","providers":["github"]}`, http.StatusBadRequest},
 		"no session":                      {"alice", `{"actor":"` + testActor + `","providers":["github"]}`, http.StatusBadRequest},
+		"empty providers":                 {"alice", `{"actor":"` + testActor + `","session":"s","providers":[]}`, http.StatusBadRequest},
 		"not releasable":                  {"alice", `{"actor":"` + testActor + `","session":"s","providers":["login"]}`, http.StatusBadRequest},
 		"muster without the actor bearer": {"alice", `{"actor":"` + testActor + `","session":"s","providers":["muster"]}`, http.StatusBadRequest},
 	}
@@ -126,22 +127,15 @@ func TestBindRejectsBadRequests(t *testing.T) {
 // A bind without providers allows the actor every provider: the egress
 // policy it runs under decides which ones the gateway asks muster for.
 func TestBindWithoutProvidersAllowsEveryProvider(t *testing.T) {
-	for name, body := range map[string]string{
-		"absent": `{"actor":"` + testActor + `","session":"kagent/s1"}`,
-		"empty":  `{"actor":"` + testActor + `","session":"kagent/s1","providers":[]}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			p, store := newTestProvider(t, fakeGrants{})
-			rec := bind(t, p, "alice", body)
-			require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
-			b, err := store.Get(t.Context(), testActor)
-			require.NoError(t, err)
-			require.NotNil(t, b)
-			require.Empty(t, b.Providers)
-			require.True(t, b.Allows("github"))
-			require.True(t, b.Allows(MusterProvider))
-		})
-	}
+	p, store := newTestProvider(t, fakeGrants{})
+	rec := bind(t, p, "alice", `{"actor":"`+testActor+`","session":"kagent/s1"}`)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	b, err := store.Get(t.Context(), testActor)
+	require.NoError(t, err)
+	require.NotNil(t, b)
+	require.Nil(t, b.Providers)
+	require.True(t, b.Allows("github"))
+	require.True(t, b.Allows(MusterProvider))
 }
 
 func TestBindListsMusterWithTheActorBearer(t *testing.T) {

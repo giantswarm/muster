@@ -74,8 +74,9 @@ type Binding struct {
 	// Session names the Session, for the audit log.
 	Session string `json:"session"`
 	// Providers are the provider instances (credential URI first segment)
-	// the Session may use. Empty allows every provider: the egress policy
-	// the actor runs under decides which providers the gateway asks for.
+	// the Session may use. nil leaves that to the egress policy the actor
+	// runs under, which decides which providers the gateway asks for; an
+	// empty list allows none.
 	Providers []string `json:"providers"`
 	// Toolset is the agent's toolset at the Session's start: the inline
 	// selectors that bound every request the actor makes to muster. nil binds
@@ -123,10 +124,10 @@ type Binding struct {
 	BoundAt time.Time `json:"boundAt"`
 }
 
-// Allows reports whether the binding allows the provider: it lists no
-// providers, or it lists this one.
+// Allows reports whether the binding allows the provider: it carries no list,
+// or its list names this one.
 func (b *Binding) Allows(provider string) bool {
-	return len(b.Providers) == 0 || slices.Contains(b.Providers, provider)
+	return b.Providers == nil || slices.Contains(b.Providers, provider)
 }
 
 // Store keeps bindings keyed by actor SPIFFE id, each expiring ttl after its
