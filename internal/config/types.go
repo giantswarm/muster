@@ -597,7 +597,8 @@ type OAuthTokenExchangeClientConfig struct {
 
 	// AllowPrivateIPTokenEndpointHosts lists the token endpoint hostnames
 	// that may resolve to RFC 1918 and RFC 4193 addresses: a Dex behind an
-	// internal-only load balancer, as on a private management cluster.
+	// internal-only load balancer, as on a private management cluster. ID-JAG
+	// needs no entry for muster's own Dex or the MCP server.
 	// Loopback, link-local and unspecified addresses stay refused, and every
 	// other host keeps the SSRF guard. Hosts match exactly (no port, no
 	// wildcard), case-insensitively. With --extra-ca-file the listed hosts

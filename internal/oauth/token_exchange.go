@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/subtle"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/giantswarm/muster/v5/internal/api"
+	"github.com/giantswarm/muster/v5/internal/egress"
 	"github.com/giantswarm/muster/v5/pkg/logging"
 	pkgoauth "github.com/giantswarm/muster/v5/pkg/oauth"
 
@@ -90,6 +92,11 @@ func NewTokenExchangerWithOptions(opts TokenExchangerOptions) *TokenExchanger {
 		} else {
 			httpClient = oidc.NewSSRFSafeHTTPClient(oidc.DefaultHTTPTimeout, nil)
 		}
+	}
+	if !opts.AllowPrivateIP {
+		routed := *httpClient
+		routed.Transport = &trustedOriginTransport{platform: egress.Platform, guarded: cmp.Or(httpClient.Transport, http.DefaultTransport)}
+		httpClient = &routed
 	}
 
 	client := oidc.NewTokenExchangeClientWithOptions(oidc.TokenExchangeClientOptions{
