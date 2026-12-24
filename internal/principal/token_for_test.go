@@ -76,12 +76,15 @@ func TestTokenForFails(t *testing.T) {
 	tests := map[string]struct {
 		namespace, audience string
 		trusted, drop       bool
+		swap                string
 		want                string
 	}{
 		"an organization without a principal": {namespace: "org-other", audience: "beekeeper", trusted: true, want: "no organization principal is configured for namespace org-other"},
 		"a second scope in the audience":      {namespace: "org-bumblebee", audience: "beekeeper groups", trusted: true, want: `audience "beekeeper groups" is no Dex client ID`},
 		"a server that does not trust it":     {namespace: "org-bumblebee", audience: "beekeeper", want: "invalid_scope"},
 		"a token Dex issued for the client alone": {namespace: "org-bumblebee", audience: "beekeeper", trusted: true, drop: true,
+			want: "the token Dex issued is not for audience beekeeper"},
+		"a token Dex issued for another audience": {namespace: "org-bumblebee", audience: "beekeeper", trusted: true, swap: "pro",
 			want: "the token Dex issued is not for audience beekeeper"},
 	}
 	for name, tt := range tests {
@@ -90,7 +93,7 @@ func TestTokenForFails(t *testing.T) {
 			if tt.trusted {
 				dex.trust("beekeeper", "bumblebee-principal")
 			}
-			dex.dropAudience = tt.drop
+			dex.dropAudience, dex.swapAudience = tt.drop, tt.swap
 			r := tokenForRegistry(t, dex, &clock{now: time.Now()})
 			token, err := r.TokenFor(context.Background(), tt.namespace, tt.audience, beekeeperURL)
 			if err == nil || !strings.Contains(err.Error(), tt.want) || token != "" {

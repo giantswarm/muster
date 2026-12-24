@@ -1,0 +1,105 @@
+name: Mutation tests
+
+# Makes small changes (mutants) to the code of a few security-related packages
+# and runs the Go tests against each one. A mutant that survives shows
+# behaviour that no Go test checks. The job reports and never fails on a
+# survivor, and it does not run on pull requests.
+#
+# `go test` does not run the scenarios of `muster test`, so look for a scenario
+# that covers a survivor before adding a Go test for it.
+#
+# Keep the runner a standard one: GitHub bills larger runners in public
+# repositories too.
+
+on:
+  schedule:
+    # Tuesday to Sunday: the code changed since the previous night.
+    - cron: '17 1 * * 0,2-6'
+    # Monday: the packages in full.
+    - cron: '17 1 * * 1'
+  workflow_dispatch:
+    inputs:
+      since:
+        description: 'Only mutate code changed since this git date, for example "3 days ago". Empty: everything.'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-tests
+  cancel-in-progress: false
+
+jobs:
+  gremlins:
+    name: ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - principal
+          - toolset
+          - approval
+          - credprovider
+          - oauth/store
+    env:
+      PACKAGE: ${{ matrix.package }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # --diff needs the history
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install Gremlins
+        run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.0
+
+      - name: Run Gremlins
+        env:
+          # An hour or two more than a day, for a schedule that starts late.
+          SINCE: ${{ github.event.schedule == '17 1 * * 0,2-6' && '26 hours ago' || inputs.since }}
+        run: |
+          args=(--output "$RUNNER_TEMP/report.json")
+          if [ -n "$SINCE" ]; then
+            base="$(git rev-list -1 --first-parent --before="$SINCE" HEAD)"
+            args+=(--diff "$base")
+          fi
+          code=0
+          gremlins unleash "${args[@]}" "./internal/$PACKAGE" || code=$?
+          # 20: the changed Go files are all in other packages.
+          if [ "$code" -ne 0 ] && [ "$code" -ne 20 ]; then
+            exit "$code"
+          fi
+
+      - name: Summarize
+        run: |
+          jq -r --arg package "$PACKAGE" '
+            [.files[]? | .file_name as $f | .mutations[] | . + {file: $f}] as $all
+            | ($all | map(select(.status == "LIVED"))) as $lived
+            | "## \($package)",
+              "",
+              "\(.mutants_killed) killed, \(.mutants_lived) survived, \(.mutants_not_covered) not covered, \(.mutants_timed_out + .mutants_run_timed_out) timed out.",
+              "",
+              (if ($lived | length) > 0 then
+                "| Survivor | Original | Mutated |", "|---|---|---|",
+                ($lived[] | "| \(.file):\(.line) | `\(.original | gsub("^\\s+|\\s+$"; "") | gsub("\\|"; "\\|"))` | `\(.mutated | gsub("^\\s+|\\s+$"; "") | gsub("\\|"; "\\|"))` |")
+              else empty end)
+          ' "$RUNNER_TEMP/report.json" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set the artifact name
+        id: artifact
+        run: echo "name=mutation-report-${PACKAGE//\//-}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: ${{ runner.temp }}/report.json

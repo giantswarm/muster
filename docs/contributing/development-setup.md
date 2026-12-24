@@ -45,6 +45,13 @@ Scenarios live in `internal/testing/scenarios/*.yaml`; [Testing](testing/README.
 the framework and [Writing scenarios](testing/scenarios.md) the schema. A failing scenario is a
 bug in the code, not in the scenario.
 
+The [mutation tests](https://github.com/giantswarm/muster/actions/workflows/mutation-tests.yaml)
+workflow changes the code of a few security-related packages in small ways and reports the changes
+that no Go test catches. It runs at night, not on pull requests. For one package on your machine, run
+`gremlins unleash ./internal/principal` with [Gremlins](https://gremlins.dev). It does not run the
+scenarios, so look for a scenario that covers a reported change before you add a Go test. If the
+change has no effect worth a test, put `//nomutant:<type> <reason>` on the line.
+
 Unit tests never sleep and never use timers to hide a race; new code comes with tests, and the
 project holds coverage at eighty percent or more for new code.
 
