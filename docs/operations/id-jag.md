@@ -45,9 +45,9 @@ A backend whose authorization server is on another origin, or whose metadata lis
         issuer: https://authorization.example.com/
 ```
 
-ID-JAG mode reuses `oauth.server.dex`, the Dex client to which the person's muster login ID token was issued. It discovers Dex's token endpoint from that installation configuration. Per-server Dex endpoints and credential references are refused, so an MCPServer cannot send muster's client secret elsewhere. Configure the Dex client's ID-JAG policy for the backend issuer and scopes. Omit `scopes` to use the IdP's default policy; otherwise name backend permissions explicitly. Existing definitions that already store OIDC scope defaults must update that field to the backend's scopes. When pinning `resource`, use the backend's advertised protected resource identifier, which may differ from its MCP transport URL. The client ID muster authenticates as, by default its metadata document URL, must match the ID-JAG's `client_id`, including any Dex audience-specific client mapping. The backend must use JWT access tokens when running mcp-oauth's ID-JAG server implementation.
+Without `dexTokenEndpoint`, ID-JAG mode reuses `oauth.server.dex`, the Dex client to which the person's muster login ID token was issued. It discovers Dex's token endpoint from that installation configuration, and refuses `expectedIssuer` and `clientCredentialsSecretRef`, so an MCPServer cannot send muster's client secret elsewhere. That serves only people signed in to muster itself: see [Callers of another client or Dex](#callers-of-another-client-or-dex) for the others. Configure the Dex client's ID-JAG policy for the backend issuer and scopes. Omit `scopes` to use the IdP's default policy; otherwise name backend permissions explicitly. Existing definitions that already store OIDC scope defaults must update that field to the backend's scopes. When pinning `resource`, use the backend's advertised protected resource identifier, which may differ from its MCP transport URL. The client ID muster authenticates as, by default its metadata document URL, must match the ID-JAG's `client_id`, including any Dex audience-specific client mapping. The backend must use JWT access tokens when running mcp-oauth's ID-JAG server implementation.
 
-Muster refreshes an expired or expiring login ID token before acquisition. It rejects a token from another issuer, subject or client and does not use a resource bearer as the Dex subject. ID-JAG mode does not accept delegated callers, forward the login token, request cross-client audience scopes or present an ID-JAG back at Dex.
+Muster refreshes an expired or expiring login ID token before acquisition. Without an exchange first, it rejects a token from another issuer or client. It always rejects a token of another subject and does not use a resource bearer as the Dex subject. ID-JAG mode does not accept delegated callers, forward the login token, request cross-client audience scopes or present an ID-JAG back at Dex.
 
 Requests to the origin of muster's own Dex and of the MCPServer's `url` may go to a private address and need no setting: the operator chose both. Any other origin, such as a pinned issuer, a token endpoint on another host or a redirect target, must resolve to a public address, unless `oauth.mcpClient.tokenExchange.allowPrivateIPTokenEndpointHosts` lists its host. Custom CA and proxy settings follow the [outbound policy](outbound.md). The installation's Dex client secret is sent only to its own discovered token endpoint, never to the backend.
 
@@ -56,6 +56,30 @@ The final access token is cached by person, namespaced MCPServer, source credent
 `muster_forwarded_tokens_total`, labelled `mcpserver_name`, counts outgoing requests with the person's identity token in `Authorization` or `X-Muster-Id-Token`, including legacy Dex exchanges. ID-JAG resource tokens do not increment it. Use a zero rate over a representative traffic window when checking whether a backend's callers have stopped forwarding.
 
 `idJAG`, `clientAssertionKeyVersion` and the metric are Muster configuration and instrumentation names. `issuer`, `resource`, `client_id`, `scope`, `private_key_jwt` and the JWT bearer grant come from the linked OAuth specifications. `connectorId` selects Dex's `connector_id` extension. It is optional: without it, requests send no `connector_id` and Dex reads the connector from the subject ID token, so people signed in through any connector are served. That needs Dex 2.46.1-gs.9 or later; an older Dex refuses the request with `missing_connector_id`. Dex refuses a connector other than the one the subject token was issued through, so set `connectorId` only to serve people signed in through that one connector. This mode requires Dex's ID-JAG support and matching issuer/client policy; it is not supported by every OAuth provider.
+
+## Callers of another client or Dex
+
+Dex issues an ID-JAG only for an ID token issued to the client that asks ([ID-JAG draft-06 section 4.3.3](https://www.ietf.org/archive/id/draft-ietf-oauth-identity-assertion-authz-grant-06.html#section-4.3.3) requires the token's audience to match that client). The token of a portal, or of a client that calls muster with its own Dex token, was issued to that client, and a remote Dex knows only its own tokens. For these, set `dexTokenEndpoint`, `connectorId` and `clientCredentialsSecretRef` next to `idJAG`. Muster then exchanges every caller's token at that Dex first (RFC 8693, as for a server without `idJAG`) and requests the ID-JAG there with the exchanged token, as the same client:
+
+```yaml
+    tokenExchange:
+      enabled: true
+      dexTokenEndpoint: https://dex.example.com/token
+      connectorId: self
+      clientCredentialsSecretRef:
+        name: muster-dex-exchange
+      idJAG: {}
+```
+
+On a remote Dex, `connectorId` is the OIDC connector that trusts muster's Dex. On muster's own Dex it is an OIDC connector whose issuer is that Dex itself. Configure that connector and the clients of that Dex as follows:
+
+- `grantTypes` with `urn:ietf:params:oauth:grant-type:token-exchange` only, so the connector is not on the login page.
+- `clientID` set to muster's client and `validateTokenExchangeAudience: true`, so only tokens addressed to muster are exchanged. A portal requests such a token with the scope `audience:server:client_id:<muster's client>` and is listed in the `trustedPeers` of that client.
+- `allowedConnectors` on every client that may exchange tokens. A client without the list can use this connector too, and gets a token for any person whose token it holds.
+
+The exchange asks for the identity scopes `openid profile email groups`; `scopes` still names backend permissions. The exchanged token must be a live ID token issued to that client by `expectedIssuer` (by default the endpoint without `/token`). The person's `sub` changes with the exchange, and is the same for one person whichever client they came through only if their token's `sub` is. A backend that stores data by `sub` sees a new person when a server is switched to this mode.
+
+Delegated callers are refused in this mode too. A renewal starts again from the caller's current token, so access ends with the backend token once muster can no longer refresh the caller's login. Muster's own Dex may be on a private address without a setting; a remote one needs an `allowPrivateIPTokenEndpointHosts` entry.
 
 ## Discovery and pins
 

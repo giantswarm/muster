@@ -150,6 +150,8 @@ func TestTokenExchangeAuditDetailsNameTheConnectorSent(t *testing.T) {
 	require.Equal(t, "issuer=https://backend.example.com", tokenExchangeAuditDetails(idJAG))
 	idJAG.ConnectorID = "employees"
 	require.Equal(t, "issuer=https://backend.example.com connector=employees", tokenExchangeAuditDetails(idJAG))
+	idJAG.DexTokenEndpoint = "https://dex.example.com/token"
+	require.Equal(t, "issuer=https://backend.example.com endpoint=https://dex.example.com/token connector=employees", tokenExchangeAuditDetails(idJAG))
 	exchange := &api.TokenExchangeConfig{Enabled: true, DexTokenEndpoint: "https://dex.example.com/token", ConnectorID: "remote"}
 	require.Equal(t, "endpoint=https://dex.example.com/token connector=remote", tokenExchangeAuditDetails(exchange))
 }

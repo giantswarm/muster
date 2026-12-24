@@ -11,16 +11,16 @@ import (
 )
 
 func (e *TokenExchanger) probeIDJAG(ctx context.Context, configuration *api.TokenExchangeConfig) error {
-	source := configuration.IDJAGSource
-	if source == nil {
-		return fmt.Errorf("ID-JAG source is not configured")
+	idp := configuration.IdP
+	if idp == nil {
+		return fmt.Errorf("ID-JAG IdP authorization server is not resolved")
 	}
 	signer, keyID, err := e.clientAssertionKey()
 	if err != nil {
 		return &api.TokenExchangeCredentialsError{Err: err}
 	}
-	ctx = withTrustedOrigins(ctx, source.Issuer, configuration.IDJAG.Resource)
-	probeError := e.Probe(ctx, &api.TokenExchangeConfig{Enabled: true, DexTokenEndpoint: source.TokenEndpoint, ConnectorID: configuration.ConnectorID, ClientID: source.ClientID, ClientSecret: source.ClientSecret})
+	ctx = withIDJAGOrigins(ctx, configuration)
+	probeError := e.Probe(ctx, &api.TokenExchangeConfig{Enabled: true, DexTokenEndpoint: idp.TokenEndpoint, ConnectorID: configuration.ConnectorID, ClientID: idp.ClientID, ClientSecret: idp.ClientSecret})
 	switch api.ClassifyTokenExchangeError(probeError) {
 	case api.TokenExchangeFailureNone:
 	case api.TokenExchangeFailureConnector:

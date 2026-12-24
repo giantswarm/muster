@@ -672,7 +672,7 @@ type MCPServerAuthAuthorizationServer struct {
 //	    getUserInfo: true
 //	    insecureEnableGroups: true
 //
-// +kubebuilder:validation:XValidation:rule="!has(self.idJAG) || (self.enabled && !has(self.dexTokenEndpoint) && !has(self.expectedIssuer) && !has(self.clientCredentialsSecretRef))",message="ID-JAG requires enabled exchange; it uses muster's own Dex endpoints and credentials"
+// +kubebuilder:validation:XValidation:rule="!has(self.idJAG) || (self.enabled && (has(self.dexTokenEndpoint) ? has(self.connectorId) && has(self.clientCredentialsSecretRef) : !has(self.expectedIssuer) && !has(self.clientCredentialsSecretRef)))",message="ID-JAG requires enabled exchange; dexTokenEndpoint needs connectorId and clientCredentialsSecretRef, and without it muster's own Dex client is used"
 type TokenExchangeConfig struct {
 	// IDJAG obtains the backend's own access token with an identity assertion grant.
 	// +optional
@@ -684,7 +684,11 @@ type TokenExchangeConfig struct {
 
 	// DexTokenEndpoint is the URL used to connect to the remote cluster's Dex token endpoint.
 	// This may differ from the issuer URL when access goes through a proxy.
-	// Required when Enabled is true and IDJAG is unset.
+	// Required when Enabled is true and IDJAG is unset. With IDJAG it is
+	// optional: set, the caller's token is exchanged here first, through
+	// ConnectorID and with ClientCredentialsSecretRef, and the ID-JAG is
+	// requested here with the result, so callers whose token was issued to
+	// another client or by another Dex are served too.
 	// Example: https://dex.cluster-b.example.com/token (direct)
 	// Example: https://dex-cluster.proxy.example.com/token (via proxy)
 	// +kubebuilder:validation:Pattern=`^https://[^\s/$.?#].[^\s]*$`
@@ -703,9 +707,9 @@ type TokenExchangeConfig struct {
 	// Required for a person's exchange. A delegated caller's exchange sends
 	// none: it goes to the Dex that issued the delegated token, which verifies
 	// it with its own keys, so a server only delegated callers reach may leave
-	// it empty. With IDJAG it is optional: unset, no connector_id is sent and
-	// Dex reads the connector from the subject token; set, Dex serves only
-	// people signed in through that connector.
+	// it empty. With IDJAG and no DexTokenEndpoint it is optional: unset, no
+	// connector_id is sent and Dex reads the connector from the subject token;
+	// set, Dex serves only people signed in through that connector.
 	// Example: "cluster-a-dex"
 	// +kubebuilder:validation:Pattern="^[a-zA-Z][a-zA-Z0-9_-]*$"
 	ConnectorID string `json:"connectorId,omitempty" yaml:"connectorId,omitempty"`
