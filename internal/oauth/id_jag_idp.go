@@ -17,8 +17,8 @@ func WithClientAssertionKeyEncryptor(encryptor *security.Encryptor) ManagerOptio
 }
 
 // WithSignInDex supplies the Dex client used by muster's own sign-in.
-func WithSignInDex(provider config.DexConfig) ManagerOption {
-	return func(options *managerOptions) { options.signInDex = &provider }
+func WithSignInDex(dex config.DexConfig) ManagerOption {
+	return func(options *managerOptions) { options.signInDex = &dex }
 }
 
 // resolveIdP returns a copy of configuration that names the IdP Authorization
@@ -27,9 +27,9 @@ func (m *Manager) resolveIdP(ctx context.Context, configuration *api.TokenExchan
 	if err := api.ValidateResolvedIDJAG(&api.MCPServerAuth{Type: api.MCPServerAuthTypeOAuth, TokenExchange: configuration}); err != nil {
 		return nil, err
 	}
-	resolve := m.signInIdP
+	resolve := m.resolveSignInIdP
 	if configuration.ExchangesCallerTokenFirst() {
-		resolve = m.exchangeIdP
+		resolve = m.resolveExchangeIdP
 	}
 	idp, err := resolve(ctx, configuration)
 	if err != nil {
@@ -43,8 +43,8 @@ func (m *Manager) resolveIdP(ctx context.Context, configuration *api.TokenExchan
 	return &resolved, nil
 }
 
-// signInIdP is muster's own Dex with its sign-in client.
-func (m *Manager) signInIdP(ctx context.Context, _ *api.TokenExchangeConfig) (*api.IdPAuthorizationServer, error) {
+// resolveSignInIdP returns muster's own Dex with its sign-in client.
+func (m *Manager) resolveSignInIdP(ctx context.Context, _ *api.TokenExchangeConfig) (*api.IdPAuthorizationServer, error) {
 	dex := m.signInDex
 	if dex == nil || dex.IssuerURL == "" || dex.ClientID == "" || dex.ClientSecret == "" {
 		return nil, fmt.Errorf("ID-JAG requires muster's own Dex sign-in client")
@@ -56,9 +56,9 @@ func (m *Manager) signInIdP(ctx context.Context, _ *api.TokenExchangeConfig) (*a
 	return &api.IdPAuthorizationServer{Issuer: dex.IssuerURL, TokenEndpoint: metadata.TokenEndpoint, ClientID: dex.ClientID, ClientSecret: dex.ClientSecret, IsSignInDex: true}, nil
 }
 
-// exchangeIdP is the Dex and client that exchange the caller's token first.
+// resolveExchangeIdP returns the Dex and client that exchange the caller's token first.
 // Its token endpoint is configured, so nothing is discovered.
-func (m *Manager) exchangeIdP(_ context.Context, configuration *api.TokenExchangeConfig) (*api.IdPAuthorizationServer, error) {
+func (m *Manager) resolveExchangeIdP(_ context.Context, configuration *api.TokenExchangeConfig) (*api.IdPAuthorizationServer, error) {
 	if configuration.ClientID == "" || configuration.ClientSecret == "" {
 		return nil, &api.TokenExchangeCredentialsError{Err: fmt.Errorf("an ID-JAG after a token exchange requires the client credentials of that exchange")}
 	}
