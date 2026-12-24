@@ -18,9 +18,9 @@ import (
 func TestCreateHTTPMux_Origin(t *testing.T) {
 	for _, path := range []string{"/mcp", "/sse", "/message"} {
 		for _, test := range []struct {
-			name        string
-			origins     []string
-			refused     bool
+			name    string
+			origins []string
+			refused bool
 		}{
 			{name: "no Origin"},
 			{name: "same origin", origins: []string{"https://muster.example.com"}},
