@@ -117,8 +117,8 @@ func idJAGFixture(t *testing.T) (*TokenExchanger, *ExchangeRequest, *atomic.Int3
 	exchanger := NewTokenExchangerWithOptions(TokenExchangerOptions{AllowPrivateIP: true, HTTPClient: &http.Client{Transport: transport}, ClientAssertionSigner: key})
 	exchange = &ExchangeRequest{UserID: "alice", SubjectToken: idJAGSubject(t, "alice"), Config: &api.TokenExchangeConfig{
 		Enabled: true, ConnectorID: "local", Scopes: "openid email", ServerName: "platform/backend",
-		IDJAGSource: &api.IDJAGSource{Issuer: "https://dex.test", TokenEndpoint: "https://dex.test/token", ClientID: "muster-dex", ClientSecret: "dex-secret"},
-		IDJAG:       &api.IDJAGConfig{Issuer: "https://backend.test", Resource: "https://backend.test/mcp", ClientID: "muster"},
+		IdP:   &api.IdPAuthorizationServer{Issuer: "https://dex.test", TokenEndpoint: "https://dex.test/token", ClientID: "muster-dex", ClientSecret: "dex-secret", Own: true},
+		IDJAG: &api.IDJAGConfig{Issuer: "https://backend.test", Resource: "https://backend.test/mcp", ClientID: "muster"},
 	}}
 	return exchanger, exchange, calls
 }
@@ -197,7 +197,7 @@ func TestIDJAGRejectsUnboundRequests(t *testing.T) {
 		"resource absent":      func(request *ExchangeRequest) { request.Config.IDJAG.Resource = "" },
 		"server absent":        func(request *ExchangeRequest) { request.Config.ServerName = "" },
 		"different subject":    func(request *ExchangeRequest) { request.UserID = "bob" },
-		"different Dex client": func(request *ExchangeRequest) { request.Config.IDJAGSource.ClientID = "another-client" },
+		"different Dex client": func(request *ExchangeRequest) { request.Config.IdP.ClientID = "another-client" },
 		"delegation": func(request *ExchangeRequest) {
 			request.Config.Delegation = &api.TokenExchangeDelegation{ActorToken: "actor"}
 		},

@@ -552,8 +552,11 @@ func ShouldUseTokenExchange(serverInfo *ServerInfo) bool {
 
 // tokenExchangeAuditDetails names where muster obtained a token: the ID-JAG
 // issuer and the configured connector, if any (without one Dex reads it from
-// the subject token), else the Dex token endpoint and the configured connector.
+// the subject token), with the Dex token endpoint of an exchange before it, else the Dex token endpoint and the configured connector.
 func tokenExchangeAuditDetails(config *api.TokenExchangeConfig) string {
+	if config.ExchangesCallerTokenFirst() {
+		return fmt.Sprintf("issuer=%s endpoint=%s connector=%s", config.IDJAG.Issuer, config.DexTokenEndpoint, config.ConnectorID)
+	}
 	if config.IDJAG != nil {
 		if config.ConnectorID == "" {
 			return "issuer=" + config.IDJAG.Issuer

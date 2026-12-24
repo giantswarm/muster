@@ -22,21 +22,72 @@ func validateIDJAGRequest(request *ExchangeRequest) error {
 	if err := api.ValidateResolvedIDJAG(&api.MCPServerAuth{Type: api.MCPServerAuthTypeOAuth, TokenExchange: configuration}); err != nil {
 		return err
 	}
-	source := configuration.IDJAGSource
-	if configuration.Delegation != nil || configuration.ServerName == "" || source == nil || source.ClientID == "" || source.ClientSecret == "" || source.Issuer == "" || source.TokenEndpoint == "" {
+	idp := configuration.IdP
+	if configuration.Delegation != nil || configuration.ServerName == "" || idp == nil || idp.ClientID == "" || idp.ClientSecret == "" || idp.Issuer == "" || idp.TokenEndpoint == "" {
 		return fmt.Errorf("ID-JAG requires a named server and Dex client credentials; delegation is not supported")
 	}
-	var claims struct {
-		jwt.RegisteredClaims
-		AuthorizedParty string          `json:"azp"`
-		Actor           json.RawMessage `json:"act"`
+	claims, err := parseIdentityAssertion(request.SubjectToken)
+	if err != nil || claims.Subject != request.UserID || !claims.isLive() || claims.isDelegated() || configuration.IDJAG.Issuer == idp.Issuer {
+		return errIdentityAssertion
 	}
-	_, _, err := jwt.NewParser().ParseUnverified(request.SubjectToken, &claims)
-	clientMatches := claims.AuthorizedParty == source.ClientID || (claims.AuthorizedParty == "" && len(claims.Audience) == 1 && claims.Audience[0] == source.ClientID)
-	if err != nil || claims.Issuer != source.Issuer || claims.Subject != request.UserID || !clientMatches || claims.ExpiresAt == nil || !claims.ExpiresAt.After(time.Now()) || len(claims.Actor) != 0 || configuration.IDJAG.Issuer == source.Issuer {
-		return fmt.Errorf("ID-JAG requires the person's live ID token issued to the requesting Dex client")
+	if !configuration.ExchangesCallerTokenFirst() && !claims.issuedTo(idp) {
+		return errIdentityAssertion
 	}
 	return nil
+}
+
+var errIdentityAssertion = errors.New("ID-JAG requires the person's live ID token issued to the requesting Dex client")
+
+// identityAssertionClaims are the claims, read without verification, that decide
+// whether the IdP would accept an ID token as the identity assertion of an
+// ID-JAG request (draft-ietf-oauth-identity-assertion-authz-grant-06 section 4.3).
+type identityAssertionClaims struct {
+	jwt.RegisteredClaims
+	AuthorizedParty string          `json:"azp"`
+	Actor           json.RawMessage `json:"act"`
+}
+
+func parseIdentityAssertion(token string) (*identityAssertionClaims, error) {
+	claims := &identityAssertionClaims{}
+	_, _, err := jwt.NewParser().ParseUnverified(token, claims)
+	return claims, err
+}
+
+func (c *identityAssertionClaims) isLive() bool {
+	return c.ExpiresAt != nil && c.ExpiresAt.After(time.Now())
+}
+
+func (c *identityAssertionClaims) isDelegated() bool { return len(c.Actor) != 0 }
+
+func (c *identityAssertionClaims) issuedTo(idp *api.IdPAuthorizationServer) bool {
+	clientMatches := c.AuthorizedParty == idp.ClientID || (c.AuthorizedParty == "" && len(c.Audience) == 1 && c.Audience[0] == idp.ClientID)
+	return clientMatches && c.Issuer == idp.Issuer
+}
+
+// identityAssertion returns the ID token to request the ID-JAG with and the
+// connector_id to send. After an exchange that is the exchanged token, whose
+// connector Dex reads from the token itself.
+func (e *TokenExchanger) identityAssertion(ctx context.Context, request *ExchangeRequest) (token, connectorID string, err error) {
+	if !request.Config.ExchangesCallerTokenFirst() {
+		return request.SubjectToken, request.Config.ConnectorID, nil
+	}
+	// Scopes name backend permissions; the exchange asks for the identity scopes.
+	configuration := *request.Config
+	configuration.IDJAG, configuration.IdP, configuration.Scopes = nil, nil, ""
+	exchange := *request
+	exchange.Config = &configuration
+	if request.ForceRefresh {
+		e.ClearCache(&exchange)
+	}
+	result, err := e.Exchange(ctx, &exchange)
+	if err != nil {
+		return "", "", err
+	}
+	claims, err := parseIdentityAssertion(result.AccessToken)
+	if err != nil || !claims.isLive() || claims.isDelegated() || !claims.issuedTo(request.Config.IdP) {
+		return "", "", fmt.Errorf("the token exchange before the ID-JAG returned no live ID token issued to its client")
+	}
+	return result.AccessToken, "", nil
 }
 
 func (e *TokenExchanger) exchangeIDJAG(ctx context.Context, request *ExchangeRequest) (*ExchangeResult, error) {
@@ -51,21 +102,25 @@ func (e *TokenExchanger) exchangeIDJAG(ctx context.Context, request *ExchangeReq
 		}
 	}
 	configuration := request.Config.IDJAG
-	source := request.Config.IDJAGSource
+	idp := request.Config.IdP
 	clientID, err := e.resolveIDJAGClientID(configuration)
 	if err != nil {
 		return nil, err
 	}
 	client := e.idJAGHTTPClient
-	ctx = withTrustedOrigins(ctx, source.Issuer, configuration.Resource)
+	ctx = withIDJAGOrigins(ctx, request.Config)
 	metadata, err := e.discoverResourceAuthorizationServer(ctx, configuration.Issuer)
+	if err != nil {
+		return nil, err
+	}
+	subjectToken, connectorID, err := e.identityAssertion(ctx, request)
 	if err != nil {
 		return nil, err
 	}
 	response, err := oidc.NewIDJAGClient(oidc.TokenExchangeClientOptions{HTTPClient: client, AllowPrivateIP: e.allowPrivateIP}).Exchange(ctx, oidc.IDJAGRequest{
 		TokenExchange: oidc.TokenExchangeRequest{
-			TokenEndpoint: source.TokenEndpoint, SubjectToken: request.SubjectToken, SubjectTokenType: oidc.TokenTypeIDToken,
-			ConnectorID: request.Config.ConnectorID, Scope: request.Config.Scopes, ClientID: source.ClientID, ClientSecret: source.ClientSecret,
+			TokenEndpoint: idp.TokenEndpoint, SubjectToken: subjectToken, SubjectTokenType: oidc.TokenTypeIDToken,
+			ConnectorID: connectorID, Scope: request.Config.Scopes, ClientID: idp.ClientID, ClientSecret: idp.ClientSecret,
 		},
 		Issuer: configuration.Issuer, TokenEndpoint: metadata.TokenEndpoint, Resource: configuration.Resource,
 		ClientID: clientID, ClientAssertionSigner: signer, ClientAssertionKeyID: keyID,
