@@ -17,7 +17,21 @@ func TestValidateIDJAG(t *testing.T) {
 		},
 		"http resource":   func(auth *MCPServerAuth) { auth.TokenExchange.IDJAG.Resource = "http://backend.test/mcp" },
 		"userinfo issuer": func(auth *MCPServerAuth) { auth.TokenExchange.IDJAG.Issuer = "https://user@backend.test/" },
-		"source endpoint": func(auth *MCPServerAuth) { auth.TokenExchange.DexTokenEndpoint = "https://other.test/token" },
+		"exchange first": func(auth *MCPServerAuth) {
+			auth.TokenExchange.DexTokenEndpoint = "https://other.test/token"
+			auth.TokenExchange.ClientCredentialsSecretRef = &ClientCredentialsSecretRef{Name: "dex"}
+		},
+		"exchange without credentials": func(auth *MCPServerAuth) { auth.TokenExchange.DexTokenEndpoint = "https://other.test/token" },
+		"exchange without connector": func(auth *MCPServerAuth) {
+			auth.TokenExchange.DexTokenEndpoint = "https://other.test/token"
+			auth.TokenExchange.ClientCredentialsSecretRef = &ClientCredentialsSecretRef{Name: "dex"}
+			auth.TokenExchange.ConnectorID = ""
+		},
+		"exchange over http": func(auth *MCPServerAuth) {
+			auth.TokenExchange.DexTokenEndpoint = "http://other.test/token"
+			auth.TokenExchange.ClientCredentialsSecretRef = &ClientCredentialsSecretRef{Name: "dex"}
+		},
+		"expected issuer without exchange": func(auth *MCPServerAuth) { auth.TokenExchange.ExpectedIssuer = "https://other.test" },
 		"source credentials": func(auth *MCPServerAuth) {
 			auth.TokenExchange.ClientCredentialsSecretRef = &ClientCredentialsSecretRef{Name: "dex"}
 		},
@@ -30,7 +44,7 @@ func TestValidateIDJAG(t *testing.T) {
 			auth := &MCPServerAuth{Type: MCPServerAuthTypeOAuth, TokenExchange: &TokenExchangeConfig{Enabled: true, ConnectorID: "local", IDJAG: &IDJAGConfig{Issuer: "https://backend.test/", Resource: "https://backend.test/mcp", ClientID: "muster"}}}
 			mutate(auth)
 			err := ValidateIDJAG(auth)
-			if name == "valid" || name == "no connector" || name == "discovered resource" || name == "discovered issuer and resource" {
+			if name == "valid" || name == "exchange first" || name == "no connector" || name == "discovered resource" || name == "discovered issuer and resource" {
 				require.NoError(t, err)
 			} else {
 				require.Error(t, err)

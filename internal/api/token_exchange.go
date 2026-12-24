@@ -55,6 +55,6 @@ func (c TokenExchangeConfig) SpecOnly() TokenExchangeConfig {
 	c.ClientSecret = ""
 	c.Delegation = nil
 	c.ServerName = ""
-	c.IDJAGSource = nil
+	c.IdP = nil
 	return c
 }

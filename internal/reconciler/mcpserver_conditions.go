@@ -153,7 +153,10 @@ func awaitingSessionMessage(auth *api.MCPServerAuth, data map[string]interface{}
 				issuer = fmt.Sprintf("issuer %q", auth.TokenExchange.IDJAG.Issuer)
 			}
 			mechanism = "each caller's ID token is exchanged at Dex for an ID-JAG, then for an access token at " + issuer
-			if auth.TokenExchange.ConnectorID != "" {
+			if auth.TokenExchange.ExchangesCallerTokenFirst() {
+				mechanism = fmt.Sprintf("each caller's token is exchanged (RFC 8693) at %s through connector %q, the result there for an ID-JAG, then for an access token at %s",
+					auth.TokenExchange.DexTokenEndpoint, auth.TokenExchange.ConnectorID, issuer)
+			} else if auth.TokenExchange.ConnectorID != "" {
 				mechanism += fmt.Sprintf(", for people signed in through connector %q only", auth.TokenExchange.ConnectorID)
 			}
 		}

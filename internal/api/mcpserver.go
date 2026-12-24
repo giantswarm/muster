@@ -364,8 +364,8 @@ type TokenExchangeConfig struct {
 	// ServerName is the namespaced server key used to isolate cached tokens.
 	ServerName string `yaml:"-" json:"-"`
 
-	// IDJAGSource is resolved from muster's own sign-in configuration.
-	IDJAGSource *IDJAGSource `yaml:"-" json:"-"`
+	// IdP issues the ID-JAG; resolved per exchange.
+	IdP *IdPAuthorizationServer `yaml:"-" json:"-"`
 
 	// Enabled determines whether token exchange should be attempted.
 	// Default: false
@@ -373,7 +373,11 @@ type TokenExchangeConfig struct {
 
 	// DexTokenEndpoint is the URL used to connect to the remote cluster's Dex token endpoint.
 	// This may differ from the issuer URL when access goes through a proxy.
-	// Required when Enabled is true and IDJAG is unset.
+	// Required when Enabled is true and IDJAG is unset. With IDJAG it is
+	// optional: set, the caller's token is exchanged here first, through
+	// ConnectorID and with ClientCredentialsSecretRef, and the ID-JAG is
+	// requested here with the result, so callers whose token was issued to
+	// another client or by another Dex are served too.
 	// Example: https://dex.cluster-b.example.com/token (direct)
 	// Example: https://dex-cluster.proxy.example.com/token (via proxy)
 	DexTokenEndpoint string `yaml:"dexTokenEndpoint,omitempty" json:"dexTokenEndpoint,omitempty"`

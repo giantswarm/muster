@@ -23,11 +23,11 @@ func tokenExchangeCacheKey(request *ExchangeRequest) string {
 		values.Set("id_jag_issuer", grant.Issuer)
 		values.Set("resource", grant.Resource)
 		values.Set("backend_client", grant.ClientID)
-		if source := request.Config.IDJAGSource; source != nil {
-			values.Set("id_jag_source_issuer", source.Issuer)
-			values.Set("id_jag_source_endpoint", source.TokenEndpoint)
-			values.Set("id_jag_source_client", source.ClientID)
-			values.Set("id_jag_source_secret", source.ClientSecret)
+		if idp := request.Config.IdP; idp != nil {
+			values.Set("id_jag_idp_issuer", idp.Issuer)
+			values.Set("id_jag_idp_endpoint", idp.TokenEndpoint)
+			values.Set("id_jag_idp_client", idp.ClientID)
+			values.Set("id_jag_idp_secret", idp.ClientSecret)
 		}
 	}
 	if delegation := request.Config.Delegation; delegation != nil {
