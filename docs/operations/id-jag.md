@@ -59,7 +59,7 @@ The final access token is cached by person, namespaced MCPServer, source credent
 
 ## Callers of another client or Dex
 
-Dex issues an ID-JAG only for an ID token issued to the client that asks. The token of a portal, or of a client that calls muster with its own Dex token, was issued to that client, and a remote Dex knows only its own tokens. For these, set `dexTokenEndpoint`, `connectorId` and `clientCredentialsSecretRef` next to `idJAG`. Muster then exchanges every caller's token at that Dex first (RFC 8693, as for a server without `idJAG`) and requests the ID-JAG there with the exchanged token, as the same client:
+Dex issues an ID-JAG only for an ID token issued to the client that asks ([ID-JAG draft-06 section 4.3.3](https://www.ietf.org/archive/id/draft-ietf-oauth-identity-assertion-authz-grant-06.html#section-4.3.3) requires the token's audience to match that client). The token of a portal, or of a client that calls muster with its own Dex token, was issued to that client, and a remote Dex knows only its own tokens. For these, set `dexTokenEndpoint`, `connectorId` and `clientCredentialsSecretRef` next to `idJAG`. Muster then exchanges every caller's token at that Dex first (RFC 8693, as for a server without `idJAG`) and requests the ID-JAG there with the exchanged token, as the same client:
 
 ```yaml
     tokenExchange:

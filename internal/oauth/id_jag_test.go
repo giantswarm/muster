@@ -117,7 +117,7 @@ func idJAGFixture(t *testing.T) (*TokenExchanger, *ExchangeRequest, *atomic.Int3
 	exchanger := NewTokenExchangerWithOptions(TokenExchangerOptions{AllowPrivateIP: true, HTTPClient: &http.Client{Transport: transport}, ClientAssertionSigner: key})
 	exchange = &ExchangeRequest{UserID: "alice", SubjectToken: idJAGSubject(t, "alice"), Config: &api.TokenExchangeConfig{
 		Enabled: true, ConnectorID: "local", Scopes: "openid email", ServerName: "platform/backend",
-		IdP:   &api.IdPAuthorizationServer{Issuer: "https://dex.test", TokenEndpoint: "https://dex.test/token", ClientID: "muster-dex", ClientSecret: "dex-secret", Own: true},
+		IdP:   &api.IdPAuthorizationServer{Issuer: "https://dex.test", TokenEndpoint: "https://dex.test/token", ClientID: "muster-dex", ClientSecret: "dex-secret", IsSignInDex: true},
 		IDJAG: &api.IDJAGConfig{Issuer: "https://backend.test", Resource: "https://backend.test/mcp", ClientID: "muster"},
 	}}
 	return exchanger, exchange, calls
@@ -150,7 +150,7 @@ func TestIDJAGWireContractAndCache(t *testing.T) {
 
 func TestIDJAGAdapterPreservesOpaqueTokenExpiry(t *testing.T) {
 	exchanger, request, _ := idJAGFixture(t)
-	adapter := NewAdapter(&Manager{tokenExchanger: exchanger, idJAGProvider: &config.DexConfig{IssuerURL: "https://dex.test", ClientID: "muster-dex", ClientSecret: "dex-secret"}})
+	adapter := NewAdapter(&Manager{tokenExchanger: exchanger, signInDex: &config.DexConfig{IssuerURL: "https://dex.test", ClientID: "muster-dex", ClientSecret: "dex-secret"}})
 	configuration := request.Config
 	token, err := adapter.ExchangeTokenWithExpiry(t.Context(), request.SubjectToken, request.UserID, configuration)
 	require.NoError(t, err)
@@ -304,7 +304,7 @@ func TestIDJAGMissingGrantedScope(t *testing.T) {
 
 func TestIDJAGBackendRefusalBypassesCache(t *testing.T) {
 	exchanger, request, calls := idJAGFixture(t)
-	adapter := NewAdapter(&Manager{tokenExchanger: exchanger, idJAGProvider: &config.DexConfig{IssuerURL: "https://dex.test", ClientID: "muster-dex", ClientSecret: "dex-secret"}})
+	adapter := NewAdapter(&Manager{tokenExchanger: exchanger, signInDex: &config.DexConfig{IssuerURL: "https://dex.test", ClientID: "muster-dex", ClientSecret: "dex-secret"}})
 	first, err := api.ExchangeBackendToken(t.Context(), adapter, request.SubjectToken, request.UserID, request.Config)
 	require.NoError(t, err)
 	second, err := api.ExchangeBackendToken(api.WithTokenExchangeRefresh(t.Context()), adapter, request.SubjectToken, request.UserID, request.Config)

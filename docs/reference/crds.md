@@ -251,12 +251,12 @@ spec:
 | Field | Type | Required | Description | Constraints |
 |-------|------|----------|-------------|-------------|
 | `enabled` | `boolean` | No | Enable token exchange | Default: `false` |
-| `dexTokenEndpoint` | `string` | Yes* | URL to access Dex's token endpoint (may be via proxy) | Must be HTTPS, required when enabled |
+| `dexTokenEndpoint` | `string` | Yes* | URL to access Dex's token endpoint (may be via proxy) | Must be HTTPS, required when enabled without `idJAG`. With `idJAG` it is optional: set, the caller's token is exchanged there first ([Callers of another client or Dex](../operations/id-jag.md#callers-of-another-client-or-dex)) |
 | `expectedIssuer` | `string` | No | Expected issuer URL in exchanged token's `iss` claim | Must be HTTPS if specified. Default: derived from `dexTokenEndpoint` by removing `/token` suffix |
-| `connectorId` | `string` | No | ID of OIDC connector on remote Dex | Required for a person's exchange, which is refused without it. A delegated caller's exchange sends no `connector_id` ([Delegated callers](configuration.md#delegated-callers-delegation)), so a server only delegated callers reach may omit it. With `idJAG` it is optional: unset, no `connector_id` is sent and Dex (2.46.1-gs.9 or later) reads the connector from the subject token; set, Dex serves only people signed in through that connector |
+| `connectorId` | `string` | No | ID of OIDC connector on remote Dex | Required for a person's exchange, which is refused without it. A delegated caller's exchange sends no `connector_id` ([Delegated callers](configuration.md#delegated-callers-delegation)), so a server only delegated callers reach may omit it. With `idJAG` and no `dexTokenEndpoint` it is optional: unset, no `connector_id` is sent and Dex (2.46.1-gs.9 or later) reads the connector from the subject token; set, Dex serves only people signed in through that connector |
 | `scopes` | `string` | No | Scopes to request for exchanged token | Default: `openid profile email groups` |
 | `clientCredentialsSecretRef` | `ClientCredentialsSecretRef` | No | Reference to secret containing OAuth client credentials | See below; in muster's namespace its writer must be able to `get` it ([Secret references](#secret-references)) |
-| `idJAG` | `IDJAGConfig` | No | Exchange a Dex-issued ID-JAG for an access token at the backend's authorization server ([Per-server ID-JAG authorization](../operations/id-jag.md)) | Needs `enabled`, type `oauth`, no `dexTokenEndpoint`, `expectedIssuer` or `clientCredentialsSecretRef`. `idJAG: {}` discovers everything |
+| `idJAG` | `IDJAGConfig` | No | Exchange a Dex-issued ID-JAG for an access token at the backend's authorization server ([Per-server ID-JAG authorization](../operations/id-jag.md)) | Needs `enabled` and type `oauth`. `dexTokenEndpoint` needs `connectorId` and `clientCredentialsSecretRef`; without it, `expectedIssuer` and `clientCredentialsSecretRef` are refused. `idJAG: {}` discovers everything |
 
 #### IDJAGConfig Fields
 

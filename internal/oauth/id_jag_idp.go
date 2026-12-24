@@ -16,9 +16,9 @@ func WithClientAssertionKeyEncryptor(encryptor *security.Encryptor) ManagerOptio
 	return func(options *managerOptions) { options.clientAssertionKeyEncryptor = encryptor }
 }
 
-// WithIDJAGProvider supplies the Dex client used by muster's own sign-in.
-func WithIDJAGProvider(provider config.DexConfig) ManagerOption {
-	return func(options *managerOptions) { options.idJAGProvider = &provider }
+// WithSignInDex supplies the Dex client used by muster's own sign-in.
+func WithSignInDex(provider config.DexConfig) ManagerOption {
+	return func(options *managerOptions) { options.signInDex = &provider }
 }
 
 // resolveIdP returns a copy of configuration that names the IdP Authorization
@@ -27,7 +27,7 @@ func (m *Manager) resolveIdP(ctx context.Context, configuration *api.TokenExchan
 	if err := api.ValidateResolvedIDJAG(&api.MCPServerAuth{Type: api.MCPServerAuthTypeOAuth, TokenExchange: configuration}); err != nil {
 		return nil, err
 	}
-	resolve := m.ownIdP
+	resolve := m.signInIdP
 	if configuration.ExchangesCallerTokenFirst() {
 		resolve = m.exchangeIdP
 	}
@@ -35,7 +35,7 @@ func (m *Manager) resolveIdP(ctx context.Context, configuration *api.TokenExchan
 	if err != nil {
 		return nil, err
 	}
-	if configuration.IDJAG.Issuer == idp.Issuer || (m.idJAGProvider != nil && configuration.IDJAG.Issuer == m.idJAGProvider.IssuerURL) {
+	if configuration.IDJAG.Issuer == idp.Issuer || (m.signInDex != nil && configuration.IDJAG.Issuer == m.signInDex.IssuerURL) {
 		return nil, fmt.Errorf("an ID-JAG is exchanged for an access token at the resource authorization server, never back at Dex")
 	}
 	resolved := *configuration
@@ -43,17 +43,17 @@ func (m *Manager) resolveIdP(ctx context.Context, configuration *api.TokenExchan
 	return &resolved, nil
 }
 
-// ownIdP is muster's own Dex with its sign-in client.
-func (m *Manager) ownIdP(ctx context.Context, _ *api.TokenExchangeConfig) (*api.IdPAuthorizationServer, error) {
-	own := m.idJAGProvider
-	if own == nil || own.IssuerURL == "" || own.ClientID == "" || own.ClientSecret == "" {
+// signInIdP is muster's own Dex with its sign-in client.
+func (m *Manager) signInIdP(ctx context.Context, _ *api.TokenExchangeConfig) (*api.IdPAuthorizationServer, error) {
+	dex := m.signInDex
+	if dex == nil || dex.IssuerURL == "" || dex.ClientID == "" || dex.ClientSecret == "" {
 		return nil, fmt.Errorf("ID-JAG requires muster's own Dex sign-in client")
 	}
-	metadata, err := m.tokenExchanger.idJAGMetadataClient.DiscoverMetadata(withTrustedOrigins(ctx, own.IssuerURL), own.IssuerURL)
-	if err != nil || metadata.Issuer != own.IssuerURL {
-		return nil, &api.TokenEndpointUnavailableError{Endpoint: own.IssuerURL, Err: fmt.Errorf("ID-JAG IdP metadata discovery failed")}
+	metadata, err := m.tokenExchanger.idJAGMetadataClient.DiscoverMetadata(withTrustedOrigins(ctx, dex.IssuerURL), dex.IssuerURL)
+	if err != nil || metadata.Issuer != dex.IssuerURL {
+		return nil, &api.TokenEndpointUnavailableError{Endpoint: dex.IssuerURL, Err: fmt.Errorf("ID-JAG IdP metadata discovery failed")}
 	}
-	return &api.IdPAuthorizationServer{Issuer: own.IssuerURL, TokenEndpoint: metadata.TokenEndpoint, ClientID: own.ClientID, ClientSecret: own.ClientSecret, Own: true}, nil
+	return &api.IdPAuthorizationServer{Issuer: dex.IssuerURL, TokenEndpoint: metadata.TokenEndpoint, ClientID: dex.ClientID, ClientSecret: dex.ClientSecret, IsSignInDex: true}, nil
 }
 
 // exchangeIdP is the Dex and client that exchange the caller's token first.
@@ -65,7 +65,7 @@ func (m *Manager) exchangeIdP(_ context.Context, configuration *api.TokenExchang
 	issuer := GetExpectedIssuer(configuration)
 	return &api.IdPAuthorizationServer{
 		Issuer: issuer, TokenEndpoint: configuration.DexTokenEndpoint, ClientID: configuration.ClientID, ClientSecret: configuration.ClientSecret,
-		Own: m.idJAGProvider != nil && m.idJAGProvider.IssuerURL == issuer,
+		IsSignInDex: m.signInDex != nil && m.signInDex.IssuerURL == issuer,
 	}, nil
 }
 
@@ -73,7 +73,7 @@ func (m *Manager) exchangeIdP(_ context.Context, configuration *api.TokenExchang
 // ID-JAG, muster's own Dex. Another Dex stays under the SSRF guard.
 func withIDJAGOrigins(ctx context.Context, configuration *api.TokenExchangeConfig) context.Context {
 	origins := []string{configuration.IDJAG.Resource}
-	if configuration.IdP.Own {
+	if configuration.IdP.IsSignInDex {
 		origins = append(origins, configuration.IdP.Issuer)
 	}
 	return withTrustedOrigins(ctx, origins...)
