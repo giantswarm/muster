@@ -1752,12 +1752,12 @@ func (a *AggregatorServer) createHTTPMux(mcpHandler http.Handler) (http.Handler,
 		if err != nil {
 			return nil, err
 		}
-		return security.RequestIDMiddleware(a.warnUntrustedOrigins(tracedMux(mux))), nil
+		return security.RequestIDMiddleware(a.refuseUntrustedOrigins(tracedMux(mux))), nil
 	}
 
 	// Standard mux without OAuth server protection
 	warnUnauthenticatedListener(a.config.Host)
-	return security.RequestIDMiddleware(a.warnUntrustedOrigins(tracedMux(a.createStandardMux(mcpHandler)))), nil
+	return security.RequestIDMiddleware(a.refuseUntrustedOrigins(tracedMux(a.createStandardMux(mcpHandler)))), nil
 }
 
 // createStandardMux creates a standard HTTP mux without OAuth server protection.
