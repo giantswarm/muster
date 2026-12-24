@@ -154,8 +154,8 @@ github.com/giantswarm/k8senv v0.3.1-0.20261219215806-6272bccdebaf h1:2snDgO9XOmI
 github.com/giantswarm/k8senv v0.3.1-0.20261219215806-6272bccdebaf/go.mod h1:ZDdJ1KUvYQ0awdgi97Tyqml5Bnb0D+8MdHwdZnRC7VU=
 github.com/giantswarm/mcp-oauth v1.39.1 h1:jP7YxKtRYbvvqL2aI1fhGGC8XV3ARcQh21t54JpBQ7Q=
 github.com/giantswarm/mcp-oauth v1.39.1/go.mod h1:0y0hTq3IdXhgKOZv45aqwPsOAzOU703dpyZczcdlU+c=
-github.com/giantswarm/mcp-toolkit v0.31.3 h1:VuMOEKWYGp97O4tVF6GzKnnbXR7dGmIprfv3uB02ClU=
-github.com/giantswarm/mcp-toolkit v0.31.3/go.mod h1:3hahc7npqzlaKLf9+lhWl2K6agTNDb+usQ2tRVIs8PE=
+github.com/giantswarm/mcp-toolkit v0.31.5 h1:Uj75NFQUOuZwIbVuK6QNV5+BjPVtWRvRLzWLmmQCiAg=
+github.com/giantswarm/mcp-toolkit v0.31.5/go.mod h1:3hahc7npqzlaKLf9+lhWl2K6agTNDb+usQ2tRVIs8PE=
 github.com/giantswarm/mcp-toolkit/telemetry v0.3.1 h1:2oBTZlnL65gaNvWxnHFV4MC5McNB4TiKNKBGb4TvADI=
 github.com/giantswarm/mcp-toolkit/telemetry v0.3.1/go.mod h1:ksFekovZQtOYmRWm/lOtdFADi8ng734na6y1cZe4eMo=
 github.com/giantswarm/pagekit v0.4.0 h1:83p228tVaOUVG1Se9mdsxoWWX9AOOryPB38GLg25luo=
