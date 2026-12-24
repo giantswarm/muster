@@ -36,7 +36,7 @@ type Manager struct {
 	client         *Client
 	handler        *Handler
 	tokenExchanger *TokenExchanger
-	idJAGProvider  *config.DexConfig
+	signInDex      *config.DexConfig
 	// idJAGCIMD is muster's ID-JAG Client ID Metadata Document, or nil
 	// without a client assertion signing key.
 	idJAGCIMD []byte
@@ -74,7 +74,7 @@ type ManagerOption func(*managerOptions)
 
 type managerOptions struct {
 	clientOpts                  []ClientOption
-	idJAGProvider               *config.DexConfig
+	signInDex                   *config.DexConfig
 	clientAssertionKeyEncryptor *security.Encryptor
 }
 
@@ -157,7 +157,7 @@ func NewManager(cfg config.OAuthMCPClientConfig, opts ...ManagerOption) *Manager
 		client:         client,
 		handler:        handler,
 		tokenExchanger: tokenExchanger,
-		idJAGProvider:  mopts.idJAGProvider,
+		signInDex:      mopts.signInDex,
 		idJAGCIMD:      idJAGCIMD,
 		serverConfigs:  make(map[string]*AuthServerConfig),
 	}

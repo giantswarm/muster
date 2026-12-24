@@ -27,8 +27,9 @@ type IdPAuthorizationServer struct {
 	TokenEndpoint string
 	ClientID      string
 	ClientSecret  string
-	// Own marks muster's own Dex, which may be on a private address.
-	Own bool
+	// IsSignInDex marks the Dex of muster's own sign-in, which may be on a
+	// private address.
+	IsSignInDex bool
 }
 
 // ExchangesCallerTokenFirst reports whether the caller's token is exchanged at
@@ -95,18 +96,24 @@ func ValidateIDJAGIssuer(issuer string) error {
 	if err := oidc.ValidateIssuerURL(issuer); err != nil {
 		return fmt.Errorf("invalid ID-JAG resource authorization server issuer: %w", err)
 	}
-	return validateIDJAGURL(issuer)
+	if err := validateIDJAGURL(issuer); err != nil {
+		return fmt.Errorf("invalid ID-JAG resource authorization server issuer: %w", err)
+	}
+	return nil
 }
 
 // ValidateIDJAGResource checks a resource identifier, configured or discovered.
 func ValidateIDJAGResource(resource string) error {
-	return validateIDJAGURL(resource)
+	if err := validateIDJAGURL(resource); err != nil {
+		return fmt.Errorf("invalid ID-JAG resource: %w", err)
+	}
+	return nil
 }
 
 func validateIDJAGURL(value string) error {
 	parsed, err := url.Parse(value)
 	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || strings.Contains(value, "#") {
-		return fmt.Errorf("ID-JAG endpoints must be absolute HTTPS URLs without userinfo or fragments")
+		return fmt.Errorf("must be an absolute HTTPS URL without userinfo or fragment")
 	}
 	return nil
 }

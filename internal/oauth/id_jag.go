@@ -36,7 +36,7 @@ func validateIDJAGRequest(request *ExchangeRequest) error {
 	return nil
 }
 
-var errIdentityAssertion = errors.New("ID-JAG requires the person's live ID token issued to the requesting Dex client")
+var errIdentityAssertion = errors.New("ID-JAG requires the person's own live ID token, issued to the client that requests it unless it is exchanged first")
 
 // identityAssertionClaims are the claims, read without verification, that decide
 // whether the IdP would accept an ID token as the identity assertion of an

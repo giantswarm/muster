@@ -38,7 +38,7 @@ func guardedIDJAGFixture(t *testing.T, respond func(*http.Request) *http.Respons
 func TestIDJAGReachesDexAndServerOriginAtAnyAddress(t *testing.T) {
 	exchanger, request := guardedIDJAGFixture(t, nil)
 
-	manager := &Manager{tokenExchanger: exchanger, idJAGProvider: &config.DexConfig{IssuerURL: "https://dex.test", ClientID: "muster-dex", ClientSecret: "dex-secret"}}
+	manager := &Manager{tokenExchanger: exchanger, signInDex: &config.DexConfig{IssuerURL: "https://dex.test", ClientID: "muster-dex", ClientSecret: "dex-secret"}}
 	resolved, err := manager.resolveIdP(t.Context(), request.Config)
 	require.NoError(t, err)
 	require.Equal(t, "https://dex.test/token", resolved.IdP.TokenEndpoint)

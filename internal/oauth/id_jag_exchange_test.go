@@ -3,6 +3,7 @@ package oauth
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -64,7 +65,7 @@ func exchangeFirstFixture(t *testing.T, exchanged string) (manager *Manager, req
 	})
 	request.Config.Scopes = "backend.read"
 	rebuilt := NewTokenExchangerWithOptions(TokenExchangerOptions{AllowPrivateIP: true, HTTPClient: &http.Client{Transport: transport}, ClientAssertionSigner: exchanger.clientAssertionSigner})
-	manager = &Manager{tokenExchanger: rebuilt, idJAGProvider: &config.DexConfig{IssuerURL: "https://hub.test", ClientID: "muster-hub", ClientSecret: "hub-secret"}}
+	manager = &Manager{tokenExchanger: rebuilt, signInDex: &config.DexConfig{IssuerURL: "https://hub.test", ClientID: "muster-hub", ClientSecret: "hub-secret"}}
 	return manager, request, exchanges, idJAGSubjects
 }
 
@@ -132,11 +133,11 @@ func TestIDJAGAfterExchangeIdP(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, &api.IdPAuthorizationServer{Issuer: "https://issuer.dex.test", TokenEndpoint: "https://dex.test/token", ClientID: "muster-dex", ClientSecret: "dex-secret"}, resolved.IdP)
 
-	manager.idJAGProvider.IssuerURL = "https://issuer.dex.test"
+	manager.signInDex.IssuerURL = "https://issuer.dex.test"
 	resolved, err = manager.resolveIdP(t.Context(), request.Config)
 	require.NoError(t, err)
-	require.True(t, resolved.IdP.Own)
-	manager.idJAGProvider.IssuerURL = "https://hub.test"
+	require.True(t, resolved.IdP.IsSignInDex)
+	manager.signInDex.IssuerURL = "https://hub.test"
 
 	for _, issuer := range []string{"https://issuer.dex.test", "https://hub.test"} {
 		configuration := *request.Config
@@ -148,4 +149,40 @@ func TestIDJAGAfterExchangeIdP(t *testing.T) {
 	request.Config.ClientSecret = ""
 	_, err = manager.resolveIdP(t.Context(), request.Config)
 	require.Equal(t, api.TokenExchangeFailureCredentials, api.ClassifyTokenExchangeError(err))
+}
+
+func TestIDJAGAfterExchangeKeepsGuardForAnotherDex(t *testing.T) {
+	for name, tt := range map[string]struct {
+		signInIssuer string
+		guarded      bool
+	}{
+		"muster's own Dex": {signInIssuer: "https://dex.test"},
+		"another Dex":      {signInIssuer: "https://hub.test", guarded: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			manager, request, exchanges, _ := exchangeFirstFixture(t, unsignedToken(t, nil))
+			answers := manager.tokenExchanger.idJAGHTTPClient.Transport
+			exchanger := NewTokenExchangerWithOptions(TokenExchangerOptions{ClientAssertionSigner: manager.tokenExchanger.clientAssertionSigner})
+			transport, ok := exchanger.idJAGHTTPClient.Transport.(*trustedOriginTransport)
+			require.True(t, ok)
+			var guardedHosts []string
+			transport.platform = answers
+			transport.guarded = idJAGTransport(func(outgoing *http.Request) (*http.Response, error) {
+				guardedHosts = append(guardedHosts, outgoing.URL.Host)
+				return nil, errors.New("private address refused")
+			})
+			manager.tokenExchanger = exchanger
+			manager.signInDex.IssuerURL = tt.signInIssuer
+
+			_, err := manager.exchangeToken(t.Context(), request.SubjectToken, request.UserID, request.Config)
+			if !tt.guarded {
+				require.NoError(t, err)
+				require.Empty(t, guardedHosts)
+				return
+			}
+			require.Error(t, err)
+			require.Equal(t, []string{"dex.test"}, guardedHosts)
+			require.Empty(t, *exchanges)
+		})
+	}
 }

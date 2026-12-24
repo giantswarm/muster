@@ -13,7 +13,7 @@ import (
 func (e *TokenExchanger) probeIDJAG(ctx context.Context, configuration *api.TokenExchangeConfig) error {
 	idp := configuration.IdP
 	if idp == nil {
-		return fmt.Errorf("ID-JAG idp is not configured")
+		return fmt.Errorf("ID-JAG IdP authorization server is not resolved")
 	}
 	signer, keyID, err := e.clientAssertionKey()
 	if err != nil {

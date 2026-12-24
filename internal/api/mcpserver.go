@@ -392,7 +392,10 @@ type TokenExchangeConfig struct {
 	// ConnectorID is the ID of the OIDC connector on the remote Dex that
 	// trusts the local cluster's Dex, sent as connector_id. Required for a
 	// person's exchange. A delegated caller's exchange sends none: it goes to
-	// the Dex that issued the delegated token, which verifies it itself.
+	// the Dex that issued the delegated token, which verifies it itself. With
+	// IDJAG and no DexTokenEndpoint it is optional: unset, Dex reads the
+	// connector from the subject token; set, Dex serves only people signed in
+	// through that connector.
 	// Example: "cluster-a-dex"
 	ConnectorID string `yaml:"connectorId,omitempty" json:"connectorId,omitempty"`
 
