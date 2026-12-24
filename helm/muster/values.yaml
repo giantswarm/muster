@@ -828,8 +828,8 @@ muster:
       baseUrl: ""
 
       # -- Comma-separated browser origins allowed to call the MCP transports.
-      # Same-origin and requests without Origin are allowed. Other Origins log
-      # DEPRECATED without changing the response during the overlap.
+      # Same-origin and requests without Origin are allowed. Any other Origin
+      # gets 403 Forbidden.
       # List exact origins with no path; wildcards and null are not allowed.
       allowedOrigins: ""
 

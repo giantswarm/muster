@@ -15,27 +15,27 @@ import (
 	"github.com/giantswarm/muster/v5/pkg/logging"
 )
 
-func TestCreateHTTPMux_OriginWarnings(t *testing.T) {
+func TestCreateHTTPMux_Origin(t *testing.T) {
 	for _, path := range []string{"/mcp", "/sse", "/message"} {
 		for _, test := range []struct {
 			name        string
 			origins     []string
-			wantWarning bool
+			refused     bool
 		}{
 			{name: "no Origin"},
 			{name: "same origin", origins: []string{"https://muster.example.com"}},
 			{name: "explicit default port", origins: []string{"https://muster.example.com:443"}},
 			{name: "allowed browser", origins: []string{"https://portal.example.com"}},
-			{name: "foreign origin", origins: []string{"https://foreign.example"}, wantWarning: true},
-			{name: "null origin", origins: []string{"null"}, wantWarning: true},
-			{name: "empty origin", origins: []string{""}, wantWarning: true},
-			{name: "multiple origins", origins: []string{"https://muster.example.com", "https://foreign.example"}, wantWarning: true},
-			{name: "origin with path", origins: []string{"https://muster.example.com/mcp"}, wantWarning: true},
-			{name: "origin with credentials", origins: []string{"https://username:password@muster.example.com"}, wantWarning: true},
-			{name: "empty fragment", origins: []string{"https://muster.example.com#"}, wantWarning: true},
-			{name: "empty port", origins: []string{"https://muster.example.com:"}, wantWarning: true},
-			{name: "wildcard", origins: []string{"https://*.example.com"}, wantWarning: true},
-			{name: "different port", origins: []string{"https://muster.example.com:8443"}, wantWarning: true},
+			{name: "foreign origin", origins: []string{"https://foreign.example"}, refused: true},
+			{name: "null origin", origins: []string{"null"}, refused: true},
+			{name: "empty origin", origins: []string{""}, refused: true},
+			{name: "multiple origins", origins: []string{"https://muster.example.com", "https://foreign.example"}, refused: true},
+			{name: "origin with path", origins: []string{"https://muster.example.com/mcp"}, refused: true},
+			{name: "origin with credentials", origins: []string{"https://username:password@muster.example.com"}, refused: true},
+			{name: "empty fragment", origins: []string{"https://muster.example.com#"}, refused: true},
+			{name: "empty port", origins: []string{"https://muster.example.com:"}, refused: true},
+			{name: "wildcard", origins: []string{"https://*.example.com"}, refused: true},
+			{name: "different port", origins: []string{"https://muster.example.com:8443"}, refused: true},
 		} {
 			t.Run(path+"/"+test.name, func(t *testing.T) {
 				var logs bytes.Buffer
@@ -55,11 +55,12 @@ func TestCreateHTTPMux_OriginWarnings(t *testing.T) {
 				}
 				response := httptest.NewRecorder()
 				handler.ServeHTTP(response, request)
-				require.Equal(t, http.StatusAccepted, response.Code, "the overlap release only warns")
-				if test.wantWarning {
-					require.Contains(t, logs.String(), "DEPRECATED: Origin")
+				if test.refused {
+					require.Equal(t, http.StatusForbidden, response.Code)
+					require.Contains(t, logs.String(), "Origin is not allowed")
 				} else {
-					require.NotContains(t, logs.String(), "DEPRECATED: Origin")
+					require.Equal(t, http.StatusAccepted, response.Code)
+					require.NotContains(t, logs.String(), "Origin is not allowed")
 				}
 				require.NotContains(t, logs.String(), "password")
 			})
@@ -67,7 +68,7 @@ func TestCreateHTTPMux_OriginWarnings(t *testing.T) {
 	}
 }
 
-func TestCreateHTTPMux_OriginWarningsBeforeAuthentication(t *testing.T) {
+func TestCreateHTTPMux_OriginRefusedBeforeAuthentication(t *testing.T) {
 	issuer, caFile, _ := startSigningDex(t)
 	var logs bytes.Buffer
 	logging.InitForCLI(logging.LevelInfo, &logs)
@@ -91,7 +92,35 @@ func TestCreateHTTPMux_OriginWarningsBeforeAuthentication(t *testing.T) {
 		request.Header.Set("Origin", "https://foreign.example")
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
-		require.Contains(t, logs.String(), "DEPRECATED: Origin", method)
-		require.NotEqual(t, http.StatusForbidden, response.Code, "Origin is log-only")
+		require.Contains(t, logs.String(), "Origin is not allowed", method)
+		require.Equal(t, http.StatusForbidden, response.Code, method)
+	}
+}
+
+func TestCreateHTTPMux_OriginWithoutConfiguredOrigins(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		origin string
+		want   int
+	}{
+		{name: "no Origin", want: http.StatusAccepted},
+		{name: "the request's own host", origin: "http://muster.example.com", want: http.StatusAccepted},
+		{name: "the request's own host behind a proxy that ends TLS", origin: "https://muster.example.com", want: http.StatusAccepted},
+		{name: "foreign origin", origin: "https://foreign.example", want: http.StatusForbidden},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			aggregator := &AggregatorServer{}
+			handler, err := aggregator.createHTTPMux(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+				writer.WriteHeader(http.StatusAccepted)
+			}))
+			require.NoError(t, err)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://muster.example.com/mcp", nil)
+			if test.origin != "" {
+				request.Header.Set("Origin", test.origin)
+			}
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			require.Equal(t, test.want, response.Code)
+		})
 	}
 }

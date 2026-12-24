@@ -866,8 +866,8 @@ type OAuthServerConfig struct {
 
 	// AllowedOrigins lists comma-separated browser origins for CORS and the
 	// MCP Origin check. Same-origin requests and clients without Origin are
-	// allowed. An unlisted or malformed Origin logs DEPRECATED during the
-	// overlap. Entries are exact origins without paths or wildcards.
+	// allowed. An unlisted or malformed Origin gets 403 Forbidden. Entries
+	// are exact origins without paths or wildcards.
 	AllowedOrigins string `yaml:"allowedOrigins,omitempty"`
 
 	// TrustedAudiences lists additional OAuth client IDs (audiences) whose

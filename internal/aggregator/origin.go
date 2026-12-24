@@ -11,7 +11,11 @@ import (
 	"github.com/giantswarm/muster/v5/pkg/logging"
 )
 
-func (a *AggregatorServer) warnUntrustedOrigins(next http.Handler) http.Handler {
+// refuseUntrustedOrigins answers 403 Forbidden to a request on an MCP endpoint
+// whose Origin header is not allowed: the origin of oauth.server.baseUrl and
+// the entries of oauth.server.allowedOrigins, or the request's own host when
+// neither is configured. A request without an Origin header passes.
+func (a *AggregatorServer) refuseUntrustedOrigins(next http.Handler) http.Handler {
 	var allowed []string
 	if configuration, ok := a.config.OAuthServer.Config.(config.OAuthServerConfig); ok {
 		if base, err := url.Parse(configuration.BaseURL); err == nil && base.Host != "" {
@@ -27,7 +31,9 @@ func (a *AggregatorServer) warnUntrustedOrigins(next http.Handler) http.Handler 
 		if slices.Contains(actorBearerPaths, request.URL.Path) {
 			origins := request.Header.Values("Origin")
 			if len(origins) > 0 && !allowedRequestOrigin(request, origins, allowed) {
-				logging.Warn("Aggregator", "DEPRECATED: Origin on %s is not allowed; configure oauth.server.allowedOrigins before Origin enforcement returns 403", request.URL.Path)
+				logging.Warn("Aggregator", "Refused %s %s: Origin is not allowed; list legitimate browser origins in oauth.server.allowedOrigins", request.Method, request.URL.Path)
+				http.Error(writer, "origin is not allowed", http.StatusForbidden)
+				return
 			}
 		}
 		next.ServeHTTP(writer, request)
@@ -48,11 +54,8 @@ func allowedRequestOrigin(request *http.Request, origins, allowed []string) bool
 		}
 	}
 	if len(allowed) == 0 {
-		scheme := "http"
-		if request.TLS != nil {
-			scheme = "https"
-		}
-		return origin == canonicalOrigin(scheme+"://"+request.Host)
+		// The scheme the browser used is unknown behind a proxy that ends TLS.
+		return origin == canonicalOrigin("http://"+request.Host) || origin == canonicalOrigin("https://"+request.Host)
 	}
 	return false
 }
