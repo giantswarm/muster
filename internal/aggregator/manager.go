@@ -97,7 +97,7 @@ func NewAggregatorManager(ctx context.Context, config AggregatorConfig, orchestr
 		}
 		var oauthOpts []oauth.ManagerOption
 		if source, ok := config.OAuthServer.Config.(configPkg.OAuthServerConfig); ok && config.OAuthServer.Enabled && (source.Provider == "dex" || source.Provider == "") {
-			oauthOpts = append(oauthOpts, oauth.WithIDJAGProvider(source.Dex))
+			oauthOpts = append(oauthOpts, oauth.WithSignInDex(source.Dex))
 			if encryptor := createEncryptor(source); encryptor != nil {
 				oauthOpts = append(oauthOpts, oauth.WithClientAssertionKeyEncryptor(encryptor))
 			}
