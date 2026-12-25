@@ -11,26 +11,25 @@ import (
 
 func boolPtr(b bool) *bool { return &b }
 
-func TestNewRegistry_BuiltInsAlwaysPresent(t *testing.T) {
-	r := BuiltIns()
-	assert.Equal(t, []string{"read-only", "none", "full"}, r.Names())
-	infos := r.List()
-	require.Len(t, infos, 3)
-	for _, info := range infos {
-		assert.True(t, info.BuiltIn, info.Name)
-		assert.NotEmpty(t, info.Description, info.Name)
-	}
-}
+func TestRegistry_ListsBuiltInsThenConfiguredPresetsSorted(t *testing.T) {
+	assert.Equal(t, []string{"read-only", "none", "full"}, BuiltIns().Names())
 
-func TestNewRegistry_ConfiguredPresetsListedAfterBuiltInsSorted(t *testing.T) {
 	r, err := NewRegistry(PresetsConfig{
 		"infrastructure": {Description: "infra", Include: []Rule{{Server: "mcp-kubernetes"}}},
-		"agent-platform": {Description: "ap", Include: []Rule{{Server: "agent-manager"}, {Pattern: "core_*"}}},
+		"agent-platform": {Description: "ap", Icon: svgDataURI(testSVG), Include: []Rule{{Server: "agent-manager"}, {Pattern: "core_*"}}},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"read-only", "none", "full", "agent-platform", "infrastructure"}, r.Names())
 	infos := r.List()
-	assert.Equal(t, Info{Name: "agent-platform", Description: "ap", BuiltIn: false}, infos[3])
+	require.Len(t, infos, 5)
+	for _, info := range infos[:3] {
+		assert.True(t, info.BuiltIn, info.Name)
+		assert.NotEmpty(t, info.Description, info.Name)
+		assert.NotEmpty(t, info.Icon, info.Name)
+		assert.Equal(t, builtInIcons[info.Name], info.Icon, info.Name)
+	}
+	assert.Equal(t, Info{Name: "agent-platform", Description: "ap", Icon: svgDataURI(testSVG)}, infos[3])
+	assert.Equal(t, Info{Name: "infrastructure", Description: "infra"}, infos[4])
 }
 
 func TestNewRegistry_ValidationErrors(t *testing.T) {
@@ -42,7 +41,7 @@ func TestNewRegistry_ValidationErrors(t *testing.T) {
 		{"redefines built-in", PresetsConfig{"read-only": {Include: []Rule{{Pattern: "*"}}}}, `preset "read-only" is built in and cannot be redefined`},
 		{"redefines none", PresetsConfig{"none": {}}, `preset "none" is built in`},
 		{"bad name", PresetsConfig{"has space": {Include: []Rule{{Pattern: "*"}}}}, `preset name "has space" is invalid`},
-		{"empty rule", PresetsConfig{"x": {Include: []Rule{{}}}}, `preset "x" include[0] must set exactly one of tool, pattern, server, workflow, readOnly, preset`},
+		{"empty rule", PresetsConfig{"x": {Include: []Rule{{}}}}, `preset "x" include[0] must set exactly one of tool, pattern, server, workflow, readOnly, preset, label`},
 		{"two keys", PresetsConfig{"x": {Include: []Rule{{Tool: "a", Server: "b"}}}}, `include[0] must set exactly one of`},
 		{"bad pattern", PresetsConfig{"x": {Include: []Rule{{Pattern: "[a"}}}}, `include[0] pattern "[a" is invalid`},
 		{"readOnly false", PresetsConfig{"x": {Include: []Rule{{ReadOnly: boolPtr(false)}}}}, `readOnly: false selects nothing`},
@@ -59,15 +58,16 @@ func TestNewRegistry_ValidationErrors(t *testing.T) {
 	}
 }
 
-func TestRegistry_CheckNamesUnknownPreset(t *testing.T) {
+func TestRegistry_UnknownPresetIsAnError(t *testing.T) {
 	r, err := NewRegistry(PresetsConfig{"infrastructure": {Include: []Rule{{Server: "k8s"}}}})
 	require.NoError(t, err)
 
 	ts, err := ParseHeader("preset:read-only,preset:foo")
 	require.NoError(t, err)
-	err = r.Check(ts)
-	require.Error(t, err)
-	assert.Equal(t, `toolset [preset:read-only,preset:foo] names unknown preset "foo"; known presets: read-only, none, full, infrastructure`, err.Error())
+	const want = `toolset [preset:read-only,preset:foo] names unknown preset "foo"; known presets: read-only, none, full, infrastructure`
+	require.EqualError(t, r.Check(ts), want)
+	_, err = r.Resolve(ts, EntriesFromTools(catalogue()))
+	require.EqualError(t, err, want)
 
 	ok, _ := ParseHeader("preset:read-only,preset:infrastructure,preset:none,preset:full")
 	assert.NoError(t, r.Check(ok))
@@ -77,6 +77,7 @@ func TestPresetsConfig_YAMLShape(t *testing.T) {
 	src := `
 infrastructure:
   description: Every infrastructure server
+  icon: "` + svgDataURI(testSVG) + `"
   include:
     - server: mcp-kubernetes
     - pattern: x_mcp-prometheus_*
@@ -91,6 +92,7 @@ infrastructure:
 	require.NoError(t, yaml.Unmarshal([]byte(src), &cfg))
 	p := cfg["infrastructure"]
 	assert.Equal(t, "Every infrastructure server", p.Description)
+	assert.Equal(t, svgDataURI(testSVG), p.Icon)
 	require.Len(t, p.Include, 6)
 	assert.Equal(t, "server: mcp-kubernetes", p.Include[0].String())
 	assert.Equal(t, "pattern: x_mcp-prometheus_*", p.Include[1].String())

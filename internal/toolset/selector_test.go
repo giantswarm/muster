@@ -9,15 +9,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestParseHeader_TrimsAndSplits(t *testing.T) {
-	ts, err := ParseHeader(" preset:read-only , workflow:incident-triage ,tool:x_k8s_get")
+func TestParseHeader(t *testing.T) {
+	ts, err := ParseHeader(" preset:read-only , workflow:incident-triage ,tool:X_K8s_Get,server:ns:name")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"preset:read-only", "workflow:incident-triage", "tool:x_k8s_get"}, ts.Raw)
-	require.Len(t, ts.Selectors, 3)
+	assert.Equal(t, []string{"preset:read-only", "workflow:incident-triage", "tool:X_K8s_Get", "server:ns:name"}, ts.Raw)
+	require.Len(t, ts.Selectors, 4)
 	assert.Equal(t, Selector{Kind: KindPreset, Name: "read-only"}, ts.Selectors[0])
 	assert.Equal(t, Selector{Kind: KindWorkflow, Name: "incident-triage"}, ts.Selectors[1])
-	assert.Equal(t, Selector{Kind: KindTool, Name: "x_k8s_get"}, ts.Selectors[2])
-	assert.Equal(t, "[preset:read-only,workflow:incident-triage,tool:x_k8s_get]", ts.String())
+	assert.Equal(t, Selector{Kind: KindTool, Name: "X_K8s_Get"}, ts.Selectors[2], "names are case-sensitive")
+	assert.Equal(t, Selector{Kind: KindServer, Name: "ns:name"}, ts.Selectors[3], "names may contain colons")
+	assert.Equal(t, "[preset:read-only,workflow:incident-triage,tool:X_K8s_Get,server:ns:name]", ts.String())
 	assert.Equal(t, []string{"read-only"}, ts.Presets())
 }
 
@@ -59,13 +60,6 @@ func TestParseInline_CapIsInclusive(t *testing.T) {
 	}
 	_, err := ParseInline(list)
 	require.NoError(t, err)
-}
-
-func TestParseInline_NamesAreCaseSensitiveAndMayContainColons(t *testing.T) {
-	ts, err := ParseInline([]string{"tool:X_K8s_Get", "server:ns:name"})
-	require.NoError(t, err)
-	assert.Equal(t, "X_K8s_Get", ts.Selectors[0].Name)
-	assert.Equal(t, "ns:name", ts.Selectors[1].Name)
 }
 
 func TestParseInline_EncodedByteLimit(t *testing.T) {
