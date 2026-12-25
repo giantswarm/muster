@@ -66,6 +66,7 @@ jobs:
         env:
           # An hour or two more than a day, for a schedule that starts late.
           SINCE: ${{ github.event.schedule == '17 1 * * 0,2-6' && '26 hours ago' || inputs.since }}
+        shell: bash # with pipefail, for the exit code of gremlins
         run: |
           args=(--output "$RUNNER_TEMP/report.json")
           if [ -n "$SINCE" ]; then
@@ -73,7 +74,7 @@ jobs:
             args+=(--diff "$base")
           fi
           code=0
-          gremlins unleash "${args[@]}" "./internal/$PACKAGE" || code=$?
+          gremlins unleash "${args[@]}" "./internal/$PACKAGE" 2>&1 | tee "$RUNNER_TEMP/gremlins.log" || code=$?
           # 20: the changed Go files are all in other packages.
           if [ "$code" -ne 0 ] && [ "$code" -ne 20 ]; then
             exit "$code"
@@ -93,6 +94,16 @@ jobs:
                 ($lived[] | "| \(.file):\(.line) | `\(.original | gsub("^\\s+|\\s+$"; "") | gsub("\\|"; "\\|"))` | `\(.mutated | gsub("^\\s+|\\s+$"; "") | gsub("\\|"; "\\|"))` |")
               else empty end)
           ' "$RUNNER_TEMP/report.json" >> "$GITHUB_STEP_SUMMARY"
+
+          # Gremlins checks that the tests of the package itself pass before it
+          # starts, but not those of the packages that depend on it. A test
+          # that fails there without a mutant fails with every mutant too, and
+          # each one it runs against is reported as killed.
+          broken="$(sed -n 's/^ERROR: cannot map \([^ ]*\), so .*/- \1/p' "$RUNNER_TEMP/gremlins.log" | sort -u)"
+          if [ -n "$broken" ]; then
+            echo "::warning title=Unreliable kills in $PACKAGE::Tests fail without a mutant; see the job summary."
+            printf '\n**These tests fail without a mutant, so a kill by their package proves nothing:**\n\n%s\n' "$broken" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Set the artifact name
         id: artifact
