@@ -48,6 +48,11 @@ bug in the code, not in the scenario.
 Unit tests never sleep and never use timers to hide a race; new code comes with tests, and the
 project holds coverage at eighty percent or more for new code.
 
+Before you add a test, name the realistic mistake it would catch. Look for an existing test or
+scenario that already checks it. Prefer a stronger assertion or a named table case. Add a separate
+test when it protects a distinct outcome, checks a different boundary or makes failures easier to
+diagnose. Coverage alone cannot show that the result is correct.
+
 ## Before every commit
 
 ```bash
