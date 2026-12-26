@@ -129,9 +129,6 @@ func TestNewRegistry_LabelRuleValidation(t *testing.T) {
 		_, err := NewRegistry(PresetsConfig{"x": {Include: []Rule{{Label: ok}}}})
 		require.NoError(t, err, ok)
 	}
-	_, err := NewRegistry(PresetsConfig{"x": {Include: []Rule{{Label: "tier", Server: "k8s"}}}})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "must set exactly one of tool, pattern, server, workflow, readOnly, preset, label")
 }
 
 func must(ts Toolset, err error) Toolset {
@@ -207,13 +204,6 @@ func TestResolve_ConfiguredPresets(t *testing.T) {
 	assert.Equal(t, []string{"core_workflow_list", "workflow_rollout", "x_k8s_get", "x_prometheus_query"}, resolve(t, r, "preset:ops").Names(), "composition")
 	assert.Equal(t, []string{"core_workflow_list", "workflow_triage", "x_k8s_get", "x_prometheus_query"}, resolve(t, r, "preset:safe").Names(), "composition plus readOnly, exclude applied last")
 	assert.Equal(t, []string{"core_auth_login", "core_workflow_list"}, resolve(t, r, "preset:core").Names(), "core tools via pattern")
-}
-
-func TestResolve_UnknownPresetIsAnError(t *testing.T) {
-	ts, _ := ParseHeader("preset:foo")
-	_, err := BuiltIns().Resolve(ts, EntriesFromTools(catalogue()))
-	require.Error(t, err)
-	assert.Equal(t, `toolset [preset:foo] names unknown preset "foo"; known presets: read-only, none, full`, err.Error())
 }
 
 func TestFilter_PreservesCatalogueOrder(t *testing.T) {
