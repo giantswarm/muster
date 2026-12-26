@@ -1,6 +1,7 @@
 package template
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -93,6 +94,59 @@ func TestEngineRenderGoTemplateTyped(t *testing.T) {
 			got, err := e.RenderGoTemplateTyped(tc.tmpl, ctx)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// Workflow templates must not read the server's environment or resolve host
+// names, on any render path, while the other Sprig functions stay available.
+func TestEngineTemplateFunctions(t *testing.T) {
+	e := New()
+	paths := []struct {
+		name   string
+		prefix string // literal text the path puts before the action
+		render func(tmpl string) (interface{}, error)
+	}{
+		{"RenderGoTemplate", "", func(tmpl string) (interface{}, error) {
+			return e.RenderGoTemplate(tmpl, map[string]interface{}{})
+		}},
+		{"RenderGoTemplateTyped text form", "x", func(tmpl string) (interface{}, error) {
+			return e.RenderGoTemplateTyped("x"+tmpl, map[string]interface{}{})
+		}},
+		{"RenderGoTemplateTyped single action", "", func(tmpl string) (interface{}, error) {
+			return e.RenderGoTemplateTyped(tmpl, map[string]interface{}{})
+		}},
+		// Called directly: through RenderGoTemplateTyped the probe parse
+		// rejects a removed function before this path runs.
+		{"renderCapturedPipe", "", func(tmpl string) (interface{}, error) {
+			pipe := strings.TrimSuffix(strings.TrimPrefix(tmpl, "{{"), "}}")
+			return renderCapturedPipe(pipe, map[string]interface{}{})
+		}},
+	}
+
+	removed := []string{
+		`{{ env "HOME" }}`,
+		`{{ expandenv "$HOME" }}`,
+		`{{ getHostByName "localhost" }}`,
+	}
+
+	for _, p := range paths {
+		t.Run(p.name, func(t *testing.T) {
+			for _, tmpl := range removed {
+				_, err := p.render(tmpl)
+				require.Error(t, err, tmpl)
+				assert.Contains(t, err.Error(), "not defined", tmpl)
+			}
+
+			got, err := p.render(`{{ randAlphaNum 8 }}`)
+			require.NoError(t, err)
+			s, ok := got.(string)
+			require.True(t, ok)
+			assert.Len(t, s, len(p.prefix)+8)
+
+			got, err = p.render(`{{ now | date "2006" }}`)
+			require.NoError(t, err)
+			assert.Regexp(t, `^`+p.prefix+`\d{4}$`, got)
 		})
 	}
 }
