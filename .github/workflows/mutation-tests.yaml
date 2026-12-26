@@ -90,8 +90,8 @@ jobs:
               "\(.mutants_killed) killed, \(.mutants_lived) survived, \(.mutants_not_covered) not covered, \(.mutants_timed_out + .mutants_run_timed_out) timed out.",
               "",
               (if ($lived | length) > 0 then
-                "| Survivor | Original | Mutated |", "|---|---|---|",
-                ($lived[] | "| \(.file):\(.line) | `\(.original | gsub("^\\s+|\\s+$"; "") | gsub("\\|"; "\\|"))` | `\(.mutated | gsub("^\\s+|\\s+$"; "") | gsub("\\|"; "\\|"))` |")
+                "| Mutant ID | Location | Original | Mutated |", "|---|---|---|---|",
+                ($lived[] | "| `\(.id)` | \(.file):\(.line) | `\(.original | gsub("^\\s+|\\s+$"; "") | gsub("\\|"; "\\|"))` | `\(.mutated | gsub("^\\s+|\\s+$"; "") | gsub("\\|"; "\\|"))` |")
               else empty end)
           ' "$RUNNER_TEMP/report.json" >> "$GITHUB_STEP_SUMMARY"
 
