@@ -43,6 +43,7 @@ func TestNewRegistry_ValidationErrors(t *testing.T) {
 		{"bad name", PresetsConfig{"has space": {Include: []Rule{{Pattern: "*"}}}}, `preset name "has space" is invalid`},
 		{"empty rule", PresetsConfig{"x": {Include: []Rule{{}}}}, `preset "x" include[0] must set exactly one of tool, pattern, server, workflow, readOnly, preset, label`},
 		{"two keys", PresetsConfig{"x": {Include: []Rule{{Tool: "a", Server: "b"}}}}, `include[0] must set exactly one of`},
+		{"label and server", PresetsConfig{"x": {Include: []Rule{{Label: "tier", Server: "k8s"}}}}, `include[0] must set exactly one of`},
 		{"bad pattern", PresetsConfig{"x": {Include: []Rule{{Pattern: "[a"}}}}, `include[0] pattern "[a" is invalid`},
 		{"readOnly false", PresetsConfig{"x": {Include: []Rule{{ReadOnly: boolPtr(false)}}}}, `readOnly: false selects nothing`},
 		{"preset in exclude", PresetsConfig{"x": {Include: []Rule{{Pattern: "*"}}, Exclude: []Rule{{Preset: "none"}}}}, `exclude[0] cannot compose a preset in exclude`},

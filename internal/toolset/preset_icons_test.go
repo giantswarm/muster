@@ -33,4 +33,5 @@ func TestNewRegistry_PresetIcon(t *testing.T) {
 
 	_, err = NewRegistry(icon("https://example.com/icon.svg"))
 	require.ErrorContains(t, err, `toolsetPresets: preset "x" icon is invalid: `)
+	assert.ErrorContains(t, err, "not a data: URI")
 }
