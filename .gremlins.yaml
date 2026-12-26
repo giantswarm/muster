@@ -1,0 +1,9 @@
+# Mutation testing with Gremlins (https://gremlins.dev), run by
+# .github/workflows/mutation-tests.yaml. No threshold is set: a mutant that
+# survives is reported and fails nothing.
+unleash:
+  # internal/aggregator's tests cover much of the packages it imports. Without
+  # them, mutants they catch would be reported as survivors.
+  cross-package: true
+  # A mutant that times out next to other workers' tests runs once more, alone.
+  retry-timed-out: true

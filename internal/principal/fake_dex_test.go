@@ -43,6 +43,9 @@ type fakeDex struct {
 	// dropAudience issues a cross-client request's token for the client
 	// alone, as a Dex that ignored the scope would.
 	dropAudience bool
+	// swapAudience, when set, issues a cross-client request's token for this
+	// client in place of the requested one.
+	swapAudience string
 	scopes       []string // the scope of each token request
 
 	tokenRequests atomic.Int32
@@ -130,7 +133,7 @@ func (d *fakeDex) token(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	want, known := d.clients[id]
 	lifetime := d.lifetime
-	dropAudience := d.dropAudience
+	dropAudience, swapAudience := d.dropAudience, d.swapAudience
 	d.scopes = append(d.scopes, r.FormValue("scope"))
 	d.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
@@ -165,6 +168,9 @@ func (d *fakeDex) token(w http.ResponseWriter, r *http.Request) {
 		"exp": time.Now().Add(lifetime).Unix(),
 	}
 	if len(peers) > 0 && !dropAudience {
+		if swapAudience != "" {
+			peers = []string{swapAudience}
+		}
 		if !slices.Contains(peers, id) {
 			peers = append(peers, id)
 		}
