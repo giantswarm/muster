@@ -35,6 +35,12 @@ data:
         gitUsers:
           {{- toYaml . | nindent 10 }}
         {{- end }}
+        {{- with .localRunners.clients }}
+        {{- if ne $.Values.muster.oauth.server.provider "dex" }}{{ fail "muster.credentialProvider.localRunners needs muster.oauth.server.provider dex" }}{{- end }}
+        localRunners:
+          clients:
+            {{- toYaml . | nindent 12 }}
+        {{- end }}
         {{- with .actorBearer }}
         {{- if .enabled }}
         {{- if not .issuer }}{{ fail "muster.credentialProvider.actorBearer.issuer is required" }}{{- end }}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -62,6 +63,10 @@ type Provider struct {
 	// senders reviews the sender of a bind that carries approval settings;
 	// nil refuses every such bind.
 	senders SenderReviewer
+	// localIssuer and localClients admit local runners: ID tokens of that
+	// issuer issued to one of those clients (azp).
+	localIssuer  string
+	localClients []string
 }
 
 // Options configure a Provider.
@@ -92,6 +97,12 @@ type Options struct {
 	// Senders reviews a bind's ApprovalSenderHeader token; nil refuses
 	// every bind that carries one.
 	Senders SenderReviewer
+	// LocalRunnerIssuer is the issuer of the ID tokens local runners sign in
+	// with, muster's identity provider. Required with LocalRunnerClients.
+	LocalRunnerIssuer string
+	// LocalRunnerClients are the clients local runners sign in through
+	// (their ID tokens' azp). None turns local runners off.
+	LocalRunnerClients []string
 }
 
 // NewProvider returns a Provider, or an error for an incomplete configuration.
@@ -132,6 +143,14 @@ func NewProvider(o Options) (*Provider, error) {
 		}
 		apps[app] = true
 	}
+	for _, client := range o.LocalRunnerClients {
+		if client == "" {
+			return nil, fmt.Errorf("credential provider: localRunners.clients has an empty entry")
+		}
+	}
+	if len(o.LocalRunnerClients) > 0 && o.LocalRunnerIssuer == "" {
+		return nil, fmt.Errorf("credential provider: localRunners needs muster's identity provider issuer")
+	}
 	if o.Store == nil || o.Grants == nil {
 		return nil, fmt.Errorf("credential provider: a binding store and a grant source are required")
 	}
@@ -146,6 +165,8 @@ func NewProvider(o Options) (*Provider, error) {
 		store:        o.Store,
 		grants:       o.Grants,
 		senders:      o.Senders,
+		localIssuer:  strings.TrimSuffix(o.LocalRunnerIssuer, "/"),
+		localClients: slices.Clone(o.LocalRunnerClients),
 	}
 	if p.authority == "" {
 		p.authority = DefaultAuthority

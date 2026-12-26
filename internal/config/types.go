@@ -405,6 +405,23 @@ type CredentialProviderConfig struct {
 	// agent-manager calls, on a listener of its own so a network policy can
 	// admit agent-manager alone.
 	SessionBindings SessionBindingsConfig `yaml:"sessionBindings,omitempty"`
+
+	// LocalRunners lets a person's own runner on their machine, which runs a
+	// Session's sandbox there and adds the person's token to its git and gh
+	// requests as the egress gateway does in the cluster, fetch that token on
+	// the aggregator's port (POST /local-runner/credentials). Off unless it
+	// names a client.
+	LocalRunners LocalRunnersConfig `yaml:"localRunners,omitempty"`
+}
+
+// LocalRunnersConfig names the sign-ins of people's local runners.
+type LocalRunnersConfig struct {
+	// Clients are the OAuth clients of the identity provider muster signs
+	// people in with (Dex) that local runners sign in through. A request whose
+	// bearer is such a client's ID token, issued for muster's audience
+	// (azp the client, aud listing a trusted audience), fetches the grants of
+	// the person it names. Example: [beekeeper-runner]
+	Clients []string `yaml:"clients,omitempty"`
 }
 
 // DefaultSessionBindingsAddress is where the session bindings API listens

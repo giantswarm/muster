@@ -2,7 +2,7 @@
 // egress gateway, so a workspace Session's git and gh act as the person who
 // started it without the person's token ever reaching the sandbox.
 //
-// Two surfaces:
+// Three surfaces:
 //
 //   - Session bindings, on muster's authenticated HTTP port: agent-manager
 //     calls PUT /session-bindings as the person (their forwarded ID token)
@@ -22,6 +22,13 @@
 //     the actor's atespace (an EgressPolicy's credentialProvider, which kagent
 //     compiles with the policy's namespace first). The refresh token never leaves
 //     muster. Every answer and every refusal is logged.
+//   - POST /local-runner/credentials, on muster's public port, for a person's
+//     own runner on their machine: it runs a Session's sandbox there and adds
+//     the person's token to the sandbox's git and gh requests itself, as the
+//     egress gateway does. Its bearer is an ID token of muster's Dex issued
+//     to a configured local runner client (azp); it gets the calling person's
+//     current access token of a releasable provider, never another person's
+//     and never the refresh token.
 //
 // The grant itself is muster's OAuth proxy grant (grantScope: subject),
 // looked up and refreshed through the GrantSource the aggregator wires in.
