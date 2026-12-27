@@ -50,8 +50,9 @@ workflow changes the code of a few security-related packages in small ways and r
 that no Go test catches. It runs at night, not on pull requests. For one package on your machine, run
 `gremlins unleash ./internal/principal` with [Gremlins](https://gremlins.dev). It does not run the
 scenarios, so look for a scenario that covers a reported change before you add a Go test. The
-summary gives each change an ID: `gremlins unleash --mutant '<ID>' ./internal/principal` runs that
-change again.
+summary gives each change an ID:
+`gremlins unleash --cross-package=false --mutant '<ID>' ./internal/principal` runs that change again
+in seconds, against the tests of the package itself.
 
 Put `//nomutant:<type> <reason>` on a line only when the changed code behaves the same as the
 original, or when the difference can never matter to muster. `<type>` is the lower-case name of the
