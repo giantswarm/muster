@@ -1,0 +1,163 @@
+name: "workflow-approval-same-on-every-replica"
+description: "With two replicas on a shared session store, a workflow whose steps call a family's tools gets the same answer from the replica that listed the session's tools and from one that listed nothing: a workflow that only reads runs on both, one with a step that asks, and one with a step no server offers, still ask"
+category: "behavioral"
+concept: "workflow"
+tags: ["approval", "workflow", "family", "replicas", "oauth", "valkey", "kubernetes"]
+timeout: "5m"
+
+# Given: two replicas of one instance sharing Valkey. The kubernetes family's
+#        one member is reached with the person's own token; its list_pods is
+#        Allow, every other tool asks. alice is connected to it and lists her
+#        tools through replica 0. Replica 1 never lists for anyone.
+# When:  alice runs each workflow through replica 1.
+# Then:  overview, which only reads, runs. cleanup, whose second step asks,
+#        and stale, whose second step no server offers, ask before anything
+#        runs.
+#
+# A family's tool names enter a replica's routing index with a listing that
+# replica answered. The up-front check of a workflow read only that index, so
+# a replica that had listed nothing since it started counted every family
+# step as asking: the same run was asked about or not depending on the
+# replica that answered it, most often right after a rollout.
+
+pre_configuration:
+  mode: kubernetes
+  replicas: 2
+  storage:
+    type: "valkey"
+
+  mock_oauth_servers:
+    - name: "muster-idp"
+      scopes: ["openid", "profile", "email"]
+      auto_approve: true
+      pkce_required: false
+      token_lifetime: "1h"
+      client_id: "test-client"
+      client_secret: "test-secret"
+      use_as_muster_oauth_server: true
+
+  mcp_servers:
+    - name: "mc1-mcp-kubernetes"
+      config:
+        type: "streamable-http"
+        family:
+          name: "kubernetes"
+          instanceArg: "management_cluster"
+        oauth:
+          required: true
+          mock_oauth_server_ref: "muster-idp"
+          forward_token: true
+        approval:
+          rule: "Ask"
+          tools:
+            list_pods: "Allow"
+        tools:
+          - name: "list_pods"
+            description: "List pods"
+            annotations: { read_only_hint: true }
+            responses: [{ response: { pods: "listed" } }]
+          - name: "delete_pod"
+            description: "Delete a pod"
+            responses: [{ response: { pod: "deleted" } }]
+
+  workflows:
+    - name: "overview"
+      config:
+        name: "overview"
+        description: "Lists pods."
+        steps:
+          - id: "pods"
+            tool: "x_kubernetes_list_pods"
+            args: { management_cluster: "mc1-mcp-kubernetes" }
+            output: true
+    - name: "cleanup"
+      config:
+        name: "cleanup"
+        description: "Lists pods and deletes one."
+        steps:
+          - id: "pods"
+            tool: "x_kubernetes_list_pods"
+            args: { management_cluster: "mc1-mcp-kubernetes" }
+            output: true
+          - id: "delete"
+            tool: "x_kubernetes_delete_pod"
+            args: { management_cluster: "mc1-mcp-kubernetes" }
+            output: true
+    - name: "stale"
+      config:
+        name: "stale"
+        description: "Lists pods and calls a tool no server offers."
+        steps:
+          - id: "pods"
+            tool: "x_kubernetes_list_pods"
+            args: { management_cluster: "mc1-mcp-kubernetes" }
+            output: true
+          - id: "drain"
+            tool: "x_kubernetes_drain_node"
+            args: { management_cluster: "mc1-mcp-kubernetes" }
+            output: true
+
+steps:
+  - id: "login-alice"
+    tool: "test_muster_auth_login"
+    args: { subject: "alice" }
+    expected:
+      success: true
+
+  - id: "open-alice-session"
+    tool: "test_create_user"
+    args: { name: "alice" }
+    expected:
+      success: true
+
+  - id: "alice-lists-through-replica-0"
+    tool: "test_call_meta_tool"
+    args: { tool: "filter_tools", arguments: { pattern: "x_kubernetes_*" } }
+    expected:
+      success: true
+      wait_for_state: "30s"
+      contains: ["x_kubernetes_list_pods", "x_kubernetes_delete_pod"]
+
+  - id: "overview-runs-on-replica-0"
+    tool: "workflow_overview"
+    args: {}
+    expected:
+      success: true
+      contains: ["listed"]
+      not_contains: ["approval_required"]
+
+  # Replica 1 has listed nothing: before the fix this answered
+  # "approval_required: Confirm workflow overview."
+  - id: "overview-runs-on-replica-1"
+    tool: "workflow_overview"
+    replica: 1
+    args: {}
+    expected:
+      success: true
+      contains: ["listed"]
+      not_contains: ["approval_required"]
+
+  - id: "cleanup-asks-on-replica-1"
+    tool: "workflow_cleanup"
+    replica: 1
+    args: {}
+    expected:
+      success: false
+      contains: ["approval_required", "Confirm workflow cleanup."]
+      not_contains: ["listed", "deleted"]
+
+  - id: "stale-asks-on-replica-1"
+    tool: "workflow_stale"
+    replica: 1
+    args: {}
+    expected:
+      success: false
+      contains: ["approval_required", "Confirm workflow stale."]
+      not_contains: ["listed"]
+
+  - id: "nothing-was-deleted"
+    tool: "test_get_mock_calls"
+    args: { server: "mc1-mcp-kubernetes", tool: "delete_pod" }
+    expected:
+      success: true
+      json_path: { count: 0 }

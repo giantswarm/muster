@@ -75,8 +75,13 @@ type workflowPlan struct {
 	// name: the approval binds them with the workflow's own.
 	nested map[string]string
 	// unknown counts the steps muster could not resolve up front (a tool
-	// no session server lists yet, a missing tool).
+	// no server of the session offers, a missing tool).
 	unknown int
+	// connecting is a server that could own an unknown step's tool and that
+	// the session is still connecting to, "" for none.
+	connecting string
+	// wait is the Server ready wait all steps of the run share.
+	wait readyWait
 }
 
 // gateWorkflow checks a client's workflow run up front and returns the
@@ -96,7 +101,7 @@ func (a *AggregatorServer) gateWorkflow(ctx context.Context, toolName string, ar
 	if err != nil {
 		return ctx, nil, nil, err
 	}
-	plan := &workflowPlan{shown: map[string]bool{}, nested: map[string]string{}}
+	plan := &workflowPlan{shown: map[string]bool{}, nested: map[string]string{}, wait: a.startReadyWait()}
 	if err := a.planWorkflow(ctx, workflow, plan, 0); err != nil {
 		return ctx, nil, nil, err
 	}
@@ -112,6 +117,12 @@ func (a *AggregatorServer) gateWorkflow(ctx context.Context, toolName string, ar
 		plan.asks = append(plan.asks, own)
 	}
 	if len(plan.asks) == 0 && plan.unknown > 0 && a.approvalUnavailable(ctx) == "" {
+		if plan.connecting != "" {
+			// What the step does is known once its server has connected: the
+			// run is retried then, as a call of the step's tool is, instead
+			// of asking a person about a step nobody can judge yet.
+			return ctx, nil, nil, &api.ServerConnectingError{Server: plan.connecting}
+		}
 		// A step muster cannot resolve counts as asking where muster can
 		// ask. Where it cannot, the run is not refused for it: the step is
 		// checked at dispatch like every other, and fails the run there if
@@ -231,6 +242,9 @@ func (a *AggregatorServer) planStep(ctx context.Context, owner, id, tool, descri
 	}
 	if effective == unresolvedStep {
 		plan.unknown++
+		if server, connecting := a.ConnectingOwnerOf(ctx, tool, writtenArgs(args)); connecting {
+			plan.connecting = server
+		}
 		effective = api.ToolApproval{Setting: api.ApprovalSettingAllow, Source: api.ApprovalSourceUnavailable}
 	}
 	if effective.Setting == api.ApprovalSettingBlock {
@@ -261,11 +275,11 @@ func (a *AggregatorServer) stepLabel(tool string) string {
 	return readable(strings.TrimPrefix(tool, "core_"))
 }
 
-// stepApproval resolves the effective approval of one step's tool for the
-// caller. A family step takes its named instance's setting, or the strictest
-// instance's when the run chooses it; a tool muster cannot resolve now counts
-// as asking.
-func (a *AggregatorServer) stepApproval(ctx context.Context, tool string, args map[string]any, plan *workflowPlan, depth int) (api.ToolApproval, error) {
+// knownStepApproval resolves the effective approval of one step's tool for
+// the caller from what this replica knows now. A family step takes its named
+// instance's setting, or the strictest instance's when the run chooses it; a
+// tool this replica cannot resolve is unresolvedStep (stepApproval).
+func (a *AggregatorServer) knownStepApproval(ctx context.Context, tool string, args map[string]any, plan *workflowPlan, depth int) (api.ToolApproval, error) {
 	unresolved := unresolvedStep
 	if targets, ok := a.stepServerTools(tool, args); ok {
 		if len(targets) == 0 {
