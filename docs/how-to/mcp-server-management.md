@@ -702,7 +702,10 @@ decide. Agents' own settings and grants:
   server asks for input: that run fails, and running the workflow again asks
   again. A called workflow's own agent setting
   (`workflow:<name>`) counts like a step: `Ask` makes the run ask, `Block`
-  refuses it. A blocked step refuses the run before anything runs; a step or
+  refuses it. A step whose tool no server of the session offers makes the run
+  ask too. While the session still connects to a server that could offer it, the
+  run is answered like a call of that tool: the server is connecting, retry. A
+  blocked step refuses the run before anything runs; a step or
   called workflow that resolves to `Block`, to an unseen tool or to an
   unapproved `ask` at dispatch fails the run there.
 - Prerequisites: Valkey shared store (`aggregator.oauth.server.storage.type:
