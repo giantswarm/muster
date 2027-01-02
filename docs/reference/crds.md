@@ -1370,7 +1370,7 @@ The template context exposes exactly these top-level keys:
 
 ### Template Functions
 
-The full [sprig](https://masterminds.github.io/sprig/) function set is available, e.g.:
+The [sprig](https://masterminds.github.io/sprig/) function set is available, except `env`, `expandenv` and `getHostByName`: templates cannot read the muster server's environment variables or resolve host names. A template that calls one of them fails with a "function not defined" error. Examples:
 
 | Function | Description | Example |
 |----------|-------------|---------|

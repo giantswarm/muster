@@ -272,10 +272,26 @@ func parsePathSegment(segment, path string) (string, []int, error) {
 	return name, indices, nil
 }
 
+// removedSprigFunctions are the Sprig functions that workflow templates must
+// not call: they read the muster server's environment variables or resolve
+// host names, which is not data a template should reach.
+var removedSprigFunctions = []string{"env", "expandenv", "getHostByName"}
+
+// templateFuncs returns the function map of every render path: the Sprig text
+// functions without removedSprigFunctions. It returns a new map on each call,
+// so a caller may add its own functions to it.
+func templateFuncs() template.FuncMap {
+	funcs := sprig.TxtFuncMap()
+	for _, name := range removedSprigFunctions {
+		delete(funcs, name)
+	}
+	return funcs
+}
+
 // RenderGoTemplate renders a full Go template with Sprig template functions
 // This is used for complex expressions like {{ eq .input.var "value" }}
 func (e *Engine) RenderGoTemplate(templateStr string, context map[string]interface{}) (interface{}, error) {
-	tmpl, err := template.New("template").Funcs(sprig.TxtFuncMap()).Option("missingkey=error").Parse(templateStr)
+	tmpl, err := template.New("template").Funcs(templateFuncs()).Option("missingkey=error").Parse(templateStr)
 	if err != nil {
 		return nil, fmt.Errorf("invalid template: %w", err)
 	}
@@ -315,7 +331,7 @@ func (e *Engine) RenderGoTemplate(templateStr string, context map[string]interfa
 // preserved exactly instead of being silently coerced to a number. That guess
 // was the source of lossy numeric coercion in earlier versions.
 func (e *Engine) RenderGoTemplateTyped(templateStr string, context map[string]interface{}) (interface{}, error) {
-	probe, err := template.New("template").Funcs(sprig.TxtFuncMap()).Option("missingkey=error").Parse(templateStr)
+	probe, err := template.New("template").Funcs(templateFuncs()).Option("missingkey=error").Parse(templateStr)
 	if err != nil {
 		return nil, fmt.Errorf("invalid template: %w", err)
 	}
@@ -351,7 +367,7 @@ func singleActionPipe(t *template.Template) *parse.PipeNode {
 // concrete Go type. The rendered text itself is discarded.
 func renderCapturedPipe(pipeText string, context map[string]interface{}) (interface{}, error) {
 	var captured interface{}
-	funcs := sprig.TxtFuncMap()
+	funcs := templateFuncs()
 	funcs["__capture"] = func(v interface{}) string {
 		captured = v
 		return ""
