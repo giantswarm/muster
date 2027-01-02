@@ -28,6 +28,7 @@ type tokenClaims struct {
 	Email         string         `json:"email,omitempty"`
 	EmailVerified bool           `json:"email_verified,omitempty"`
 	Act           map[string]any `json:"act,omitempty"`
+	Azp           string         `json:"azp,omitempty"`
 }
 
 func parseUnverified(token string) (tokenClaims, error) {
@@ -106,6 +107,18 @@ func Issuer(token string) (string, error) {
 		return "", fmt.Errorf("decode token: %w", err)
 	}
 	return c.Issuer, nil
+}
+
+// AuthorizedParty returns the azp claim of a trusted JWT: the client an OIDC
+// ID token was issued to when its aud names other clients too. Returns
+// ("", nil) when the token parses but carries no azp; returns a wrapped error
+// on decode failure.
+func AuthorizedParty(token string) (string, error) {
+	c, err := parseUnverified(token)
+	if err != nil {
+		return "", fmt.Errorf("decode token: %w", err)
+	}
+	return c.Azp, nil
 }
 
 // HasActor reports whether a trusted JWT carries an act claim (RFC 8693 §4.1),

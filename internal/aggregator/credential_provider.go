@@ -14,6 +14,7 @@ import (
 
 	"github.com/giantswarm/muster/v5/internal/api"
 	"github.com/giantswarm/muster/v5/internal/approval"
+	"github.com/giantswarm/muster/v5/internal/config"
 	"github.com/giantswarm/muster/v5/internal/credprovider"
 	"github.com/giantswarm/muster/v5/pkg/logging"
 )
@@ -57,7 +58,24 @@ func (a *AggregatorServer) newCredentialProvider() (*credprovider.Provider, erro
 		Store:           store,
 		Grants:          releaseSubjectGrant,
 		Senders:         approvalSenderReviewer(a.config.MusterNamespace),
+
+		LocalRunnerIssuer:  a.localRunnerIssuer(),
+		LocalRunnerClients: cfg.LocalRunners.Clients,
 	})
+}
+
+// localRunnerIssuer is the issuer local runners' ID tokens must carry: the
+// identity provider muster signs people in with, only Dex's ("" otherwise,
+// which NewProvider refuses with local runner clients).
+func (a *AggregatorServer) localRunnerIssuer() string {
+	if len(a.config.CredentialProvider.LocalRunners.Clients) == 0 {
+		return ""
+	}
+	cfg, ok := a.config.OAuthServer.Config.(config.OAuthServerConfig)
+	if !ok || cfg.Provider != "dex" {
+		return ""
+	}
+	return cfg.Dex.IssuerURL
 }
 
 // approvalSenderReviewer reviews the senders of approval settings with the
@@ -131,6 +149,11 @@ func (a *AggregatorServer) registerSessionBindingRoutes(mux *http.ServeMux, auth
 		return err
 	}
 	a.sessionBindings = sessionBindingsHandler(provider, authenticate)
+	if provider.LocalRunners() {
+		// Local runners are people's own machines: they reach muster's
+		// public port, as the person, never the session bindings port.
+		mux.Handle("POST "+credprovider.LocalRunnerPath, authenticate(http.HandlerFunc(provider.HandleLocalRunnerCredential)))
+	}
 	if a.config.CredentialProvider.SessionBindings.MainPort() {
 		logging.Warn("Aggregator", "The session bindings API is also served on the aggregator's port (credentialProvider.sessionBindings.onMainPort, deprecated): point agent-manager at the session bindings port and turn it off, so a network policy can admit agent-manager alone")
 		registerSessionBindingsOn(mux, provider, authenticate)

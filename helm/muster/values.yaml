@@ -656,6 +656,16 @@ muster:
       # {namespace, podLabels}. Empty admits nobody through the policy.
       # Example: [{namespace: agent-platform, podLabels: {app.kubernetes.io/name: agent-manager}}]
       allowedFrom: []
+    # People's own runners, which run a Session's sandbox on the person's
+    # machine and add the person's token to its git and gh requests as the
+    # egress gateway does: POST /local-runner/credentials on muster's public
+    # port, as the person. Needs the Dex sign-in (oauth.server.provider dex).
+    localRunners:
+      # Dex clients local runners sign in through: an ID token issued to one
+      # (azp) for a trusted audience (oauth.server.trustedAudiences) fetches
+      # its person's grants. Empty turns local runners off.
+      # Example: [beekeeper-runner]
+      clients: []
 
   # Append a PEM file to muster's system trust pool at startup. Use this when
   # muster talks to backends served by an internal CA (for example, the SPIFFE

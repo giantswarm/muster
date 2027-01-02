@@ -341,6 +341,26 @@ The data path stays the gateway's; muster only answers whose token, and only to 
   hands the actor a token muster did not obtain itself; it stays until the component that
   starts Sessions signs in to muster as its own OAuth client.
 
+- **Local runners.** A person's own runner on their machine runs a Session's sandbox there and
+  plays the egress gateway's part for it: it adds the person's token to the sandbox's git and
+  gh requests, and the sandbox never sees it. `credentialProvider.localRunners.clients` names
+  the Dex clients such runners sign in through. On the aggregator's port, `POST
+  /local-runner/credentials` with `{"session": "<runner's name for the Session>", "provider":
+  "github", "use": "git"}` answers the caller's current access token of a releasable provider,
+  `{"provider", "use", "username", "token", "expiresAt"}` (`username` the provider's `gitUsers`
+  entry or `x-access-token`, for `git` only), when the bearer is an ID token of muster's Dex
+  issued to one of those clients (its `azp`, for a trusted audience in `oauth.server.trustedAudiences`)
+  and the person holds the grant. A muster login, another client's ID token, another
+  issuer's token or one naming an acting party is refused (`403`), and a missing grant is
+  `404`, naming its sign-in as `FetchSecret` does. The runner asks again at least every five
+  minutes, as the gateway does, so a disconnected grant stops reaching it. Only the access token
+  leaves muster, never the refresh token. Every answer and refusal is logged
+  (`credential_released`, `credential_refused`, with `runner`: the client) and the answer is
+  `Cache-Control: no-store`. The runner holds the person's sign-in, so whoever holds that
+  sign-in gets the person's tokens of every releasable provider: give the client a sign-in that
+  stays on the person's machine, and an audience no other service receives. Off unless a client
+  is named; needs the Dex sign-in (`oauth.server.provider: dex`).
+
 ```yaml
 aggregator:
   credentialProvider:
@@ -356,6 +376,8 @@ aggregator:
       gitlab: https://gitlab.example.com
     gitUsers:                        # releasable instance -> git user name (default: x-access-token)
       gitlab: oauth2                 # GitLab accepts an OAuth token over git only as oauth2
+    localRunners:
+      clients: [beekeeper-runner]    # Dex clients of people's local runners (azp); none: off
     actorBearer:
       enabled: true                  # default: false
       issuer: https://idp.substrate.svc   # ate-api's --actor-jwt-issuer

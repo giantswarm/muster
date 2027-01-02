@@ -137,6 +137,25 @@ func TestIssuer(t *testing.T) {
 	})
 }
 
+func TestAuthorizedParty(t *testing.T) {
+	t.Run("returns azp claim", func(t *testing.T) {
+		azp, err := AuthorizedParty(jwtFromPayload(t, `{"aud":["muster","runner"],"azp":"runner"}`))
+		require.NoError(t, err)
+		assert.Equal(t, "runner", azp)
+	})
+
+	t.Run("returns empty without error when azp absent", func(t *testing.T) {
+		azp, err := AuthorizedParty(jwtFromPayload(t, `{"aud":"muster"}`))
+		require.NoError(t, err)
+		assert.Equal(t, "", azp)
+	})
+
+	t.Run("returns error for malformed token", func(t *testing.T) {
+		_, err := AuthorizedParty("not-a-jwt")
+		require.Error(t, err)
+	})
+}
+
 func TestIssuedAt(t *testing.T) {
 	t.Run("returns iat claim", func(t *testing.T) {
 		iat, err := IssuedAt(jwtFromPayload(t, `{"iat":1700000000}`))
