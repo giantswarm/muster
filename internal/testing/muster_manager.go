@@ -1224,13 +1224,31 @@ func PortAllocationBanner(basePort int) string {
 
 // probeAddr is the address the availability probe listens on. With guards the
 // probe must bind the exact address muster serve will use (a wildcard probe
-// would collide with the harness's own guard); without guards a wildcard probe
-// catches occupants on any address, as before.
+// would collide with the harness's own guard); without guards the wildcard
+// probe also reserves the port against wildcard binds, see probePort.
 func (m *musterInstanceManager) probeAddr(port int) string {
 	if m.portGuards {
 		return fmt.Sprintf("127.0.0.1:%d", port)
 	}
 	return fmt.Sprintf(":%d", port)
+}
+
+// probePort binds probeAddr and returns the listener, or an error if the port
+// is taken. A wildcard probe is not enough by itself: macOS lets it succeed
+// beside another process's listener on 127.0.0.1:<port>, which then receives
+// the connections to that address. It is tried first and freed again, as other
+// systems refuse the wildcard bind while it is held.
+func (m *musterInstanceManager) probePort(port int) (net.Listener, error) {
+	if !m.portGuards {
+		loopback, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err != nil {
+			return nil, err
+		}
+		if err := loopback.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return net.Listen("tcp", m.probeAddr(port))
 }
 
 // reservePortLocked scans the port window from the base port and reserves the
@@ -1274,7 +1292,7 @@ func (m *musterInstanceManager) reservePortLocked(instanceID string, logger Test
 		// Then probe the address muster serve will bind (see probeAddr); this
 		// catches occupants the guard cannot see, such as a listener or a
 		// lingering client socket on 127.0.0.1:<port>.
-		ln, err := net.Listen("tcp", m.probeAddr(port))
+		ln, err := m.probePort(port)
 		if err != nil {
 			if guard != nil {
 				_ = guard.Close()
