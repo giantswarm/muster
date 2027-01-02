@@ -387,6 +387,9 @@ func TestAsyncOperation(t *testing.T) {
 - **100% coverage** for critical paths (API layer, core business logic)
 - **Integration test coverage** for all user-facing features
 
+#### New Tests
+Name the realistic mistake the test would catch. Look for an existing test or scenario that already checks it. Prefer a stronger assertion or a named table case. Add a separate test when it protects a distinct outcome, checks a different boundary or makes failures easier to diagnose. Coverage alone cannot show that the result is correct.
+
 #### Error Handling
 Always wrap errors with context:
 ```go

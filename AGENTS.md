@@ -111,6 +111,7 @@ All inter-package communication goes through `internal/api`. This is the most cr
 - **File size**: Keep under 400 lines, refactor larger files
 - **Package docs**: Every package must have a `doc.go`
 - **Test coverage**: 80% minimum for new code
+- **New tests**: Name the realistic mistake the test would catch. Look for an existing test or scenario that already checks it. Prefer a stronger assertion or a named table case. Add a separate test when it protects a distinct outcome, checks a different boundary or makes failures easier to diagnose. Coverage alone cannot show that the result is correct.
 - **No flaky tests**: Never use `time.Sleep` in tests. Never use timers to fix race conditions.
 - **Schema**: Don't edit `schema.json` manually — generated via `muster test --generate-schema`
 - **BDD scenarios are truth**: If a scenario fails, fix the code, not the scenario
