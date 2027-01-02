@@ -45,6 +45,22 @@ Scenarios live in `internal/testing/scenarios/*.yaml`; [Testing](testing/README.
 the framework and [Writing scenarios](testing/scenarios.md) the schema. A failing scenario is a
 bug in the code, not in the scenario.
 
+The [mutation tests](https://github.com/giantswarm/muster/actions/workflows/mutation-tests.yaml)
+workflow changes the code of a few security-related packages in small ways and reports the changes
+that no Go test catches. It runs at night, not on pull requests. For one package on your machine, run
+`gremlins unleash ./internal/principal` with [Gremlins](https://gremlins.dev). It does not run the
+scenarios, so look for a scenario that covers a reported change before you add a Go test. The
+summary gives each change an ID:
+`gremlins unleash --cross-package=false --mutant '<ID>' ./internal/principal` runs that change again
+in seconds, against the tests of the package itself.
+
+Put `//nomutant:<type> <reason>` on a line only when the changed code behaves the same as the
+original, or when the difference can never matter to muster. `<type>` is the lower-case name of the
+kind of change, such as `conditionals-boundary`; an unknown name hides nothing. The comment hides
+every change of that kind [in its scope](https://github.com/go-gremlins/gremlins/blob/v0.10.0/docs/docs/usage/nomutant-directive.md#scopes),
+so check what else it covers. The JSON report then shows the change as `SKIPPED` with the reason
+`suppressed`.
+
 Unit tests never sleep and never use timers to hide a race; new code comes with tests, and the
 project holds coverage at eighty percent or more for new code.
 
